@@ -8,7 +8,7 @@
 ## Regressão automatizada
 
 - Leia `.regression/README.md`. O contrato para o executor central está em `.regression/project.json`; não crie watcher ou agendamento paralelo.
-- Mantenha regressões de gameplay em `tests/*_test.gd` ou `tests/*_checks.gd`, preservando critérios e marcadores finais; cubra entrada/ação, progresso, conclusão e reinício.
+- Mantenha regressões de gameplay em `testes/*_test.gd` ou `testes/*_checks.gd`, preservando critérios e marcadores finais; cubra entrada/ação, progresso, conclusão e reinício.
 - Antes de alterar o runner, observe um teste RED e confirme GREEN com `python .regression/test_runner.py`. Depois rode `python .regression/run.py` para alterações em scripts, cenas, configuração ou assets.
 - Não altere gameplay apenas para tornar os testes verdes. Registre falhas herdadas, bloqueios de dependência e defeitos de infraestrutura separadamente.
 - Nunca aprove zero verificações, término sem marcador ou `SCRIPT ERROR`/erro real do Godot, mesmo com exit code 0. Não conte testes do runner, capturas ou recursos como prova de gameplay; headless não é aceitação visual/humana.

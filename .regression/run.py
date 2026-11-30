@@ -16,10 +16,20 @@ def comando_blender(executavel, script):
     return [str(executavel), "--background", "--factory-startup", "--python-exit-code", "1", "--python-expr", expressao]
 
 
+def _caminhos_testes(raiz, padrao):
+    """Percorre testes/ e tests/: o projeto foi renomeado em 2026-11-19 e os dois layouts coexistem."""
+    caminhos = []
+    for nome in ("testes", "tests"):
+        pasta = raiz / nome
+        if pasta.is_dir():
+            caminhos.extend(pasta.rglob(padrao))
+    return sorted(caminhos)
+
+
 def descobrir_testes(raiz):
     """Descobre somente testes executáveis; capturas não são verificações."""
     suites = []
-    for caminho in sorted((raiz / "tests").rglob("*.gd")):
+    for caminho in _caminhos_testes(raiz, "*.gd"):
         if not (caminho.stem.endswith("_checks") or caminho.stem.endswith("_test")):
             continue
         relativo = caminho.relative_to(raiz).as_posix()
@@ -30,7 +40,7 @@ def descobrir_testes(raiz):
                        "tipo": "recursos" if caminho.stem in ("cement_sack_godot_checks", "masonry_godot_checks", "realistic_site_checks", "site_dressing_checks") else "gameplay", "motor": "godot"})
         if caminho.stem == "cart_physics_checks":
             suites.append({**suites[-1], "nome": "cart_physics_checks_loaded", "argumentos": ["--loaded"]})
-    for caminho in sorted((raiz / "tests").rglob("*_checks.py")):
+    for caminho in _caminhos_testes(raiz, "*_checks.py"):
         suites.append({"nome": caminho.stem, "script": caminho.relative_to(raiz).as_posix(),
                        "protocolo": "unittest", "grafico": False, "argumentos": [],
                        "tipo": "recursos", "motor": "blender"})
@@ -107,7 +117,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
 def preparar_copia(origem, destino):
     """Copia recursos de execução; nunca reaproveita relatórios antigos."""
     destino.mkdir(parents=True, exist_ok=True)
-    for nome in ("assets", "scenes", "scripts", "tests"):
+    for nome in ("assets", "cenas", "codigo", "scenes", "scripts", "testes", "tests"):
         if (origem / nome).is_dir():
             shutil.copytree(origem / nome, destino / nome,
                             ignore=shutil.ignore_patterns("*.blend", "*.blend1", "__pycache__"))

@@ -127,6 +127,32 @@ class TesteValidacao(unittest.TestCase):
             self.assertEqual((origem/"output/validation/checks.json").read_text(encoding="utf-8"), "histórico")
             self.assertTrue((copia/"tests/exemplo_checks.gd").is_file())
 
+    def test_layout_portugues_e_descoberto_e_copiado(self):
+        """Desde 2026-11-19 o projeto usa testes/, codigo/ e cenas/; o runner não pode ver só o layout antigo."""
+        import tempfile
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as pasta:
+            origem, copia = Path(pasta)/"origem", Path(pasta)/"copia"
+            for diretorio in ("testes", "codigo/sistema", "cenas"):
+                (origem/diretorio).mkdir(parents=True)
+            (origem/"testes/exemplo_checks.gd").write_text("extends SceneTree", encoding="utf-8")
+            (origem/"codigo/sistema/campanha.gd").write_text("extends Node3D", encoding="utf-8")
+            (origem/"cenas/campanha.tscn").write_text("[gd_scene]\n", encoding="utf-8")
+            (origem/"project.godot").write_text('config_version=5\nrun/main_scene="res://cenas/campanha.tscn"\n', encoding="utf-8")
+            suites = runner.descobrir_testes(origem)
+            self.assertEqual([suite["nome"] for suite in suites], ["exemplo_checks"],
+                             "Suítes em testes/ precisam ser descobertas")
+            runner.preparar_copia(origem, copia)
+            self.assertTrue((copia/"codigo/sistema/campanha.gd").is_file(),
+                            "O código do jogo precisa entrar na cópia isolada")
+            self.assertTrue((copia/"cenas/campanha.tscn").is_file(),
+                            "A cena principal precisa entrar na cópia isolada")
+            self.assertTrue((copia/"testes/exemplo_checks.gd").is_file(),
+                            "As suítes precisam entrar na cópia isolada")
+
     def test_regressao_real_godot_preserva_origem_e_nao_mascara_erro(self):
         import tempfile
         caminho = Path(__file__).with_name("run.py")

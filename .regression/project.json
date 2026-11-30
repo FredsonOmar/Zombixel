@@ -2,7 +2,7 @@
   "version": 1,
   "name": "Poeira e Abrigo — Godot 2",
   "watch": {
-    "include": ["scripts", "scenes", "tests", "assets", "tools", "project.godot", ".regression/run.py", ".regression/test_runner.py", ".regression/project.json"],
+    "include": ["codigo", "cenas", "testes", "scripts", "scenes", "tests", "assets", "tools", "project.godot", ".regression/run.py", ".regression/test_runner.py", ".regression/project.json"],
     "exclude": [".godot", "output", "dist", "cache", ".regression/results", ".regression/state", ".regression/__pycache__"]
   },
   "steps": [

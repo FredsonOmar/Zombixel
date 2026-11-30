@@ -17,7 +17,7 @@ Motor encontrado e exercitado: Godot **4.7.2.stable.steam.ed1daf0bf**, em `C:/Pr
 
 ## Execução e limites
 
-- Descobre recursivamente `tests/*_test.gd` e `tests/*_checks.gd`; os dois testes atuais são `actor_animation_test.gd` e `urban_runtime_test.gd`. Arquivos `capture_*` e o `smoke_test.gd.uid` órfão não são testes executáveis.
+- Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.
 - Roda ambos no Godot real, sem janela, com passo fixo de 60 Hz e áudio Dummy. Verifica troca de quadros/texturas, ataque/preparação/impacto, movimento, colisão, coleta, HUD, combate, perseguição, dano, vitória, derrota e reinício. A opção gráfica de screenshot do teste urbano não é executada neste modo.
 - Importa e executa cópia temporária em `.regression/state/`, sem aproveitar `.godot`, outputs ou relatórios anteriores; saves e credenciais não são lidos. Os arquivos originais do jogo não são alterados. Apenas temporários produzidos pelo próprio runner são limpos.
 - Versão: limite 15 s; importação fria: 900 s (ajustável por `--import-timeout`); cada suíte: 240 s. O acervo atual levou 393–517 s para importar em cópias isoladas; o antigo limite de 180 s interrompia a importação e causava falhas de carregamento em cascata. Timeout encerra somente a árvore filha. Os testes existentes também têm watchdogs internos. Falhar uma suíte não impede executar as seguintes. O limite de 900 s do passo externo no contrato central continua separado e pode não comportar o lote completo; esta correção não altera scheduler/STOP nem esse contrato.
@@ -26,7 +26,9 @@ Motor encontrado e exercitado: Godot **4.7.2.stable.steam.ed1daf0bf**, em `C:/Pr
 
 ## Manutenção
 
-Aplique RED → GREEN nos testes de infraestrutura antes de mudar o runner. Para gameplay, mantenha os testes na pasta `tests` e cubra ação, progresso, conclusão e reinício pelo caminho de integração existente. Preserve os marcadores `RESULT`/`ANIMATION RESULT` e mensagens `PASS`/`FAIL`; um protocolo novo exige teste RED do parser. Suítes novas com nome `_test.gd`/`_checks.gd` são descobertas automaticamente. Não reduza critérios nem altere gameplay só para tornar verde uma regressão; registre falhas herdadas separadamente.
+Aplique RED → GREEN nos testes de infraestrutura antes de mudar o runner. Para gameplay, mantenha os testes na pasta `testes` e cubra ação, progresso, conclusão e reinício pelo caminho de integração existente. Preserve os marcadores `RESULT`/`ANIMATION RESULT` e mensagens `PASS`/`FAIL`; um protocolo novo exige teste RED do parser. Suítes novas com nome `_test.gd`/`_checks.gd` são descobertas automaticamente. Não reduza critérios nem altere gameplay só para tornar verde uma regressão; registre falhas herdadas separadamente.
+
+A cópia isolada feita por `preparar_copia` precisa incluir todo diretório com conteúdo referenciado por `res://` — hoje `assets`, `cenas`, `codigo`, `scenes`, `scripts`, `testes`, `tests`. Ao renomear ou criar diretório de código/cena/teste, atualize essa tupla e `watch.include` em `project.json`; foi a omissão disso na renomeação de 2026-11-19 que deixou o runner descobrindo zero suítes e importando um projeto sem a cena principal.
 
 O runner compartilhado com o outro projeto também reconhece testes de recursos/Blender, sem acrescentá-los à prova de gameplay. Ele não executa geradores de arte nem capturas sem assertions. Handoff e jornal permanecem sujeitos à aprovação do usuário conforme as instruções locais.
 
