@@ -40,7 +40,13 @@ Gerado por `codigo/mundo/world_layout.gd` (RefCounted, dado puro) e renderizado 
 | Pé-direito | 3,2 m | `world_layout.gd:7` |
 | Núcleo urbano | 2560 × 2048 m | `world_layout.gd:80` |
 | Terreno | triângulos de 16 m, altura bilinear | `streamed_environment.gd:193-216`, `world_layout.gd:575-585` |
-| Geração | versão 3, reproduzível por semente | `world_layout.gd:8,53-58` |
+| Geração | versão 4, reproduzível por semente | `world_layout.gd:8,53-58` |
+
+A versão de geração é o mecanismo do projeto para mudar o mundo sem invalidar
+saves: `campaign_state.gd:1057` compara o layout regenerado com o salvo e exige
+equivalência exata, então conteúdo novo de mundo pertence a uma versão nova.
+A v4 acrescenta os marcos de assets 3D (`landmarks`); v1 a v3 continuam
+regenerando exatamente o mundo que tinham. Ver `ASSET_INTEGRATION.md`.
 
 **Distritos** (`world_layout.gd:81-114`): mata periférica, campos e sítios, vila
 residencial, centro comercial, Hospital Santa Luz, e conforme a semente: terminal

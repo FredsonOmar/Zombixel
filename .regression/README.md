@@ -30,6 +30,8 @@ Aplique RED → GREEN nos testes de infraestrutura antes de mudar o runner. Para
 
 A cópia isolada feita por `preparar_copia` precisa incluir todo diretório com conteúdo referenciado por `res://` — hoje `assets`, `cenas`, `codigo`, `scenes`, `scripts`, `testes`, `tests`. Ao renomear ou criar diretório de código/cena/teste, atualize essa tupla e `watch.include` em `project.json`; foi a omissão disso na renomeação de 2026-11-19 que deixou o runner descobrindo zero suítes e importando um projeto sem a cena principal.
 
+A exclusão de `*.blend` e `*.blend.import` na cópia **não é otimização, é requisito**. Em modo headless o Godot 4.7.2 não configura o caminho do Blender (`editor_scene_importer_blend.cpp:552`) e, ao encontrar um `.blend`, aborta a fase inteira de reimportação saindo com código 0 e sem avisar que nada foi importado. Como o runner importa com `--headless`, qualquer `.blend` na cópia faria todas as suítes falharem por recursos ausentes. Excluir `*.blend.import` junto é necessário porque sem isso a cópia receberia `.import` órfão apontando para fonte ausente. Diagnosticado por bisseção em 2026-11-30; detalhes em `docs/main/ASSET_INTEGRATION.md`.
+
 O runner compartilhado com o outro projeto também reconhece testes de recursos/Blender, sem acrescentá-los à prova de gameplay. Ele não executa geradores de arte nem capturas sem assertions. Handoff e jornal permanecem sujeitos à aprovação do usuário conforme as instruções locais.
 
 ## Evidência em 22/10/2026
