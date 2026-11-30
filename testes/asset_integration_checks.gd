@@ -27,8 +27,54 @@ func _run() -> void:
 		_indexacao(layout)
 		_serializacao(layout)
 		await _residencia(layout)
+	_passarela()
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
+
+## A semente 12345 não gera rio, então só exercitaria o ramo negativo da passarela.
+## O rio é opcional (60% das sementes), então procura uma que o produza em vez de
+## fixar um número: a cobertura não pode depender de sorte.
+func _passarela() -> void:
+	var layout: RefCounted = null
+	for seed_value in range(1, 40):
+		var candidate: RefCounted = load("res://codigo/mundo/world_layout.gd").new()
+		candidate.generate(seed_value)
+		var tem_rio := false
+		for body: Dictionary in candidate.water:
+			if str(body.get("type", "")) == "river":
+				tem_rio = true
+		if tem_rio:
+			layout = candidate
+			break
+	check(layout != null, "encontrada uma semente que gera rio para testar a passarela")
+	if layout == null:
+		return
+	var passarela: Dictionary = {}
+	for landmark: Dictionary in layout.landmarks:
+		if str(landmark.get("asset_id", "")) == "passarela_metalica":
+			passarela = landmark
+	check(not passarela.is_empty(), "passarela é colocada quando o rio existe")
+	if passarela.is_empty():
+		return
+	var vau: Dictionary = {}
+	for crossing: Dictionary in layout.crossings:
+		if str(crossing.get("id", "")) == "river_ford":
+			vau = crossing
+	check(not vau.is_empty(), "vau raso existe para ancorar a passarela")
+	if not vau.is_empty():
+		var centro: Vector2 = vau.rect.get_center()
+		var pos: Vector3 = passarela.position
+		check(Vector2(pos.x, pos.z).distance_to(centro) < 0.01,
+			"passarela fica centrada no vau (marco em %.1f,%.1f; vau em %.1f,%.1f)" % [pos.x, pos.z, centro.x, centro.y])
+	check(is_equal_approx(float(passarela.get("rotation_y", 0.0)), PI * 0.5),
+		"passarela orientada com o tabuleiro atravessando o rio")
+	var rio_largura := 0.0
+	for body: Dictionary in layout.water:
+		if str(body.get("type", "")) == "river":
+			rio_largura = body.rect.size.x
+	var comprimento := float(Manifest.entry("passarela_metalica").get("dimensions_m_z_up", [0, 0, 0])[0])
+	print("NOTA passarela %.1f m versus rio %.1f m: cobre %.0f%% do vão — pendente de decisão de arte"
+		% [comprimento, rio_largura, 100.0 * comprimento / maxf(1.0, rio_largura)])
 
 func _manifesto() -> void:
 	var entries: Array = Manifest.entries()
