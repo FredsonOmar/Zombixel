@@ -25,7 +25,7 @@ func spawn():
 func run() -> void:
 	Engine.max_fps = 60
 	create_timer(90).timeout.connect(func(): push_error("GENERATION NETWORK TIMEOUT"); quit(1))
-	for version: int in [1, 2, 3]:
+	for version: int in [1, 2, 3, 4]:
 		var host_game = spawn()
 		var client_game = spawn()
 		var fixture = load("res://codigo/sistema/campaign_state.gd").new()

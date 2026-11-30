@@ -7,7 +7,7 @@ const LandmarkManifest = preload("res://codigo/mundo/landmark_manifest.gd")
 const SIZE: float = 8192.0
 const CHUNK: float = 128.0
 const FLOOR_HEIGHT: float = 3.2
-const GENERATION_VERSION: int = 3
+const GENERATION_VERSION: int = 4
 const CATALOG: Dictionary = {
 	"house": {"size": Vector2(22, 20), "floors": 1, "title": "Casa com quintal",
 		"rooms": [["living", Rect2(-9, 0, 18, 8)], ["kitchen", Rect2(-9, -8, 8, 7)], ["bedroom", Rect2(1, -8, 8, 7)]]},
@@ -178,8 +178,9 @@ func generate(requested_seed: int = 0, version: int = GENERATION_VERSION) -> voi
 		_refine_biomes()
 		_chunks.clear()
 		_index_data()
-	# Landmarks are placed last so parcel clearance sees the final buildings and roads.
-	_build_landmarks()
+	if generation_version >= 4:
+		# Landmarks are placed last so parcel clearance sees the final buildings and roads.
+		_build_landmarks()
 	_chunks.clear()
 	_index_data()
 
@@ -869,8 +870,9 @@ func local_route(from: Vector2, to: Vector2) -> PackedVector2Array:
 func to_dict() -> Dictionary:
 	var result: Dictionary = {"seed": seed_value, "size": SIZE, "city": city, "regions": regions.duplicate(true), "buildings": buildings.duplicate(true),
 		"containers": containers.duplicate(true), "roads": roads.duplicate(), "road_segments": road_segments.duplicate(true), "paths": paths.duplicate(true),
-		"returns": returns.duplicate(), "water": water.duplicate(true), "crossings": crossings.duplicate(true), "cliffs": cliffs.duplicate(),
-		"landmarks": landmarks.duplicate(true)}
+		"returns": returns.duplicate(), "water": water.duplicate(true), "crossings": crossings.duplicate(true), "cliffs": cliffs.duplicate()}
 	if generation_version >= 2:
 		result["generation_version"] = generation_version
+	if generation_version >= 4:
+		result["landmarks"] = landmarks.duplicate(true)
 	return result

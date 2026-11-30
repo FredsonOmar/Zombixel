@@ -27,6 +27,7 @@ func _run() -> void:
 		_indexacao(layout)
 		_serializacao(layout)
 		await _residencia(layout)
+	_compatibilidade()
 	_passarela()
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
@@ -34,6 +35,23 @@ func _run() -> void:
 ## A semente 12345 não gera rio, então só exercitaria o ramo negativo da passarela.
 ## O rio é opcional (60% das sementes), então procura uma que o produza em vez de
 ## fixar um número: a cobertura não pode depender de sorte.
+## Marcos são conteúdo novo de geração, então pertencem à v4. Um save v3 precisa
+## continuar regenerando o mesmo mundo que tinha: campaign_state.gd:1057 compara o
+## layout regenerado com o salvo via _equivalent(), que exige dicionários de mesmo
+## tamanho — serializar "landmarks" em v3 rejeitaria todo save anterior.
+func _compatibilidade() -> void:
+	var modelo: GDScript = load("res://codigo/mundo/world_layout.gd")
+	for version: int in [1, 2, 3]:
+		var antigo: RefCounted = modelo.new()
+		antigo.generate(17321, version)
+		check(antigo.landmarks.is_empty(), "geração v%d não coloca marcos novos" % version)
+		check(not antigo.to_dict().has("landmarks"), "geração v%d não serializa marcos, preservando saves antigos" % version)
+	var atual: RefCounted = modelo.new()
+	atual.generate(17321)
+	check(atual.generation_version == 4, "nova campanha usa a geração v%d" % atual.generation_version)
+	check(not atual.landmarks.is_empty(), "geração v4 coloca marcos")
+	check(atual.to_dict().has("landmarks"), "geração v4 serializa marcos")
+
 func _passarela() -> void:
 	var layout: RefCounted = null
 	for seed_value in range(1, 40):

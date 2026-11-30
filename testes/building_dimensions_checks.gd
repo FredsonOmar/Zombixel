@@ -30,7 +30,7 @@ func run() -> void:
 		check(widest / narrowest > 1.5, "width and depth vary independently rather than uniformly scaling a single box " + kind)
 	var campaign = load("res://codigo/sistema/campaign_state.gd").new()
 	campaign.setup(17321)
-	check(campaign.layout.generation_version == 3 and var_to_str(campaign.layout.to_dict()) == var_to_str(layout.to_dict()), "actual new playable campaigns use the varied-footprint generation")
+	check(campaign.layout.generation_version == 4 and var_to_str(campaign.layout.to_dict()) == var_to_str(layout.to_dict()), "actual new playable campaigns use the varied-footprint generation")
 	_legacy_checks()
 	_geometry_checks(layout)
 	await _physical_checks(layout)
