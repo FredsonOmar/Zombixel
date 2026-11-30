@@ -1,0 +1,20 @@
+{
+  "source_upload": "C:\\CommandDeck\\hermes\\image_cache\\uploads\\b044f737_image.png",
+  "saved_reference": "C:\\Projects\\jogo godot 2\\references\\soviet-grocery-store\\roof-elevated-user.png",
+  "sha256": "ed4734fda3779376ffd009319e28e73e8af48e722e26421159ba86d27dc33fca",
+  "format": "PNG",
+  "dimensions": [
+    842,
+    170
+  ],
+  "role": "Referência elevada parcial da cobertura.",
+  "observations": [
+    "Superfície escura, remates perimetrais e pequeno volume com faces aletadas visíveis.",
+    "Imagem cortada na borda inferior; não comprova toda a cobertura, cotas ou função do volume."
+  ],
+  "visually_inspected_in_chat": true,
+  "scope": "Registro de referências e identificação das faces; nenhum modelo alterado nesta etapa.",
+  "appearance_accepted": false,
+  "asset_changed": false,
+  "reuse_rights_status": "Imagem fornecida pelo usuário; direitos de redistribuição não avaliados."
+}

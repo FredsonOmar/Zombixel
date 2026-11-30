@@ -1,0 +1,43 @@
+{
+  "file": "anel_fogueira.glb",
+  "sha256": "e286e0ad825490ffdcc60ecf905b98b81403b4be56110c2374f6cf13e47d93c7",
+  "raw_sha256": "72ded0bf779fbb3e67c766758943004c9df749276a4b0eeec0018ce4775bcfdc",
+  "method": "original local Mixar/bpy script geometry; two analytical scalar materials, no maps",
+  "meshes": 9,
+  "triangles": 124,
+  "bounds_gltf_y_up": {
+    "min": [
+      -0.8199999928474426,
+      0.0,
+      -0.8199999928474426
+    ],
+    "max": [
+      0.8199999928474426,
+      0.4300000071525574,
+      0.8199999928474426
+    ],
+    "extent": [
+      1.6399999856948853,
+      0.4300000071525574,
+      1.6399999856948853
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "f87ccec01f711556c8f578909e81422bf87e39e5f18744d25e85fafef59f52f5",
+    "build_all.py": "979d5319ec13cc4c370e1b04932ef93862f6624196c3a17ad01c701e11702712",
+    "audit_export.py": "32b23b97724e4e2b603722401c64829e7c6b8bb6e2d0833b0b224991da11491d",
+    "test_geometry.py": "4d050b92f8f0ebfbd77600bb5b4368504a0dc83a8fa59c3438520840200ecce4"
+  },
+  "dependency_hashes": {
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

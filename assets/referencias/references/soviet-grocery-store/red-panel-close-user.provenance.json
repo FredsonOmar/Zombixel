@@ -1,0 +1,45 @@
+{
+  "source_upload": "C:\\CommandDeck\\hermes\\image_cache\\uploads\\555586fd_image.png",
+  "saved_reference": "C:\\Projects\\jogo godot 2\\references\\soviet-grocery-store\\red-panel-close-user.png",
+  "sha256": "c3409bd6eff00ea3adea7e93bef4b282490b73f7473da0d2807a2e1517f04290",
+  "format": "PNG",
+  "dimensions": [
+    2167,
+    726
+  ],
+  "state": "New user-held close inspected;prior same-panel-detail evidence request satisfied for visible colour/contour analysis,not production or appearance approval.",
+  "role": "Supplemental detail reference for lower red storefront paint,not replacement for original whole-building composition",
+  "inspected_regions": [
+    [
+      0,
+      0,
+      2167,
+      726
+    ],
+    [
+      430,
+      145,
+      1190,
+      575
+    ]
+  ],
+  "observations": [
+    "Fine irregular grain and many tiny lighter/darker marks in the red coat are readable",
+    "Grey paint-loss areas include elongated/connected outlines alongside isolated flecks;not uniformly spaced round spots",
+    "Narrow pale irregular traces are visible;no structural crack or physical depth measured",
+    "Dark mottling and pale mineral-colour variations are concentrated irregularly along the lower contact",
+    "Dominant red-brown/terracotta colour has local variation;the image is not calibrated albedo"
+  ],
+  "analysis_limits": [
+    "Origin not established as original photo,render or reconstruction;larger pixel dimensions alone do not prove provenance or new measured information",
+    "Visible detail supports colour and contour guidance,not exact dimensions,layer thickness,hidden construction or changes to current geometry",
+    "Existing request forbids added physical relief;normal/roughness/geometry and other components remain unchanged",
+    "White margins are not part of the wall texture and must be excluded if used in later approved production"
+  ],
+  "supersedes_evidence_gate": "C:\\Projects\\jogo godot 2\\output\\soviet-grocery-store\\v31-red-panel\\next-detail-review\\review.json",
+  "preserved_review_model": "C:\\Projects\\jogo godot 2\\output\\soviet-grocery-store\\v31-red-panel\\candidate-06\\red-assembly.glb",
+  "preserved_review_model_sha256": "58889be1afbed370594a4e0a03b90dba567a0fd40ab105a2e40705c4f968fc7a",
+  "asset_changes": false,
+  "human_appearance_approval": false,
+  "integration": false
+}

@@ -1,0 +1,365 @@
+extends Node
+## One combat owner per survivor/context. World ticks this node explicitly.
+var world: Node3D
+var magazine: int = 4
+var reload_remaining: float = 0.0
+var shot_cooldown: float = 0.0
+var dodge_remaining: float = 0.0
+var dodge_direction: Vector3 = Vector3.ZERO
+var mode: String = "idle"
+var counter_remaining: float = 0.0
+var spread: float = 0.0
+var swing_remaining: float = 0.0
+var swing_pending: bool = false
+var swing_kind: String = "normal"
+var melee_cooldown: float = 0.0
+var effort_remaining: float = 0.0
+var charge_elapsed: float = 0.0
+var counter_target: CharacterBody3D
+var swing_target: CharacterBody3D
+var dodge_elapsed: float = 0.0
+var action_target: CharacterBody3D
+var action_remaining: float = 0.0
+var struggle_presses: int = 0
+
+func reset() -> void:
+	mode = "idle"
+	reload_remaining = 0.0
+	shot_cooldown = 0.0
+	dodge_remaining = 0.0
+	dodge_direction = Vector3.ZERO
+	counter_remaining = 0.0
+	swing_remaining = 0.0
+	swing_pending = false
+	melee_cooldown = 0.0
+	effort_remaining = 0.0
+	spread = 0.0
+	charge_elapsed = 0.0
+	dodge_elapsed = 0.0
+	counter_target = null
+	swing_target = null
+	action_target = null
+	action_remaining = 0.0
+	struggle_presses = 0
+	if is_instance_valid(world) and is_instance_valid(world.player):
+		world.player.attack_pending = false
+		world.player.attack_time = 0.0
+
+func _available() -> bool:
+	return is_instance_valid(world) and is_instance_valid(world.player) and world.player.active and world.authoritative and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
+
+func _pay(action: String) -> bool:
+	var cost: float = world.session.effort_cost(action)
+	if world.session.stamina < cost:
+		world._show_notice("Sem vigor para esta ação.")
+		return false
+	world.session.stamina -= cost
+	effort_remaining = 0.6
+	return true
+
+func provisions_blocked() -> bool:
+	return mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
+
+func attack_pressed() -> void:
+	if not _available() or mode != "idle" or melee_cooldown > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
+		return
+	if counter_remaining > 0.0 and is_instance_valid(counter_target) and counter_target == _target():
+		if _pay("attack"):
+			swing_target = counter_target
+			counter_remaining = 0.0
+			_start_swing("counter")
+		return
+	var downed = _target()
+	if is_instance_valid(downed) and downed.infected_type != "special" and downed.knockdown_time > 0.0:
+		_begin_execution(downed, "finish")
+		return
+	if world.session.has_skill("combat_heavy"):
+		if _pay("heavy"):
+			mode = "charge"
+			charge_elapsed = 0.0
+			world.player.attack_time = 0.6
+		return
+	if _pay("attack"):
+		_start_swing("normal")
+
+func attack_released() -> void:
+	if mode != "charge":
+		return
+	mode = "idle"
+	if _available():
+		_start_swing("heavy" if charge_elapsed >= 0.4 else "normal")
+	charge_elapsed = 0.0
+
+func _start_swing(kind: String) -> void:
+	swing_kind = kind
+	swing_remaining = 0.38
+	swing_pending = true
+	melee_cooldown = 0.55
+	world.player.attack_time = swing_remaining
+	world.player.attack_pending = true
+	_emit_action_noise(3.5)
+
+func _emit_action_noise(radius: float) -> void:
+	var noise_scale: float = world.session.noise_scale(_crouched()) if world.session.has_method("noise_scale") else (0.8 if _crouched() and world.session.has_skill("stealth_1") else 1.0)
+	world.emit_noise(world.player.global_position, radius * noise_scale)
+
+func _clear_line(enemy: CharacterBody3D) -> bool:
+	var height := Vector3(0.0, 0.4, 0.0)
+	var ray := PhysicsRayQueryParameters3D.create(world.player.global_position + height, enemy.global_position + height, 1)
+	return world.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+func _target(max_distance: float = 1.45, facing: bool = true):
+	var nearest: CharacterBody3D = null
+	var best: float = max_distance
+	for candidate in world.enemies:
+		if not is_instance_valid(candidate) or not candidate.active:
+			continue
+		var offset: Vector3 = candidate.global_position - world.player.global_position
+		if absf(offset.y) > 0.9 or offset.length() > best:
+			continue
+		var flat := Vector3(offset.x, 0.0, offset.z)
+		if facing and flat.length() > 0.1 and world.player.aim_direction.dot(flat.normalized()) < 0.25:
+			continue
+		if _clear_line(candidate):
+			nearest = candidate
+			best = offset.length()
+	return nearest
+
+func _wear(kind: String, amount: float, action: String = "other") -> void:
+	var scale_value: float = world.session.weapon_wear_scale(action) if world.session.has_method("weapon_wear_scale") else (0.8 if world.session.has_skill("workshop_1") else 1.0) * (0.5 if action == "normal" and world.session.has_skill("combat_wear") else 1.0)
+	var broke: bool = world.session.damage_weapon(kind, amount * scale_value)
+	if broke:
+		world._show_notice("Arma destruída. Substitua-a; não pode ser reparada.")
+	elif world.session.weapon_durability(kind) <= 15.0:
+		world._show_notice("Arma perto de quebrar.")
+
+func _impact() -> void:
+	swing_pending = false
+	world.player.attack_pending = false
+	var target = _target()
+	if swing_kind == "counter" and target != swing_target:
+		target = null
+	if swing_kind != "heavy" or is_instance_valid(target):
+		_wear("melee", 9.0 if swing_kind == "heavy" else 4.0, swing_kind)
+	if is_instance_valid(target):
+		var telegraphed: bool = target.attack_pending and (target.infected_type != "special" or target.attack_time > 0.24)
+		target.receive_melee(55 if swing_kind == "heavy" else 25)
+		if target.active and swing_kind == "counter":
+			target.knock_down(0.3 if target.infected_type == "special" else 3.5 if target.infected_type == "walker" else 0.8)
+		elif target.active and swing_kind == "heavy" and telegraphed:
+			target.knock_down(0.35 if target.infected_type == "special" else 2.5)
+		if not target.active:
+			world.damage_enemy(target, 0)
+	swing_target = null
+
+func _base_spread() -> float:
+	var moving: bool = Vector2(world.player.velocity.x, world.player.velocity.z).length() > 0.1
+	if world.session.has_method("aim_spread_scale"):
+		return (0.095 if moving or world.player.sprinting else 0.025) * world.session.aim_spread_scale(moving, world.player.sprinting)
+	if world.player.sprinting:
+		return 0.42
+	if moving:
+		return 0.065 if world.session.has_skill("combat_move") else 0.13
+	return 0.012 if world.session.has_skill("combat_still") else 0.025
+
+func tick(delta: float) -> void:
+	if world.simulation_paused() or not world.authoritative:
+		return
+	melee_cooldown = maxf(0.0, melee_cooldown - delta)
+	counter_remaining = maxf(0.0, counter_remaining - delta)
+	dodge_remaining = maxf(0.0, dodge_remaining - delta)
+	dodge_elapsed += delta
+	if mode == "charge":
+		charge_elapsed += delta
+		world.player.attack_time = 0.6
+		if world.controls_blocked() or not world.player.active:
+			interrupt()
+	effort_remaining = maxf(0.0, effort_remaining - delta)
+	shot_cooldown = maxf(0.0, shot_cooldown - delta)
+	var recovery: float = 0.3 * world.session.stability_recovery_scale() if world.session.has_method("stability_recovery_scale") else (0.65 if world.session.has_skill("combat_recover") else 0.3)
+	spread = move_toward(spread, _base_spread(), recovery * delta)
+	if reload_remaining > 0.0:
+		reload_remaining = maxf(0.0, reload_remaining - delta)
+		if reload_remaining == 0.0 and world.session.has_weapon("firearm"):
+			var rounds: int = mini(4 - magazine, int(world.session.inventory.get("ammo", 0)))
+			magazine += rounds
+			world.session.inventory.ammo -= rounds
+	if swing_remaining > 0.0:
+		swing_remaining = maxf(0.0, swing_remaining - delta)
+		world.player.attack_time = swing_remaining
+		if swing_pending and swing_remaining <= 0.20:
+			_impact()
+	_tick_execution(delta)
+
+func _crouched() -> bool:
+	return Input.is_key_pressed(KEY_CTRL) if world.player.controlled_locally else world.player.network_input.get("crouch", false) == true
+
+func contextual() -> void:
+	if not _available():
+		return
+	if mode == "struggle":
+		struggle_presses += 1
+		if struggle_presses >= 5:
+			if is_instance_valid(action_target) and action_target.active:
+				action_target.knock_down(2.5)
+			mode = "idle"
+			action_target = null
+			action_remaining = 0.0
+			melee_cooldown = 0.5
+		return
+	if mode != "idle" or swing_remaining > 0.0 or melee_cooldown > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
+		return
+	var target = _target()
+	if not is_instance_valid(target) or target.infected_type == "special":
+		return
+	if target.knockdown_time > 0.0:
+		_begin_execution(target, "finish")
+	elif _crouched() and target.alert_state not in ["chase", "confirm"]:
+		var behind: Vector3 = world.player.global_position - target.global_position
+		behind.y = 0.0
+		if target.aim_direction.dot(behind.normalized()) < -0.35:
+			_begin_execution(target, "stealth")
+
+func _begin_execution(target: CharacterBody3D, kind: String) -> void:
+	if not _pay("execution"):
+		return
+	mode = kind
+	action_target = target
+	if kind == "finish":
+		action_remaining = world.session.execution_duration() if world.session.has_method("execution_duration") else (0.65 if world.session.has_skill("combat_special") else 1.0)
+	else:
+		action_remaining = world.session.stealth_execution_duration() if world.session.has_method("stealth_execution_duration") else (0.7 if world.session.has_skill("stealth_special") else 1.1)
+	world.player.attack_time = action_remaining
+	target.attack_pending = false
+	target.attack_time = 0.0
+	target.stun_time = maxf(target.stun_time, action_remaining)
+
+func _tick_execution(delta: float) -> void:
+	if mode not in ["finish", "stealth", "struggle"]:
+		return
+	if mode != "struggle" and (world.controls_blocked() or not is_instance_valid(action_target) or not action_target.active or action_target.global_position.distance_to(world.player.global_position) > 1.7 or not _clear_line(action_target)):
+		interrupt()
+		return
+	action_remaining = maxf(0.0, action_remaining - delta)
+	world.player.attack_time = action_remaining
+	if action_remaining > 0.0:
+		return
+	if mode == "struggle":
+		mode = "idle"
+		action_target = null
+		melee_cooldown = 1.5
+		world._show_notice("Disputa perdida • recupere o equilíbrio.")
+		return
+	var target: CharacterBody3D = action_target
+	mode = "idle"
+	action_target = null
+	if is_instance_valid(target) and target.active and target.infected_type != "special" and world.session.has_weapon("melee"):
+		_wear("melee", 8.0)
+		world.damage_enemy(target, target.health)
+		world.emit_noise(world.player.global_position, 1.8)
+	melee_cooldown = 0.5
+
+func shoot() -> void:
+	if not _available() or mode != "idle" or reload_remaining > 0.0 or shot_cooldown > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("firearm"):
+		return
+	if magazine <= 0:
+		world._show_notice("Carregador vazio. [R] Recarregar.")
+		return
+	magazine -= 1
+	shot_cooldown = 0.4
+	effort_remaining = 0.6
+	var origin: Vector3 = world.player.global_position + Vector3(0.0, 0.4, 0.0)
+	spread = maxf(spread, _base_spread())
+	var direction: Vector3 = world.player.aim_direction.rotated(Vector3.UP, randf_range(-spread, spread))
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * 40.0, 1 | 4)
+	query.exclude = [world.player.get_rid()]
+	var hit: Dictionary = world.get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty() and hit.collider is CharacterBody3D and hit.collider in world.enemies:
+		world.damage_enemy(hit.collider, 35)
+	spread = minf(0.75, spread + 0.18)
+	_wear("firearm", 2.0)
+	world.emit_noise(world.player.global_position, 32.0)
+
+func reload() -> void:
+	if not _available() or mode != "idle" or reload_remaining > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or magazine >= 4 or not world.session.has_weapon("firearm") or int(world.session.inventory.get("ammo", 0)) <= 0:
+		return
+	reload_remaining = world.session.reload_duration()
+
+func dodge() -> void:
+	if not _available() or mode != "idle" or dodge_remaining > 0.0 or swing_remaining > 0.0 or reload_remaining > 0.0 or melee_cooldown > 0.0:
+		return
+	if not _pay("dodge"):
+		return
+	dodge_elapsed = 0.0
+	dodge_remaining = 0.28
+	var moving: Vector3 = Vector3(world.player.velocity.x, 0.0, world.player.velocity.z)
+	dodge_direction = moving.normalized() if moving.length() > 0.1 else -world.player.aim_direction
+	melee_cooldown = 0.3
+
+func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
+	# Called by the authoritative world BEFORE applying damage. This never subtracts health.
+	if not world.authoritative or not world.player.active:
+		return false
+	if dodge_remaining <= 0.0:
+		return false
+	if dodge_elapsed <= 0.14 and world.session.has_skill("combat_counter"):
+		counter_remaining = 0.85
+		counter_target = enemy
+		world._show_notice("Esquiva perfeita • [Espaço] Contra-atacar")
+	return true
+
+func push() -> void:
+	if not _available() or mode != "idle" or melee_cooldown > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0:
+		return
+	if not _pay("push"):
+		return
+	melee_cooldown = 0.55
+	_emit_action_noise(4.0)
+	var target = _target(1.6)
+	if not is_instance_valid(target):
+		return
+	if target.infected_type == "special":
+		if target.attack_pending and target.attack_time > 0.24:
+			target.knock_down(0.3)
+	elif target.infected_type == "walker":
+		target.knock_down(3.5)
+	else:
+		target.knock_down(0.7)
+
+func interrupt() -> void:
+	if mode == "stealth" and is_instance_valid(action_target) and action_target.active and world.player.active:
+		mode = "struggle"
+		action_remaining = 3.0
+		struggle_presses = 0
+		world.emit_noise(world.player.global_position, 12.0)
+		world._show_notice("Disputa • pressione [E] repetidamente para escapar")
+	elif mode != "struggle":
+		if mode == "finish":
+			world.emit_noise(world.player.global_position, 12.0)
+		mode = "idle"
+		action_target = null
+		action_remaining = 0.0
+	charge_elapsed = 0.0
+	swing_target = null
+	counter_remaining = 0.0
+	reload_remaining = 0.0
+	swing_pending = false
+	swing_remaining = 0.0
+	world.player.attack_pending = false
+	world.player.attack_time = 0.0
+
+func prompt() -> String:
+	match mode:
+		"charge": return "Solte [Espaço] para golpear • vulnerável durante a preparação"
+		"finish": return "Finalizando • %.1fs • dano interrompe" % action_remaining
+		"stealth": return "Execução furtiva • %.1fs • não faça barulho" % action_remaining
+		"struggle": return "Disputa • pressione [E] repetidamente (%d/5)" % struggle_presses
+	if reload_remaining > 0.0:
+		return "Recarregando • %.1fs • vulnerável" % reload_remaining
+	if counter_remaining > 0.0:
+		return "[Espaço] Contra-atacar • janela breve"
+	if is_instance_valid(world) and is_instance_valid(world.player):
+		var target = _target()
+		if is_instance_valid(target) and target.infected_type != "special" and target.knockdown_time > 0.0:
+			return "[Espaço/E] Finalizar infectado caído"
+	return "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"

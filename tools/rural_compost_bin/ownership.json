@@ -1,0 +1,15 @@
+{
+  "asset_id": "rural_compost_bin",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "173df4578299340ee5c928e3bd522fd7",
+  "claimed_utc": "2026-11-06T00:01:09.860582+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "scope": "One original static EMPTY single-cell rural wooden compost enclosure: four grounded corner posts, spaced horizontal side and rear timber slats with real ventilation gaps, lower front retaining boards leaving a broad upper access opening, open top and narrow perimeter base rails; no false filled volume behind slats, no terrain plane. Approximately1.5x1.3x1.25m artistic envelope revisable, not composting/health/engineering certification. Distinct from concrete bulk-material bays, urban refuse enclosure, hay feeder, livestock pen and poultry coop. No contents/soil/compost/plants/animals/lid/hinges/tools/people/text/logo/brand/function/simulation/animation/gameplay. One cell and one design, original local scripted Mixar/bpy, verified existing wood PBR, no external services.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "method": "Original local scripted Mixar/bpy, verified existing timber PBR, empty enclosure with no new services; no new services.",
+  "source_namespace": "tools/rural_compost_bin/",
+  "asset_namespace": "assets/environment_3d/rural_compost_bin/",
+  "output_namespace": "output/rural-compost-bin/",
+  "human_approval": "pending",
+  "printed_language": "en_if_any_no_text_planned"
+}

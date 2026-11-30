@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "owner": "fuel-station-reception-sequence-wayfinding-lighting",
+  "id": "hospital_wayfinding_lighting",
+  "authorization": "User: faça tuo\\do; continue standing goal. Visual asset production batch only; no per-item approval pauses; no gameplay/world integration or retrospective aesthetic acceptance.",
+  "exclusive_namespace": "tools/hospital_wayfinding_lighting",
+  "scope_document": "docs/main/HOSPITAL_WAYFINDING_LIGHTING_PRODUCTION.md"
+}

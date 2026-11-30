@@ -1,0 +1,9 @@
+{
+  "id": "rural_slatted_granary",
+  "owner": "fountain-follow-on-slatted-granary",
+  "label": "Armazém rural ripado elevado",
+  "created_utc": "2026-11-06T04:07:13.726328+00:00",
+  "model": "assets/environment_3d/rural_slatted_granary/armazem_ripado.glb",
+  "authorization": "Standing continuous original local static structure production without intermediate review; no credits or gameplay integration",
+  "scope": "One original small elevated rural slatted storage building, artistic envelope about 3.2 x 2.3 x 3.2 m revisable. Four grounded mineral footings, four short timber piers and two load beams, raised solid floor, full-height corner posts, visibly spaced vertical timber slats on four walls, one closed slatted front door panel, paired solid pitched-roof slopes with a supported ridge and eave beams. One static exterior composition with empty internal space, no authored interior props. Closed door not operable. No stairs, crops/grain contents, sacks, tools, animals, persons, landscape, signs/text/logos, plumbing, mechanical systems, animation, physics or gameplay. Original script-authored local Mixar/bpy geometry with appropriate existing verified wood maps or analytic matte timber/mineral/roof materials. No historical subtype, storage/ventilation/weatherproofing, load, engineering or safety certification. Distinct from existing solid-walled barn, silo, greenhouse and open firewood shelter."
+}

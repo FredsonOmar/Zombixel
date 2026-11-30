@@ -1,0 +1,8 @@
+{
+  "id": "rural_covered_well",
+  "owner": "modular-staircase-waiting-restroom-chapel-sequence",
+  "token": "13965359a1f6488abc7c1c89b2ee268a",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "scope": "original roofed rural well, static cosmetic structure only",
+  "production_document": "docs/main/RURAL_COVERED_WELL_PRODUCTION.md"
+}

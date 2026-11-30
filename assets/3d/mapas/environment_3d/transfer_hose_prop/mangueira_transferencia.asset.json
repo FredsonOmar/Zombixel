@@ -1,0 +1,31 @@
+{
+  "asset_id": "transfer_hose_prop",
+  "label": "Mangueira solta",
+  "sha256": "8cf43cafd61019ade98fd2679dbc61c3906a05a0448100e9d3773bc04a9ac02b",
+  "meshes": 1,
+  "triangles": 3264,
+  "bytes": 491032,
+  "images": 0,
+  "dimensions_m_z_up": [
+    0.42399999499320984,
+    0.6120000034570694,
+    0.024000000208616257
+  ],
+  "sources": [],
+  "method": "Original local scripted Mixar/bpy concave annular geometry; analytical dark rubber, no image sources",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/transfer_hose_prop/publish.py": "9a353f682a39f232a4dea607a141814f8077e5a8dcb9c95af844e5ae92bc45aa",
+    "tools/transfer_hose_prop/check_geometry.py": "3679b88596083882140e1b411e1c215864724bf4a8c3ff04a9e8ee6b4eeef5c1",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/transfer-hose-prop/delivery.json"
+}

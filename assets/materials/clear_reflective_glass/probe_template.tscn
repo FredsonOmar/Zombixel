@@ -1,0 +1,10 @@
+[gd_scene format=3]
+
+[node name="GlassReflectionProbeTemplate" type="ReflectionProbe"]
+size = Vector3(4, 3, 4)
+origin_offset = Vector3(0, 0, 1.5)
+max_distance = 100.0
+ambient_mode = 0
+update_mode = 0
+box_projection = false
+blend_distance = 0.1

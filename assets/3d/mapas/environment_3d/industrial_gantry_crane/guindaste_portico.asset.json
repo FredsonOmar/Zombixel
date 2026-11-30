@@ -1,0 +1,125 @@
+{
+  "id": "industrial_gantry_crane",
+  "owner": "bus-shelter-guardhouse-loading-dock-sequence",
+  "label": "Guindaste pórtico industrial",
+  "sha256": "34233443c44a8895871132b93a74e16f36cd116bb5b030c8030d48948ed57f45",
+  "meshes": 132,
+  "triangles": 12728,
+  "materials": 6,
+  "bounds_z_up": [
+    [
+      -4.0,
+      -3.5,
+      0.0
+    ],
+    [
+      4.0,
+      3.5,
+      7.070000171661377
+    ]
+  ],
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      }
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      }
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      }
+    }
+  ],
+  "method": "geometria autoral local por script Mixar/bpy",
+  "scope": "composição visual estática sem física, animação, capacidade ou operação",
+  "visual_approval": false,
+  "tangent_basis": {
+    "before": {
+      "checked_corner_samples": 38184,
+      "wrong_t_direction": 0,
+      "wrong_w_sign": 38184,
+      "degenerate_uv_triangles": 0,
+      "examples": [
+        {
+          "mesh": 0,
+          "node": [
+            "Alma trilho"
+          ],
+          "triangle": 0
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Alma trilho"
+          ],
+          "triangle": 0
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Alma trilho"
+          ],
+          "triangle": 0
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Alma trilho"
+          ],
+          "triangle": 1
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Alma trilho"
+          ],
+          "triangle": 1
+        }
+      ]
+    },
+    "after": {
+      "checked_corner_samples": 38184,
+      "wrong_t_direction": 0,
+      "wrong_w_sign": 0,
+      "degenerate_uv_triangles": 0,
+      "examples": []
+    },
+    "corrected_accessors": 132
+  },
+  "recipe_sha256": "e217920c6e1bbbca1dc2aa1ae1286d0e6f1aae2030a3fc5b41686260a3aff360",
+  "measured_export_bounds_z_up": [
+    [
+      -4.0,
+      -3.5,
+      0.0
+    ],
+    [
+      4.0,
+      3.5,
+      7.069999981671572
+    ]
+  ]
+}

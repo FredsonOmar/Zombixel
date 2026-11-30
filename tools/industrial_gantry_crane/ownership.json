@@ -1,0 +1,8 @@
+{
+  "asset_id": "industrial_gantry_crane",
+  "owner": "bus-shelter-guardhouse-loading-dock-sequence",
+  "status": "delivered_pending_visual_review",
+  "model": "assets/environment_3d/industrial_gantry_crane/guindaste_portico.glb",
+  "sha256": "34233443c44a8895871132b93a74e16f36cd116bb5b030c8030d48948ed57f45",
+  "scope": "static yard portal crane, not loading dock or telecom mast"
+}

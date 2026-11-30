@@ -1,0 +1,21 @@
+{
+  "asset_id": "industrial_open_skip",
+  "sha256": "5a7ada721d5c6eaeedf9ed3d33325efdcbf333623636b2bc4f93262498e7b761",
+  "meshes": 14,
+  "triangles": 204,
+  "sources": [],
+  "dimensions_m_z_up": [
+    3.440000057220459,
+    1.9258064031600952,
+    1.4900000095367432
+  ],
+  "method": "Original local Mixar/bpy scripted geometry",
+  "label": "Caçamba industrial aberta",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "render_manifest": "output/industrial-open-skip/staging/render-manifest.json",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "delivery": "output/industrial-open-skip/delivery.json",
+  "record": "docs/main/INDUSTRIAL_OPEN_SKIP_PRODUCTION.md"
+}

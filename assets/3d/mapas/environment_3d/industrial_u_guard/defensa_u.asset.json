@@ -1,0 +1,164 @@
+{
+  "schema": 1,
+  "id": "industrial_u_guard",
+  "owner": "workshop-shed-continuous-u-guard",
+  "sha256": "cf074abbe067db274f1caa8bf615ed293048c5d6ba105bc15a4328d639b7a5a8",
+  "meshes": 5,
+  "triangles": 60,
+  "pieces": {
+    "Sapata_0": {
+      "shape": "prism_x",
+      "left": -0.9299999999999999,
+      "right": -0.5700000000000001,
+      "profile": [
+        [
+          0,
+          -0.18
+        ],
+        [
+          0.08,
+          -0.18
+        ],
+        [
+          0.08,
+          0.18
+        ],
+        [
+          0,
+          0.18
+        ]
+      ]
+    },
+    "Poste_0": {
+      "shape": "prism_x",
+      "left": -0.85,
+      "right": -0.65,
+      "profile": [
+        [
+          0.08,
+          -0.1
+        ],
+        [
+          1.0,
+          -0.1
+        ],
+        [
+          1.0,
+          0.1
+        ],
+        [
+          0.08,
+          0.1
+        ]
+      ]
+    },
+    "Sapata_1": {
+      "shape": "prism_x",
+      "left": 0.5700000000000001,
+      "right": 0.9299999999999999,
+      "profile": [
+        [
+          0,
+          -0.18
+        ],
+        [
+          0.08,
+          -0.18
+        ],
+        [
+          0.08,
+          0.18
+        ],
+        [
+          0,
+          0.18
+        ]
+      ]
+    },
+    "Poste_1": {
+      "shape": "prism_x",
+      "left": 0.65,
+      "right": 0.85,
+      "profile": [
+        [
+          0.08,
+          -0.1
+        ],
+        [
+          1.0,
+          -0.1
+        ],
+        [
+          1.0,
+          0.1
+        ],
+        [
+          0.08,
+          0.1
+        ]
+      ]
+    },
+    "Travessa": {
+      "shape": "prism_x",
+      "left": -0.65,
+      "right": 0.65,
+      "profile": [
+        [
+          0.8,
+          -0.1
+        ],
+        [
+          1.0,
+          -0.1
+        ],
+        [
+          1.0,
+          0.1
+        ],
+        [
+          0.8,
+          0.1
+        ]
+      ]
+    }
+  },
+  "contacts": [
+    {
+      "child": "Poste_0",
+      "support": "Sapata_0",
+      "axis": 1
+    },
+    {
+      "child": "Poste_1",
+      "support": "Sapata_1",
+      "axis": 1
+    },
+    {
+      "child": "Travessa",
+      "support": "Poste_0",
+      "axis": 0
+    },
+    {
+      "child": "Travessa",
+      "support": "Poste_1",
+      "axis": 0
+    }
+  ],
+  "dependencies": {
+    "tools/industrial_u_guard/build.py": "60682ab109ded6c14c9350fcd886b39e8103429f504562381ff092140b4780ed",
+    "tools/industrial_u_guard/ownership.json": "1ca2849e686c752aef7a6faacf5307b0776e4c1261c5cb5c8b4773d137a0fafe",
+    "tools/workshop_service_batch/build.py": "2c14ab4e54e62553300bac138ff65b0ed6ea76d4b395a73c0bfdab7ff6ab8943",
+    "tools/build_ak47_classic.py": "fec1d778cbd1f16dbbb7fc6bea294a7afe42a7f248512e7dac898e7ab8be6a5a"
+  },
+  "limitations": [
+    "Analytic PBR; no texture maps",
+    "Artistic static representation; no structural certification",
+    "No engine, collision or human aesthetic acceptance"
+  ],
+  "audit_report_sha256": "81d1b39094e9938978fed28105d881dffc4a0781e05d2b2fa72cd75452924f32",
+  "render_manifest_sha256": "2c14d009042a7774ac61907ce0a255d09f6650edb301f738fb09b025e3c7f740",
+  "visual_review_receipt_sha256": "c8f292fdecc9613f66e345f741bccd3480229d824dd8c286cbf7c455aa577a58",
+  "human_approval": "pending",
+  "independent_parent_review": "pending",
+  "engine_integration": "pending"
+}

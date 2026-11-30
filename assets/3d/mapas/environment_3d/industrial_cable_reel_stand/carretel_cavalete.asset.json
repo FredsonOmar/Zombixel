@@ -1,0 +1,23 @@
+{
+  "asset_id": "industrial_cable_reel_stand",
+  "label": "Carretel industrial em cavalete",
+  "sha256": "963e0743ad195fc18937f17a29a7a606293f017096eda3164f806a9eec0cae82",
+  "meshes": 33,
+  "triangles": 3992,
+  "dimensions_y_up_m": [
+    2.3200000524520874,
+    2.4000000953674316,
+    2.0
+  ],
+  "embedded_images": 0,
+  "sources": [],
+  "method": "Original local Mixar/bpy script; analytical coated/metal steel PBR factors, no images/scans/external service",
+  "scope": "One original static empty industrial cable reel on a grounded steel stand: two circular flanges each with solid annular rim, six radial spokes and central bored hub, hollow thick central drum, transverse cosmetic axle seated in two bearing rings, two braced side trestles on four footplates. Real open spoke windows; no wound cable, hanging cable, motor, crank/gears, load, animation/rotation/physics, factory/terrain, markings/logos/text, telecom or gameplay. Approximate3x2x2.4m envelope is artistic proposal, not user dimensional limit, mechanical RF or load certification. Distinct from water wheel, cable drum prop alone, gantry and pallet rack.",
+  "aesthetic_approval": "pending",
+  "engine_integration": "pending; STOP preserved",
+  "limitations": [
+    "Uniform analytical finishes and simple sharp-edged profiles; not photorealism approved",
+    "One static empty reel stand, not mechanics/load/safety/engineering certification",
+    "Godot, collision, LOD, animation, working storage and gameplay integration not executed"
+  ]
+}

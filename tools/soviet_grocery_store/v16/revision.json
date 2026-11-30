@@ -1,0 +1,23 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v16_storefront_grille_irregularity",
+  "baseline": "output/soviet-grocery-store/v15-storefront/candidate-a/soviet_grocery_store_v15.glb",
+  "baseline_sha256": "f446e205c940592c9d710f6d56fd358bfe0585e4fab90a72f86d2644121d3771",
+  "scope": "Only the three front diamond-wire grilles. Final candidate C removes the inherited repeated sine and rebuilds the same nominal clipped paths with asymmetric spatial pulls plus aperiodic independent local wire bends, zero at original line endpoints. Slightly finer .0055 artistic radius. Keep line count, same 600 rod segments/12000 wire triangles and material; selected wire UV/normal/tangent rebuilt. Three additional primitives in original shared mesh, no new nodes. Do not alter side grille, entrance rails, v15 frame or glass.",
+  "openings_Zup": [[-0.52,1.53],[1.72,3.77],[3.96,6.01]],
+  "grille_center_z": 2.42,
+  "grille_height": 2.08,
+  "grille_horizontal_inset": 0.065,
+  "grille_y": -3.53,
+  "wire_radius": 0.0055,
+  "maximum_position_displacement": 0.055,
+  "displacement_definition": "Bound is relative to the straight nominal chain samples; old source sine wave is removed rather than added to this bound. Not a measured real-world deformation.",
+  "border_fade": "Exact zero displacement at each original chain endpoint; shared field fades spatially at panel edges, independent wire bend fades with sine-squared along each chain.",
+  "field": "Per-pane deterministic irregular low-frequency field plus bounded local skew clusters. Not independent random displacement per vertex, not measured bends, structural damage or physical cloth simulation.",
+  "preserve": "v15 light profiles, all ten glass panes/material, white interior, walls/paint, approved sign, corrected pull, stairs/canopy and excluded tube/lamp/graffiti. All old resources remain embedded. No new material/image/node; old selected grille topology superseded by same triangle count. Every unrelated original corner/material/UV remains exact.",
+  "trial_a": "Frozen candidate-a/source/renders/preservation retain initial subtle field. It left too much inherited repetitive sine; its tangent checker also flagged an inherited whole-buffer tangent error, so final B checks new wires separately and requires retained original wire/rail corners exact, without normalizing protected geometry.",
+  "presentation": "Use the same v15 diagnostic sky/key lights/camera for baseline and candidate. Preserve ordinary browser lighting separately. Frontal dark backdrop issue remains unresolved; do not claim this grille correction solves it.",
+  "trial_b": "Preserved candidate-b/renders/source: broad pulls made wires too straight. Final C adds aperiodic local per-wire bends within the same .055 budget and a slightly finer .0055 artistic radius, with fixed nominal endpoints and same segment/triangle count.",
+  "human_visual_acceptance": "pending",
+  "engine_integration": "not_authorized"
+}

@@ -1,0 +1,464 @@
+{
+  "schema": 1,
+  "id": "industrial_spill_containment_bay",
+  "owner": "workshop-shed-continuous-spill-bay",
+  "sha256": "01adb8f272be7a0255750883813f772eca5f4f4f50e2751a67f6c1eef62eff4b",
+  "meshes": 19,
+  "triangles": 228,
+  "pieces": {
+    "floor": {
+      "shape": "prism_x",
+      "left": -1,
+      "right": 1,
+      "profile": [
+        [
+          0,
+          -0.7
+        ],
+        [
+          0.08,
+          -0.7
+        ],
+        [
+          0.08,
+          0.7
+        ],
+        [
+          0,
+          0.7
+        ]
+      ]
+    },
+    "wall_front": {
+      "shape": "prism_x",
+      "left": -1,
+      "right": 1,
+      "profile": [
+        [
+          0.08,
+          0.62
+        ],
+        [
+          0.32,
+          0.62
+        ],
+        [
+          0.32,
+          0.7
+        ],
+        [
+          0.08,
+          0.7
+        ]
+      ]
+    },
+    "wall_back": {
+      "shape": "prism_x",
+      "left": -1,
+      "right": 1,
+      "profile": [
+        [
+          0.08,
+          -0.7
+        ],
+        [
+          0.32,
+          -0.7
+        ],
+        [
+          0.32,
+          -0.62
+        ],
+        [
+          0.08,
+          -0.62
+        ]
+      ]
+    },
+    "wall_left": {
+      "shape": "prism_x",
+      "left": -1,
+      "right": -0.92,
+      "profile": [
+        [
+          0.08,
+          -0.62
+        ],
+        [
+          0.32,
+          -0.62
+        ],
+        [
+          0.32,
+          0.62
+        ],
+        [
+          0.08,
+          0.62
+        ]
+      ]
+    },
+    "wall_right": {
+      "shape": "prism_x",
+      "left": 0.92,
+      "right": 1,
+      "profile": [
+        [
+          0.08,
+          -0.62
+        ],
+        [
+          0.32,
+          -0.62
+        ],
+        [
+          0.32,
+          0.62
+        ],
+        [
+          0.08,
+          0.62
+        ]
+      ]
+    },
+    "ledge_0": {
+      "shape": "prism_x",
+      "left": -0.92,
+      "right": 0.92,
+      "profile": [
+        [
+          0.2,
+          -0.52
+        ],
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.24,
+          -0.46
+        ],
+        [
+          0.2,
+          -0.46
+        ]
+      ]
+    },
+    "ledge_1": {
+      "shape": "prism_x",
+      "left": -0.92,
+      "right": 0.92,
+      "profile": [
+        [
+          0.2,
+          0.46
+        ],
+        [
+          0.24,
+          0.46
+        ],
+        [
+          0.24,
+          0.52
+        ],
+        [
+          0.2,
+          0.52
+        ]
+      ]
+    },
+    "slat_00": {
+      "shape": "prism_x",
+      "left": -0.84,
+      "right": -0.76,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_01": {
+      "shape": "prism_x",
+      "left": -0.7,
+      "right": -0.62,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_02": {
+      "shape": "prism_x",
+      "left": -0.5599999999999999,
+      "right": -0.4799999999999999,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_03": {
+      "shape": "prism_x",
+      "left": -0.41999999999999993,
+      "right": -0.3399999999999999,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_04": {
+      "shape": "prism_x",
+      "left": -0.2799999999999999,
+      "right": -0.1999999999999999,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_05": {
+      "shape": "prism_x",
+      "left": -0.1399999999999999,
+      "right": -0.0599999999999999,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_06": {
+      "shape": "prism_x",
+      "left": 1.1102230246251565e-16,
+      "right": 0.08000000000000011,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_07": {
+      "shape": "prism_x",
+      "left": 0.14000000000000012,
+      "right": 0.22000000000000014,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_08": {
+      "shape": "prism_x",
+      "left": 0.28000000000000014,
+      "right": 0.36000000000000015,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_09": {
+      "shape": "prism_x",
+      "left": 0.42000000000000026,
+      "right": 0.5000000000000002,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_10": {
+      "shape": "prism_x",
+      "left": 0.5600000000000002,
+      "right": 0.6400000000000001,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    },
+    "slat_11": {
+      "shape": "prism_x",
+      "left": 0.7000000000000001,
+      "right": 0.78,
+      "profile": [
+        [
+          0.24,
+          -0.52
+        ],
+        [
+          0.28,
+          -0.52
+        ],
+        [
+          0.28,
+          0.52
+        ],
+        [
+          0.24,
+          0.52
+        ]
+      ]
+    }
+  },
+  "dependencies": {
+    "tools/industrial_spill_containment_bay/build.py": "addfcc96b55ae30c65614c73e91efd175195e39100b927a62e234736a5554d40",
+    "tools/industrial_spill_containment_bay/ownership.json": "5d9c38fbd13a72db3efabed169db15a0bce1a29f976414981231ec8c4f46a4b1",
+    "tools/workshop_service_batch/build.py": "2c14ab4e54e62553300bac138ff65b0ed6ea76d4b395a73c0bfdab7ff6ab8943",
+    "tools/build_ak47_classic.py": "fec1d778cbd1f16dbbb7fc6bea294a7afe42a7f248512e7dac898e7ab8be6a5a"
+  },
+  "limitations": [
+    "Original analytic scalar PBR, no texture maps",
+    "Static artistic model; no engineering or containment certification",
+    "No engine integration or human aesthetic acceptance"
+  ],
+  "source_sidecar_sha256": "2fd8a7dea8ed213c49b7663107f32cd19f17368bab3fdad6ada1fb412509e9fa",
+  "audit_sha256": "58cc1db4097abd68aaef461b054165a6e604b6820bd148946654571a6684f099",
+  "rays_sha256": "5463f811391436f471d6933684ac380cb9c9c5ac129aab3a5b5b37fd2e9f64bc",
+  "render_manifest_sha256": "420fde978238a9e6e8d1a5db083eb8b30e3d9249788422957e4140358130f7e1",
+  "visual_review": "Independent parent review and human aesthetic approval pending.",
+  "materials_provenance": "Original analytic scalar PBR; no image maps."
+}

@@ -1,0 +1,37 @@
+{
+  "id": "neighborhood_community_hall",
+  "label": "Centro comunitario de bairro",
+  "sha256": "ea3b8af5d54bb4e33ee9113bccbb7ece858c0e4938abbb80c09dd201a70f0bee",
+  "meshes": 9,
+  "triangles": 104,
+  "bytes": 11336,
+  "bounds_source_z_up": [
+    [
+      -3.299999952316284,
+      -2.299999952316284,
+      0.0
+    ],
+    [
+      3.299999952316284,
+      2.299999952316284,
+      4.599999904632568
+    ]
+  ],
+  "scope": "One original compact neighborhood community-hall exterior: grounded low rectangular foundation, solid warm off-white rendered-masonry body, supported volumetric hipped terracotta roof with eaves and real ridge geometry, centered closed double-door cosmetic panels on the front face, two simple dark opaque front window panels and two side panels, restrained flush face-supported casing if needed. Approximate artistic envelope 6.6 x 4.6 x 4.6 m revisable. One intact static design only; body solid, all doors/windows closed opaque cosmetic overlays, no accessible or furnished interior, glazed transparency or actual openings. Original local Mixar/bpy script-authored convex geometry with analytic matte PBR, no external generation or credits. No annex, portico, steps, landscape, people, signage, text, logos, symbols, lights, rooftop machinery, physics, collision or gameplay. Not a real public-occupancy or structural design, no code/accessibility/weather/engineering/safety certification. Distinct from shop, chapel, barn, hospital, guardhouse and open market pavilion: small closed civic hall, low broad body and four-sloped roof without religious/commercial markings.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "materials": "Six analytic matte plaster/roof/opaque door-window PBR materials; no image maps",
+  "evidence": {
+    "completion": "output/neighborhood-community-hall/parent-completion.json",
+    "completion_sha256": "2561bf1d632beb9bb8e450f7010eae7fe0c52a8a8e077a0a9cbcd8598414c347",
+    "acceptance_sha256": "9a1ef4745338283fae3797c3778d4aa271fb836fbaf6372836cd885eead209d9",
+    "publisher_sha256": "729a37925c39c4a4e86e590d53d0de04021b6d15e2f4764e59a397dfa307774d"
+  },
+  "limitations": [
+    "Four exact reimported final images inspected: whole/opposite/elevated fully framed, detail shows front wall/panels/roof ridge and contact. Hip roof has four slopes and real ridge, no flat slab.",
+    "Closed double door distinguished by slightly darker right leaf after uniform first candidate read visually as one panel; original candidate/recipe/evidence preserved, geometry and original materials unchanged.",
+    "Solid body and opaque windows/door overlays are cosmetic, not actual openings or interior. Uniform analytic surfaces, knife-edge eaves, no tiles, roof service detail, window frames, handles or weathering; shadow grain below eaves remains.",
+    "No code/public occupancy/accessibility/weather/engineering/safety certification, Godot/collision/LOD/gameplay or human aesthetic acceptance."
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "asset_id": "playground_stepping_pods",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "62eb00b3a6854e3a8178cac81d1c5b85",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T03:19:53.357766+00:00",
+  "label": "Percurso de plataformas de equilibrio",
+  "scope": "One static original five-pod playground balance course: five separate round platforms at low varying heights on individual stems and ground pads in staggered progression. Restrained muted blue/green tops, dark metal stems, mineral pads. No bridges/beams/rope/handrails/people/terrain/text/logos/animation/physics/gameplay or safety/ergonomics certification. Approx 4 x 1.4 x .6 m is an artistic proposal, not user constraint.",
+  "authorization": "Standing goal faca sem parar; local scripted production, no intermediate approval; not aesthetic acceptance or engine integration. STOP preserved: offline Mixar/resource/render allowed, Godot/regression blocked.",
+  "source_namespace": "tools/playground_stepping_pods/",
+  "asset_namespace": "assets/environment_3d/playground_stepping_pods/",
+  "output_namespace": "output/playground-stepping-pods/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "staging models reports renders"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publish.py",
+      "viewer_adapter.py",
+      "verify_browser.cjs",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

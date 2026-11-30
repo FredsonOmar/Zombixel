@@ -1,0 +1,34 @@
+{
+  "asset_id": "playground_slide",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "ffd81f2196ef44768a291cfacfc4ca17",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-05T21:08:10.889368+00:00",
+  "label": "Escorregador de praça",
+  "scope": "One original static generic playground slide: raised small supported deck with side guards, supported rear ladder/steps and handrails, open-top sloping U-section chute with actual side lips and gently flattened lower runout, grounded feet/pads. Closed solid authored sections, no enclosed tube, roof, people/children, physics/animation, text/logo, terrain, extra toys or gameplay. Optional environmental art, artistic dimensions, not certified playground equipment. Distinct from swing/halfpipe/staircase and other-chat structures.",
+  "authorization": "Standing goal faça sem parar; sequential original local Mixar visual asset production and resource/render checks, no intermediate approval pause, not human aesthetics or integration/paid generation.",
+  "source_namespace": "tools/playground_slide/",
+  "asset_namespace": "assets/environment_3d/playground_slide/",
+  "output_namespace": "output/playground-slide/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "staging reports models renders"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publish.py",
+      "viewer_adapter.py",
+      "verify_browser.cjs",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

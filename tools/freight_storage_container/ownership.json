@@ -1,0 +1,9 @@
+{
+  "id": "freight_storage_container",
+  "owner": "fountain-follow-on-freight-container",
+  "label": "Contêiner metálico de carga",
+  "created_utc": "2026-11-05T21:45:36.726742+00:00",
+  "model": "assets/environment_3d/freight_storage_container/conteiner_carga.glb",
+  "authorization": "Standing user goal vá fazendo sem parar; sequential independent structures without intermediate appearance approval; no engine integration or external credits",
+  "scope": "One original generic closed corrugated freight/storage container exterior: continuous closed floor, two long ribbed side walls, closed back wall, thick slightly crowned/ribbed roof with sealed perimeter, corner posts/blocks and lower rails, two CLOSED end door leaves with recessed rectangular panels and visible hinges/locking bars supported on brackets. No logos/text/codes/numbers, no specific commercial brand or ISO compliance claim, no open/interior/damage variants, no cargo, truck/crane/terrain, animation/physics/storage/gameplay. Agent-proposed approximate art envelope 6 x 2.4 x 2.6 m, not an engineering requirement. Distinct from hospital loot containers, garages, cabin and workshop. Local Mixar/bpy script geometry and existing appropriate metal PBR or restrained analytic painted steel, no external generation credits."
+}

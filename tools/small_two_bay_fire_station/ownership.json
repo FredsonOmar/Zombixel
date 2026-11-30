@@ -1,0 +1,9 @@
+{
+  "id": "small_two_bay_fire_station",
+  "owner": "fountain-follow-on-fire-station",
+  "label": "Quartel pequeno de bombeiros com duas baias",
+  "created_utc": "2026-11-06T18:14:29.049581+00:00",
+  "model": "assets/environment_3d/small_two_bay_fire_station/quartel_bombeiros.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original static small fire-station exterior composition: grounded low foundation, broad low vehicle-hall body with two visibly separate large closed muted-red bay doors, lower flat authored roof with restrained parapet or edge thickness, attached taller narrow solid drying/service tower with authored top cap and a few closed dark vent/window panels, plus one small closed personnel door. Approximate artistic envelope11x6x7.5m revisable. Distinct from straight neighborhood garage row and isolated lookout towers: two-bay hall joined to asymmetric narrow service tower. Exterior may be fully solid with cosmetic opaque doors/windows; no operable bays, actual interior, vehicles, hoses, firefighting equipment, ladders, occupied facilities, text, flags, logos, symbols, people, terrain, lighting system, movement, collision, gameplay or engine integration. No service-readiness, evacuation, occupancy, accessibility, fire-protection or structural/safety certification. Original local Mixar/bpy script-authored geometry with analytical matte masonry/painted-door/roof/glazing factors, no external assets, generation or credits. Additional environmental composition, not approved gameplay requirement; English only if printed text is separately added, none required now."
+}

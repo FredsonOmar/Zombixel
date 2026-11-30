@@ -1,0 +1,12 @@
+{
+  "asset_id": "nature_mushroom_cluster",
+  "owner": "nature-assets-conversation-2026-11-06",
+  "scope": "One original standalone small cluster of realistic woodland mushrooms with varied caps/stems and natural ground-contact roots; no gameplay/harvest behavior, terrain assembly, text, or edits to existing assets.",
+  "status": "delivered_pending_visual_review",
+  "method": "Local procedural mesh authoring; no external or paid generation.",
+  "canonical_model": "assets/environment_3d/nature_mushroom_cluster/mushroom_cluster.glb",
+  "sha256": "8efbe9065ccd125aea364d2dcb2fdcd81094a0f28677d79dbd66f7af1428952d",
+  "integration": "not_authorized",
+  "determinism_note": "Byte-identical fresh Mixar GLB rebuild not achieved; index/position buffer bytes varied.",
+  "evidence": "output/nature-props-02/delivery_manifest.json"
+}

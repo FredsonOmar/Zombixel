@@ -1,0 +1,53 @@
+{
+  "images": [
+    {
+      "file": "references/harvested-fiber-tuft/scutched-flax-comparison.jpg",
+      "sha256": "8af2ca0c813c66f359bd46609918843cd45e3195fbd97c18f03156527cbda103",
+      "dimensions": [
+        540,
+        315
+      ],
+      "parent_pixels_inspected": true,
+      "observed_scope": "Group of multiple folded/bundled long fibers; comparison-only fineness and correlated flow, not one assembled asset or known scale.",
+      "source_species_in_game": "not_selected",
+      "photo_redistribution_permission": "not_established"
+    },
+    {
+      "file": "references/harvested-fiber-tuft/scutched-flax-2-comparison.jpg",
+      "sha256": "438683234e38063f9e7feaf2eb0cbdb809f8961dfbbaa7f1dd6547e578a125fc",
+      "dimensions": [
+        540,
+        315
+      ],
+      "parent_pixels_inspected": true,
+      "observed_scope": "Warehouse bales wrapped/stacked; context-only, not used for individual fiber modeling.",
+      "source_species_in_game": "not_selected",
+      "photo_redistribution_permission": "not_established"
+    },
+    {
+      "file": "references/harvested-fiber-tuft/hackled-flax-e1632991701245-540x315-comparison.jpg",
+      "sha256": "198497a763a1225868711dd05b245d801185ac7f17ca89c41ba4278352fcb5ce",
+      "dimensions": [
+        540,
+        315
+      ],
+      "parent_pixels_inspected": true,
+      "observed_scope": "Closeup of one hanging/aligned fiber bunch, visible fine strands and irregular loose edge hairs; primary fineness/flow comparison only, not full-object proportions or scale.",
+      "source_species_in_game": "not_selected",
+      "photo_redistribution_permission": "not_established"
+    },
+    {
+      "file": "references/harvested-fiber-tuft/cottonized-flax-1-540x315-comparison.jpg",
+      "sha256": "13b5f291f8d7aef0a273657fe84b23d652e5887fbe12f794fe3b81d07dc576c1",
+      "dimensions": [
+        540,
+        315
+      ],
+      "parent_pixels_inspected": true,
+      "observed_scope": "Closeup of fluffy tangled masses, different processed form; secondary contrast only, not combined into long-strand target.",
+      "source_species_in_game": "not_selected",
+      "photo_redistribution_permission": "not_established"
+    }
+  ],
+  "output_texture_use": "none; images stay reference-only, never embedded in exported model"
+}

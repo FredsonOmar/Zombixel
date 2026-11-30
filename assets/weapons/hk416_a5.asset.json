@@ -1,0 +1,61 @@
+{
+  "id": "hk416-a5",
+  "label": "HK416 A5 · estudo exterior da foto 11in",
+  "revision": 1,
+  "reference_variant": "Pictured A5 11in; gameplay variant undecided",
+  "status": "authored_reference_study_not_user_approved",
+  "runtime_integrated": false,
+  "file": "assets/weapons/hk416_a5.glb",
+  "recipe": "tools/build_hk416_a5_reference.py",
+  "recipe_sha256": "58e500d2312cc6440537968803da86911ce1fe58d7f5d2a4f058d2fce865b0b2",
+  "dependencies": [
+    {
+      "path": "tools/build_ak47_classic.py",
+      "sha256": "fec1d778cbd1f16dbbb7fc6bea294a7afe42a7f248512e7dac898e7ab8be6a5a"
+    },
+    {
+      "path": "tools/build_fabarm_stf12_reference.py",
+      "sha256": "d3b0b77c3be0fce18378a400d0adad9d090b0d3534ef2d35c54811614e9c8d31"
+    }
+  ],
+  "reference_images": [
+    {
+      "path": "C:\\Users\\Freds\\Downloads\\Referencias-3D\\Armas\\Heckler-Koch-HK416-A5\\HK416-A5-11in-oficial.png",
+      "sha256": "369948ed33eb2248851df8185439f198f390bb5943e9ce2492722e06c0515744",
+      "view": "Single official left side; actually visually inspected before authoring"
+    }
+  ],
+  "source_notes": {
+    "path": "C:\\Users\\Freds\\Downloads\\Referencias-3D\\Armas\\Heckler-Koch-HK416-A5\\FONTES.txt",
+    "sha256": "7a4f06c790ca806bf5caac00b7408b0ada7c9c202484d819465f2aaab40ab817"
+  },
+  "source": "Manually specified reference silhouette and exterior geometry via local Python mesh authoring; no generative service or imported mesh",
+  "units": "Arbitrary art units estimated from image-plane proportions, not manufacturing scale",
+  "branding": "No text, logos, marks, serials or copied photo pixels",
+  "meshes": 503,
+  "triangles": 116208,
+  "modules": [
+    "Stock",
+    "Receiver",
+    "Handguard",
+    "Magazine",
+    "Grip",
+    "TriggerGuard",
+    "BarrelExterior",
+    "Sights",
+    "Controls"
+  ],
+  "bytes": 11402068,
+  "sha256": "f9dad2b51ecaf5cc5d38f97e365899889ef84a6a3c50cf926613ad18aad3bae0",
+  "validation": {
+    "asset_preview_server.validate_glb": 503,
+    "reference_unchanged": true
+  },
+  "limitations": [
+    "Nonfunctional exterior visual study only; no mechanism, chamber or through bore",
+    "Hidden side, depth and tiny controls estimated from a single side image",
+    "Pictured 11in is not a final gameplay specification",
+    "No rig, animations, hand fitting, collision, LODs, icon or runtime integration",
+    "CPU diagnostic renders do not constitute engine or user visual acceptance"
+  ]
+}

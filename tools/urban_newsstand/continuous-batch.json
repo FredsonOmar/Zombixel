@@ -1,0 +1,35 @@
+{
+  "owner": "fuel-market-continuous-urban-industrial",
+  "authorization": "faça sem parar",
+  "sequence": "sequential; validate and inspect each then advance automatically",
+  "aesthetic_approval": "pending",
+  "integration": "not_authorized",
+  "items": [
+    {
+      "id": "urban_newsstand",
+      "label": "Quiosque de jornais fechado",
+      "model_file": "quiosque_jornais.glb",
+      "output": "urban-newsstand",
+      "scope": "Original compact street newsstand with closed roller shutters, display recesses, entrance door, projecting flat roof/rufos/drainage; no printed covers or logos, no vendor or commerce",
+      "token": "43e7fee8e5c546f3a22b56e87151756e"
+    },
+    {
+      "id": "concrete_box_culvert",
+      "label": "Bueiro viário de concreto",
+      "model_file": "bueiro_concreto.glb",
+      "output": "concrete-box-culvert",
+      "scope": "Original short concrete road culvert with real box tunnel, deck/headwalls/wingwalls, parapets and supported transitions; no terrain/river/road system or gameplay; distinct from pedestrian footbridge",
+      "token": "ada17c90498d4649b03b0e45f3e2d843"
+    },
+    {
+      "id": "industrial_horizontal_tank",
+      "label": "Reservatório horizontal industrial",
+      "model_file": "reservatorio_horizontal.glb",
+      "output": "industrial-horizontal-tank",
+      "scope": "Original ground-mounted horizontal cylindrical tank with dished endcaps, two saddles on concrete plinths, static hatch and cosmetic capped pipe stubs; no pressure/storage/chemical function, not water tower or silo",
+      "token": "c60a6aab7fa4462094a1fe02563723e5"
+    }
+  ],
+  "status": "visual_resources_delivered_human_engine_integration_pending",
+  "delivery_report": "output/urban-newsstand/batch-delivery.json"
+}

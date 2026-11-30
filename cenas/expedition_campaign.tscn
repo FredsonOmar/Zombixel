@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://codigo/sistema/expedition_campaign.gd" id="1_world"]
+
+[node name="PoeiraEAbrigoCampaign" type="Node3D"]
+script = ExtResource("1_world")
+start_in_developer_mode = true

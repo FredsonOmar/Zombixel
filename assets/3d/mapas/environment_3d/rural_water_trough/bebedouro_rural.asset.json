@@ -1,0 +1,56 @@
+{
+  "asset_id": "rural_water_trough",
+  "label": "Bebedouro rural de concreto vazio",
+  "sha256": "98005a8702f1cd343f0a1f0c9ab0d11044543caf3a96e6234c1248c854215145",
+  "meshes": 3,
+  "triangles": 308,
+  "bytes": 1223064,
+  "images": 3,
+  "dimensions_m_z_up": [
+    2.4000000953674316,
+    0.8500000238418579,
+    0.6499999761581421
+  ],
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg"
+    }
+  ],
+  "method": "Original local scripted Mixar/bpy geometry; reused mineral maps, not scanned trough",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/rural_water_trough/publish.py": "59f9b7b99ad981403685927764c3aa3a8b38fdfbe21afaeb1caba793f78a8d1d",
+    "tools/rural_water_trough/check_geometry.py": "35e2bc306a646b0d313309c3fda9acf768d8367e5d84ed74b471d4ae9ba2febe",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/rural-water-trough/delivery.json"
+}

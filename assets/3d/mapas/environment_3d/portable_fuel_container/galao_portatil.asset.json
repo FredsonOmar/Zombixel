@@ -1,0 +1,34 @@
+{
+  "asset_id": "portable_fuel_container",
+  "label": "Galao portatil",
+  "sha256": "fd328b59c78c3f5aac201ae6369663f997afe0784b6fa579bb562b03f1d077ec",
+  "meshes": 6,
+  "triangles": 312,
+  "bytes": 32712,
+  "images": 0,
+  "dimensions_m_z_up": [
+    0.3199999928474426,
+    0.2199999988079071,
+    0.5149999856948853
+  ],
+  "sources": [],
+  "method": "Original local scripted Mixar/bpy geometry; two analytical PBR materials, no image sources",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/portable_fuel_container/publish.py": "05ecb48286174fef5d90da550f9f3af9c659d35c6a0352d3dabb5edd72728a1c",
+    "tools/portable_fuel_container/check_geometry.py": "b7f4a43e38fa3190aae3e1606fe48eb77ec508b4b197a4b2a4bf356b05fecbea",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d",
+    "tools/rural_fence_stile/contact_common.py": "7eb9adfd3ad91b0bf6b6a700eee946aa66576f1a12a63d716179113f9ece4ab3",
+    "tools/rural_fence_stile/planar_common.py": "e3286bec91b322f844f87be04a8d6b2c0552c216a64535bbefa65f30ebcd5cef",
+    "tools/bulk_material_storage_bays/test_joints.py": "9f68f0d9b2d0605ca691a6d2f8d83dcb5f5402bfd384c03016425342cd504742"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/portable-fuel-container/delivery.json"
+}

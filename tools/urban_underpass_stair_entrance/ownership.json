@@ -1,0 +1,9 @@
+{
+  "id": "urban_underpass_stair_entrance",
+  "owner": "fountain-follow-on-underpass-stair",
+  "label": "Acesso rebaixado com escada urbana",
+  "created_utc": "2026-11-06T10:48:34.467673+00:00",
+  "model": "assets/environment_3d/urban_underpass_stair_entrance/acesso_rebaixado_escada.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits/engine integration",
+  "scope": "One original static cutaway entrance assembly for an urban pedestrian underpass: grounded foundation slab, lower landing, twelve equal visible stair rises with supported solid treads, upper landing exactly level with the twelfth tread, two substantial parallel retaining side walls with supported coping, open top and unobstructed upper/lower ends. Artistic approximate 6 x 2.8 x 3.3 m revisable. Datum zero is bottom of standalone foundation, not installed street/terrain level; the higher landing would align with street later. One intact static design only; no full tunnel, underground rooms, terrain excavation, road, canopy, railings required, doors, lights, text, symbols, people, props, physics, collisions or gameplay. Original local Mixar/bpy script-authored convex solids, matte analytic concrete and restrained darker coping without external generation or credits. A closed side wall is not an accessible route; only the central treads/landings are intended visually open. No accessibility, stair-code, retaining strength, drainage, load, civil engineering or safety certification. Distinct from modular free-standing staircase, vehicle inspection pit, culvert and mine portal; not installed or walkable in gameplay."
+}

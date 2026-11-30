@@ -1,0 +1,44 @@
+{
+  "file": "cadeira_salva_vidas.glb",
+  "sha256": "28ed84b2e80c3e539efa22cb1498f9d5584ec8e766551a23d8a0a71c78756757",
+  "raw_sha256": "404ace4f193261c940dae15693d8f75948ef717c23382f4c4827b9011e09ab6f",
+  "method": "original local Mixar/bpy script geometry; three analytical scalar materials, no maps",
+  "meshes": 19,
+  "triangles": 228,
+  "bounds_gltf_y_up": {
+    "min": [
+      -0.7200000286102295,
+      0.0,
+      -0.6100000143051147
+    ],
+    "max": [
+      0.7200000286102295,
+      2.5,
+      0.6100000143051147
+    ],
+    "extent": [
+      1.440000057220459,
+      2.5,
+      1.2200000286102295
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "9c3b25f81fd292abb2653e369d9f61ecce53e1a1f9b3bc8921c4025ba4db810b",
+    "build_all.py": "7f41f2ee12831e25a15cd948ae28543943ff779dc483d7dc5a36dd6f18534d7d",
+    "audit_export.py": "90ba89c35930fd51f0345d4bd752eff6c86c0e715c7bf853715bdaff48bfd6db",
+    "test_geometry.py": "edccf3c55c923cb5f176b90047a9022bc52dfce9f637564f0e913cd53f68c9fe"
+  },
+  "dependency_hashes": {
+    "tools/campground_fire_pit/test_geometry.py": "4d050b92f8f0ebfbd77600bb5b4368504a0dc83a8fa59c3438520840200ecce4",
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

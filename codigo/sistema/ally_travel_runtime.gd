@@ -1,0 +1,557 @@
+extends Node3D
+## Physical adapter only; parent owns authentication, recruitment and tick scheduling.
+const Actor = preload("res://codigo/jogador/ally_travel_actor.gd")
+var world: Node3D
+var state
+var nodes: Dictionary = {}
+var guardnodes: Dictionary = {}
+var hostiles: Array[CharacterBody3D] = []
+var motion_status: Dictionary = {}
+var _bound_state
+var _routes: Dictionary = {}
+var _blocked_notices: Dictionary = {}
+
+func _ready() -> void: refresh()
+
+func setup(root_world: Node3D, model) -> void:
+	world = root_world
+	state = model
+	refresh()
+
+func dispose() -> void:
+	for actor in nodes.values() + guardnodes.values():
+		if is_instance_valid(actor):
+			remove_child(actor)
+			actor.queue_free()
+	nodes.clear()
+	guardnodes.clear()
+	hostiles.clear()
+	motion_status.clear()
+	_routes.clear()
+
+func refresh() -> void:
+	if state != _bound_state:
+		dispose()
+		_bound_state = state
+	if state == null or world == null: return
+	for id in nodes.keys():
+		if not state.records.has(id):
+			nodes[id].queue_free()
+			nodes.erase(id)
+			_routes.erase(id)
+			motion_status.erase(id)
+	for id: String in state.records:
+		var record: Dictionary = state.records[id]
+		if not nodes.has(id):
+			var actor := Actor.new()
+			actor.name = "Ally_" + id
+			actor.runtime = self
+			actor.owner_identity = record.owner
+			actor.set_meta("ally_id", id)
+			add_child(actor)
+			actor.global_position = record.position
+			nodes[id] = actor
+		var body = nodes[id]
+		if record.has("health"): body.health = int(record.health)
+		body.active = record.state != "dead"
+	_refresh_guards()
+
+func _running() -> bool:
+	return world != null and state != null and world.authoritative and not world.simulation_paused() and not state.ended and not world.campaign.ended
+
+func tick(delta: float) -> void:
+	if not _running() or delta <= 0 or not is_finite(delta): return
+	refresh()
+	# Resolve real arrivals before rolling danger; a resident already at its
+	# destination is no longer making a solo journey even in this first tick.
+	for id: String in nodes:
+		var record: Dictionary = state.records[id]
+		if record.state == "returning":
+			var owner = world.survivors.get(record.owner)
+			if is_instance_valid(owner) and owner.active: record.target = owner.global_position
+		if record.state in ["returning", "to_shelter"]: state.arrive(id, nodes[id].global_position)
+	state.tick(delta)
+	for pending: Dictionary in state.pending_events(): _try_start_event(pending)
+	refresh()
+	for id: String in nodes:
+		var record: Dictionary = state.records[id]
+		var body = nodes[id]
+		var direction := Vector3.ZERO
+		motion_status[id] = str(record.state)
+		if record.state in ["following", "returning"]:
+			var owner = world.survivors.get(record.owner)
+			if is_instance_valid(owner) and owner.active:
+				record.target = owner.global_position
+			else:
+				motion_status[id] = "blocked_owner_unavailable"
+		if record.state in ["to_shelter", "waiting"] and _shelter_point() == null:
+			motion_status[id] = "blocked_shelter_missing"
+			if not _blocked_notices.has(id):
+				_notice("%s aguardando: abrigo ativo indisponível." % record.name)
+				_blocked_notices[id] = true
+		else:
+			_blocked_notices.erase(id)
+		if record.state in ["to_shelter", "returning", "following"] and not str(motion_status[id]).begins_with("blocked"):
+			var target: Vector3 = record.target
+			if body.global_position.distance_to(target) > float(state.config.arrival_tolerance):
+				direction = _route_direction(id, body.global_position, target)
+				if direction != Vector3.ZERO: motion_status[id] = "moving"
+			if not str(motion_status[id]).begins_with("blocked"):
+				direction = _avoid_infected(id, body, direction)
+		body.drive(delta, direction, 3.6 if motion_status[id] == "fleeing" else 2.6)
+		if record.state != "dead":
+			state.update_position(id, body.global_position)
+			state.arrive(id, body.global_position)
+	_tick_guards(delta)
+	_sync_guards()
+
+func _route_direction(id: String, from: Vector3, target: Vector3) -> Vector3:
+	if not _routes.has(id) or _routes[id].target.distance_to(target) > 1.0:
+		var path := _travel_route(from, target)
+		if path.is_empty():
+			var layout = world.campaign.layout
+			motion_status[id] = "blocked_upper_floor" if absf(target.y - layout.height_at(Vector2(target.x, target.z))) > 1.0 or absf(from.y - layout.height_at(Vector2(from.x, from.z))) > 1.0 else "blocked_route"
+			return Vector3.ZERO
+		_routes[id] = {"target": target, "path": path, "cursor": 1}
+	var route: Dictionary = _routes[id]
+	var points: PackedVector3Array = route.path
+	while int(route.cursor) < points.size():
+		var waypoint: Vector3 = points[int(route.cursor)]
+		if Vector2(from.x - waypoint.x, from.z - waypoint.z).length() >= 0.25 or absf(from.y - waypoint.y) > 0.45: break
+		route.cursor += 1
+	if int(route.cursor) >= points.size():
+		motion_status[id] = "blocked_route"
+		return Vector3.ZERO
+	var next: Vector3 = points[int(route.cursor)] - from
+	next.y = 0.0
+	return next.normalized()
+
+func _travel_route(from: Vector3, target: Vector3) -> PackedVector3Array:
+	var layout = world.campaign.layout
+	var start_building: Dictionary = layout.building_at(Vector2(from.x, from.z))
+	var end_building: Dictionary = layout.building_at(Vector2(target.x, target.z))
+	var start_stair := _route_stair(from, start_building)
+	var end_stair := _route_stair(target, end_building)
+	if not start_stair.is_empty() and start_building == end_building and start_stair == end_stair:
+		return PackedVector3Array([from, target])
+	if not start_stair.is_empty():
+		var along: Vector3 = start_stair.end - start_stair.start
+		along.y = 0
+		along = along.normalized()
+		var up := target.y > from.y
+		var edge: Vector3 = start_stair.end if up else start_stair.start
+		var landing: Vector3 = edge + along * (2.0 if up else -2.0)
+		var continuation := _travel_route(landing, target)
+		if continuation.is_empty(): return PackedVector3Array()
+		var flight := PackedVector3Array([from, edge, landing])
+		flight.append_array(continuation)
+		return flight
+	if not end_stair.is_empty():
+		var along: Vector3 = end_stair.end - end_stair.start
+		along.y = 0
+		along = along.normalized()
+		var up := from.y <= float(end_stair.start.y) + 0.45
+		var edge: Vector3 = end_stair.start if up else end_stair.end
+		var landing: Vector3 = edge + along * (-2.0 if up else 2.0)
+		var approach := _travel_route(from, landing)
+		if approach.is_empty(): return PackedVector3Array()
+		approach.append(edge)
+		approach.append(target)
+		return approach
+	var start_floor := _route_floor(from, start_building)
+	var end_floor := _route_floor(target, end_building)
+	if start_floor < 0 or end_floor < 0: return PackedVector3Array()
+	var result := PackedVector3Array([from])
+	if not start_building.is_empty() and start_building == end_building and not start_building.stairs.is_empty():
+		return _building_route(start_building, start_floor, end_floor, from, target)
+	var at := from
+	if start_floor > 0:
+		var exit: Vector3 = start_building.entrance + Vector3(0, 0, -1.8)
+		var descent := _building_route(start_building, start_floor, 0, at, exit)
+		if descent.is_empty(): return PackedVector3Array()
+		result.append_array(descent)
+		at = exit
+	var entrance := target
+	if end_floor > 0: entrance = end_building.entrance + Vector3(0, 0, -1.8)
+	var ground := _ground_route(Vector2(at.x, at.z), Vector2(entrance.x, entrance.z))
+	if ground.is_empty(): return PackedVector3Array()
+	for p: Vector2 in ground: result.append(Vector3(p.x, layout.height_at(p), p.y))
+	if end_floor > 0:
+		var ascent := _building_route(end_building, 0, end_floor, entrance, target)
+		if ascent.is_empty(): return PackedVector3Array()
+		result.append_array(ascent)
+	return result
+
+func _route_stair(point: Vector3, building: Dictionary) -> Dictionary:
+	if building.is_empty(): return {}
+	for stair: Dictionary in building.stairs:
+		var a: Vector2 = Vector2(stair.start.x, stair.start.z)
+		var b: Vector2 = Vector2(stair.end.x, stair.end.z)
+		var p := Vector2(point.x, point.z)
+		var progress := (p - a).dot(b - a) / a.distance_squared_to(b)
+		if progress < 0 or progress > 1: continue
+		if p.distance_to(a.lerp(b, progress)) > float(stair.width) * 0.5 - 0.35: continue
+		if absf(point.y - lerpf(stair.start.y, stair.end.y, progress)) < 0.4: return stair
+	return {}
+
+func _route_floor(point: Vector3, building: Dictionary) -> int:
+	var layout = world.campaign.layout
+	if absf(point.y - layout.height_at(Vector2(point.x, point.z))) < 0.8: return 0
+	if building.is_empty(): return -1
+	var floor := roundi(point.y / layout.FLOOR_HEIGHT)
+	if floor < 0 or floor >= int(building.floors) or absf(point.y - floor * layout.FLOOR_HEIGHT) > 0.45: return -1
+	return floor if _floor_passable(building, floor, Vector2(point.x - building.position.x, point.z - building.position.z)) else -1
+
+func _building_route(building: Dictionary, floor: int, destination_floor: int, from: Vector3, target: Vector3) -> PackedVector3Array:
+	var result := PackedVector3Array([from])
+	var at := from
+	while floor != destination_floor:
+		var up := floor < destination_floor
+		var flight: Dictionary = {}
+		for stair: Dictionary in building.stairs:
+			if int(stair.floor) == (floor if up else floor - 1):
+				flight = stair
+				break
+		if flight.is_empty(): return PackedVector3Array()
+		var along: Vector3 = flight.end - flight.start
+		along.y = 0
+		along = along.normalized()
+		var entry: Vector3 = flight.start - along * 2.0 if up else flight.end + along * 2.0
+		var exit: Vector3 = flight.end + along * 2.0 if up else flight.start - along * 2.0
+		var walk := _floor_route(building, floor, at, entry)
+		if walk.is_empty(): return PackedVector3Array()
+		result.append_array(walk)
+		result.append(flight.start if up else flight.end)
+		result.append(flight.end if up else flight.start)
+		result.append(exit)
+		at = exit
+		floor += 1 if up else -1
+	var last := _floor_route(building, floor, at, target)
+	if last.is_empty(): return PackedVector3Array()
+	result.append_array(last)
+	return result
+
+func _floor_passable(building: Dictionary, floor: int, point: Vector2) -> bool:
+	# Flat walking must have real slab under the capsule, not just clear walls.
+	for wall: Dictionary in building.walls:
+		if int(wall.floor) == floor and wall.rect.grow(0.36).has_point(point): return false
+	for stair: Dictionary in building.stairs:
+		var a: Vector3 = stair.start - building.position
+		var b: Vector3 = stair.end - building.position
+		var opening := Rect2(Vector2(a.x, a.z), Vector2.ZERO).expand(Vector2(b.x, b.z)).grow(float(stair.width) * 0.5 + 0.36)
+		# Leave flights to the explicit vertical edges, including the ground flight.
+		if opening.has_point(point): return false
+	for offset: Vector2 in [Vector2.ZERO, Vector2(0.36, 0), Vector2(-0.36, 0), Vector2(0, 0.36), Vector2(0, -0.36)]:
+		var supported := false
+		for slab: Dictionary in building.slabs:
+			if int(slab.floor) == floor and slab.rect.has_point(point + offset):
+				supported = true
+				break
+		if not supported: return false
+	return true
+
+func _floor_route(building: Dictionary, floor: int, from: Vector3, target: Vector3) -> PackedVector3Array:
+	# One bounded building grid; never allocate a grid over the entire world.
+	var origin: Vector2 = Vector2(building.position.x, building.position.z)
+	var a := Vector2(from.x, from.z) - origin
+	var b := Vector2(target.x, target.z) - origin
+	if not _floor_passable(building, floor, a) or not _floor_passable(building, floor, b): return PackedVector3Array()
+	var half: Vector2 = building.size * 0.5
+	var grid := AStarGrid2D.new()
+	grid.region = Rect2i(Vector2i((-half).floor()), Vector2i(building.size.ceil()) + Vector2i.ONE)
+	grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
+	grid.update()
+	for x in range(grid.region.position.x, grid.region.end.x):
+		for z in range(grid.region.position.y, grid.region.end.y):
+			grid.set_point_solid(Vector2i(x, z), not _floor_passable(building, floor, Vector2(x, z)))
+	var start := Vector2i(a.round())
+	var end := Vector2i(b.round())
+	if grid.is_point_solid(start) or grid.is_point_solid(end): return PackedVector3Array()
+	var points := grid.get_point_path(start, end)
+	if points.is_empty(): return PackedVector3Array()
+	points.insert(0, a)
+	points.append(b)
+	var result := PackedVector3Array()
+	for i in range(points.size()):
+		if i > 0:
+			var distance: float = points[i - 1].distance_to(points[i])
+			for sample in range(1, ceili(distance / 0.2) + 1):
+				if not _floor_passable(building, floor, points[i - 1].lerp(points[i], minf(1.0, sample * 0.2 / distance))): return PackedVector3Array()
+		result.append(Vector3(origin.x + points[i].x, floor * world.campaign.layout.FLOOR_HEIGHT, origin.y + points[i].y))
+	return result
+
+func _ground_route(from: Vector2, target: Vector2) -> PackedVector2Array:
+	var layout = world.campaign.layout
+	if from.distance_to(target) <= 256.0:
+		return layout.local_route(from, target)
+	var starts: Array[Vector2] = layout._road_access(from)
+	var ends: Array[Vector2] = layout._road_access(target)
+	if starts.is_empty() or ends.is_empty(): return PackedVector2Array()
+	var graph := AStar2D.new()
+	var ids: Dictionary = {}
+	for point: Vector2 in layout._road_nodes:
+		ids[point] = ids.size()
+		graph.add_point(ids[point], point)
+	if not ids.has(starts[0]) or not ids.has(ends[0]): return PackedVector2Array()
+	for point: Vector2 in layout._road_nodes:
+		for neighbor: Vector2 in layout._road_nodes[point]:
+			if ids.has(neighbor) and not graph.are_points_connected(ids[point], ids[neighbor]):
+				graph.connect_points(ids[point], ids[neighbor])
+	var arterial := graph.get_point_path(ids[starts[0]], ids[ends[0]])
+	if arterial.is_empty(): return PackedVector2Array()
+	var result: PackedVector2Array = layout.local_route(from, starts[0])
+	result.append_array(arterial)
+	result.append_array(layout.local_route(ends[0], target))
+	return result
+
+func _los(from: Vector3, target: Vector3) -> bool:
+	var height := Vector3(0, 0.45, 0)
+	var query := PhysicsRayQueryParameters3D.create(from + height, target + height, 1)
+	return get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+
+func interact(identity: String) -> String:
+	if not _running(): return ""
+	var owner = world.survivors.get(identity)
+	if not is_instance_valid(owner): return ""
+	var closest := ""
+	var distance := 2.5
+	for id: String in nodes:
+		if state.records[id].owner != identity or state.records[id].state == "dead": continue
+		var point: Vector3 = nodes[id].global_position
+		var d: float = owner.global_position.distance_to(point)
+		if d <= distance and _los(owner.global_position, point):
+			closest = id
+			distance = d
+	return closest
+
+func _shelter_point() -> Variant:
+	if world.campaign.shelter.is_empty(): return null
+	if world.has_method("ally_shelter_point"): return world.ally_shelter_point()
+	return world.campaign.shelter.position
+
+func _try_start_event(pending: Dictionary) -> void:
+	var id: String = pending.ally_id
+	if not nodes.has(id): return
+	var origin: Vector3 = nodes[id].global_position
+	var positions: Array[Vector3] = []
+	# Two threats is an explicitly provisional presentation choice, within model's 1..4 bound.
+	for i in range(16):
+		var angle := float(i) * TAU / 16.0
+		var candidate := origin + Vector3(cos(angle), 0, sin(angle)) * (4.5 + float(i % 3))
+		var point = _free_ground(candidate)
+		if point == null or not _los(origin, point): continue
+		var separated := true
+		for prior: Vector3 in positions:
+			if prior.distance_to(point) < 2.0: separated = false
+		if not separated: continue
+		positions.append(point)
+		if positions.size() >= 2: break
+	if positions.is_empty():
+		motion_status[id] = "blocked_event_spawn"
+		return
+	var guards: Dictionary = {}
+	for i in range(positions.size()):
+		guards["%s_g%d" % [pending.id, i]] = {"position": positions[i], "health": 60 if pending.kind == "kidnapped" else 50, "kind": "hostile" if pending.kind == "kidnapped" else "walker", "dead": false}
+	var radius: float = float(state.config.approx_radius) * 0.5
+	var approximate := origin + Vector3(radius, 0, radius * 0.2)
+	if not world.campaign.layout.bounds.has_point(Vector2(approximate.x, approximate.z)):
+		approximate = origin - Vector3(radius, 0, radius * 0.2)
+	if not state.start_event(id, str(pending.kind), origin, approximate, guards): return
+	_routes.erase(id)
+	_refresh_guards()
+	_notice("%s: pedido de socorro; localização aproximada. Resgate necessário." % state.records[id].name)
+
+func _free_ground(candidate: Vector3) -> Variant:
+	var layout = world.campaign.layout
+	var p := Vector2(candidate.x, candidate.z)
+	if not layout.passable(p): return null
+	var ground: float = layout.height_at(p)
+	# No threats materialize on roofs, unsupported terrain or a different floor.
+	if absf(ground - candidate.y) > 0.8: return null
+	var ray := PhysicsRayQueryParameters3D.create(Vector3(candidate.x, ground + 0.8, candidate.z), Vector3(candidate.x, ground - 0.5, candidate.z), 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty() or hit.normal.y < 0.7 or absf(hit.position.y - ground) > 0.3: return null
+	var point: Vector3 = hit.position
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.3
+	shape.height = 0.85
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = shape
+	query.transform = Transform3D(Basis.IDENTITY, point + Vector3(0, 0.5, 0))
+	query.collision_mask = 1 | 2 | 4
+	if not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty(): return null
+	return point
+
+func _refresh_guards() -> void:
+	var expected: Dictionary = {}
+	hostiles.clear()
+	for id: String in state.records:
+		var record: Dictionary = state.records[id]
+		if record.event.is_empty(): continue
+		for guard_id: String in record.event.guards:
+			expected[guard_id] = true
+			var saved: Dictionary = record.event.guards[guard_id]
+			if not guardnodes.has(guard_id):
+				var body := Actor.new()
+				body.name = "Guard_" + guard_id
+				body.role = saved.kind
+				body.infected_type = "walker" if saved.kind == "walker" else "hostile"
+				body.actor_kind = "infected" if saved.kind == "walker" else "survivor"
+				body.runtime = self
+				body.set_meta("guard_id", guard_id)
+				body.set_meta("event_ally_id", id)
+				add_child(body)
+				body.global_position = saved.position
+				body.aim_direction = (saved.position - record.position).normalized()
+				guardnodes[guard_id] = body
+			var guard = guardnodes[guard_id]
+			guard.health = int(saved.health)
+			guard.active = not saved.dead
+			if guard.active: hostiles.append(guard)
+	for guard_id: String in guardnodes.keys():
+		if not expected.has(guard_id):
+			guardnodes[guard_id].queue_free()
+			guardnodes.erase(guard_id)
+
+func _sync_guards() -> void:
+	for id: String in state.records:
+		var event: Dictionary = state.records[id].event
+		if event.is_empty(): continue
+		var guards: Dictionary = {}
+		for guard_id: String in event.guards:
+			if not guardnodes.has(guard_id): continue
+			var body = guardnodes[guard_id]
+			guards[guard_id] = {"position": body.global_position, "health": body.health, "kind": body.role, "dead": not body.active}
+		if not state.update_guards(id, event.id, guards):
+			push_error("Ally runtime failed to publish event guards: " + id)
+
+func _tick_guards(delta: float) -> void:
+	for guard in guardnodes.values():
+		var target: CharacterBody3D
+		var distance := INF
+		for candidate in world.survivors.values():
+			if not is_instance_valid(candidate) or candidate.get("active") == false: continue
+			var d: float = candidate.global_position.distance_to(guard.global_position)
+			if d < distance and _guard_sees(guard, candidate):
+				target = candidate
+				distance = d
+		var direction := Vector3.ZERO
+		if target != null:
+			guard.alert_state = "chase"
+			guard.memory_time = 4.0
+			guard.investigation_target = target.global_position
+			if distance <= 1.05 and guard.cooldown <= 0 and not guard.attack_pending and guard.active and guard.stun_time <= 0 and guard.knockdown_time <= 0:
+				guard.attack_time = 0.7
+				guard.cooldown = 1.6
+				guard.attack_pending = true
+				guard.attack_target = target
+		else:
+			guard.memory_time = maxf(0, guard.memory_time - delta)
+			guard.alert_state = "investigate" if guard.memory_time > 0 else "idle"
+		if guard.memory_time > 0 and distance > 1.05:
+			var offset: Vector3 = guard.investigation_target - guard.global_position
+			offset.y = 0
+			if offset.length() > 0.4: direction = _steer_safe(guard, offset.normalized())
+		guard.drive(delta, direction, 1.05 if guard.role == "walker" else 2.6)
+		if guard.attack_pending and guard.attack_time <= 0.18:
+			guard.attack_pending = false
+			var victim = guard.attack_target
+			if guard.active and guard.knockdown_time <= 0 and guard.stun_time <= 0 and is_instance_valid(victim) and victim.get("active") != false and guard.global_position.distance_to(victim.global_position) <= 1.15 and _los(guard.global_position, victim.global_position):
+				_guard_impact(guard, victim)
+
+func _guard_impact(guard, victim) -> void:
+	for identity: String in world.survivors:
+		if world.survivors[identity] != victim: continue
+		# Reuse campaign combat's real dodge/defense handling when available.
+		var contexts = world.get("contexts")
+		if contexts is Dictionary and contexts.has(identity) and contexts[identity].has_method("enemy_attack"):
+			contexts[identity].enemy_attack(guard)
+		else:
+			world.receive_damage(identity, 12)
+		return
+
+func _steer_safe(body, direction: Vector3) -> Vector3:
+	for angle: float in [0.0, PI / 4, -PI / 4, PI / 2, -PI / 2]:
+		var candidate := direction.rotated(Vector3.UP, angle)
+		var end: Vector3 = body.global_position + candidate * 0.85
+		if world.campaign.layout.passable(Vector2(end.x, end.z)) and _los(body.global_position, end): return candidate
+	return Vector3.ZERO
+
+func _avoid_infected(id: String, body, desired: Vector3) -> Vector3:
+	var nearest
+	var distance := INF
+	for enemy in world.enemies:
+		if not is_instance_valid(enemy) or not enemy.active: continue
+		var d: float = body.global_position.distance_to(enemy.global_position)
+		if d < distance and d < 11.0 and _los(body.global_position, enemy.global_position):
+			nearest = enemy
+			distance = d
+	if nearest == null: return desired
+	var sight := 7.5
+	var context = nearest.get("home")
+	if is_instance_valid(context) and context.has_method("sight_range"): sight = context.sight_range(nearest.infected_type)
+	var away: Vector3 = body.global_position - nearest.global_position
+	away.y = 0
+	away = away.normalized()
+	_routes.erase(id)
+	if distance <= sight:
+		motion_status[id] = "fleeing"
+		if nearest.has_method("hear_noise"): nearest.hear_noise(body.global_position, sight)
+		return _steer_safe(body, away)
+	if desired.dot(-away) > 0.1:
+		motion_status[id] = "avoiding"
+		return _steer_safe(body, away.rotated(Vector3.UP, PI / 3))
+	return desired
+
+func _guard_sees(guard, target) -> bool:
+	if not guard.active or not is_instance_valid(target): return false
+	var offset: Vector3 = target.global_position - guard.global_position
+	if absf(offset.y) > 1.4 or offset.length() > 7.5: return false
+	if target.has_method("is_crouching") and target.is_crouching() and offset.length() > 0.8 and guard.aim_direction.dot(offset.normalized()) < 0.1:
+		return false
+	return _los(guard.global_position, target.global_position)
+
+func can_rescue(id: String, identity: String) -> bool:
+	if not _running() or not nodes.has(id) or not state.records.has(id) or _shelter_point() == null: return false
+	var record: Dictionary = state.records[id]
+	var owner = world.survivors.get(identity)
+	if record.owner != identity or record.state not in ["kidnapped", "trapped"] or record.event.is_empty() or record.event.remaining <= 0 or not is_instance_valid(owner): return false
+	if owner.get("active") == false or owner.global_position.distance_to(nodes[id].global_position) > 2.5 or not _los(owner.global_position, nodes[id].global_position): return false
+	var alive := false
+	for guard_id: String in record.event.guards:
+		if not guardnodes.has(guard_id): return false
+		var guard = guardnodes[guard_id]
+		if not guard.active: continue
+		alive = true
+		if _guard_sees(guard, owner) or (guard.alert_state != "idle" and guard.memory_time > 0 and guard.global_position.distance_to(owner.global_position) < 12.0): return false
+	if not alive: return true
+	return record.state == "kidnapped" and owner.has_method("is_crouching") and owner.is_crouching()
+
+func _rescue_verification(id: String, event_id: String, identity: String) -> bool:
+	return state.records.has(id) and not state.records[id].event.is_empty() and state.records[id].event.id == event_id and can_rescue(id, identity)
+
+func rescue(id: String, identity: String) -> bool:
+	if not can_rescue(id, identity):
+		if _shelter_point() == null: _notice("Resgate indisponível: nenhum abrigo ativo.")
+		return false
+	var event_id: String = state.records[id].event.id
+	_sync_guards()
+	var success: bool = state.rescue(id, identity, event_id, _rescue_verification.bind(identity), _shelter_point())
+	if success:
+		_routes.erase(id)
+		refresh()
+		_notice("%s resgatado; seguindo para o abrigo ativo." % state.records[id].name)
+	return success
+
+func damage_guard(body: CharacterBody3D, amount: int, _identity: String = "") -> void:
+	if not _running() or not is_instance_valid(body) or not body in hostiles or amount < 0: return
+	if amount > 0: body.take_damage(amount)
+	_sync_guards()
+	if not body.active: hostiles.erase(body)
+
+func hear_noise(origin: Vector3, radius: float) -> void:
+	if not _running(): return
+	for body in hostiles: body.hear_noise(origin, radius)
+
+func _notice(text: String) -> void:
+	if world.has_method("_show_notice"): world._show_notice(text)

@@ -1,0 +1,43 @@
+{
+  "asset_id": "rural_beehive_stand",
+  "sha256": "6d36ee608e7b20096727ad1745202b13eb511d5034e5d4369e68f20d85d68882",
+  "meshes": 29,
+  "triangles": 348,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "method": "Unmodified Poly Haven source, UV interior strip"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "method": "Unmodified Poly Haven source, UV interior strip"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "method": "Unmodified Poly Haven source, UV interior strip"
+    }
+  ],
+  "dimensions_m_z_up": [
+    2.799999952316284,
+    0.8199999928474426,
+    1.350000023841858
+  ],
+  "method": "Original local Mixar/bpy scripted geometry",
+  "label": "Suporte rural de colmeias",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "render_manifest": "output/rural-beehive-stand/staging/render-manifest.json",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "delivery": "output/rural-beehive-stand/delivery.json",
+  "record": "docs/main/RURAL_BEEHIVE_STAND_PRODUCTION.md"
+}

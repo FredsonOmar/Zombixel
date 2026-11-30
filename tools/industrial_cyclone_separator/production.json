@@ -1,0 +1,20 @@
+{
+  "id": "industrial_cyclone_separator",
+  "owner": "fountain-follow-on-cyclone-separator",
+  "label": "Separador ciclonico industrial",
+  "created_utc": "2026-11-06T17:06:53.147830+00:00",
+  "model": "assets/environment_3d/industrial_cyclone_separator/separador_ciclonico.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original static exterior industrial cyclone separator composition: faceted closed upper cylindrical vessel, downward tapered closed cone and short closed discharge stub, top vertical exhaust neck and one short tangential rectangular inlet attached to a real facet, on a supported open steel frame with grounded feet. Artistic envelope about 2.8x2.4x4.5m revisable; choose dimensions and exact support geometry to provide finite-area planar contacts with no interpenetration. Distinct from rectangular bulk hopper and tall silo: round squat upper vessel, prominent downward cone, top neck and short side inlet. Exterior solid closed visual representation; no hollow flow path, fan, motor, dust, processing, pneumatic physics, working valves, ladder, platform, people, branding, text, collision, gameplay or engineering/load/safety certification. Original local Mixar/bpy script-authored geometry and analytical matte metal/concrete PBR, no external generation or credits.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "8f6cf54bf50720410ef6250fcb8fc067dab9f834b3a80e39b619618fb28c8c5f",
+  "meshes": 11,
+  "triangles": 324,
+  "bytes": 20620,
+  "materials": "Three analytical metal PBR roles vessel/frame/inlet; no concrete or texture maps in final export",
+  "accepted_revision": "raw-build-v2",
+  "delivery": "output/industrial-cyclone-separator/parent-delivery.json",
+  "launcher": "Abrir modelo Separador ciclonico.vbs",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

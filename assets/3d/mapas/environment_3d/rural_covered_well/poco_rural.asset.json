@@ -1,0 +1,84 @@
+{
+  "id": "rural_covered_well",
+  "label": "Poço rural coberto",
+  "sha256": "f86a195d894e9f8c167ac6d9c34d42fe0b0c90420630cec9a63fd29f29e7f8fc",
+  "meshes": 34,
+  "triangles": 3268,
+  "images": 9,
+  "bounds_gltf_xyz": [
+    [
+      -1.4249999523162842,
+      0.0,
+      -1.2100000381469727
+    ],
+    [
+      1.6200000047683716,
+      3.4500001035630703,
+      1.2100000381469727
+    ]
+  ],
+  "dimensions_m_gltf_xyz": [
+    3.0449999570846558,
+    3.4500001035630703,
+    2.4200000762939453
+  ],
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "role": "diffuse",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "role": "roughness",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "role": "normal_opengl",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "role": "diffuse",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "role": "roughness",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "role": "normal_opengl",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/roof_slates_02/roof_slates_02_diff_1k.jpg",
+      "role": "diffuse",
+      "sha256": "de3d2729ab385c5f7dd7106d3b435c737f6d2c3ea8883cea37de53cec2a34867",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/roof_slates_02/roof_slates_02_rough_1k.jpg",
+      "role": "roughness",
+      "sha256": "737f95fdbb09e49670cbce09a78fe75c18bbaed597524db832f0227df0dce2cd",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/roof_slates_02/roof_slates_02_nor_gl_1k.jpg",
+      "role": "normal_opengl",
+      "sha256": "32be0c0ba1565856156a315dc98a773d72f1a03415930657b8a8ad62bf60c1bf",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    }
+  ],
+  "recipe": "tools/rural_covered_well/build_all.py",
+  "aesthetic_approval": "pending",
+  "method": "script local Mixar/bpy"
+}

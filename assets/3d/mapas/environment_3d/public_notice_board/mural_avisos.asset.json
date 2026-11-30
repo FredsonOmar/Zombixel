@@ -1,0 +1,50 @@
+{
+  "file": "mural_avisos.glb",
+  "sha256": "fe80f6a68d4c0fb9e7976e51417dbf0f85831446b03bc22098d5881bc79159d6",
+  "raw_sha256": "b57a64e95a2d9c56cc38899fce069cc6904d085ffc33263f7b13f8679ccefe3a",
+  "method": "original local Mixar/bpy script geometry; three analytical scalar materials, no maps",
+  "meshes": 9,
+  "triangles": 108,
+  "bounds_gltf_y_up": {
+    "min": [
+      -0.8500000238418579,
+      0.0,
+      -0.25
+    ],
+    "max": [
+      0.8500000238418579,
+      2.0999999418854713,
+      0.25
+    ],
+    "extent": [
+      1.7000000476837158,
+      2.0999999418854713,
+      0.5
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "deb39a0f14136e41230c5c8dda31e1008b36399bd1af9e746acd47cbce3bc704",
+    "build_all.py": "02098867e5a9c9c1de5b63b9143543063375fb650e5ddc41bec537e9d993bdcf",
+    "audit_export.py": "dea057ffb22398413f2ef979c6f2fb937223d85156da34b80149aad4e8fcf8de",
+    "test_geometry.py": "80b6396316b3487569ff8b533f9b5a37190a0f671c5db3255883f422b92c39d3"
+  },
+  "dependency_hashes": {
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "supplementary_validation": {
+    "script": "tools/public_notice_board/validate_box_interfaces.py",
+    "script_sha256": "79a9b7db7fe9d36a1147f4a2aa0dc0a00c46f3be9cb49089c9c4642ee804597f",
+    "report": "output/public-notice-board/publication-supplement.json",
+    "report_sha256": "b0ecee7eb38179c378a656d8337698a8f80712b8f7d0094e5e66943e3266b6bc",
+    "model_sha256": "fe80f6a68d4c0fb9e7976e51417dbf0f85831446b03bc22098d5881bc79159d6"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

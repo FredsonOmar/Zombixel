@@ -1,0 +1,37 @@
+{
+  "asset_id": "road_sign_gantry",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "4700428827994faa9cd4de76817a0fa0",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "scope": "Additional static overhead road-sign gantry, two posts/pads and open-web header, two bracket-mounted directional signs. Not a confirmed road-system requirement. No road/traffic/gameplay.",
+  "printed_text_language": "English",
+  "printed_labels": [
+    "TOWN CENTER",
+    "INDUSTRIAL AREA"
+  ],
+  "method": "Original local Mixar/bpy script with authored lettering/arrows, no paid/external generation",
+  "model": "assets/environment_3d/road_sign_gantry/portico_sinalizacao.glb",
+  "launcher": "Abrir modelo Portico de sinalizacao.vbs",
+  "protected_baseline": "output/road-sign-gantry/protected-baseline.json",
+  "authorization": "Standing goal faça sem parar, sequential technical/render review no intermediate pauses, not aesthetic acceptance",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "93a51a4e9ec749d241e314f41dc5415e6583989ee0a9dd4640d2a6f8f680fb39",
+  "measured": {"meshes": 58, "browser_render_meshes": 60, "triangles": 696, "extent_gltf_xyz_y_up": [8.450000047683716, 5.0450000166893005, 1.1249999776482582]},
+  "verified": {
+    "resources": "Final current-hash audit PASS with no errors or warnings; normals/UV/tangents/indices and decoded images checked",
+    "geometry": "18 exported bounds joint checks; 12 support triangle samples; 48 diagonal endpoint intersections; 58 closed positive-volume solids; 46 clear full-assembly truss rays and 8 blocked samples, synthetic cap and floating-post controls rejected",
+    "printing": "Actual TOWN CENTER and INDUSTRIAL AREA labels/arrows visually inspected; both final GLB panel-material links and embedded PNG bytes exactly match source artwork",
+    "repeatability": "Two fresh full builds same final hash; guarded correction idempotence and mixed/hash controls passed",
+    "renders": "Four reimported Mixar EEVEE 1000px renders hash-bound, fully decoded and inspected; actual browser hero inspected",
+    "viewer": "Final VBS launcher hash, 58 authored glTF meshes and 60 render primitives reconciled; actual view buttons/full framing before and after drag/wheel; normal close/crash/unchanged reopen/owned processes and listeners cleanup passed",
+    "infrastructure": "10 viewer guard/retry/missing-model/missing-metadata/mismatch tests passed",
+    "preservation": "All eleven previous baseline GLBs byte-identical"
+  },
+  "observer_correction": "Initial browser observer incorrectly equated 58 glTF mesh objects with 60 GLTFLoader per-material render meshes. Preserved failure evidence in viewer/failure-primitive-count; derived count from final document's scene-node primitives, then full browser suite passed without model changes.",
+  "evidence_root": "output/road-sign-gantry/",
+  "visual_limits": ["Uniform analytic clean metal/concrete, simple square edges", "Simplified brackets without weld/bolt detailing", "Intentional member intersections, no structural or standardized-sign certification"],
+  "pending": ["human aesthetic review", "Godot/runtime", "collisions and LODs", "world integration"],
+  "non_duplication_review": "Current live claims, assets, backlog and known manifests reviewed; no road sign gantry found before exclusive claim. Different structure from existing pipe rack, crane, mast and hospital wayfinding."
+}

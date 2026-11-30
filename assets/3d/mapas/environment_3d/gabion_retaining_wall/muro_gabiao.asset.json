@@ -1,0 +1,37 @@
+{
+  "id": "gabion_retaining_wall",
+  "label": "Muro de gabião de pedra",
+  "sha256": "9507ddf575a0df69d9c506cece80abdd95abb2050e577328a7842fcec4a74f62",
+  "meshes": 242,
+  "triangles": 9064,
+  "bounds_gltf": [
+    [
+      -1.6299999952316284,
+      0.0,
+      -0.3799999952316284
+    ],
+    [
+      1.6299999952316284,
+      1.0439999718219042,
+      0.3799999952316284
+    ]
+  ],
+  "dimensions_gltf": [
+    3.259999990463257,
+    1.0439999718219042,
+    0.7599999904632568
+  ],
+  "provenance": {
+    "method": "Original local script-authored Mixar/bpy geometry",
+    "materials": "Analytic metal and six mineral-like colors, no image maps, no normal maps, no tangent basis required or verified"
+  },
+  "scope": "One original low straight gabion-wall module: three contiguous wire-cage cells over a narrow supported base, actual open metal lattice on front/back/ends/top with corner/frame members and separators, filled with distinct original closed faceted stones contained inside the cage. Approximate artistic envelope 3.2 x 0.7 x 1.1 m, not a user dimension limit or retaining/engineering specification. No terrain/slope, road, vegetation, water, signage, brand, gameplay, demolition variants or physics. Not a concrete wall, fence gate, storage bay or fountain. Local Mixar/bpy script geometry; existing appropriate mineral PBR or honest restrained analytic materials; no external service.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "limitations": [
+    "Regular column-like rock arrangement and open voids remain an artistic approximation.",
+    "Wire crossings/base anchors intentionally intersect as cosmetic welds; contact graph is not a zero-interpenetration or structural claim.",
+    "Finite support, containment and local cage-only gap sampling; rock fill excluded only from explicitly scoped wire-opening tests.",
+    "No terrain, gravity simulation, geotechnical specification, collision/LOD or gameplay integration."
+  ]
+}

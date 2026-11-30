@@ -1,0 +1,12 @@
+{
+  "asset_id": "nature_fallen_log",
+  "owner": "nature-assets-conversation-2026-11-06",
+  "scope": "One original standalone realistic fallen deadwood log prop with exposed broken end and restrained bark/root cues; no gameplay integration, terrain assembly, text, or edits to existing assets.",
+  "status": "delivered_pending_visual_review",
+  "method": "Local procedural mesh authoring; no external or paid generation.",
+  "canonical_model": "assets/environment_3d/nature_fallen_log/fallen_log.glb",
+  "sha256": "40c2bef89c608ee752a3d34a2cf16748a3d80cdd8438df57f1f6f88af3685d9b",
+  "integration": "not_authorized",
+  "determinism_note": "Byte-identical fresh Mixar GLB rebuild not achieved; index/position buffer bytes varied.",
+  "evidence": "output/nature-props-02/delivery_manifest.json"
+}

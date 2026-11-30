@@ -1,0 +1,474 @@
+extends Node3D
+## Render/physics residency only. Loot, actors and campaign state belong to the world.
+## Nine 128m chunks per focus; human and NPC residency have independent bounds.
+## Keep this node at the world origin; all layout coordinates are world metres.
+
+const MAX_SURVIVORS: int = 8
+const RADIUS: int = 1
+const MAX_CHUNKS: int = 72
+const MAX_ALLIES: int = 32 # Matches the persistent NPC validation bound, not party balance.
+const MAX_SHARED_CHUNKS: int = (MAX_SURVIVORS + MAX_ALLIES) * 9
+const ARCHITECTURE = preload("res://codigo/mundo/building_architecture.gd")
+const GrassField = preload("res://codigo/mundo/grass_contact_field.gd")
+const ShrubModel = preload("res://codigo/mundo/campaign_shrub_model.gd")
+
+var layout: RefCounted
+var focus: Vector3 = Vector3.ZERO
+var chunks: Dictionary = {}
+var building_nodes: Dictionary = {}
+var _materials: Dictionary = {}
+var _seed: int = -1
+var _source: int = -1
+var grass_fields: Dictionary = {}
+var grass_contact_samples: Array[Dictionary] = []
+var shrub_fields: Dictionary = {}
+var _shrub_model = ShrubModel.new()
+var _shrub_clock: float = 0.0
+
+func refresh(position: Vector3, force: bool = false) -> void:
+	var positions: Array[Vector3] = [position]
+	refresh_many(positions, force)
+
+func refresh_many(positions: Array[Vector3], force: bool = false) -> void:
+	if positions.size() > MAX_SURVIVORS:
+		push_error("StreamedEnvironment supports at most eight survivor positions")
+		return
+	_refresh_positions(positions, force)
+
+func refresh_with_allies(survivors: Array[Vector3], allies: Array[Vector3], force: bool = false) -> void:
+	if survivors.size() > MAX_SURVIVORS or allies.size() > MAX_ALLIES:
+		push_error("StreamedEnvironment interest exceeds human/NPC residency bounds")
+		return
+	var positions: Array[Vector3] = survivors.duplicate()
+	positions.append_array(allies)
+	_refresh_positions(positions, force)
+
+func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
+	if layout == null:
+		push_error("StreamedEnvironment requires a generated layout before refresh")
+		return
+	if _materials.is_empty():
+		_build_materials()
+	force = force or _seed != int(layout.seed_value) or _source != layout.get_instance_id()
+	_seed = int(layout.seed_value)
+	_source = layout.get_instance_id()
+	if not positions.is_empty():
+		focus = positions[0]
+	var wanted: Dictionary = {}
+	for at: Vector3 in positions:
+		var p: Vector2 = Vector2(at.x, at.z)
+		if not p.is_finite() or not layout.bounds.has_point(p):
+			push_error("Cannot stream a survivor outside campaign bounds: %s" % at)
+			continue
+		var center: Vector2i = layout.chunk_key(p)
+		for x in range(center.x - RADIUS, center.x + RADIUS + 1):
+			for z in range(center.y - RADIUS, center.y + RADIUS + 1):
+				var key: Vector2i = Vector2i(x, z)
+				if layout.bounds.has_point(Vector2(key) * layout.CHUNK + Vector2.ONE):
+					wanted[key] = true
+	# Free before building replacements: no one-frame accumulation of stale colliders/nodes.
+	for key: Vector2i in chunks.keys():
+		if force or not wanted.has(key):
+			for building: Dictionary in layout.chunk_data(key).buildings:
+				building_nodes.erase(building.id)
+			chunks[key].free()
+			chunks.erase(key)
+			grass_fields.erase(key)
+			shrub_fields.erase(key)
+	# A layout swap can have different IDs in the same chunks.
+	for id: String in building_nodes.keys():
+		if not is_instance_valid(building_nodes[id]):
+			building_nodes.erase(id)
+	for key: Vector2i in wanted:
+		if not chunks.has(key):
+			_build_chunk(key)
+	_update_cutaways()
+
+func _material(tint: Color, texture: String = "") -> StandardMaterial3D:
+	var material: StandardMaterial3D = StandardMaterial3D.new()
+	material.albedo_color = tint
+	material.roughness = 0.96
+	if not texture.is_empty():
+		material.albedo_texture = load(texture)
+		material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		material.uv1_triplanar = true
+		material.uv1_world_triplanar = true
+		material.uv1_scale = Vector3(0.2, 0.2, 0.2)
+	return material
+
+func _build_materials() -> void:
+	var concrete: String = "res://assets/3d/mapas/environment_3d/concrete_weathered.png"
+	_materials = {
+		"concrete": _material(Color("b6b0a0"), concrete),
+		"biome": _material(Color.WHITE, concrete),
+		"brick": _material(Color("b3a38b"), "res://assets/3d/mapas/environment_3d/brick_weathered.png"),
+		"asphalt": _material(Color("898a83"), "res://assets/3d/mapas/environment_3d/asphalt_weathered.png"),
+		"field": _material(Color("73774d"), concrete),
+		"forest": _material(Color("4c5f42"), concrete),
+		"water": _material(Color("3e6971")),
+		"shallow": _material(Color("817e5d"), concrete),
+		"roof": _material(Color("504b42"), concrete),
+		"tile_roof": _material(Color("94644a"), "res://assets/3d/mapas/environment_3d/brick_weathered.png"),
+		"industrial_roof": _material(Color("8b9692"), concrete),
+		"store_awning": _material(Color("60786c"), concrete),
+		"clinic_trim": _material(Color("4c777b")),
+		"wood_trim": _material(Color("66765a")),
+		"metal": _material(Color("5e6965")),
+		"glass": _material(Color("30474b")),
+		"paint": _material(Color("d3c9a8")),
+		"bark": _material(Color("574739")),
+		"leaves": _material(Color("394a39"))
+	}
+	_materials.biome.vertex_color_use_as_albedo = true
+	_materials.biome.vertex_color_is_srgb = true
+	for base: String in ["brick", "concrete"]:
+		for condition: String in ["weathered", "abandoned", "overgrown"]:
+			var material: StandardMaterial3D = _materials[base].duplicate()
+			if condition == "abandoned":
+				material.albedo_color *= Color(0.72, 0.68, 0.62)
+			elif condition == "overgrown":
+				material.albedo_color *= Color(0.65, 0.81, 0.63)
+			_materials[base + "_" + condition] = material
+
+func _mesh(parent: Node3D, label: String, mesh: Mesh, at: Vector3, material: Material) -> MeshInstance3D:
+	var instance: MeshInstance3D = MeshInstance3D.new()
+	instance.name = label
+	instance.mesh = mesh
+	instance.position = at
+	instance.material_override = material
+	parent.add_child(instance)
+	return instance
+
+func _box(parent: Node3D, label: String, at: Vector3, size: Vector3, material: Material, collision: bool = true) -> MeshInstance3D:
+	var holder: Node3D = parent
+	var local: Vector3 = at
+	if collision:
+		var body: StaticBody3D = StaticBody3D.new()
+		body.name = label + "Body"
+		body.position = at
+		body.collision_layer = 1
+		body.collision_mask = 0
+		parent.add_child(body)
+		var shape: BoxShape3D = BoxShape3D.new()
+		shape.size = size
+		var collider: CollisionShape3D = CollisionShape3D.new()
+		collider.shape = shape
+		body.add_child(collider)
+		holder = body
+		local = Vector3.ZERO
+	var mesh: BoxMesh = BoxMesh.new()
+	mesh.size = size
+	return _mesh(holder, label, mesh, local, material)
+
+func _rect_box(parent: Node3D, label: String, rect: Rect2, y: float, height: float, material: Material, collision: bool = true) -> MeshInstance3D:
+	var center: Vector2 = rect.get_center()
+	return _box(parent, label, Vector3(center.x, y, center.y), Vector3(rect.size.x, height, rect.size.y), material, collision)
+
+func _build_chunk(key: Vector2i) -> void:
+	var chunk: Node3D = Node3D.new()
+	chunk.name = "Chunk_%d_%d" % [key.x, key.y]
+	chunk.set_meta("chunk", key)
+	add_child(chunk)
+	chunks[key] = chunk
+	var rect: Rect2 = Rect2(Vector2(key) * layout.CHUNK, Vector2.ONE * layout.CHUNK)
+	_terrain(chunk, rect)
+	for road: Dictionary in layout.chunk_data(key).roads:
+		var road_rect: Rect2 = Rect2(road.a, Vector2.ZERO).expand(road.b).grow(float(road.width) * 0.5)
+		var clipped: Rect2 = road_rect.intersection(rect)
+		if clipped.has_area():
+			var material: Material = _materials.shallow if road.get("type", "road") == "trail" else _materials.asphalt
+			_rect_box(chunk, "Road", clipped, 0.006, 0.012, material, false)
+	_water_and_cliffs(chunk, rect)
+	for building: Dictionary in layout.chunk_data(key).buildings:
+		_build_building(chunk, building)
+	_vegetation(chunk, rect, key)
+	# A real world boundary rather than an invisible infinite floor beyond the map.
+	for x: float in [-4096.0, 4096.0]:
+		if rect.position.x <= x and rect.end.x >= x:
+			_box(chunk, "WorldEdge", Vector3(x, 4, rect.get_center().y), Vector3(0.4, 8, layout.CHUNK), _materials.forest)
+	for z: float in [-4096.0, 4096.0]:
+		if rect.position.y <= z and rect.end.y >= z:
+			_box(chunk, "WorldEdge", Vector3(rect.get_center().x, 4, z), Vector3(layout.CHUNK, 8, 0.4), _materials.forest)
+
+func _terrain(chunk: Node3D, rect: Rect2) -> void:
+	var surface: SurfaceTool = SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for x in range(8):
+		for z in range(8):
+			var a: Vector2 = rect.position + Vector2(x, z) * 16.0
+			var b: Vector2 = a + Vector2(16, 0)
+			var c: Vector2 = a + Vector2(0, 16)
+			var d: Vector2 = a + Vector2(16, 16)
+			for p: Vector2 in [a, b, c, b, d, c]:
+				surface.set_uv(p / 8.0)
+				if layout.generation_version >= 2:
+					surface.set_color(layout.terrain_color(p))
+				surface.add_vertex(Vector3(p.x, layout.height_at(p), p.y))
+	surface.generate_normals()
+	var mesh: ArrayMesh = surface.commit()
+	var region: Dictionary = layout.region_at(rect.get_center())
+	var material: Material = _materials.forest if region.type == "forest" else _materials.field
+	if layout.city.has_point(rect.get_center()):
+		material = _materials.concrete
+	if layout.generation_version >= 2:
+		material = _materials.biome
+	var ground: MeshInstance3D = _mesh(chunk, "Terrain", mesh, Vector3.ZERO, material)
+	ground.create_trimesh_collision()
+
+func _subtract(rect: Rect2, opening: Rect2) -> Array[Rect2]:
+	var cut: Rect2 = rect.intersection(opening)
+	if not cut.has_area():
+		return [rect]
+	var result: Array[Rect2] = []
+	for piece: Rect2 in [Rect2(rect.position, Vector2(rect.size.x, cut.position.y - rect.position.y)),
+		Rect2(rect.position.x, cut.end.y, rect.size.x, rect.end.y - cut.end.y),
+		Rect2(rect.position.x, cut.position.y, cut.position.x - rect.position.x, cut.size.y),
+		Rect2(cut.end.x, cut.position.y, rect.end.x - cut.end.x, cut.size.y)]:
+		if piece.has_area():
+			result.append(piece)
+	return result
+
+func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
+	for water: Dictionary in layout.water:
+		var clipped: Rect2 = water.rect.intersection(rect)
+		if not clipped.has_area():
+			continue
+		_rect_box(chunk, "WaterSurface", clipped, -0.035, 0.025, _materials.water, false)
+		var barriers: Array[Rect2] = [clipped]
+		for crossing: Dictionary in layout.crossings:
+			if crossing.water != water.id:
+				continue
+			var next: Array[Rect2] = []
+			for piece: Rect2 in barriers:
+				next.append_array(_subtract(piece, crossing.rect))
+			barriers = next
+		for piece: Rect2 in barriers:
+			var barrier: MeshInstance3D = _rect_box(chunk, "DeepWaterBarrier", piece, 1.5, 3.0, _materials.water)
+			barrier.visible = false
+	for crossing: Dictionary in layout.crossings:
+		var clipped: Rect2 = crossing.rect.intersection(rect)
+		if not clipped.has_area():
+			continue
+		_rect_box(chunk, "BridgeDeck" if crossing.type == "bridge" else "ShallowFord", clipped, -0.1, 0.2,
+			_materials.concrete if crossing.type == "bridge" else _materials.shallow)
+		if crossing.type == "bridge":
+			for z: float in [crossing.rect.position.y, crossing.rect.end.y - 0.25]:
+				var rail: Rect2 = Rect2(crossing.rect.position.x, z, crossing.rect.size.x, 0.25).intersection(rect)
+				if rail.has_area():
+					_rect_box(chunk, "BridgeParapet", rail, 0.6, 1.2, _materials.metal)
+	for cliff: Rect2 in layout.cliffs:
+		var clipped: Rect2 = cliff.intersection(rect)
+		if clipped.has_area():
+			_rect_box(chunk, "CliffFace", clipped, 6.0, 12.0, _materials.roof)
+
+func _build_building(chunk: Node3D, plan: Dictionary) -> void:
+	var building: Node3D = Node3D.new()
+	building.name = str(plan.id)
+	building.position = plan.position
+	building.set_meta("building_id", plan.id)
+	building.set_meta("authored_catalog", plan.type)
+	building.set_meta("plan", plan)
+	chunk.add_child(building)
+	building_nodes[plan.id] = building
+	for slab: Dictionary in plan.slabs:
+		var mesh: MeshInstance3D = _rect_box(building, "Floor", slab.rect, int(slab.floor) * layout.FLOOR_HEIGHT - 0.1, 0.2, _materials.concrete)
+		mesh.set_meta("floor", slab.floor)
+	for wall: Dictionary in plan.walls:
+		var material_id: String = "concrete" if plan.type in ["hospital", "clinic"] else "brick"
+		var mesh: MeshInstance3D = _rect_box(building, "Wall", wall.rect, (int(wall.floor) + 0.5) * layout.FLOOR_HEIGHT, layout.FLOOR_HEIGHT,
+			_materials[material_id + "_" + str(plan.state)])
+		mesh.set_meta("floor", wall.floor)
+	for stairs: Dictionary in plan.stairs:
+		_stair_flight(building, plan, stairs)
+	ARCHITECTURE.build_roof(self, building, plan, layout.seed_value)
+	# Ceiling collision remains present when the roof's rendering is cut away.
+	var ceiling: MeshInstance3D = _box(building, "CeilingCollision", Vector3(0, int(plan.floors) * layout.FLOOR_HEIGHT + 0.1, 0),
+		Vector3(plan.size.x, 0.2, plan.size.y), _materials.roof)
+	ceiling.visible = false
+	for floor: int in range(int(plan.floors)):
+		for x: float in [-0.34 * plan.size.x, 0.34 * plan.size.x]:
+			var window: MeshInstance3D = _box(building, "FacadeWindow", Vector3(x, floor * layout.FLOOR_HEIGHT + 1.8, plan.size.y * 0.5 + 0.02),
+				Vector3(2.4, 1.1, 0.06), _materials.glass, false)
+			window.set_meta("floor", floor)
+	ARCHITECTURE.decorate_facade(self, building, plan)
+	var sign: Label3D = Label3D.new()
+	sign.name = "BuildingSign"
+	sign.text = plan.title
+	sign.font_size = 40
+	sign.pixel_size = 0.012
+	sign.modulate = Color("dfdacb")
+	sign.position = Vector3(0, 2.6, plan.size.y * 0.5 + 0.03)
+	if plan.type == "shop":
+		sign.position = Vector3(0, 2.4, plan.size.y * 0.5 + 2.45)
+	elif plan.type == "clinic":
+		sign.position = Vector3(0, 2.75, plan.size.y * 0.5 + 0.3)
+	building.add_child(sign)
+	if plan.type == "hospital":
+		_box(building, "MedicalCross", Vector3(5, 2.0, 24.2), Vector3(0.3, 1.2, 0.1), _materials.paint, false)
+		_box(building, "MedicalCrossBar", Vector3(5, 2.0, 24.2), Vector3(1.0, 0.3, 0.1), _materials.paint, false)
+	for room: Dictionary in plan.rooms:
+		var label: Label3D = Label3D.new()
+		label.text = str(room.id).replace("_", " ")
+		label.font_size = 30
+		label.pixel_size = 0.025
+		label.rotation_degrees.x = -90
+		label.position = layout.room_position(plan, room) - plan.position + Vector3(0, 0.03, 0)
+		label.set_meta("floor", room.floor)
+		building.add_child(label)
+
+func _stair_flight(building: Node3D, plan: Dictionary, stairs: Dictionary) -> void:
+	var from: Vector3 = stairs.start - plan.position
+	var to: Vector3 = stairs.end - plan.position
+	var length: float = to.z - from.z
+	var rise: float = to.y - from.y
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = "PhysicalStairFlight_%d" % int(stairs.floor)
+	body.position = from
+	body.collision_layer = 1
+	body.collision_mask = 0
+	building.add_child(body)
+	var half: float = float(stairs.width) * 0.5
+	var shape: ConvexPolygonShape3D = ConvexPolygonShape3D.new()
+	# Continuous walkable stair support: no teleport/height hook or actor-specific step solver.
+	# Treads provide the authored staircase; the low-angle wedge prevents capsule snagging on risers.
+	shape.points = PackedVector3Array([Vector3(-half, -0.2, 0), Vector3(half, -0.2, 0),
+		Vector3(-half, 0, 0), Vector3(half, 0, 0), Vector3(-half, rise, length), Vector3(half, rise, length),
+		Vector3(-half, rise - 0.2, length), Vector3(half, rise - 0.2, length)])
+	var collision: CollisionShape3D = CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	for i in range(int(stairs.steps)):
+		var tread_length: float = length / int(stairs.steps)
+		var top: float = rise * float(i + 1) / int(stairs.steps)
+		var mesh: MeshInstance3D = _box(building, "StairTread", from + Vector3(0, top - 0.07, (i + 0.5) * tread_length),
+			Vector3(stairs.width, 0.14, tread_length), _materials.concrete, false)
+		mesh.set_meta("floor", stairs.floor)
+	for x: float in [-half, half]:
+		var rail: MeshInstance3D = _box(building, "StairHandrail", (from + to) * 0.5 + Vector3(x, 1.0, 0),
+			Vector3(0.08, 0.08, sqrt(length * length + rise * rise)), _materials.metal, false)
+		rail.rotation.x = -atan2(rise, length)
+		rail.set_meta("floor", stairs.floor)
+
+func _update_cutaways() -> void:
+	for id: String in building_nodes:
+		var building: Node3D = building_nodes[id]
+		var plan: Dictionary = building.get_meta("plan")
+		var local: Vector2 = Vector2(focus.x - building.position.x, focus.z - building.position.z)
+		var inside: bool = Rect2(-plan.size * 0.5, plan.size).grow(2.0).has_point(local)
+		var floor: int = floori((focus.y + 0.25) / layout.FLOOR_HEIGHT)
+		var state: Vector2i = Vector2i(1 if inside else 0, floor if inside else 0)
+		if building.get_meta("cutaway", Vector2i(-1, -1)) == state:
+			continue
+		building.set_meta("cutaway", state)
+		building.get_node("Roof").visible = not inside
+		for visual: Node in building.find_children("*", "VisualInstance3D", true, false):
+			if visual.has_meta("floor"):
+				visual.visible = not inside or int(visual.get_meta("floor")) <= floor
+
+func _vegetation(chunk: Node3D, _rect: Rect2, key: Vector2i) -> void:
+	for at: Vector3 in layout.vegetation_data(key):
+		# Same authored trunk + four-cloud crown as the approved isometric environment model.
+		var tree: Node3D = Node3D.new()
+		tree.name = "PeripheryTree"
+		tree.position = at
+		tree.set_meta("model_source", "isometric_world_3d.gd::_build_tree")
+		chunk.add_child(tree)
+		var trunk: CylinderMesh = CylinderMesh.new()
+		trunk.top_radius = 0.14
+		trunk.bottom_radius = 0.24
+		trunk.height = 2.8
+		_mesh(tree, "Trunk", trunk, Vector3(0, 1.4, 0), _materials.bark)
+		var trunk_collision: MeshInstance3D = _box(tree, "TreeCollision", Vector3(0, 1.4, 0), Vector3(0.4, 2.8, 0.4), _materials.bark)
+		trunk_collision.visible = false
+		for cloud: Vector4 in [Vector4(-0.55, 3.1, 0, 1), Vector4(0.45, 3.25, 0.15, 1.05), Vector4(0, 4, -0.05, 0.9), Vector4(-0.2, 2.8, -0.5, 0.8)]:
+			var crown: SphereMesh = SphereMesh.new()
+			crown.radius = cloud.w
+			crown.height = cloud.w * 1.7
+			var mesh: MeshInstance3D = _mesh(tree, "Crown", crown, Vector3(cloud.x, cloud.y, cloud.z), _materials.leaves)
+			mesh.scale = Vector3(1.1, 0.8, 0.9)
+	_tall_grass(chunk, key)
+	_shrubs(chunk, key)
+
+func _grass_site_clear(point: Vector2, clearance: float = 0.0) -> bool:
+	if not layout.bounds.grow(-4.0).has_point(point) or layout.city.has_point(point) or not layout.passable(point):
+		return false
+	var key: Vector2i = layout.chunk_key(point)
+	for segment: Dictionary in layout.chunk_data(key).roads:
+		var closest: Vector2 = Geometry2D.get_closest_point_to_segment(point, segment.a, segment.b)
+		if closest.distance_to(point) < float(segment.width) * 0.5 + 0.5 + clearance:
+			return false
+	if not layout.building_at(point).is_empty():
+		return false
+	return true
+
+func _tall_grass(chunk: Node3D, key: Vector2i) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = ("%d:tall-grass:%d:%d" % [layout.seed_value, key.x, key.y]).hash()
+	var poses: Array[Transform3D] = []
+	var colors: Array[Color] = []
+	var patches: int = 0
+	var origin: Vector2 = Vector2(key) * layout.CHUNK
+	for attempt in 28:
+		if patches >= 6:
+			break
+		var center: Vector2 = origin + Vector2(rng.randf_range(5.0, 123.0), rng.randf_range(5.0, 123.0))
+		if not _grass_site_clear(center, 3.0):
+			continue
+		patches += 1
+		for tuft in 96:
+			var angle: float = rng.randf() * TAU
+			var distance_: float = sqrt(rng.randf()) * 3.0
+			var p: Vector2 = center + Vector2(cos(angle), sin(angle)) * distance_
+			if not _grass_site_clear(p):
+				continue
+			var height_: float = rng.randf_range(0.90, 1.35)
+			var basis_: Basis = Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(rng.randf_range(0.8, 1.3), height_, rng.randf_range(0.8, 1.3)))
+			# Fixed roots sit inside the soil, below the character's sole. A root
+			# already inside the capsule cannot be excluded without moving it.
+			poses.append(Transform3D(basis_, Vector3(p.x, layout.height_at(p) - 0.02, p.y)))
+			colors.append(Color(0.30, 0.37, 0.17).lerp(Color(0.48, 0.44, 0.24), rng.randf() * 0.65))
+	if poses.is_empty():
+		return
+	var field: MultiMeshInstance3D = GrassField.new()
+	field.name = "TallGrass"
+	chunk.add_child(field)
+	field.configure(poses, colors)
+	grass_fields[key] = field
+
+func advance_grass(delta: float, samples: Array[Dictionary]) -> void:
+	grass_contact_samples.assign(samples)
+	for field: MultiMeshInstance3D in grass_fields.values():
+		field.advance(delta, samples)
+	# The same actual survivor capsules drive both systems; no proxy visitor.
+	_shrub_clock += delta
+	while _shrub_clock >= 0.05:
+		_shrub_clock -= 0.05
+		for plants: Array in shrub_fields.values():
+			for shrub: Node3D in plants:
+				shrub.advance_samples(0.05,samples)
+
+func _shrubs(chunk: Node3D, key: Vector2i) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed=("%d:campaign-shrub:%d:%d"%[layout.seed_value,key.x,key.y]).hash()
+	var planted: Array[Node3D]=[]
+	var positions: Array[Vector2]=[]
+	var origin: Vector2=Vector2(key)*layout.CHUNK
+	for attempt in 16:
+		if planted.size()>=2:break
+		var point: Vector2=origin+Vector2(rng.randf_range(5.0,123.0),rng.randf_range(5.0,123.0))
+		if not _grass_site_clear(point,2.0):continue
+		var crowded:bool=false
+		for previous:Vector2 in positions:
+			if previous.distance_to(point)<4.0:crowded=true
+		if crowded:continue
+		var template_id:int=rng.randi_range(0,17)
+		var pose:=Transform3D(Basis(Vector3.UP,rng.randf()*TAU),Vector3(point.x,layout.height_at(point),point.y))
+		var shrub:Node3D=_shrub_model.instantiate(chunk,template_id,pose)
+		planted.append(shrub)
+		positions.append(point)
+	if not planted.is_empty():shrub_fields[key]=planted
+
+func reset_grass_contact() -> void:
+	grass_contact_samples.clear()
+	for field: MultiMeshInstance3D in grass_fields.values():
+		field.reset_contact()

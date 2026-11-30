@@ -1,0 +1,302 @@
+extends SceneTree
+
+var passed: Array[String] = []
+var failed: Array[String] = []
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func check(value: bool, label: String) -> void:
+	if value:
+		passed.append(label)
+		print("PASS ", label)
+	else:
+		failed.append(label)
+		print("FAIL ", label)
+
+func _run() -> void:
+	create_timer(90.0).timeout.connect(func() -> void: quit(1))
+	var c = load("res://codigo/sistema/campaign_state.gd").new()
+	c.setup(812)
+	if not c.has_method("shelter_status"):
+		check(false, "room inspection and shared building shelter authority exists")
+	else:
+		_test_inspection(c)
+		if not c.has_method("place_bed"):
+			check(false, "placed bed and authoritative cleared-building activation exists")
+		else:
+			_test_activation(c)
+		if not c.has_method("abandon_shelter") or not c.has_method("repair_barricade"):
+			check(false, "atomic abandonment pickup and configured quiet repair exists")
+		else:
+			_test_abandon_repair(c)
+		if c.to_dict().version != 6:
+			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
+		else:
+			_test_persistence(c)
+	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
+	quit(0 if failed.is_empty() else 1)
+
+func _test_inspection(c) -> void:
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	check(c.shelter_status("a", id).checked == 0 and c.shelter_status("a", id).total == building.rooms.size(), "new player has no invented inspections")
+	c.set_position("a", p)
+	c.set_position("a", p)
+	check(c.shelter_status("a", id).checked == 1 and c.shelter_status("b", id).checked == 0 and a.map.rooms.is_empty(), "actual room visit counts once for actor without a physical map")
+	c.damage("a", 200.0)
+	c.set_position("a", c.layout.room_position(building, building.rooms[1]))
+	check(c.shelter_status("a", id).checked == 1, "downed survivor cannot inspect a room")
+	for room: Dictionary in building.rooms:
+		c.set_position("b", c.layout.room_position(building, room))
+	check(c.shelter_status("b", id).checked == building.rooms.size() and not c.shelter_status("b", id).can_activate, "complete room inspection alone cannot activate shelter")
+	c.setup(813)
+	c.add_player("b")
+	check(c.players.b.inspected_rooms.is_empty(), "explicit new campaign clears room inspection progression")
+
+func _empty(session) -> void:
+	for kind in session.inventory:
+		session.inventory[kind] = 0
+
+func _inspect(c, identity: String, building: Dictionary) -> void:
+	for room: Dictionary in building.rooms:
+		c.set_position(identity, c.layout.room_position(building, room))
+
+func _test_activation(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	a.session.inventory.bed = 2
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.set_position("a", p)
+	check(not c.place_bed("a", p + Vector3(4, 0, 0)) and a.session.inventory.bed == 2, "distant bed placement consumes nothing")
+	var wall: Dictionary = building.walls[0]
+	var center: Vector2 = wall.rect.get_center()
+	var wp: Vector3 = building.position + Vector3(center.x, wall.floor * 3.2, center.y)
+	c.set_position("a", wp + Vector3(0, 0, 1.2))
+	check(not c.place_bed("a", wp), "bed footprint cannot occupy authored walls")
+	var outside: Vector3 = building.position + Vector3(building.size.x * 0.5 - 0.2, 0, 0)
+	c.set_position("a", outside)
+	check(not c.place_bed("a", outside), "bed center near edge cannot put footprint outside building")
+	c.set_position("a", p)
+	check(c.place_bed("a", p) and a.session.inventory.bed == 1 and c.beds[id].owner == "a" and not c.place_bed("a", p), "valid bed placement consumes exactly one and cannot duplicate same site")
+	check(not c.activate_shelter("a", id), "bed does not bypass unchecked rooms or authoritative threat")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	check(not c.activate_shelter("a", id), "activation fails closed without live-infected callback")
+	c.building_threat = func(_id: String) -> bool: return true
+	check(c.shelter_status("a", id).infected and not c.activate_shelter("a", id), "any live infected in building denies activation")
+	c.building_threat = func(_id: String) -> Variant: return null
+	check(not c.activate_shelter("a", id), "malformed threat result fails closed")
+	c.building_threat = func(_id: String) -> bool: return false
+	check(not c.activate_shelter("b", id), "ally cannot borrow owner's personal room inspections")
+	check(c.shelter_status("a", id).can_activate and c.activate_shelter("a", id), "all own room visits plus bed plus authoritative clearance activate")
+	check(c.shelter.building == id and not c.shelter.legacy and a.session.shelter_built and b.session.shelter_built and not c.activate_shelter("a", id), "one active shared shelter binds all current sessions")
+	a.session.stash.scrap = 3
+	check(b.session.stash.scrap == 3 and c.shelter.stash.scrap == 3 and c.add_player("new").session.stash.scrap == 3, "depot has one shared owner including new teammates")
+	c.set_position("b", c.layout.room_position(building, building.rooms[-1]))
+	check(c.enter_shelter("b"), "active shelter access follows whole building not bed radius")
+	c.set_position("b", c.layout.room_position(building, building.rooms[0]))
+	check(b.session.in_shelter, "moving between rooms retains sheltered access")
+	c.set_position("b", building.position + Vector3(building.size.x + 10, 0, 0))
+	check(not b.session.in_shelter and not c.enter_shelter("b"), "leaving footprint revokes shared depot access")
+	c.damage("b", 200.0)
+	c.tick(15.0)
+	check(b.status == "active" and b.position == p and c.shelter.stash.scrap == 3 and c.beds.has(id), "ordinary death respawns at shared bed without deleting depot or placed bed")
+	a.session.infection = 99.99
+	c.tick(1.0)
+	check(a.status == "dead" and not c.shelter.is_empty() and b.session.shelter_built and c.beds[id].owner == "a", "bed-owner permanent death preserves team shelter and existing ownership receipt")
+	check(not c.build_shelter("a", c.layout.returns[0]), "compatibility wrapper never creates a ground shelter")
+
+func _test_abandon_repair(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	a.session.inventory.ammo = 12
+	check(not c.pickup_bed("a", id) and c.beds.has(id), "pickup capacity is checked before removing bed")
+	a.session.inventory.ammo = 0
+	check(c.pickup_bed("a", id) and a.session.inventory.bed == 1 and not c.beds.has(id) and not c.pickup_bed("a", id), "inactive site pickup returns one existing bed without duplication")
+	c.place_bed("a", p)
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.building_threat = func(_id: String) -> bool: return false
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.enter_shelter("b")
+	a.session.stash.scrap = 8
+	a.session.expand_storage()
+	c.tick(0.01)
+	check(not c.pickup_bed("a", id) and c.shelter.storage_level == 1, "active bed requires abandonment and real storage upgrade is shared")
+	a.session.stash.food = 1
+	check(not c.abandon_shelter("a") and c.beds.has(id) and a.session.in_shelter and b.session.in_shelter, "nonempty depot blocks abandonment without partial mutations")
+	a.session.stash.food = 0
+	a.session.inventory.ammo = 12
+	check(not c.abandon_shelter("a") and not c.shelter.is_empty(), "full bag blocks abandonment before losing active site")
+	a.session.inventory.ammo = 0
+	c.set_position("a", p + Vector3(20, 0, 0))
+	check(not c.abandon_shelter("a"), "abandonment requires proximity to actual bed")
+	c.set_position("a", building.entrance)
+	a.session.inventory.scrap = 1
+	c.set_barricade("a", id, building.entrance)
+	c.set_position("a", p)
+	check(c.abandon_shelter("a") and c.shelter.is_empty() and not c.beds.has(id) and a.session.inventory.bed == 1 and c.barricades.has(id), "abandon returns existing bed leaves barricade and removes active shelter")
+	check(not a.session.shelter_built and not b.session.in_shelter and a.session.storage_level == 0 and b.session.stash_capacity() == 0 and c.site_storage_levels[id] == 1, "abandon resets all sessions while retaining site upgrade investment")
+	c.place_bed("a", p)
+	check(c.activate_shelter("a", id) and c.shelter.storage_level == 1, "reactivating abandoned site restores paid storage level")
+	c.set_position("a", building.entrance)
+	c.damage_barricade(id, 25.0)
+	a.session.inventory.scrap = 4
+	check(not c.repair_barricade("a", id) and c.barricades[id].health == 75.0, "pending repair cost never means free repair")
+	c.construction_rules.repair = {"scrap": 2} # Fixture-only cost, not a gameplay default.
+	check(not c.repair_barricade("a", id), "invalid repair threat callback fails closed")
+	c.entry_under_attack = func(_id: String) -> bool: return true
+	check(not c.repair_barricade("a", id) and a.session.inventory.scrap == 4, "attack engagement blocks repair without consuming resources")
+	c.entry_under_attack = func(_id: String) -> Variant: return 0
+	check(not c.repair_barricade("a", id), "malformed attack callback result cannot authorize repair")
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.construction_rules.repair = {"scrap": 0}
+	check(not c.repair_barricade("a", id), "zero configured cost is invalid not a free repair")
+	c.construction_rules.repair = {"scrap": 2}
+	c.set_position("a", building.entrance + Vector3(0, 3.2, 0))
+	check(not c.repair_barricade("a", id), "repair validates entry proximity and floor")
+	c.set_position("a", building.entrance)
+	check(c.repair_barricade("a", id) and c.barricades[id].health == 100.0 and a.session.inventory.scrap == 2 and not c.repair_barricade("a", id), "quiet damaged barricade consumes configured cost once and restores100")
+	c.damage_barricade(id, 100.0)
+	check(not c.repair_barricade("a", id), "destroyed barricade cannot be recreated by repair")
+	c.set_entry_closed("a", id, building.entrance, true)
+	c.damage_barricade(id, 10.0)
+	check(not c.repair_barricade("a", id), "unreinforced ordinary door is not a repairable barricade")
+
+func _v5(document: Dictionary) -> Dictionary:
+	var old: Dictionary = document.duplicate(true)
+	old.version = 5
+	for field in ["construction_rules", "beds", "site_storage_levels"]:
+		old.erase(field)
+	for record: Dictionary in old.players.values():
+		record.erase("inspected_rooms")
+		record.session.version = 4
+		record.session.state.inventory.erase("bed")
+		record.session.state.stash.erase("bed")
+	if not old.shelter.is_empty():
+		old.shelter.erase("building")
+		old.shelter.erase("legacy")
+		old.shelter.stash.erase("bed")
+	return old
+
+func _test_persistence(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	c.add_player("b")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	var building: Dictionary = c.layout.hospital
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[-1])
+	var stair: Dictionary = building.stairs[0]
+	c.set_position("a", stair.start)
+	check(not c.place_bed("a", stair.start) and a.session.inventory.bed == 1, "bed footprint cannot block actual authored stair route")
+	c.set_position("a", p + Vector3(0, 0.6, 0))
+	check(not c.place_bed("a", p + Vector3(0, 0.6, 0)), "bed cannot float between authored floors")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	check(c.place_bed("a", p), "bed may be placed on a valid upper authored floor")
+	c.building_threat = func(_id: String) -> bool: return false
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	a.session.stash.scrap = 8
+	a.session.expand_storage()
+	c.construction_rules.bed = {"scrap": 2} # Explicit fixture-only pending tuning.
+	c.construction_rules.repair = {"scrap": 2}
+	var path := "user://building_shelter_model.json"
+	check(c.save_to(path) == OK, "v6 saves actual JSON with bed upperfloor and shared storage")
+	var restored = c.get_script().new()
+	restored.building_threat = func(_id: String) -> bool: return true
+	restored.entry_under_attack = func(_id: String) -> bool: return true
+	check(restored.load_from(path) == OK, "v6 real file reload validates full model")
+	if restored.players.is_empty():
+		return
+	check(restored.beds[id].position == p and restored.beds[id].owner == "a" and restored.shelter.building == id and restored.shelter.storage_level == 1 and restored.players.a.session.in_shelter, "bed ownership floor active building and upgraded depot persist")
+	check(restored.players.a.inspected_rooms == a.inspected_rooms and restored.players.b.inspected_rooms.is_empty() and restored.construction_rules == c.construction_rules, "private inspections and configured pending recipes persist exactly")
+	check(restored.building_threat.call(id) and restored.entry_under_attack.call(id), "transactional reload retains live host callbacks")
+	var data: Dictionary = c.to_dict()
+	var before: String = JSON.stringify(c.to_dict(), "", true, true)
+	var invalids: Array[Dictionary] = []
+	for mode in range(9):
+		var bad: Dictionary = data.duplicate(true)
+		match mode:
+			0: bad.players.a.inspected_rooms[id + ":00:fake"] = true
+			1: bad.players.a.inspected_rooms[bad.players.a.inspected_rooms.keys()[0]] = 1
+			2: bad.beds[id].owner = "missing"
+			3: bad.beds[id].position = [0, 200, 0]
+			4: bad.shelter.building = "invented"
+			5: bad.beds.erase(id)
+			6: bad.construction_rules.repair = {"scrap": 0}
+			7: bad.site_storage_levels.fake = 2
+			8: bad.shelter.stash.bed = -1
+		invalids.append(bad)
+	var rejected := 0
+	for bad: Dictionary in invalids:
+		if c.apply_dict(bad) == ERR_INVALID_DATA and JSON.stringify(c.to_dict(), "", true, true) == before:
+			rejected += 1
+	check(rejected == invalids.size(), "malformed inspected IDs beds recipes sites and active links reject atomically")
+	c.abandon_shelter("a")
+	check(c.save_to(path) == OK and restored.load_from(path) == OK and restored.site_storage_levels[id] == 1 and restored.shelter.is_empty(), "abandoned site investments survive actual file reload")
+	c.setup(812)
+	a = c.add_player("a")
+	var legacy: Dictionary = _v5(c.to_dict())
+	var plot := Vector3.ZERO
+	for x in range(-3800, 3800, 80):
+		for z in range(-3800, 3800, 80):
+			if c.layout.valid_base(Vector2(x, z)):
+				plot = Vector3(x, c.layout.height_at(Vector2(x, z)), z)
+				break
+		if plot != Vector3.ZERO:
+			break
+	legacy.shelter = {"position": [plot.x, plot.y, plot.z], "stash": a.session.stash.duplicate(true), "storage_level": 1}
+	legacy.shelter.stash.erase("bed")
+	legacy.shelter.stash.cure = 1
+	legacy.players.a.position = legacy.shelter.position.duplicate()
+	legacy.players.a.session.state.shelter_built = true
+	legacy.players.a.session.state.in_shelter = true
+	legacy.players.a.session.state.storage_level = 1
+	legacy.players.a.session.state.stash = legacy.shelter.stash.duplicate(true)
+	var box: String = legacy.containers.keys()[0]
+	legacy.players.a.loot[box].remaining = {}
+	check(restored.apply_dict(legacy) == OK and restored.shelter.legacy and restored.beds.is_empty() and restored.shelter.stash.cure == 1 and restored.shelter.storage_level == 1 and restored.players.a.loot[box].remaining.is_empty(), "v5 ground shelter keeps exact stash upgrade private loot and no invented bed")
+	var v4: Dictionary = legacy.duplicate(true)
+	v4.version = 4
+	for record: Dictionary in v4.players.values():
+		record.erase("loot")
+	check(c.apply_dict(v4) == OK and c.shelter.legacy and c.players.a.loot[box].remaining == v4.containers[box].remaining, "v4 shared loot migrates exactly alongside ground shelter without refilling")
+	if restored.shelter.is_empty():
+		return
+	check(restored.enter_shelter("a") and not restored.abandon_shelter("a"), "legacy radius access remains but nonempty shared depot protects abandonment")
+	restored.players.a.session.stash.cure = 0
+	var bed_count: int = restored.players.a.session.inventory.bed
+	check(restored.abandon_shelter("a") and restored.players.a.session.inventory.bed == bed_count, "legacy ground shelter abandonment invents no bed refund")
+	var bad_old: Dictionary = legacy.duplicate(true)
+	bad_old.shelter.stash.bed = 0
+	check(restored.apply_dict(bad_old) == ERR_INVALID_DATA, "legacy saves cannot smuggle even zero malformed new bed count")
+	bad_old = legacy.duplicate(true)
+	bad_old.players.a.session = a.session.to_dict()
+	bad_old.players.a.session.state.shelter_built = true
+	bad_old.players.a.session.state.in_shelter = true
+	bad_old.players.a.session.state.storage_level = 1
+	bad_old.players.a.session.state.stash = legacy.shelter.stash.duplicate(true)
+	bad_old.players.a.session.state.stash.bed = 0
+	check(restored.apply_dict(bad_old) == ERR_INVALID_DATA, "historical campaign cannot smuggle current-session bed schema")
+	DirAccess.remove_absolute(path)

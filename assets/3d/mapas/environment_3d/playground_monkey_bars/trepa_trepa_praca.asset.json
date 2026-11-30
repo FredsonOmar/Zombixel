@@ -1,0 +1,45 @@
+{
+  "file": "trepa_trepa_praca.glb",
+  "sha256": "ba38f147d31bb530a781e0bd0b3fb2cf8717e4bbee3285204458f8505e8f42ca",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 26,
+  "triangles": 312,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.5000000298023224,
+      0.0,
+      -0.49000000953674316
+    ],
+    "max": [
+      1.5000000298023224,
+      2.159999903291464,
+      0.49000000953674316
+    ],
+    "extent": [
+      3.0000000596046448,
+      2.159999903291464,
+      0.9800000190734863
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "ae450c285673bb9ededd5fe1c95e2b2d8717195c86a51de9876b87ef82f38983",
+    "build_all.py": "cae9ba67e52dd601f0682303b081e60b7b877f9f03bfaafd85f7d60fb3064544",
+    "audit_export.py": "b1f84347271793c0d77e328ada40b09d1fa31f45cae31e71e8bf6e0356043347",
+    "test_geometry.py": "648147832620efc72c1086d1f64cc21bfa5b4ee233c3d096db03831dedd57310"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none",
+  "supplementary_validation": {
+    "script": "tools/playground_monkey_bars/validate_interfaces.py",
+    "sha256": "d6ae8e58058a0920df7e6a53e3c29bbbf1626546ef45c8ce2453248cd86b42ef",
+    "report": "output/playground-monkey-bars/interface-check.json",
+    "model_sha256": "ba38f147d31bb530a781e0bd0b3fb2cf8717e4bbee3285204458f8505e8f42ca"
+  }
+}

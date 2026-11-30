@@ -1,0 +1,37 @@
+{
+  "id": "urban_phone_booth",
+  "label": "Cabine telefônica urbana",
+  "sha256": "e24dd4fb70bf3bab99b3a9abab70cb0d8c2e97b89601cdc7463dd32d588a14fe",
+  "meshes": 38,
+  "triangles": 600,
+  "bounds_gltf": [
+    [
+      -0.5249999910593033,
+      0.0,
+      -0.5249999910593033
+    ],
+    [
+      0.5249999910593033,
+      2.369999922811985,
+      0.5249999910593033
+    ]
+  ],
+  "dimensions_gltf": [
+    1.0499999821186066,
+    2.369999922811985,
+    1.0499999821186066
+  ],
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "Six analytic finishes, no image or normal maps, no tangent basis verified",
+    "glass": "Core glTF BLEND alpha approximately 0.32, not physical refraction"
+  },
+  "scope": "One original compact walk-in telephone booth with open front (no moving door): narrow supported base, four slim metal corner posts, thick closed flat canopy/fascia, two side glazing panels in actual frames, rear lower opaque panel and framed upper glazing, one cosmetic public phone attached to rear panel with handset, small neutral unmarked buttons and short supported coiled/draped cord. No lettering/logos/numbers/symbols, no real brand/model, no damaged/open-state variants beyond the single open-front composition. Approximate artistic envelope 1.05 x 1.05 x 2.35 m, not user fit limit or accessibility/engineering claim. No people, street/terrain, power/network, phone interaction, animation or gameplay. Glass explicitly alpha-blended if used, not claimed physically refractive. Local Mixar/bpy script geometry, analytic finishes or existing verified maps, no paid external generation. Distinct from bus shelter, guardhouse and newsstand.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "limitations": [
+    "Uniform finish, simple canopy, rectangular handset and polygonal draped cord.",
+    "Static open front and phone prop only; no communication, interaction, animation or gameplay.",
+    "Finite contact, seating, aperture and box-overlap checks, not continuous navigation/engineering or general cord self-intersection certification."
+  ]
+}

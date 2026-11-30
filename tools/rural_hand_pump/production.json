@@ -1,0 +1,21 @@
+{
+  "asset_id": "rural_hand_pump",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "tools/rural_hand_pump/ownership.json",
+  "scope": "One original static rural hand-pump VISUALprop on a mineral plinth: polygonal vertical cast-looking body/flange, shoulder/pivot, long horizontal side lever with separate grip, short side spout and closed downward tip. Artistic shape/dimensions, no exact manufacturer/reference/species. Solid cosmetic representations, no internal fluid passage, moving mechanism, pressure/water/electricity/health/engineering/capacity/safety claim. No well/shed/terrain/person/text/logo/symbol/animation/collision/Godot/gameplay. Separate from prior covered well/windpump/drinkingfountain; do not change those. Local script Mixar/bpy, analytical materials, no services or credits. Human appearance pending; preserve STOP/handoff/journal and existing resources.",
+  "authorization": "Continuous faça sem parar; local original environmental assets, no intermediate approval pause and no retrospective human approval or engine integration.",
+  "model": "assets/environment_3d/rural_hand_pump/bomba_manual_rural.glb",
+  "output": "output/rural-hand-pump",
+  "baseline_files": 974,
+  "human_approval": "pending",
+  "engine_gameplay_integration": "not_authorized",
+  "previous_delivery": "output/harvested-fiber-tuft/refinement-03b/delivery-independent-supplement.json",
+  "sha256": "810fa27a13ad615e89e61055ed18d66c70e96ea3ab8f98ffbbd6c7625ba4eede",
+  "meshes": 9,
+  "triangles": 236,
+  "bytes": 43652,
+  "delivery": "output/rural-hand-pump/delivery.json",
+  "record": "docs/main/RURAL_HAND_PUMP_PRODUCTION.md",
+  "launcher": "Abrir modelo Bomba manual rural.vbs"
+}

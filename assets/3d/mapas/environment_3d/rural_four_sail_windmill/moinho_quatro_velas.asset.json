@@ -1,0 +1,40 @@
+{
+  "id": "rural_four_sail_windmill",
+  "label": "Moinho rural de quatro velas",
+  "sha256": "16805012c1dfeca1ee85283f0da33776c661dd72abca30ab5b95d7e6598f7f2b",
+  "meshes": 14,
+  "triangles": 218,
+  "bytes": 18792,
+  "bounds_source_z_up": [
+    [
+      -2.5,
+      -2.0399999618530273,
+      0.0
+    ],
+    [
+      2.5,
+      1.3680000305175781,
+      7.150000095367432
+    ]
+  ],
+  "scope": "One original static traditional masonry tower windmill exterior: grounded low plinth, straight polygonal masonry tower, authored thick pyramidal or faceted conical roof, short front axle anchored on an actual planar tower face, hub and four distinct large fixed sail assemblies in a vertical plane. Each sail visibly includes a simple timber arm and restrained pale closed cloth or board panel; finite-area supports, no intersecting coplanar exterior surfaces. One plain closed cosmetic door optional; no interior, open flow channels, moving sails, gearing, grinding equipment, people, signs, logos, ruin variants, collision, gameplay or engine integration. Approximate artistic envelope tower height7m/sail span5m revisable. Distinct from existing metal multiblade rural wind pump and waterwheel mill: substantial masonry tower and four large sails. Original local Mixar/bpy script-authored geometry, analytical matte masonry/timber/cloth PBR, no external assets, generation or credits; no wind power, structural, weatherproof, load or safety certification.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "sources": [],
+  "materials": "Three analytic matte masonry/wood/cloth PBR roles; no image maps",
+  "evidence": {
+    "completion": "output/rural-four-sail-windmill/parent-completion.json",
+    "completion_sha256": "9425aadbedbc25b4ff593b6609f2ebccfad119cc8fa41c3cf63b3388a585879e",
+    "acceptance_sha256": "186e6ffeb73c01df96753f2fef39f42d9234bcdcd189be5db2ea54f02f03cd70",
+    "publisher_sha256": "e2fcbedeaa3d704c1c3bc50256876eb0ee793860ae7aac5edb0ea655abe38403"
+  },
+  "limitations": [
+    "Quatro renders do GLB exato inspecionados: base/torre octogonal/cobertura volumétrica com beiral/eixo/cubo e quatro velas grandes fixas.",
+    "Quatro braços e painéis em quartos de volta do rotor; materiais lisos e painéis rígidos planos são simplificação artística, não tecido simulado ou mecanismo operante.",
+    "Verso oculta parte do rotor pela torre e topo sobrepõe alturas das velas; frente/oblíqua e detalhe são evidência complementar, não vistas de quatro velas visíveis em todo ângulo.",
+    "Superfícies uniformes sem juntas de alvenaria/madeira/telhas, ferragens ou porta; exterior sólido sem interior, moagem, rotação, vento, colisões, LODs ou gameplay.",
+    "O builder consome specification.json, portanto esse arquivo é receita de construção e não prova independente. Pai acrescentou parent_nominal.py/parent-nominal.json separado, não consumido pelo builder; sem reconstrução do GLB válido.",
+    "Aparência estética humana, certificação de carga/vento/clima, Godot e integração pendentes."
+  ]
+}

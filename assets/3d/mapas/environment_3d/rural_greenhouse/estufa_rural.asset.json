@@ -1,0 +1,148 @@
+{
+  "asset": "estufa_rural",
+  "label": "Estufa rural",
+  "method": "Original local Mixar/bpy authored geometry",
+  "sha256": "1a8416bd98ac4e9c5a1e154d15c4122d268679fd2b241b5fb327c7c99f5d5cd8",
+  "meshes": 170,
+  "mesh_objects": 170,
+  "triangles": 1238,
+  "bounds_source_xyz": [
+    [
+      -2.617499828338623,
+      2.617499828338623
+    ],
+    [
+      -4.179999828338623,
+      4.059999942779541
+    ],
+    [
+      0.0,
+      3.6404125690460205
+    ]
+  ],
+  "units": "metres",
+  "sources": [
+    {
+      "role": "diffuse",
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "bytes": 118806,
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "official_md5": "e35597cca586150b1ab2aa9a331a39c5",
+      "decoded_format": "JPEG",
+      "decoded_mode": "RGB",
+      "width": 1024,
+      "height": 1024,
+      "channel_means": [
+        85.9762,
+        86.4451,
+        84.079
+      ],
+      "channel_stddev": [
+        3.6645,
+        3.7257,
+        3.9889
+      ],
+      "extrema": [
+        [
+          32,
+          161
+        ],
+        [
+          32,
+          162
+        ],
+        [
+          30,
+          157
+        ]
+      ],
+      "runtime_channel": "RGB sRGB",
+      "license": "CC0-1.0",
+      "provider": "Poly Haven",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    },
+    {
+      "role": "normal_opengl",
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "bytes": 110906,
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "official_md5": "9de6626758f8793b71182b892c110827",
+      "decoded_format": "JPEG",
+      "decoded_mode": "RGB",
+      "width": 1024,
+      "height": 1024,
+      "channel_means": [
+        127.6109,
+        127.4435,
+        251.2262
+      ],
+      "channel_stddev": [
+        2.7394,
+        2.7367,
+        3.2866
+      ],
+      "extrema": [
+        [
+          82,
+          157
+        ],
+        [
+          66,
+          163
+        ],
+        [
+          191,
+          255
+        ]
+      ],
+      "runtime_channel": "RGB tangent-space +Y, linear",
+      "license": "CC0-1.0",
+      "provider": "Poly Haven",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    },
+    {
+      "role": "roughness",
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "bytes": 181942,
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "official_md5": "b158eae73029ac6a849481274a0e1b35",
+      "decoded_format": "JPEG",
+      "decoded_mode": "RGB",
+      "width": 1024,
+      "height": 1024,
+      "channel_means": [
+        137.9786,
+        137.9786,
+        137.9786
+      ],
+      "channel_stddev": [
+        7.399,
+        7.399,
+        7.399
+      ],
+      "extrema": [
+        [
+          92,
+          233
+        ],
+        [
+          92,
+          233
+        ],
+        [
+          92,
+          233
+        ]
+      ],
+      "runtime_channel": "R (linear)",
+      "license": "CC0-1.0",
+      "provider": "Poly Haven",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    }
+  ],
+  "glass": "PBR analytical alpha blended; no opaque shell",
+  "scope": "Single static greenhouse; no plants, gameplay, collision, animation or Godot integration"
+}

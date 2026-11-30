@@ -1,0 +1,34 @@
+{
+  "asset_id": "scrap_metal_pickup",
+  "label": "Sucata metalica",
+  "sha256": "61b404056b726cffecbad17d787b46a8830865a76c87fdf14dbaff3fd7627ca3",
+  "meshes": 3,
+  "triangles": 240,
+  "bytes": 28868,
+  "images": 0,
+  "dimensions_m_z_up": [
+    0.4699999988079071,
+    0.28999999910593033,
+    0.05000000074505806
+  ],
+  "sources": [],
+  "method": "Original local scripted Mixar/bpy grouped scrap geometry; two analytical metallic finishes, no image sources",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/scrap_metal_pickup/publish.py": "a0ed554eb67600c7dca67575ad49f4ead220302345bc2fa9f86f6371ac76aa38",
+    "tools/scrap_metal_pickup/check_geometry.py": "c34346fb3e0cf09544ac8a64b6e9583dfba93a3f5ea0e946164b008c9071ae58",
+    "tools/transfer_hose_prop/check_geometry.py": "3679b88596083882140e1b411e1c215864724bf4a8c3ff04a9e8ee6b4eeef5c1",
+    "tools/rural_fence_stile/contact_common.py": "7eb9adfd3ad91b0bf6b6a700eee946aa66576f1a12a63d716179113f9ece4ab3",
+    "tools/bulk_material_storage_bays/test_joints.py": "9f68f0d9b2d0605ca691a6d2f8d83dcb5f5402bfd384c03016425342cd504742",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/scrap-metal-pickup/delivery.json"
+}

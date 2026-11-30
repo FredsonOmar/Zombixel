@@ -1,0 +1,38 @@
+{
+  "asset_id": "industrial_inclined_conveyor",
+  "sha256": "aa3bd288d0dbea3239d9eb9d4eb2bb94a297ef794bbcface23e0eeddac4f154c",
+  "meshes": 46,
+  "triangles": 2312,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "role": "diffuse",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "role": "roughness",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "role": "normal_opengl",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    }
+  ],
+  "dimensions_m_z_up": [
+    6.8598785400390625,
+    2.1599998474121094,
+    3.629939079284668
+  ],
+  "method": "Original local Mixar/bpy scripted geometry",
+  "label": "Esteira industrial inclinada",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "render_manifest": "output/industrial-inclined-conveyor/staging/render-manifest.json",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized"
+}

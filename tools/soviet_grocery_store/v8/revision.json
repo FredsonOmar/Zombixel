@@ -1,0 +1,31 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v8_entrance_construction",
+  "owner": "grocery-entrance-v8-local-session",
+  "baseline": "output/soviet-grocery-store/v7-door-metal/candidate/soviet_grocery_store_v7.glb",
+  "baseline_sha256": "6110605c807164e48223cc3d80132964fccfe354ddcbf3b803fa3be5b4fec63f",
+  "reference": "references/soviet-grocery-store/user-reference.png",
+  "reference_sha256": "a56e44d5d17f36480d45bd9fb062a3768fb8529b4f11252e2cc78c95de4c0416",
+  "scope": "Replace only existing entrance assembly: backing, upper glazing/transom, lower panels, uprights/crossbars, visible door-leaf perimeter, pull/supports, blank notices. No canopy, stairs, rails, walls, windows or signage changes.",
+  "envelope_Zup": {"min": [-3.89,-3.49,0.67], "max": [-1.56,-3.07,3.62]},
+  "artistic_spec": {
+    "aperture_x": [-3.85,-1.60],
+    "threshold_z": 0.70,
+    "header_top_z": 3.58,
+    "sidelight_divider_x": [-3.40,-2.07],
+    "transom_crossbar_z": 3.04,
+    "lower_panel_top_z": 1.66,
+    "main_leaf_x": [-3.35,-2.12],
+    "main_leaf_glazing_z": [1.73,2.98],
+    "pull_side": "left edge of central leaf as seen from outside; reference crop shows long vertical pull on left, not inherited right-edge pull",
+    "pull_axis_x": -3.25,
+    "pull_z": [1.45,2.18],
+    "notice_layout": "several small light/white and yellow blocks on left sidelight, two central notices, three right sidelight notices; no readable text, logos, symbols or invented wording",
+    "glazing": "authored nonsemantic muted dark brown/olive value masses and subdued warm reflection streaks, visibly glass-like rather than flat opaque grey panel; not recovered interior, photo projection or new 3D room",
+    "material": "restrained cool worn gray metal; keep value detail subordinate to actual narrow leaf profiles"
+  },
+  "preserve": "Exact approved Cyrillic sign, absent blue scrawl, all other active triangle corner records/materials/images and previous candidate bytes.",
+  "production_method": "local script-authored geometry and original raster maps only; no external generation, downloads or credits",
+  "human_visual_acceptance": "pending",
+  "integration": "not_authorized"
+}

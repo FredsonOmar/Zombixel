@@ -1,0 +1,20 @@
+{
+  "asset_id": "urban_picnic_table",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "claim": "tools/urban_picnic_table/ownership.json",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "delivery": "output/urban-picnic-table/delivery.json",
+  "record": "docs/main/URBAN_PICNIC_TABLE_PRODUCTION.md",
+  "sha256": "8a088b4fbdc60cd73e931634fc2e3bc21d9aeb13c02279b46cca43d3ad4333c0",
+  "meshes": 21,
+  "triangles": 252,
+  "preservation": "559/561 exact; two foreign Soviet-housing GLBs match review-07, observed not restored",
+  "integration": "not_authorized",
+  "scope": "One original freestanding integrated outdoor picnic table: thick spaced timber tabletop boards, two longitudinal slatted bench seats, two shared steel trestle end frames with low seated cross-supports and restrained diagonals, four grounded feet/footplates. Clear leg and seat access gaps, no backrests, umbrella, shelter, paving/terrain, food or tableware, occupants, furniture interactions or gameplay. Compact artistic dimensions, no ergonomics/load rating/engineering certification. Distinct from standalone staff benches, workbenches and market counters; optional environmental composition.",
+  "authorization": "Standing goal faça sem parar, original local structures sequentially, no intermediate appearance approval; no aesthetic acceptance, paid generation or gameplay integration.",
+  "model": "assets/environment_3d/urban_picnic_table/mesa_piquenique.glb",
+  "output": "output/urban-picnic-table",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "printed_language": "en_if_any_no_text_planned"
+}

@@ -1,0 +1,26 @@
+{
+  "id": "concrete_stepped_spillway",
+  "owner": "bus-guardhouse-dock-gantry-continuous",
+  "label": "Vertedouro escalonado seco",
+  "sha256": "3b138626f783c108e7f87f80289b362b5a8a86e8590e72cb8813b0a11e5ce718",
+  "meshes": 27,
+  "triangles": 324,
+  "materials": 2,
+  "sources": [],
+  "recipe_sha256": "63387aec1cebdfafcd2b2220937fc47b4a47eb25c6b9b00ce37c9b521ce1c2bc",
+  "visual_approval": false,
+  "method": "original local scripted geometry; analytical concrete materials",
+  "scope": "one dry stepped concrete spillway channel with upper apron, six descending solid bed steps, supported side curb segments and low outlet apron; no water, terrain, dam, gates, bridge, stairs/handrails, hydraulic function or engineering certification",
+  "measured_export_bounds_z_up": [
+    [
+      -1.600000023841858,
+      -3.500000089406967,
+      0.0
+    ],
+    [
+      1.600000023841858,
+      3.500000089406967,
+      2.379999965429306
+    ]
+  ]
+}

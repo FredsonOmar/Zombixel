@@ -1,0 +1,15 @@
+{
+  "asset_id": "industrial_open_skip",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "bbc33bea60a08a7d70e174a8a63bc2b2",
+  "claimed_utc": "2026-11-05T22:27:11.852791+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "scope": "One original static open industrial construction-waste skip: dry empty tapered steel receptacle with a real open cavity, closed thick bottom and four thick inclined walls, upper rim, two grounded longitudinal skids, restrained exterior stiffeners and solid lifting lugs attached to walls. No loose debris, truck, wheels, lid, hydraulics, branding or printed text, terrain, animation, logistics or gameplay. Optional environmental composition, approximately 3.5x1.8x1.5 metres artistic envelope, not load/transport/structural certification. Distinct from hospital bins, freight container, bulk storage bays and hopper.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "method": "Original local scripted Mixar/bpy, analytical painted and worn steel, no texture-count requirement; no new services.",
+  "source_namespace": "tools/industrial_open_skip/",
+  "asset_namespace": "assets/environment_3d/industrial_open_skip/",
+  "output_namespace": "output/industrial-open-skip/",
+  "human_approval": "pending",
+  "printed_language": "en_if_any_no_text_planned"
+}

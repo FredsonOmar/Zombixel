@@ -1,0 +1,49 @@
+{
+  "id": "neighborhood_shop_interior",
+  "label": "Loja de bairro — interior",
+  "sha256": "096417217f989a609b920c884c31b9de8cfa5807b7e254b73a409eca5bb76455",
+  "meshes": 57,
+  "triangles": 684,
+  "materials": 8,
+  "dimensions_m": {
+    "xyz_blender_z_up": [
+      8.0,
+      6.0,
+      3.18
+    ],
+    "min_xyz": [
+      -4.0,
+      -3.0,
+      -0.18
+    ],
+    "max_xyz": [
+      4.0,
+      3.0,
+      3.0
+    ]
+  },
+  "method": "local script-authored Mixar bpy geometry",
+  "units": "metres (proposed)",
+  "floor_m": [
+    8,
+    6
+  ],
+  "gondolas": 2,
+  "wall_shelf": 1,
+  "checkout": 1,
+  "textures": [
+    {
+      "source": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "license": "CC0-1.0",
+      "provider": "Poly Haven"
+    }
+  ],
+  "limitations": [
+    "No Godot import, collision, LOD, accessibility certification or exterior fit verified"
+  ],
+  "clearances_m": {
+    "between_gondola_bases": 1.18,
+    "gondola_to_checkout_x": 0.69
+  }
+}

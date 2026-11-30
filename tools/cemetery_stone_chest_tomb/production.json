@@ -1,0 +1,22 @@
+{
+  "id": "cemetery_stone_chest_tomb",
+  "owner": "fountain-follow-on-stone-tomb",
+  "label": "Túmulo elevado de pedra",
+  "created_utc": "2026-11-06T05:18:17.176506+00:00",
+  "model": "assets/environment_3d/cemetery_stone_chest_tomb/tumulo_pedra_elevado.glb",
+  "authorization": "Standing continuous original local static environmental structures, no intermediate aesthetic gate, no credits or gameplay integration",
+  "scope": "One original raised chest-shaped stone tomb environmental structure. Grounded broad low plinth, smaller stepped base, rectangular masonry chest with shallow exterior panel recesses on both long sides and one end, thick closed stone cover with beveled perimeter, and a separate plain upright head slab rigidly seated at rear on the shared plinth. One static exterior, no human remains, coffin, interior chamber or opening promised: recesses decorative and closed, body may be solid. Artistic envelope about 2.5 x 1.35 x 1.55 m revisable. Muted warm-gray mineral analytic material or suitable verified existing stone maps. No carved names, dates, writing, numerals, religious symbols, logos, ornaments, candles, flowers, fence, landscape, person, bones, animation, physics, collisions or gameplay. Original local script Mixar/bpy geometry, no specific historic monument or commercial product replica. Distinct from existing cemetery columbarium, chapel, obelisk and fountain. Not funerary construction, structural/load, watertightness, safety, historical or engineering certification.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "fa9b5a6f6c68c77ab01c1d55f5ac93560365e5a22acedab02510dee1133be184",
+  "meshes": 17,
+  "triangles": 220,
+  "bytes": 20560,
+  "dimensions_length_width_height_m": [2.5, 1.350000023841858, 1.5499999523162842],
+  "materials": "One analytic matte warm-gray mineral PBR material, zero image maps or tangent basis corners checked",
+  "evidence": "output/cemetery-stone-chest-tomb/parent-delivery.json; completion-report.json; canonical-geometry.json; parent-visual-inspection.json; browser-validation.json; browser-visual-inspection.json",
+  "preservation": "345/345 original protected files unchanged, 22 prior models intact; original baseline/STOP/claim preserved.",
+  "limitations": ["Uniform analytic mineral finish, clean edges, fine EEVEE shadow grain; no weathering or texture maps.", "Three shallow 50-mm closed decorative recesses, solid body, closed beveled lid, plain headstone; no opening, interior chamber, remains or coffin.", "Self-shadow and ground shadow retained after scoped browser light frustum/near/far/bias correction; GLB and shared renderer unchanged.", "No funerary construction/load/watertightness/engineering/safety certification. Human aesthetics, Godot, collision, LOD/gameplay integration and primary catalog pending."],
+  "claim": "tools/cemetery_stone_chest_tomb/ownership.json",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

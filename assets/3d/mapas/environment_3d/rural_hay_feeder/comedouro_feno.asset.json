@@ -1,0 +1,43 @@
+{
+  "asset_id": "rural_hay_feeder",
+  "sha256": "0560c0e99b1c35af25cd868342ba9afc6b3d0e699822d11203d13d84604a3688",
+  "meshes": 35,
+  "triangles": 420,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "method": "Unmodified Poly Haven source, UV interior strip"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "method": "Unmodified Poly Haven source, UV interior strip"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "method": "Unmodified Poly Haven source, UV interior strip"
+    }
+  ],
+  "dimensions_m_z_up": [
+    2.319999933242798,
+    1.100000023841858,
+    1.399999976158142
+  ],
+  "method": "Original local Mixar/bpy scripted geometry",
+  "label": "Comedouro rural de feno",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "render_manifest": "output/rural-hay-feeder/staging/render-manifest.json",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "delivery": "output/rural-hay-feeder/delivery.json",
+  "record": "docs/main/RURAL_HAY_FEEDER_PRODUCTION.md"
+}

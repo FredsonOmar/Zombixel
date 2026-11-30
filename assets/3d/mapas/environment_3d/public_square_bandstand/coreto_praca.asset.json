@@ -1,0 +1,39 @@
+{
+  "label": "Coreto octogonal de praça",
+  "sha256": "87423060f00e382790c2374d7c2b261cef50becc5a1ff464af2deb6236ef5c21",
+  "meshes": 132,
+  "triangles": 1636,
+  "dimensions_m_z_up": [
+    5.665249347686768,
+    6.452624559402466,
+    4.376482009887695
+  ],
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "license": "CC0-1.0 Poly Haven",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "license": "CC0-1.0 Poly Haven",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "license": "CC0-1.0 Poly Haven",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    }
+  ],
+  "analytic_materials": [
+    "Painted structural mineral",
+    "Dark iron",
+    "Muted roof metal"
+  ],
+  "method": "original geometry authored by local Mixar/bpy script",
+  "scope": "artistic exterior; no collision or integration",
+  "tangent_correction": "flip_proven_inverted_w"
+}

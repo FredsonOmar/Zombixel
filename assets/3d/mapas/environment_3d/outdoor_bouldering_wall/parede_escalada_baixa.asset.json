@@ -1,0 +1,43 @@
+{
+  "id": "outdoor_bouldering_wall",
+  "label": "Parede externa de escalada baixa",
+  "sha256": "4dc4c620e19913ad7ccb217ddadf1d5fdc14c7bf0c4c48aa504624c442e55c56",
+  "meshes": 26,
+  "triangles": 312,
+  "bounds_gltf": [
+    [
+      -1.5600000321865082,
+      0.0,
+      -1.2499999701976776
+    ],
+    [
+      1.5600000321865082,
+      2.649999976158142,
+      0.5499999821186066
+    ]
+  ],
+  "dimensions_gltf": [
+    3.1200000643730164,
+    2.649999976158142,
+    1.7999999523162842
+  ],
+  "scope": "One original freestanding low bouldering-wall environmental structure: two grounded wide transverse foundation feet, supported upright metal frame with rear bracing, two thick vertical adjacent opaque panels and a restrained arrangement of visibly projecting faceted climbing holds attached to their front faces. One design/static state, artistic envelope approximately 3.4 x 1.8 x 2.7 m, revisable, not certified playground/climbing equipment, structural/load/safety or route design. Rear bracing and panel thickness visible. No climber, ropes, harness, floor mat, landscape, building, signage, letters/digits/logos, lighting, physics, animation, climbing interaction or gameplay. Original local script-authored Mixar/bpy geometry and analytic materials or appropriate verified existing maps, not a commercial product recreation.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "Five analytic PBR materials; no image maps or tangent basis checked"
+  },
+  "evidence": {
+    "completion_sha256": "1453f928afa02d719ac7a560edec4c13d0a3148f3c3c0f845dba5629bd095218",
+    "geometry_sha256": "494dca9f2340881f68782a057af5772e6d55863dec280ec0522dcba441dfc26e",
+    "publisher_sha256": "03faa59beeb3cb036fab590ed000f3b52fffb2b56b4a2dee9922161c8bfd9d15"
+  },
+  "limitations": [
+    "Simplified planar panels, sharp metal members and repeated faceted holds, no bolts/wear/texture maps.",
+    "Artistic environmental structure; not equipment, route, load or safety certification.",
+    "Static only: no climbing interaction, collisions, LOD, animation or engine validation.",
+    "Finite triangle/contact/ray tests are not exhaustive physical acceptance.",
+    "Repeatability in the same environment; bundled exporter/runtime not independently inventoried."
+  ]
+}

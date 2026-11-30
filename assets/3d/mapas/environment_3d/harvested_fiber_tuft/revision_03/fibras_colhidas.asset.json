@@ -1,0 +1,36 @@
+{
+  "asset_id": "harvested_fiber_tuft",
+  "revision": "03B",
+  "label": "Fibras colhidas — estudo 03",
+  "sha256": "99f908175901b8d9865c83a971c0b9f25362c8f7d638bf78d431e987da6d7065",
+  "meshes": 64,
+  "triangles": 25344,
+  "bytes": 3865468,
+  "materials": 3,
+  "images": 0,
+  "dimensions_artist_m": [
+    0.16347742825746536,
+    0.02867629937827587,
+    0.008814885281026363
+  ],
+  "method": "Original local scripted Mixar/bpy;64separated solid tapered fibers with irregular layered Y offsets and Z depth. Derivative-sign tangent W correction; all non-tangent bytes identical.",
+  "human_approval": "pending",
+  "species": "not_selected",
+  "engine_gameplay_integration": "not_authorized",
+  "appearance_limits": [
+    "Still mostly longitudinal/combed and uniformly matte, not fluffy tangled fibers.",
+    "Octagonal flat surfaces and simplified tapered tips remain visible in close-up.",
+    "Layered layout is artistic; no physical support/stability/strength or botanical identity established."
+  ],
+  "datum": "Whole visual group minimum Z0; layered strands not individually grounded/contact-certified.",
+  "sources": [],
+  "geometry_report": "output/harvested-fiber-tuft/refinement-03b/final-geometry.json",
+  "geometry_report_scope": "Construction-input matching; independently supplemented after review",
+  "independent_geometry_report": "output/harvested-fiber-tuft/refinement-03b/independent-parent-geometry.json",
+  "independent_acceptance_contract": "tools/harvested_fiber_tuft/revision_03b/parent_contract.py",
+  "repeatability": "output/harvested-fiber-tuft/refinement-03b/repeatability-frame-v1.json",
+  "pixel_review": "output/harvested-fiber-tuft/refinement-03b/pixel-review-frame-a.json",
+  "previous_study": "assets/environment_3d/harvested_fiber_tuft/revision_02/fibras_colhidas.glb",
+  "previous_study_sha256": "b6f05da96cb14443efeadd5bbd4689dabcaf1db011093631e0d0ab79dabf0b28",
+  "delivery_state": "technical_volumetric_study_delivered_human_appearance_engine_pending"
+}

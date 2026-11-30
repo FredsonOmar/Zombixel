@@ -1,0 +1,21 @@
+{
+  "id": "coastal_octagonal_lighthouse",
+  "owner": "fountain-follow-on-octagonal-lighthouse",
+  "label": "Farol costeiro octogonal",
+  "created_utc": "2026-11-06T10:33:18.691678+00:00",
+  "model": "assets/environment_3d/coastal_octagonal_lighthouse/farol_costeiro_octogonal.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original compact static coastal lighthouse exterior, grounded mineral octagonal plinth, gently tapered octagonal off-white tower with one broad muted terracotta horizontal band, supported upper cornice, opaque dark blue-gray octagonal lantern housing with restrained exterior mullions and a real volumetric low pyramidal roof in terracotta. One modest closed cosmetic door panel seated on an actual tower face; solid tower and opaque lantern, no accessible interior, transparent glazing, lens or functioning light. Approximate artistic envelope 2.8 x 2.8 x 8.0 m revisable. Original local Mixar/bpy script-authored convex solids with analytic matte mineral/paint/metal PBR, no external generation or credits. One design and intact static condition only; no separate keepers house, balcony/walkway, ladder, stairs, fence, cliff/coast/water/terrain/scenery, people, text, symbols, logos, animation, emissions, light beam, collisions, physics or gameplay. Not a replica or functioning navigation aid; no optical, marine, load, wind, weather, structural or safety certification. Distinct from existing forest lookouts, utility/telecom masts, clock tower and industrial chimney.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "bf41890ebd8d0a5d26520b92a066ae0649ffc287a923e9090d580956192b8428",
+  "meshes": 16,
+  "triangles": 290,
+  "bytes": 24512,
+  "dimensions_source_xyz_m": [2.586862802505493, 2.586862802505493, 8.0],
+  "materials": "Six analytic matte PBR materials, no image maps; solid opaque lantern",
+  "evidence": "output/coastal-octagonal-lighthouse/parent-delivery.json",
+  "preservation": "314/314 baseline files unchanged at parent acceptance; central STOP preserved",
+  "limitations": ["Uniform analytic finishes, faceted silhouettes, plain cosmetic door without hardware, no weathering or maps.", "Tower solid and lantern opaque without lens, interior, emission or functional beam; not a real navigation aid.", "15 planar interfaces/75 local mutations/108 contributing triangle removals/120 distinct pairs checked; not optical/marine/engineering/safety certification.", "Original striped browser captures preserved; local shadow bias/normalBias/light-depth corrected without altering GLB/material/shared renderer, self-shadow and ground shadow retained. Elevated view is oblique, not true vertical top.", "Human appearance/Godot/collision/LOD/gameplay and primary catalog integration pending."],
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

@@ -1,0 +1,723 @@
+{
+  "schema": 1,
+  "id": "workshop_tool_trolley",
+  "asset_id": "workshop_tool_trolley",
+  "owner": "workshop-shed-approved-follow-on-continuous-service",
+  "label": "Carrinho de ferramentas",
+  "sha256": "d6a807ab0bfee920380c4b4ff498a78e42e332ad4fd2e7d676def637ed8704e8",
+  "meshes": 34,
+  "triangles": 3016,
+  "pieces": {
+    "Base": {
+      "shape": "box",
+      "min": [
+        -0.39,
+        0.2,
+        -0.23
+      ],
+      "max": [
+        0.39,
+        0.23,
+        0.23
+      ]
+    },
+    "Gabinete": {
+      "shape": "box",
+      "min": [
+        -0.38,
+        0.23,
+        -0.22
+      ],
+      "max": [
+        0.38,
+        0.9,
+        0.22
+      ]
+    },
+    "Tampo": {
+      "shape": "box",
+      "min": [
+        -0.4,
+        0.9,
+        -0.24
+      ],
+      "max": [
+        0.4,
+        0.94,
+        0.24
+      ]
+    },
+    "Gaveta_0": {
+      "shape": "box",
+      "min": [
+        -0.34,
+        0.27,
+        0.22
+      ],
+      "max": [
+        0.34,
+        0.39,
+        0.235
+      ]
+    },
+    "Puxador_0": {
+      "shape": "box",
+      "min": [
+        -0.24,
+        0.35100000000000003,
+        0.235
+      ],
+      "max": [
+        0.24,
+        0.373,
+        0.261
+      ]
+    },
+    "Gaveta_1": {
+      "shape": "box",
+      "min": [
+        -0.34,
+        0.41,
+        0.22
+      ],
+      "max": [
+        0.34,
+        0.53,
+        0.235
+      ]
+    },
+    "Puxador_1": {
+      "shape": "box",
+      "min": [
+        -0.24,
+        0.49100000000000005,
+        0.235
+      ],
+      "max": [
+        0.24,
+        0.513,
+        0.261
+      ]
+    },
+    "Gaveta_2": {
+      "shape": "box",
+      "min": [
+        -0.34,
+        0.55,
+        0.22
+      ],
+      "max": [
+        0.34,
+        0.67,
+        0.235
+      ]
+    },
+    "Puxador_2": {
+      "shape": "box",
+      "min": [
+        -0.24,
+        0.631,
+        0.235
+      ],
+      "max": [
+        0.24,
+        0.653,
+        0.261
+      ]
+    },
+    "Gaveta_3": {
+      "shape": "box",
+      "min": [
+        -0.34,
+        0.69,
+        0.22
+      ],
+      "max": [
+        0.34,
+        0.84,
+        0.235
+      ]
+    },
+    "Puxador_3": {
+      "shape": "box",
+      "min": [
+        -0.24,
+        0.8009999999999999,
+        0.235
+      ],
+      "max": [
+        0.24,
+        0.823,
+        0.261
+      ]
+    },
+    "Roda_0_0": {
+      "shape": "tube",
+      "a": [
+        -0.33499999999999996,
+        0.085,
+        -0.15
+      ],
+      "b": [
+        -0.265,
+        0.085,
+        -0.15
+      ],
+      "radius": 0.085,
+      "inner_radius": 0.025,
+      "sides": 48
+    },
+    "Eixo_0_0": {
+      "shape": "cylinder",
+      "a": [
+        -0.33499999999999996,
+        0.085,
+        -0.15
+      ],
+      "b": [
+        -0.265,
+        0.085,
+        -0.15
+      ],
+      "radius": 0.025,
+      "inner_radius": 0,
+      "sides": 48
+    },
+    "Garfo_0_0_-1": {
+      "shape": "box",
+      "min": [
+        -0.355,
+        0.06,
+        -0.16999999999999998
+      ],
+      "max": [
+        -0.33499999999999996,
+        0.19,
+        -0.13
+      ]
+    },
+    "Garfo_0_0_1": {
+      "shape": "box",
+      "min": [
+        -0.265,
+        0.06,
+        -0.16999999999999998
+      ],
+      "max": [
+        -0.245,
+        0.19,
+        -0.13
+      ]
+    },
+    "Garfo_ponte_0_0": {
+      "shape": "box",
+      "min": [
+        -0.355,
+        0.19,
+        -0.175
+      ],
+      "max": [
+        -0.245,
+        0.2,
+        -0.125
+      ]
+    },
+    "Roda_0_1": {
+      "shape": "tube",
+      "a": [
+        -0.33499999999999996,
+        0.085,
+        0.15
+      ],
+      "b": [
+        -0.265,
+        0.085,
+        0.15
+      ],
+      "radius": 0.085,
+      "inner_radius": 0.025,
+      "sides": 48
+    },
+    "Eixo_0_1": {
+      "shape": "cylinder",
+      "a": [
+        -0.33499999999999996,
+        0.085,
+        0.15
+      ],
+      "b": [
+        -0.265,
+        0.085,
+        0.15
+      ],
+      "radius": 0.025,
+      "inner_radius": 0,
+      "sides": 48
+    },
+    "Garfo_0_1_-1": {
+      "shape": "box",
+      "min": [
+        -0.355,
+        0.06,
+        0.13
+      ],
+      "max": [
+        -0.33499999999999996,
+        0.19,
+        0.16999999999999998
+      ]
+    },
+    "Garfo_0_1_1": {
+      "shape": "box",
+      "min": [
+        -0.265,
+        0.06,
+        0.13
+      ],
+      "max": [
+        -0.245,
+        0.19,
+        0.16999999999999998
+      ]
+    },
+    "Garfo_ponte_0_1": {
+      "shape": "box",
+      "min": [
+        -0.355,
+        0.19,
+        0.125
+      ],
+      "max": [
+        -0.245,
+        0.2,
+        0.175
+      ]
+    },
+    "Roda_1_0": {
+      "shape": "tube",
+      "a": [
+        0.265,
+        0.085,
+        -0.15
+      ],
+      "b": [
+        0.33499999999999996,
+        0.085,
+        -0.15
+      ],
+      "radius": 0.085,
+      "inner_radius": 0.025,
+      "sides": 48
+    },
+    "Eixo_1_0": {
+      "shape": "cylinder",
+      "a": [
+        0.265,
+        0.085,
+        -0.15
+      ],
+      "b": [
+        0.33499999999999996,
+        0.085,
+        -0.15
+      ],
+      "radius": 0.025,
+      "inner_radius": 0,
+      "sides": 48
+    },
+    "Garfo_1_0_-1": {
+      "shape": "box",
+      "min": [
+        0.245,
+        0.06,
+        -0.16999999999999998
+      ],
+      "max": [
+        0.265,
+        0.19,
+        -0.13
+      ]
+    },
+    "Garfo_1_0_1": {
+      "shape": "box",
+      "min": [
+        0.33499999999999996,
+        0.06,
+        -0.16999999999999998
+      ],
+      "max": [
+        0.355,
+        0.19,
+        -0.13
+      ]
+    },
+    "Garfo_ponte_1_0": {
+      "shape": "box",
+      "min": [
+        0.245,
+        0.19,
+        -0.175
+      ],
+      "max": [
+        0.355,
+        0.2,
+        -0.125
+      ]
+    },
+    "Roda_1_1": {
+      "shape": "tube",
+      "a": [
+        0.265,
+        0.085,
+        0.15
+      ],
+      "b": [
+        0.33499999999999996,
+        0.085,
+        0.15
+      ],
+      "radius": 0.085,
+      "inner_radius": 0.025,
+      "sides": 48
+    },
+    "Eixo_1_1": {
+      "shape": "cylinder",
+      "a": [
+        0.265,
+        0.085,
+        0.15
+      ],
+      "b": [
+        0.33499999999999996,
+        0.085,
+        0.15
+      ],
+      "radius": 0.025,
+      "inner_radius": 0,
+      "sides": 48
+    },
+    "Garfo_1_1_-1": {
+      "shape": "box",
+      "min": [
+        0.245,
+        0.06,
+        0.13
+      ],
+      "max": [
+        0.265,
+        0.19,
+        0.16999999999999998
+      ]
+    },
+    "Garfo_1_1_1": {
+      "shape": "box",
+      "min": [
+        0.33499999999999996,
+        0.06,
+        0.13
+      ],
+      "max": [
+        0.355,
+        0.19,
+        0.16999999999999998
+      ]
+    },
+    "Garfo_ponte_1_1": {
+      "shape": "box",
+      "min": [
+        0.245,
+        0.19,
+        0.125
+      ],
+      "max": [
+        0.355,
+        0.2,
+        0.175
+      ]
+    },
+    "Alca_suporte_0": {
+      "shape": "box",
+      "min": [
+        0.38,
+        0.74,
+        -0.16999999999999998
+      ],
+      "max": [
+        0.49,
+        0.78,
+        -0.13
+      ]
+    },
+    "Alca_suporte_1": {
+      "shape": "box",
+      "min": [
+        0.38,
+        0.74,
+        0.13
+      ],
+      "max": [
+        0.49,
+        0.78,
+        0.16999999999999998
+      ]
+    },
+    "Alca_barra": {
+      "shape": "box",
+      "min": [
+        0.49,
+        0.74,
+        -0.17
+      ],
+      "max": [
+        0.53,
+        0.78,
+        0.17
+      ]
+    }
+  },
+  "contacts": [
+    {
+      "child": "Gabinete",
+      "support": "Base",
+      "axis": 1
+    },
+    {
+      "child": "Tampo",
+      "support": "Gabinete",
+      "axis": 1
+    },
+    {
+      "child": "Gaveta_0",
+      "support": "Gabinete",
+      "axis": 2
+    },
+    {
+      "child": "Puxador_0",
+      "support": "Gaveta_0",
+      "axis": 2
+    },
+    {
+      "child": "Gaveta_1",
+      "support": "Gabinete",
+      "axis": 2
+    },
+    {
+      "child": "Puxador_1",
+      "support": "Gaveta_1",
+      "axis": 2
+    },
+    {
+      "child": "Gaveta_2",
+      "support": "Gabinete",
+      "axis": 2
+    },
+    {
+      "child": "Puxador_2",
+      "support": "Gaveta_2",
+      "axis": 2
+    },
+    {
+      "child": "Gaveta_3",
+      "support": "Gabinete",
+      "axis": 2
+    },
+    {
+      "child": "Puxador_3",
+      "support": "Gaveta_3",
+      "axis": 2
+    },
+    {
+      "child": "Eixo_0_0",
+      "support": "Garfo_0_0_-1",
+      "axis": 0
+    },
+    {
+      "child": "Garfo_0_0_1",
+      "support": "Eixo_0_0",
+      "axis": 0
+    },
+    {
+      "child": "Garfo_ponte_0_0",
+      "support": "Garfo_0_0_-1",
+      "axis": 1
+    },
+    {
+      "child": "Garfo_ponte_0_0",
+      "support": "Garfo_0_0_1",
+      "axis": 1
+    },
+    {
+      "child": "Base",
+      "support": "Garfo_ponte_0_0",
+      "axis": 1
+    },
+    {
+      "child": "Eixo_0_1",
+      "support": "Garfo_0_1_-1",
+      "axis": 0
+    },
+    {
+      "child": "Garfo_0_1_1",
+      "support": "Eixo_0_1",
+      "axis": 0
+    },
+    {
+      "child": "Garfo_ponte_0_1",
+      "support": "Garfo_0_1_-1",
+      "axis": 1
+    },
+    {
+      "child": "Garfo_ponte_0_1",
+      "support": "Garfo_0_1_1",
+      "axis": 1
+    },
+    {
+      "child": "Base",
+      "support": "Garfo_ponte_0_1",
+      "axis": 1
+    },
+    {
+      "child": "Eixo_1_0",
+      "support": "Garfo_1_0_-1",
+      "axis": 0
+    },
+    {
+      "child": "Garfo_1_0_1",
+      "support": "Eixo_1_0",
+      "axis": 0
+    },
+    {
+      "child": "Garfo_ponte_1_0",
+      "support": "Garfo_1_0_-1",
+      "axis": 1
+    },
+    {
+      "child": "Garfo_ponte_1_0",
+      "support": "Garfo_1_0_1",
+      "axis": 1
+    },
+    {
+      "child": "Base",
+      "support": "Garfo_ponte_1_0",
+      "axis": 1
+    },
+    {
+      "child": "Eixo_1_1",
+      "support": "Garfo_1_1_-1",
+      "axis": 0
+    },
+    {
+      "child": "Garfo_1_1_1",
+      "support": "Eixo_1_1",
+      "axis": 0
+    },
+    {
+      "child": "Garfo_ponte_1_1",
+      "support": "Garfo_1_1_-1",
+      "axis": 1
+    },
+    {
+      "child": "Garfo_ponte_1_1",
+      "support": "Garfo_1_1_1",
+      "axis": 1
+    },
+    {
+      "child": "Base",
+      "support": "Garfo_ponte_1_1",
+      "axis": 1
+    },
+    {
+      "child": "Alca_suporte_0",
+      "support": "Gabinete",
+      "axis": 0
+    },
+    {
+      "child": "Alca_suporte_1",
+      "support": "Gabinete",
+      "axis": 0
+    },
+    {
+      "child": "Alca_barra",
+      "support": "Alca_suporte_0",
+      "axis": 0
+    },
+    {
+      "child": "Alca_barra",
+      "support": "Alca_suporte_1",
+      "axis": 0
+    }
+  ],
+  "special": [
+    {
+      "kind": "wheel_axle",
+      "wheel": "Roda_0_0",
+      "axle": "Eixo_0_0",
+      "center": [
+        -0.3,
+        0.085,
+        -0.15
+      ],
+      "radius": 0.085,
+      "inner_radius": 0.025,
+      "ground": 0
+    },
+    {
+      "kind": "wheel_axle",
+      "wheel": "Roda_0_1",
+      "axle": "Eixo_0_1",
+      "center": [
+        -0.3,
+        0.085,
+        0.15
+      ],
+      "radius": 0.085,
+      "inner_radius": 0.025,
+      "ground": 0
+    },
+    {
+      "kind": "wheel_axle",
+      "wheel": "Roda_1_0",
+      "axle": "Eixo_1_0",
+      "center": [
+        0.3,
+        0.085,
+        -0.15
+      ],
+      "radius": 0.085,
+      "inner_radius": 0.025,
+      "ground": 0
+    },
+    {
+      "kind": "wheel_axle",
+      "wheel": "Roda_1_1",
+      "axle": "Eixo_1_1",
+      "center": [
+        0.3,
+        0.085,
+        0.15
+      ],
+      "radius": 0.085,
+      "inner_radius": 0.025,
+      "ground": 0
+    }
+  ],
+  "sources": [],
+  "materials": "analytical core glTF metallic/roughness, no image maps",
+  "method": "local original scripted geometry; Mixar reimport for inspection",
+  "dependencies": [
+    {
+      "path": "tools/workshop_service_batch/build.py",
+      "sha256": "2fea41877210fea716179ae013679674b071678faa1a482eadd0ad705239370b"
+    },
+    {
+      "path": "tools/build_ak47_classic.py",
+      "sha256": "fec1d778cbd1f16dbbb7fc6bea294a7afe42a7f248512e7dac898e7ab8be6a5a"
+    }
+  ],
+  "status": "authored_technical_review_pending",
+  "limitations": [
+    "Artistic dimensions, not engineering or product clone",
+    "Static cosmetic components, no mechanical function, fluids, animation or gameplay",
+    "Human appearance, Godot, collision, LOD and integration pending"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "id": "hospital_restroom",
+  "owner": "modular-staircase-waiting-room-sequence",
+  "status": "produced_awaiting_visual_approval",
+  "scope": "sanitario hospitalar em corte, duas cabines e lavatorios; nova proposta visual, sem simular uso",
+  "production_document": "docs/main/HOSPITAL_RESTROOM_PRODUCTION.md"
+}

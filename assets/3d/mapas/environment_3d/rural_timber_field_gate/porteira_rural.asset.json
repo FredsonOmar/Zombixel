@@ -1,0 +1,59 @@
+{
+  "asset_id": "rural_timber_field_gate",
+  "label": "Porteira rural dupla de madeira",
+  "sha256": "88cb70270d81edb45e8112e6ae170ae74aded476a63c7bef1f4c7a9453948c20",
+  "meshes": 24,
+  "triangles": 288,
+  "bytes": 1965744,
+  "images": 3,
+  "dimensions_m_z_up": [
+    3.5999999046325684,
+    0.4000000059604645,
+    1.5499999523162842
+  ],
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_diff_1k.jpg"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_nor_gl_1k.jpg"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_rough_1k.jpg"
+    }
+  ],
+  "method": "Original local scripted Mixar/bpy geometry; verified timber maps plus analytical mineral and dark metal",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/rural_timber_field_gate/publish.py": "6b313a67817c862d5247bbfee52631199219667de1849713c2a14491d9f46518",
+    "tools/rural_timber_field_gate/check_geometry.py": "5ec95396e430e38956070a92c740d6608c718529ce10be5fa6d616de6bee3f0a",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d",
+    "tools/rural_fence_stile/contact_common.py": "7eb9adfd3ad91b0bf6b6a700eee946aa66576f1a12a63d716179113f9ece4ab3",
+    "tools/rural_fence_stile/planar_common.py": "e3286bec91b322f844f87be04a8d6b2c0552c216a64535bbefa65f30ebcd5cef",
+    "tools/bulk_material_storage_bays/test_joints.py": "9f68f0d9b2d0605ca691a6d2f8d83dcb5f5402bfd384c03016425342cd504742"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/rural-timber-field-gate/delivery.json"
+}

@@ -1,0 +1,39 @@
+{
+  "file": "caixa_areia_praca.glb",
+  "sha256": "10954db1a3b94ae3e74bc1649f50e8c177016c1b258acf36fdf600b22bcab550",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 14,
+  "triangles": 168,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.4000000059604645,
+      0.0,
+      -1.4000000059604645
+    ],
+    "max": [
+      1.4000000059604645,
+      0.4300000015646219,
+      1.4000000059604645
+    ],
+    "extent": [
+      2.800000011920929,
+      0.4300000015646219,
+      2.800000011920929
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "190206f9cc004254f77fb79e751a07b7cb9e5555e2b5d00c62e5ab75372da9e8",
+    "build_all.py": "537d1a393f8abce4fcf73621279c7c5c792071e40be8de4a8b5889e8b1f2a17f",
+    "audit_export.py": "dd5cea8fb1fa16edb4458ed6ccaa4fa214777fb2fa3c42f7db52bdc2ef855a9f",
+    "test_geometry.py": "65b34bc0ccae9d63c61b6110d3ecb9c8c39f06bdc3e8886b6230cf6d2897a668"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

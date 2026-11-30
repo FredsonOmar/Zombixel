@@ -1,0 +1,39 @@
+{
+  "asset_id": "plaza_timber_pergola",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "31259c206e2d46e4a2588a1791500006",
+  "label": "Pérgola de madeira de praça",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "method": "Original local script-authored Mixar/bpy geometry with verified existing PBR materials; not GUI modeling or external image-to-3D generation.",
+  "authorization": "Standing user goal faça sem parar: sequential production, technical checks and render inspection without intermediate approval pauses.",
+  "scope": "One static freestanding open-slat timber pergola with six supported posts, beams, rafters, braces, metal shoes and six concrete pads. No sealed roof, benches, plants, walls, enclosing building or gameplay.",
+  "model": "assets/environment_3d/plaza_timber_pergola/pergola_praca.glb",
+  "launcher": "Abrir modelo Pergola de madeira.vbs",
+  "output": "output/plaza-timber-pergola/",
+  "protected_baseline": "output/plaza-timber-pergola/protected-baseline.json",
+  "non_duplication_review": {
+    "reviewed": ["live asset directories and ownership records", "ASSET_BACKLOG architecture and other-biomes sections", "structure_completion_batch/manifest.json", "local_railway_station/continuous-batch.json", "urban_newsstand/continuous-batch.json", "session search pergola/pergolado"],
+    "distinction": "Open slats with visible sky, no solid roof; not another bandstand, bus shelter, market pavilion or bicycle shelter.",
+    "result": "No matching existing or reserved asset found at claim time."
+  },
+  "sha256": "3506bacef3e22927cc5e9c1b40864e14abe9852943ed6be9866ba258c5f069ac",
+  "measured": {"meshes": 48, "triangles": 576, "extent_gltf_xyz_y_up": [5.800000190734863, 3.0399999991059303, 3.5]},
+  "verified": {
+    "resource": "publication-audit.json PASS, no errors or warnings; six embedded images, exported normals/UVs/tangents and indices checked",
+    "geometry": "48 closed outward solids; 159 finite contact samples; 32 open-sky rays; synthetic cap and lifted-post controls rejected",
+    "source_corrections": "Preserved RED artifacts for unsupported outer brace ends and negative signed volume; shortened brace reach and reversed winding, then GREEN",
+    "repeatability": "Two fresh serialized complete builds had the final hash; guarded tangent W correction is idempotent and rejects mixed bases/report hash mismatch",
+    "renders": "Four reimported final-hash Mixar EEVEE PNGs decoded and inspected, plus actual browser hero capture inspected",
+    "viewer": "Real VBS final canonical model hash and 48 meshes; visible view buttons, full framing, real drag/wheel and normal close/crash/unchanged reopen passed without console errors; own processes/listeners closed",
+    "infrastructure": "Seven viewer guard/retry tests passed; builder reserved/delivered/published owner paths and foreign/released rejection checked",
+    "preservation": "All nine baseline models byte-identical"
+  },
+  "evidence_root": "output/plaza-timber-pergola/",
+  "pending": ["human aesthetic review", "Godot import/runtime", "collision and LODs", "world integration"],
+  "visual_limits": ["Repeated plank texture on posts", "Simple square edges and metal shoes", "No structural certification; finite geometric samples are not physics or exhaustive intersections"],
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "gameplay_integration": "not_authorized",
+  "collision_and_lods": "pending",
+  "catalog": "Existing primary catalog preserved, no republish; isolated review launcher exercised against canonical file with close/crash/reopen cleanup."
+}

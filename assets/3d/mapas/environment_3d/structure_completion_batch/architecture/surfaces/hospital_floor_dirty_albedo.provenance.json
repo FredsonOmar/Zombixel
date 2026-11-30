@@ -1,0 +1,8 @@
+{
+  "source": "assets\\residential_quality\\textures\\concrete_floor_worn_001\\concrete_floor_worn_001_diff_1k.jpg",
+  "source_sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+  "output": "assets\\environment_3d\\structure_completion_batch\\architecture\\surfaces\\hospital_floor_dirty_albedo.png",
+  "sha256": "4d56dd52dd54aa54fdb169f90c27255f477cc5306ed5fa9d5e37ecf822e552b9",
+  "method": "deterministic Pillow blurred mineral discoloration, seed83117; authored derivative, not scan",
+  "source_license_record": "assets/residential_quality/PROVENANCE.json"
+}

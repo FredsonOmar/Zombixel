@@ -1,0 +1,26 @@
+{
+  "id": "concrete_helipad",
+  "owner": "bus-guardhouse-dock-gantry-continuous",
+  "label": "Heliponto de concreto",
+  "sha256": "1ad0dede7cac6969a2361597ae40e099fb8b7d0faafdeb93dbab72c085b1a4e9",
+  "meshes": 26,
+  "triangles": 392,
+  "materials": 3,
+  "sources": [],
+  "recipe_sha256": "35a76090b2544e4c1e11531562f3856ab2a4be11c66bcefc5813db00d56e38ec",
+  "visual_approval": false,
+  "method": "local Mixar bpy; analytic materials without textures or normal maps",
+  "scope": "Original artistic prop only; no aviation, structural or operational certification.",
+  "measured_export_bounds_z_up": [
+    [
+      -6.5,
+      -8.5,
+      0.0
+    ],
+    [
+      6.5,
+      6.5,
+      0.24999999906867743
+    ]
+  ]
+}

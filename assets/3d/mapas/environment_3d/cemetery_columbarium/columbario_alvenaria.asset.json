@@ -1,0 +1,26 @@
+{
+  "id": "cemetery_columbarium",
+  "owner": "bus-guardhouse-dock-gantry-continuous",
+  "label": "Columbário de alvenaria",
+  "sha256": "a0fca44d76ac83d50ad9dc708ea7c0b2dc57386eb2ed9dca60af99e3a5b892b6",
+  "meshes": 30,
+  "triangles": 360,
+  "materials": 3,
+  "sources": [],
+  "recipe_sha256": "7da3598732edc83f501066bbb8fd470a73fd9df3df91a3a512e7d776f57fdb63",
+  "visual_approval": false,
+  "method": "geometria original local Mixar/bpy; materiais analíticos",
+  "scope": "parede autônoma 4x3, seis nichos vazios recuados e seis placas cegas alternadas, base e capeamento; sem inscrições, urnas, restos ou símbolos",
+  "measured_export_bounds_z_up": [
+    [
+      -1.6399999856948853,
+      -0.41999998688697815,
+      0.0
+    ],
+    [
+      1.6399999856948853,
+      0.41999998688697815,
+      2.720000084489584
+    ]
+  ]
+}

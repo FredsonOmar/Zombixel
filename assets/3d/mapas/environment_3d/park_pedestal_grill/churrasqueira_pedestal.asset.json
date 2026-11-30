@@ -1,0 +1,39 @@
+{
+  "file": "churrasqueira_pedestal.glb",
+  "sha256": "a5791f8f6af96ee7d555d66ac2356f604c24750c997e63cf859f4feb345e5a0d",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 22,
+  "triangles": 264,
+  "bounds_gltf_y_up": {
+    "min": [
+      -0.41999998688697815,
+      0.0,
+      -0.3400000035762787
+    ],
+    "max": [
+      0.47000000812113285,
+      1.0,
+      0.3400000035762787
+    ],
+    "extent": [
+      0.889999995008111,
+      1.0,
+      0.6800000071525574
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "a6021cafa11399f988f68799aa1e93652cfadf77a6d44c23f592f3d6c6367dda",
+    "build_all.py": "cac58ea831e947d2086d9ce7dd7461cf5492152110567929927b5f256b986cbe",
+    "audit_export.py": "8a6e8b39fb605b75d834f789793965787c90cff38972d490861470d9ab8d9c52",
+    "test_geometry.py": "c111d43dd7fb4f96b23af5828e06a1b84edb6d740b25c7cdb011823e5262c27c"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

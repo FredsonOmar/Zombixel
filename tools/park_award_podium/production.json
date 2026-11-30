@@ -1,0 +1,32 @@
+{
+  "asset_id": "park_award_podium",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "2d6849111b2e41dcb4cd780dd8593646",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/park_award_podium/podio_tres_niveis.glb",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance/engine/gameplay integration/paid services. Preserve STOP engine/regression pause; local offline authoring/resource/render/viewer allowed.",
+  "scope": "One original static outdoor awards podium with low grounded slab and three contiguous side-by-side rectangular solid standing tiers, central highest/left middle/right lowest. SourceZup Slab x[-1.65,1.65] y[-.70,.70] z[0,.10]; TierLeft x[-1.5,-.5] y[-.6,.6] z[.10,.60]; TierCenter x[-.5,.5] y[-.6,.6] z[.10,.85]; TierRight x[.5,1.5] y[-.6,.6] z[.10,.40]. Four closed boxes; three full bottom/slab footprints, two vertical tier-to-tier interfaces over shared lower height. Artistic3.3x1.4x.85m revisable, not sports accessibility/load/safety/engineering. Two scalar analytical materials: neutral dark mineral slab, muted blue-green matte painted tiers. No maps. No numbers/text/logo/medals/flags/people/stairs/handrails/terrain/roof/lights/animation/physics/gameplay/credits.",
+  "method": "Original local Mixar/bpy script-authored geometry, two analytical scalar material factors, no generator/credits",
+  "non_duplication": "Current docs/tool JSON claims/manifest/production/physical directories and session search for podium/podio/premiacao no equivalent. Distinct from gameplay stage, stepping pods and four-way skate funbox; no previous namespace modified.",
+  "protected_baseline": "output/park-award-podium/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "0d0b60ea769976f0d985994f4d2051f114e3762fa5d237dd760c86a1f8d16125",
+  "meshes": 4,
+  "triangles": 48,
+  "dimensions_width_depth_height_m": [3.299999952316284, 1.399999976158142, 0.8500000238418579],
+  "technical_evidence": "Current final resource zero errors/warnings, two fresh full pipelines byte-identical; uniform W repair measured and hash-proven/idempotence/mixed/hash controls. Four proven closed oriented convex boxes,6 SAT/coplanar pairs plus12 pair controls;5 fixed-footprint contacts (three full slab/tier bases and two vertical tier-side interfaces),25 removal/gap/penetration/positive-partial-nominal-coverage controls and20 effective contact-triangle removals. Full slab grounding/7 datum-removal-bottom controls,16 shape mutations,10 consumed-material mutations. 125 top/slab rays and35 underside rays with removed/raised negatives,6 height-transition pairs,114 front/back/riser rays with removed controls,9 above-top clear segments with triangle blockers. Original unit attributes and144 normal-winding corners verified; high-to-low order Center/Left/Right explicitly checked by independent vertices and first-hit height observations. Actual builder/pipeline guards/publication/viewer/process-identity passed. Nominal assembly-footprint loss is not a claim that physical support on a larger slab disappears.",
+  "protected_previous_models_unchanged": 40,
+  "launcher": "Abrir modelo Podio externo de tres niveis.vbs",
+  "browser_evidence": "output/park-award-podium/viewer/browser-validation.json; four screenshots parent-inspected against canonical hash;4meshes/presets/framing/orbit/zoom/close/crash/unchanged-reopen and exact owned browser/supervisor/listener cleanup passed",
+  "visual_limitations": "Three plain hard-edged standing blocks on a dark thin slab, two uniform analytical materials without grain/bevels/wear/numbers/hardware. Offline subtle contact shadows/grain; browser has brighter warmer lighting, simple angular self-shadow and conservative sphere fit. Overhead view mainly shows footprint and does not establish tier heights by itself; front/oblique show the elevations. No user appearance/structural/sport/accessibility or engine acceptance.",
+  "historical_log_limit": "Worker authoring-01 build.log is a summary rather than full stdout/stderr; its standalone guard probe did not execute. Parent subsequently ran actual entry-point guard tests, validated-01 and two fresh full pipeline builds with captured subprocess output. These are new evidence, not reconstruction of the original raw run log.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

@@ -1,0 +1,39 @@
+{
+  "id": "industrial_three_sawtooth_hall",
+  "label": "Pavilhao industrial com tres sheds",
+  "sha256": "9ab01ef579e8c00dace3743dcfe0629a8dda1f1d998fc6d9a85311ba300b750c",
+  "meshes": 10,
+  "triangles": 108,
+  "bytes": 11664,
+  "bounds_source_z_up": [
+    [
+      -4.300000190734863,
+      -3.299999952316284,
+      0.0
+    ],
+    [
+      4.300000190734863,
+      3.299999952316284,
+      4.199999809265137
+    ]
+  ],
+  "scope": "One original static small industrial production-hall exterior with exactly three geometric sawtooth roof modules in a longitudinal series, clear sloping mineral/metal faces and vertical opaque clerestory-like faces, grounded low foundation, solid rectangular building body, one closed loading door and one small closed personnel door if useful. Approximate artistic envelope8.6x7x4.3m revisable. Distinct from gabled workshop shed, vaulted masonry storehouse and flat fire-station hall: the three repeated tooth profiles and vertical clerestory rhythm are the main authored silhouette. Roof modules are closed convex triangular prisms or equivalent true finite-thickness geometry on the body; no hollow interiors, actual roof lights or ventilation channels promised. Opaque panels only, no transparency masking a nonexistent interior. No machinery, factory process, stacks, pipe network, goods, people, signs, logos, text, vehicles, terrain, animation, collision, gameplay or integration. Original local Mixar/bpy script-authored geometry with analytical matte plaster/roof/door/dark-panel PBR, no external assets, services or credits; no drainage, daylight, thermal, structural, occupancy or safety certification. Additional artistic composition, not approved gameplay requirement.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "sources": [],
+  "materials": "Five analytic foundation/wall/roof/panel/door PBR roles; no image maps",
+  "evidence": {
+    "completion": "output/industrial-three-sawtooth-hall/parent-completion.json",
+    "completion_sha256": "8d0c5448d20a53c17da37abb2e26a7afbe78cb37d1be46579e2dc0804e0279c1",
+    "acceptance_sha256": "049ea951d7dfad07fc6bdeed986f9d76711b1f9670371351fbb581170e739dba",
+    "publisher_sha256": "4a016c618f4b9a3ba825932966411255dd41d25d75556e678874580a93c25c07"
+  },
+  "limitations": [
+    "Quatro renders capture02 inspecionados: três dentes reais na silhueta lateral, rampas longitudinais largas, três painéis altos opacos e duas portas frontais cosméticas, conjunto completo nas vistas gerais.",
+    "Verso/roof_oblique tornam três painéis legíveis; frente mostra principalmente rampas/triângulos laterais. Roof_oblique é recorte intencional de cobertura, não vista geral.",
+    "Módulos são sólidos apoiados no corpo; encontram-se entre si apenas por arestas de transição enquanto suas bases têm apoio pleno. Painéis presos às faces verticais, não vidro transparente.",
+    "Acabamento simples liso/quinas retas, sem telhas, caixilhos, ferragens, calhas ou drenagem; sombras e materiais com contraste moderado, não realismo ou desempenho térmico comprovado.",
+    "Sem interior, claraboias abertas, ventilação funcional, máquinas, colisões, LODs ou gameplay; aprovação estética humana, Godot e integração pendentes."
+  ]
+}

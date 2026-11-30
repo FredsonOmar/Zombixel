@@ -1,0 +1,14 @@
+{
+  "source_path": "C:\\CommandDeck\\hermes\\image_cache\\uploads\\193673a5_image.png",
+  "path": "C:\\Projects\\jogo godot 2\\references\\commercial_office_tower\\finish-detail\\193673a5_image.png",
+  "sha256": "0c241652377ac50e99cf7c7202da7b6ff81eba26da1b553e71bf51be1e91cb5d",
+  "dimensions": [
+    617,
+    1024
+  ],
+  "source": "close fornecido pelo usuario em resposta ao pedido de detalhe dos pilares/frisos",
+  "role": "referencia de acabamento, encontros e estilo grafico realista para o edificio, explicitamente escolhida pelo usuario; nao substitui composicao, altura ou exclusoes da referencia arquitetonica principal",
+  "visible": "superficie cinza predominantemente lisa e fosca/acetinada; variacao fina, marcas discretas verticais, juntas e sujeira localizada junto aos encontros",
+  "not_established": "substrato, tinta/ligacao construtiva, escala real e aparencia de superficies ocultas nao confirmados",
+  "scope": "direcao visual realista registrada: materiais com leitura natural, rugosidade e variacao fina, desgaste discreto e luz/reflexos coerentes; evitar aspecto plastico/cartunesco e nao pintar sombras da referencia nas texturas. Preservar dez pavimentos, interiores e exclusoes; modelo ainda nao alterado nesta confirmacao"
+}

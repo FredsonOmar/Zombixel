@@ -1,0 +1,850 @@
+{
+  "source_coordinate_system": "Z-up",
+  "units": "Artistic nominal metres, revisable",
+  "parts": {
+    "foundation": {
+      "vertices": [
+        [
+          -3.2,
+          -2.2,
+          0
+        ],
+        [
+          3.2,
+          -2.2,
+          0
+        ],
+        [
+          3.2,
+          2.2,
+          0
+        ],
+        [
+          -3.2,
+          2.2,
+          0
+        ],
+        [
+          -3.2,
+          -2.2,
+          0.2
+        ],
+        [
+          3.2,
+          -2.2,
+          0.2
+        ],
+        [
+          3.2,
+          2.2,
+          0.2
+        ],
+        [
+          -3.2,
+          2.2,
+          0.2
+        ]
+      ],
+      "faces": [
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          4,
+          5,
+          6,
+          7
+        ],
+        [
+          0,
+          1,
+          5,
+          4
+        ],
+        [
+          1,
+          2,
+          6,
+          5
+        ],
+        [
+          2,
+          3,
+          7,
+          6
+        ],
+        [
+          3,
+          0,
+          4,
+          7
+        ]
+      ],
+      "material": "foundation",
+      "role": "Ground-supported base"
+    },
+    "body": {
+      "vertices": [
+        [
+          -3,
+          -2,
+          0.2
+        ],
+        [
+          3,
+          -2,
+          0.2
+        ],
+        [
+          3,
+          2,
+          0.2
+        ],
+        [
+          -3,
+          2,
+          0.2
+        ],
+        [
+          -3,
+          -2,
+          3.2
+        ],
+        [
+          3,
+          -2,
+          3.2
+        ],
+        [
+          3,
+          2,
+          3.2
+        ],
+        [
+          -3,
+          2,
+          3.2
+        ]
+      ],
+      "faces": [
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          4,
+          5,
+          6,
+          7
+        ],
+        [
+          0,
+          1,
+          5,
+          4
+        ],
+        [
+          1,
+          2,
+          6,
+          5
+        ],
+        [
+          2,
+          3,
+          7,
+          6
+        ],
+        [
+          3,
+          0,
+          4,
+          7
+        ]
+      ],
+      "material": "plaster",
+      "role": "Solid closed masonry exterior"
+    },
+    "hip_roof": {
+      "vertices": [
+        [
+          -3.3,
+          -2.3,
+          3.2
+        ],
+        [
+          3.3,
+          -2.3,
+          3.2
+        ],
+        [
+          3.3,
+          2.3,
+          3.2
+        ],
+        [
+          -3.3,
+          2.3,
+          3.2
+        ],
+        [
+          -1,
+          0,
+          4.6
+        ],
+        [
+          1,
+          0,
+          4.6
+        ]
+      ],
+      "faces": [
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          0,
+          1,
+          5,
+          4
+        ],
+        [
+          1,
+          2,
+          5
+        ],
+        [
+          2,
+          3,
+          4,
+          5
+        ],
+        [
+          3,
+          0,
+          4
+        ]
+      ],
+      "material": "roof",
+      "role": "Closed convex hip-roof volume, four sloping faces and a two-metre ridge"
+    },
+    "door_left": {
+      "vertices": [
+        [
+          -0.68,
+          -2.045,
+          0.2
+        ],
+        [
+          0,
+          -2.045,
+          0.2
+        ],
+        [
+          0,
+          -2,
+          0.2
+        ],
+        [
+          -0.68,
+          -2,
+          0.2
+        ],
+        [
+          -0.68,
+          -2.045,
+          2.35
+        ],
+        [
+          0,
+          -2.045,
+          2.35
+        ],
+        [
+          0,
+          -2,
+          2.35
+        ],
+        [
+          -0.68,
+          -2,
+          2.35
+        ]
+      ],
+      "faces": [
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          4,
+          5,
+          6,
+          7
+        ],
+        [
+          0,
+          1,
+          5,
+          4
+        ],
+        [
+          1,
+          2,
+          6,
+          5
+        ],
+        [
+          2,
+          3,
+          7,
+          6
+        ],
+        [
+          3,
+          0,
+          4,
+          7
+        ]
+      ],
+      "material": "door",
+      "role": "Left closed opaque door leaf"
+    },
+    "door_right": {
+      "vertices": [
+        [
+          0,
+          -2.045,
+          0.2
+        ],
+        [
+          0.68,
+          -2.045,
+          0.2
+        ],
+        [
+          0.68,
+          -2,
+          0.2
+        ],
+        [
+          0,
+          -2,
+          0.2
+        ],
+        [
+          0,
+          -2.045,
+          2.35
+        ],
+        [
+          0.68,
+          -2.045,
+          2.35
+        ],
+        [
+          0.68,
+          -2,
+          2.35
+        ],
+        [
+          0,
+          -2,
+          2.35
+        ]
+      ],
+      "faces": [
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          4,
+          5,
+          6,
+          7
+        ],
+        [
+          0,
+          1,
+          5,
+          4
+        ],
+        [
+          1,
+          2,
+          6,
+          5
+        ],
+        [
+          2,
+          3,
+          7,
+          6
+        ],
+        [
+          3,
+          0,
+          4,
+          7
+        ]
+      ],
+      "material": "door_right",
+      "role": "Right closed opaque door leaf, subtly darker to expose center division"
+    },
+    "window_front_left": {
+      "vertices": [
+        [
+          -2.38,
+          -2.035,
+          1.15
+        ],
+        [
+          -1.22,
+          -2.035,
+          1.15
+        ],
+        [
+          -1.22,
+          -2,
+          1.15
+        ],
+        [
+          -2.38,
+          -2,
+          1.15
+        ],
+        [
+          -2.38,
+          -2.035,
+          2.35
+        ],
+        [
+          -1.22,
+          -2.035,
+          2.35
+        ],
+        [
+          -1.22,
+          -2,
+          2.35
+        ],
+        [
+          -2.38,
+          -2,
+          2.35
+        ]
+      ],
+      "faces": [
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          4,
+          5,
+          6,
+          7
+        ],
+        [
+          0,
+          1,
+          5,
+          4
+        ],
+        [
+          1,
+          2,
+          6,
+          5
+        ],
+        [
+          2,
+          3,
+          7,
+          6
+        ],
+        [
+          3,
+          0,
+          4,
+          7
+        ]
+      ],
+      "material": "window",
+      "role": "Front left opaque cosmetic pane"
+    },
+    "window_front_right": {
+      "vertices": [
+        [
+          1.22,
+          -2.035,
+          1.15
+        ],
+        [
+          2.38,
+          -2.035,
+          1.15
+        ],
+        [
+          2.38,
+          -2,
+          1.15
+        ],
+        [
+          1.22,
+          -2,
+          1.15
+        ],
+        [
+          1.22,
+          -2.035,
+          2.35
+        ],
+        [
+          2.38,
+          -2.035,
+          2.35
+        ],
+        [
+          2.38,
+          -2,
+          2.35
+        ],
+        [
+          1.22,
+          -2,
+          2.35
+        ]
+      ],
+      "faces": [
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          4,
+          5,
+          6,
+          7
+        ],
+        [
+          0,
+          1,
+          5,
+          4
+        ],
+        [
+          1,
+          2,
+          6,
+          5
+        ],
+        [
+          2,
+          3,
+          7,
+          6
+        ],
+        [
+          3,
+          0,
+          4,
+          7
+        ]
+      ],
+      "material": "window",
+      "role": "Front right opaque cosmetic pane"
+    },
+    "window_side_left": {
+      "vertices": [
+        [
+          -3.035,
+          -0.58,
+          1.15
+        ],
+        [
+          -3,
+          -0.58,
+          1.15
+        ],
+        [
+          -3,
+          0.58,
+          1.15
+        ],
+        [
+          -3.035,
+          0.58,
+          1.15
+        ],
+        [
+          -3.035,
+          -0.58,
+          2.35
+        ],
+        [
+          -3,
+          -0.58,
+          2.35
+        ],
+        [
+          -3,
+          0.58,
+          2.35
+        ],
+        [
+          -3.035,
+          0.58,
+          2.35
+        ]
+      ],
+      "faces": [
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          4,
+          5,
+          6,
+          7
+        ],
+        [
+          0,
+          1,
+          5,
+          4
+        ],
+        [
+          1,
+          2,
+          6,
+          5
+        ],
+        [
+          2,
+          3,
+          7,
+          6
+        ],
+        [
+          3,
+          0,
+          4,
+          7
+        ]
+      ],
+      "material": "window",
+      "role": "Left side opaque cosmetic pane"
+    },
+    "window_side_right": {
+      "vertices": [
+        [
+          3,
+          -0.58,
+          1.15
+        ],
+        [
+          3.035,
+          -0.58,
+          1.15
+        ],
+        [
+          3.035,
+          0.58,
+          1.15
+        ],
+        [
+          3,
+          0.58,
+          1.15
+        ],
+        [
+          3,
+          -0.58,
+          2.35
+        ],
+        [
+          3.035,
+          -0.58,
+          2.35
+        ],
+        [
+          3.035,
+          0.58,
+          2.35
+        ],
+        [
+          3,
+          0.58,
+          2.35
+        ]
+      ],
+      "faces": [
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          4,
+          5,
+          6,
+          7
+        ],
+        [
+          0,
+          1,
+          5,
+          4
+        ],
+        [
+          1,
+          2,
+          6,
+          5
+        ],
+        [
+          2,
+          3,
+          7,
+          6
+        ],
+        [
+          3,
+          0,
+          4,
+          7
+        ]
+      ],
+      "material": "window",
+      "role": "Right side opaque cosmetic pane"
+    }
+  },
+  "required_interfaces": [
+    {
+      "part": "body",
+      "support": "foundation",
+      "normal": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "part": "hip_roof",
+      "support": "body",
+      "normal": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "part": "door_left",
+      "support": "body",
+      "normal": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "part": "door_right",
+      "support": "body",
+      "normal": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "part": "window_front_left",
+      "support": "body",
+      "normal": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "part": "window_front_right",
+      "support": "body",
+      "normal": [
+        0,
+        -1,
+        0
+      ]
+    },
+    {
+      "part": "window_side_left",
+      "support": "body",
+      "normal": [
+        -1,
+        0,
+        0
+      ]
+    },
+    {
+      "part": "window_side_right",
+      "support": "body",
+      "normal": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "part": "door_left",
+      "support": "foundation",
+      "normal": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "part": "door_right",
+      "support": "foundation",
+      "normal": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "part": "door_right",
+      "support": "door_left",
+      "normal": [
+        1,
+        0,
+        0
+      ]
+    }
+  ],
+  "ground_parts": [
+    "foundation"
+  ],
+  "opening_volumes": [],
+  "semantics": "Solid closed exterior; opaque face overlays are not doors or window apertures. Roof ridge and four slopes are geometric, not a flat slab. No interior, signage, fixtures, terrain or gameplay."
+}

@@ -1,0 +1,22 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v18_left_corner_joint",
+  "baseline": "output/soviet-grocery-store/v17-concrete/candidate-c/soviet_grocery_store_v17.glb",
+  "baseline_sha256": "2f5e774d27b32f57e1bc93776deb12fcae89bce204b51ca8180c40678d25db2f",
+  "scope": "Resolve black stripe at left-front corner, including the same coincident return defect on the coping at its top. Read-only normal-disconnected control retains stripe, omission of front-panel return removes it but opens a recess. Actual repair clips duplicate plaster front-panel return to y<=FLOAT(-3.392), and red front-panel left return to y<=FLOAT(-3.4) while extending its outer x to existing side-coating plane FLOAT(-6.515). Blend red corner bevel positions linearly to unchanged front face x=FLOAT(-6.492). Clip only outer left end return of front coping to y<=FLOAT(-3.478) where the existing long side coping face starts. Preserve original long wall/coping exterior and all remaining components/resources, no new material/image/light/interior. V17 concrete finish stays exact; this local coping geometry exception does not authorize roof redesign. No change to approved sign, glass, grilles, frame, gameplay or canonical asset.",
+  "coordinate_system": "Z-up world, x left-right, y depth, z height",
+  "left_plaster_plane": -6.5,
+  "plaster_front_return_end_y": -3.392000198364258,
+  "red_front_return_end_y": -3.4,
+  "red_outer_plane": -6.515,
+  "red_inner_bevel_x": -6.492,
+  "coping_return_end_y": -3.4780001640319824,
+  "allowed_change_bounds": [[-6.571,-3.551,0.339],[-6.491,-3.259,4.441]],
+  "trial_a": "Wall/red corner corrected, but upper close showed same overlap stripe on coping. Source/model/renders retained; final B repeats local return clipping at that same joint, no global roof edit.",
+  "trial_b": "Wall and coping stripe removed, but strict new shading checks found inherited tangent unit/orthogonality errors on rebuilt corner triangles. B model/source/renders/failing report retained; final C recomputes NORMAL/TANGENT only for selected rebuilt corner triangles from POSITION/UV0, with unchanged UVs/materials and exact unrelated corners. No observer tolerance widened.",
+  "diagnostic_model_unchanged": true,
+  "trial_c": "One tiny clipped coping triangle (area about 8.07e-10 m²) changed geometric normal after FLOAT quantization. C source/model/failing report retained. Final D derives new selected shading frames from FLOAT POSITION/UV0 actually exported; no tolerance change or protected-buffer edit.",
+  "trial_d": "Frame-from-FLOAT exposed UV collapse on the same sub-micrometer sliver, before model write. Final E uses the existing adjacent exported face endpoint planes exactly (-3.392000198364258 and -3.4780001640319824), rather than independently rounded nominal decimal cutoffs; no UV-degenerate micro-slivers or wider tolerances.",
+  "human_visual_acceptance": "pending",
+  "engine_gameplay_integration": "not_authorized"
+}

@@ -1,0 +1,28 @@
+{
+  "id": "industrial_cooling_tower",
+  "owner": "fountain-follow-on-cooling-tower",
+  "claim": "tools/industrial_cooling_tower/ownership.json",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "d92405373a62759ac29e6e6381dcad30e46d53347c800d01c3baa19e0ef81683",
+  "meshes": 15,
+  "triangles": 13964,
+  "dimensions_width_depth_height": [5.56, 5.56, 9.2],
+  "delivery": "output/industrial-cooling-tower/parent-delivery.json",
+  "verification": {
+    "tower_specific_resource_tests": 4,
+    "geometry_negative_controls": 4,
+    "generic_resource_negative_suite": "13 checks passed but its candidate case refers to pipe rack; tower separately audited by tower-specific tests",
+    "samples": "12 shell/support/base contacts, 12 intake gaps, 25 full-assembly cavity samples, four shell cross-sections, welded oriented shell closure",
+    "determinism": "candidate.glb and first-build.glb have same hash as canonical",
+    "renders": "Four EEVEE reimported views hash-bound, decoded and inspected",
+    "browser": "Canonical launcher/hash/15 meshes/views/framing/orbit/zoom/close/crash/unchanged reopen/cleanup passed",
+    "preservation": "203/203 protected baseline files identical; five prior models unchanged",
+    "limitations": "Very dark uniform concrete limits fine texture and intake readability; finite samples, not structural/thermal/collision certification",
+    "html_bytes": 1674,
+    "glb_bytes": 1725044
+  },
+  "scope": "One original static industrial cooling-tower exterior, waist-shaped curved concrete shell with volumetric inner/outer surfaces, open upper mouth and lower air-inlet arcade on visibly seated supports, supported low collection-base ring and exposed internal floor. No steam, water, fans, plant/buildings, fences, ladders, nuclear symbols or functional systems. Not water-storage tower, grain silo, chimney or generator. Artistic dimensions only, no engineered/civil/thermal claim.",
+  "model": "assets/environment_3d/industrial_cooling_tower/torre_resfriamento.glb",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

@@ -1,0 +1,19 @@
+{
+  "usage": "Supplementary manufacturer comparison photographs; no game source species or actual scale selected. Not textures or redistributable game art.",
+  "images": [
+    {
+      "file": "references/harvested-fiber-tuft/hackled-flax-e1632991701245-540x315-comparison.jpg",
+      "source_page": "https://en.procotex.com/products/flax-fibres/spinning/hackled-flax/",
+      "image_url": "https://en.procotex.com/wp-content/uploads/2019/03/hackled-flax-e1632991701245-540x315.jpg",
+      "publisher": "Procotex",
+      "rights": "Redistribution permission not established; internal comparison only"
+    },
+    {
+      "file": "references/harvested-fiber-tuft/cottonized-flax-1-540x315-comparison.jpg",
+      "source_page": "https://en.procotex.com/products/flax-fibres/spinning/cottonized-flax/",
+      "image_url": "https://en.procotex.com/wp-content/uploads/2019/03/cottonized-flax-1-540x315.jpg",
+      "publisher": "Procotex",
+      "rights": "Redistribution permission not established; internal comparison only"
+    }
+  ]
+}

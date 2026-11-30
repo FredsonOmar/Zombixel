@@ -1,0 +1,33 @@
+{
+  "usage": "Two manufacturer photos as limited form comparison, not game source-plant decision or redistribution clearance",
+  "images": [
+    {
+      "file": "references/harvested-fiber-tuft/scutched-flax-comparison.jpg",
+      "sha256": "8af2ca0c813c66f359bd46609918843cd45e3195fbd97c18f03156527cbda103",
+      "dimensions": [
+        540,
+        315
+      ],
+      "source_page": "https://en.procotex.com/products/flax-fibres/spinning/scutched-flax/",
+      "image_url": "https://en.procotex.com/wp-content/uploads/2019/03/scutched-flax-540x315.jpg",
+      "publisher": "Procotex",
+      "photographer": "not established",
+      "rights": "No redistribution permission established; internal visual comparison only, not texture/output asset",
+      "scope": "Flax extraction appearance comparison only; does NOT select flax as source species in game, actual scale unknown"
+    },
+    {
+      "file": "references/harvested-fiber-tuft/scutched-flax-2-comparison.jpg",
+      "sha256": "438683234e38063f9e7feaf2eb0cbdb809f8961dfbbaa7f1dd6547e578a125fc",
+      "dimensions": [
+        540,
+        315
+      ],
+      "source_page": "https://en.procotex.com/products/flax-fibres/spinning/scutched-flax/",
+      "image_url": "https://en.procotex.com/wp-content/uploads/2019/03/scutched-flax-2-540x315.jpg",
+      "publisher": "Procotex",
+      "photographer": "not established",
+      "rights": "No redistribution permission established; internal visual comparison only, not texture/output asset",
+      "scope": "Flax extraction appearance comparison only; does NOT select flax as source species in game, actual scale unknown"
+    }
+  ]
+}

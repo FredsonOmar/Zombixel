@@ -1,0 +1,420 @@
+{
+  "unique_designs": 3,
+  "static_states": 7,
+  "models": [
+    {
+      "id": "room_closed",
+      "sha256": "833c2f0e0d48f8ecd637f4af15f2551c8e5bfe2f97f5546021799cc49b4759d9",
+      "bytes": 1487136,
+      "meshes": 21,
+      "vertices": 504,
+      "triangles": 252,
+      "embedded_images": 2,
+      "nodes": 22,
+      "label": "Sala — fechada",
+      "file": "room_closed.glb",
+      "design": "room",
+      "state": "closed",
+      "dimensions_y_up_m": [
+        1.08,
+        2.2,
+        0.15
+      ],
+      "pivots_mixar_z_up": {
+        "HingePivot_0": {
+          "location": [
+            -0.464,
+            -0.035,
+            0.0
+          ],
+          "matrix_world": [
+            1.0,
+            0.0,
+            0.0,
+            -0.464,
+            0.0,
+            1.0,
+            0.0,
+            -0.035,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "method": "Original local script geometry, Mixar/bpy; no external generation",
+      "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+      "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+    },
+    {
+      "id": "room_open",
+      "sha256": "8cecde0ac1a004e2c99075880eefa3f6d81f56c3d4ba167f0e0f82e6f3f1db3c",
+      "bytes": 1487208,
+      "meshes": 21,
+      "vertices": 504,
+      "triangles": 252,
+      "embedded_images": 2,
+      "nodes": 22,
+      "label": "Sala — aberta",
+      "file": "room_open.glb",
+      "design": "room",
+      "state": "open",
+      "dimensions_y_up_m": [
+        1.08,
+        2.2,
+        1.025
+      ],
+      "pivots_mixar_z_up": {
+        "HingePivot_0": {
+          "location": [
+            -0.464,
+            -0.035,
+            0.0
+          ],
+          "matrix_world": [
+            -0.0,
+            1.0,
+            0.0,
+            -0.464,
+            -1.0,
+            -0.0,
+            0.0,
+            -0.035,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "method": "Original local script geometry, Mixar/bpy; no external generation",
+      "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+      "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+    },
+    {
+      "id": "room_damaged",
+      "sha256": "e0d69d70947fc26615f029046c73200d9ffa6c2a34e18dcc04254bf183e14b95",
+      "bytes": 1642160,
+      "meshes": 21,
+      "vertices": 3138,
+      "triangles": 4992,
+      "embedded_images": 2,
+      "nodes": 22,
+      "label": "Sala — amassada",
+      "file": "room_damaged.glb",
+      "design": "room",
+      "state": "damaged",
+      "dimensions_y_up_m": [
+        1.08,
+        2.2,
+        0.15
+      ],
+      "pivots_mixar_z_up": {
+        "HingePivot_0": {
+          "location": [
+            -0.464,
+            -0.035,
+            0.0
+          ],
+          "matrix_world": [
+            1.0,
+            0.0,
+            0.0,
+            -0.464,
+            0.0,
+            1.0,
+            0.0,
+            -0.035,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "method": "Original local script geometry, Mixar/bpy; no external generation",
+      "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+      "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+    },
+    {
+      "id": "double_closed",
+      "sha256": "a6f7f32b2f9d53260301c58eb37f9412b3e77f18fb4afc6c731bb549764d8182",
+      "bytes": 1524400,
+      "meshes": 39,
+      "vertices": 936,
+      "triangles": 468,
+      "embedded_images": 2,
+      "nodes": 41,
+      "label": "Dupla — fechada",
+      "file": "double_closed.glb",
+      "design": "double",
+      "state": "closed",
+      "dimensions_y_up_m": [
+        1.9,
+        2.2,
+        0.15
+      ],
+      "pivots_mixar_z_up": {
+        "HingePivot_0": {
+          "location": [
+            -0.874,
+            -0.035,
+            0.0
+          ],
+          "matrix_world": [
+            1.0,
+            0.0,
+            0.0,
+            -0.874,
+            0.0,
+            1.0,
+            0.0,
+            -0.035,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "HingePivot_1": {
+          "location": [
+            0.874,
+            -0.035,
+            0.0
+          ],
+          "matrix_world": [
+            1.0,
+            0.0,
+            0.0,
+            0.874,
+            0.0,
+            1.0,
+            0.0,
+            -0.035,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "method": "Original local script geometry, Mixar/bpy; no external generation",
+      "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+      "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+    },
+    {
+      "id": "double_open",
+      "sha256": "52f211e00bfa15ef9f614edc774f136da3b94cc9ff736af61da212943ddbd66a",
+      "bytes": 1524516,
+      "meshes": 39,
+      "vertices": 936,
+      "triangles": 468,
+      "embedded_images": 2,
+      "nodes": 41,
+      "label": "Dupla — aberta",
+      "file": "double_open.glb",
+      "design": "double",
+      "state": "open",
+      "dimensions_y_up_m": [
+        1.9,
+        2.2,
+        0.9774999999999999
+      ],
+      "pivots_mixar_z_up": {
+        "HingePivot_0": {
+          "location": [
+            -0.874,
+            -0.035,
+            0.0
+          ],
+          "matrix_world": [
+            -0.0,
+            1.0,
+            0.0,
+            -0.874,
+            -1.0,
+            -0.0,
+            0.0,
+            -0.035,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "HingePivot_1": {
+          "location": [
+            0.874,
+            -0.035,
+            0.0
+          ],
+          "matrix_world": [
+            -0.0,
+            -1.0,
+            0.0,
+            0.874,
+            1.0,
+            -0.0,
+            0.0,
+            -0.035,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "method": "Original local script geometry, Mixar/bpy; no external generation",
+      "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+      "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+    },
+    {
+      "id": "fire_closed",
+      "sha256": "adc174a3b73ef8fbe8eb39ac68c643cf45e5760499b5a47d4925103ba9a848d3",
+      "bytes": 1474560,
+      "meshes": 15,
+      "vertices": 360,
+      "triangles": 180,
+      "embedded_images": 2,
+      "nodes": 16,
+      "label": "Corta-fogo — fechada",
+      "file": "fire_closed.glb",
+      "design": "fire",
+      "state": "closed",
+      "dimensions_y_up_m": [
+        1.08,
+        2.2,
+        0.215
+      ],
+      "pivots_mixar_z_up": {
+        "HingePivot_0": {
+          "location": [
+            -0.464,
+            -0.035,
+            0.0
+          ],
+          "matrix_world": [
+            1.0,
+            0.0,
+            0.0,
+            -0.464,
+            0.0,
+            1.0,
+            0.0,
+            -0.035,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "method": "Original local script geometry, Mixar/bpy; no external generation",
+      "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+      "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+    },
+    {
+      "id": "fire_open",
+      "sha256": "8aec4cd3c6ede883619989d432538843611880cb42a9110945088fcef52accd8",
+      "bytes": 1474628,
+      "meshes": 15,
+      "vertices": 360,
+      "triangles": 180,
+      "embedded_images": 2,
+      "nodes": 16,
+      "label": "Corta-fogo — aberta",
+      "file": "fire_open.glb",
+      "design": "fire",
+      "state": "open",
+      "dimensions_y_up_m": [
+        1.08,
+        2.2,
+        1.025
+      ],
+      "pivots_mixar_z_up": {
+        "HingePivot_0": {
+          "location": [
+            -0.464,
+            -0.035,
+            0.0
+          ],
+          "matrix_world": [
+            -0.0,
+            1.0,
+            0.0,
+            -0.464,
+            -1.0,
+            -0.0,
+            0.0,
+            -0.035,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      },
+      "method": "Original local script geometry, Mixar/bpy; no external generation",
+      "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+      "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+    }
+  ],
+  "source_textures": [
+    {
+      "path": "assets/residential_quality/textures/white_plaster_02/white_plaster_02_paint_calibrated_1k.png",
+      "sha256": "2fb8ed1a51b0e436c3917e243eceb47c0efa7344fb5b6a104b39bcf4a4d2f537",
+      "license": "CC0-1.0"
+    },
+    {
+      "path": "assets/residential_quality/textures/white_plaster_02/white_plaster_02_nor_gl_1k.jpg",
+      "sha256": "eb572ca3630d5bfde72e2601b1f02412da23ca005cd19384dced8690be4cb783",
+      "license": "CC0-1.0"
+    }
+  ],
+  "method": "Script-authored local geometry; Mixar reimport/render; no model generation service",
+  "source": "tools/hospital_door_kit/build.py",
+  "source_sha256": "3c6f0cacdc7f55708adccd09bf0cc683f626d27891c5dc63c900929e6f48baa8",
+  "limits": [
+    "Tests inspect delivered static states, not a continuous opening sweep",
+    "Passage and visor tests use explicit finite samples, not gameplay navigation or certification",
+    "Godot, collision, runtime integration and human aesthetic approval not established",
+    "Door glazing is a simplified tinted opaque glass-like material, not physically transmissive glass."
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "asset_id": "rural_firewood_shelter",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "fa4fd3c931464ce7a6561f1e0e229f93",
+  "claimed_utc": "2026-11-05T21:10:48.796463+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "scope": "One original small freestanding empty rural firewood shelter: low raised ventilated plank storage deck on grounded runners/pads, four timber posts, spaced rear and side battens with real air gaps, fully open front, a low single-pitch thick metal roof with rafters and supported edge flashing/gutter. No firewood/logs, storage mechanics, door, bench, animals, growing crops, terrain or other building; not a copy of pavilion/pergola/barn. Compact artistic proportions, not structural or weatherproof certification. Optional environmental composition, no gameplay integration.",
+  "authorization": "Standing goal faça sem parar: local original structure production without intermediate appearance gate; no retrospective acceptance or gameplay integration.",
+  "method": "Original local Mixar/bpy scripted geometry, verified suitable existing wood/concrete PBR and analytical metal. No paid/external generation.",
+  "human_approval": "pending",
+  "engine_integration": "not_authorized",
+  "worker_files": [
+    "build.py",
+    "build_all.py",
+    "audit_export.py",
+    "geometry_common.py",
+    "test_geometry.py",
+    "test_joints.py",
+    "render.py"
+  ],
+  "parent_files": [
+    "ownership.json",
+    "production.json",
+    "review.py",
+    "publish.py",
+    "verify_browser.cjs",
+    "verify_delivery.py",
+    "build_delivery_board.py",
+    "test_viewer_infrastructure.py"
+  ]
+}

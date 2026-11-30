@@ -1,0 +1,9 @@
+{
+  "id": "bicycle_parking_shelter",
+  "owner": "fountain-follow-on-bicycle-shelter",
+  "created_utc": "2026-11-05T11:40:31.897502+00:00",
+  "label": "Bicicletário coberto",
+  "model": "assets/environment_3d/bicycle_parking_shelter/bicicletario_coberto.glb",
+  "authorization": "Standing goal vá fazendo sem parar; no intermediate approval pause, no appearance acceptance or gameplay integration",
+  "scope": "One original static roofed bicycle parking structure: shallow barrel-vault metal canopy on four posts with actual roof curvature, edge trims/gutter, low concrete pad with joints and six inverted-U bicycle locking racks anchored to pad. No bench, bus stop sign, bicycles, road, fence, gate, electricity or gameplay. Distinct from bus shelter/market pavilion; artistic dimensions."
+}

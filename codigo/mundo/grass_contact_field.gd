@@ -1,0 +1,175 @@
+extends MultiMeshInstance3D
+## Resident patch. Only nearby or recovering tufts receive CPU spring updates.
+const Motion = preload("res://codigo/mundo/grass_contact_math.gd")
+const Planting = preload("res://codigo/mundo/residential_layered_planting.gd")
+const CELL := 2.0
+var poses: Array[Transform3D] = []
+var colors: Array[Color] = []
+var offsets: Array[Vector2] = []
+var velocities: Array[Vector2] = []
+var _cells: Dictionary = {}
+var _active: Dictionary = {}
+var steps: int = 0
+var peak_angle: float = 0.0
+var changed_tufts: int = 0
+var _payload := PackedFloat32Array()
+var _contact_samples: Array[Dictionary] = []
+var _root_bound: float = 0.0
+var _compression: Array[float] = []
+var anchor_conflicts: int = 0
+var _root_edges: Array[PackedVector3Array] = []
+
+func configure(source_poses: Array[Transform3D], source_colors: Array[Color]) -> void:
+    assert(source_poses.size() == source_colors.size() and not source_poses.is_empty())
+    poses.assign(source_poses)
+    colors.assign(source_colors)
+    var mm := MultiMesh.new()
+    mm.transform_format = MultiMesh.TRANSFORM_3D
+    mm.use_colors = true
+    mm.use_custom_data = true
+    mm.mesh = Planting.new()._grass_mesh()
+    var vertices: PackedVector3Array = mm.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+    for vertex in vertices:
+        if vertex.y == 0.0:
+            _root_bound = maxf(_root_bound,Vector2(vertex.x,vertex.z).length())
+    for face in range(0,vertices.size(),3):
+        var edge := PackedVector3Array()
+        for corner in 3:
+            if vertices[face+corner].y==0.0: edge.append(vertices[face+corner])
+        if edge.size()==2: _root_edges.append(edge)
+    mm.instance_count = poses.size()
+    _payload.resize(poses.size() * 20)
+    var low := Vector3(INF, INF, INF)
+    var high := Vector3(-INF, -INF, -INF)
+    for i in poses.size():
+        offsets.append(Vector2.ZERO)
+        velocities.append(Vector2.ZERO)
+        _compression.append(0.0)
+        for row in 3:
+            for col in 3:
+                _payload[i * 20 + row * 4 + col] = poses[i].basis[col][row]
+            _payload[i * 20 + row * 4 + 3] = poses[i].origin[row]
+        var color_: Color = colors[i]
+        for channel in 4:
+            _payload[i * 20 + 12 + channel] = color_[channel]
+        var key := Vector2i(floori(poses[i].origin.x / CELL), floori(poses[i].origin.z / CELL))
+        if not _cells.has(key):
+            _cells[key] = []
+        _cells[key].append(i)
+        var box: AABB = poses[i] * mm.mesh.get_aabb()
+        low = low.min(box.position - Vector3.ONE)
+        high = high.max(box.end + Vector3.ONE)
+    mm.buffer = _payload
+    mm.custom_aabb = AABB(low, high - low)
+    multimesh = mm
+    var material := ShaderMaterial.new()
+    material.shader = preload("res://assets/shaders/grass_contact.gdshader")
+    material.set_shader_parameter("root_bound",_root_bound)
+    material_override = material
+    gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+    custom_aabb = mm.custom_aabb
+    if DisplayServer.get_name() == "headless":
+        set_meta("headless_instance_upload", _payload.duplicate())
+
+func advance(delta: float, samples: Array[Dictionary]) -> void:
+    if delta <= 0.0 or not is_finite(delta):
+        return
+    assert(samples.size() <= 8, "Grass capsule uniform capacity exceeded")
+    _contact_samples.assign(samples)
+    var feet := PackedVector4Array()
+    var heights := PackedFloat32Array()
+    for i in 8:
+        if i < samples.size():
+            var foot: Vector3 = samples[i].foot
+            feet.append(Vector4(foot.x,foot.y,foot.z,float(samples[i].radius)))
+            heights.append(float(samples[i].height))
+        else:
+            feet.append(Vector4.ZERO)
+            heights.append(0.0)
+    material_override.set_shader_parameter("capsule_count",samples.size())
+    material_override.set_shader_parameter("capsule_feet",feet)
+    material_override.set_shader_parameter("capsule_heights",heights)
+    var local_samples: Array[Dictionary] = []
+    for sample: Dictionary in samples:
+        var converted: Dictionary = sample.duplicate()
+        converted.foot = to_local(sample.foot)
+        converted.velocity = global_basis.inverse() * Vector3(sample.velocity)
+        local_samples.append(converted)
+        var foot: Vector3 = converted.foot
+        var center := Vector2i(floori(foot.x / CELL), floori(foot.z / CELL))
+        var reach: int = ceili((float(sample.radius) + Motion.REACH + 0.15) / CELL)
+        for x in range(center.x - reach, center.x + reach + 1):
+            for z in range(center.y - reach, center.y + reach + 1):
+                for i: int in _cells.get(Vector2i(x, z), []):
+                    _active[i] = true
+    var touched: int = 0
+    anchor_conflicts = 0
+    var updated: bool = not _active.is_empty()
+    for i: int in _active.keys():
+        var target_: Vector2 = Motion.target(poses[i].origin, poses[i].basis.y.length() * 0.9, local_samples, offsets[i])
+        var next: Array[Vector2] = Motion.step(offsets[i], velocities[i], target_, delta)
+        offsets[i] = next[0]
+        velocities[i] = next[1]
+        var world_pose: Transform3D = global_transform * poses[i]
+        for sample: Dictionary in samples:
+            var foot: Vector3 = sample.foot
+            var radius: float = sample.radius
+            if world_pose.origin.y <= foot.y or world_pose.origin.y >= foot.y+float(sample.height): continue
+            if Vector2(world_pose.origin.x-foot.x,world_pose.origin.z-foot.z).length() > radius+_root_bound*2.0: continue
+            for edge in _root_edges:
+                var pair: PackedVector3Array = Geometry3D.get_closest_points_between_segments(foot+Vector3.UP*radius,foot+Vector3.UP*(float(sample.height)-radius),world_pose*edge[0],world_pose*edge[1])
+                if pair[0].distance_to(pair[1]) < radius-0.000001:
+                    anchor_conflicts += 1
+                    break
+        var tip: Vector3 = world_pose * Motion.deform(Vector3(0,0.8,0),offsets[i])
+        var bound: float = _root_bound*maxf(world_pose.basis.x.length(),world_pose.basis.z.length())
+        var constrained: Vector3 = Motion.exclude_capsules(tip,world_pose.origin,bound,world_pose.basis.y.length()*0.9,_contact_samples)
+        var height_: float = tip.y-world_pose.origin.y
+        var compressed: float = clampf((tip.y-constrained.y)/maxf(height_,0.00001),0.0,1.0)
+        _compression[i] = maxf(compressed,_compression[i]*exp(-Motion.OMEGA*delta))
+        if _compression[i]<0.00001: _compression[i]=0.0
+        if target_ == Vector2.ZERO and next[0].length_squared() < 0.0000000001 and next[1].length_squared() < 0.0000000001 and _compression[i]==0.0:
+            offsets[i] = Vector2.ZERO
+            velocities[i] = Vector2.ZERO
+            _active.erase(i)
+        peak_angle = maxf(peak_angle, offsets[i].length())
+        if offsets[i].length() > 0.001 or _compression[i]>0.001:
+            touched += 1
+        var local_direction: Vector3 = poses[i].basis.orthonormalized().inverse() * Vector3(offsets[i].x, 0.0, offsets[i].y)
+        _payload[i * 20 + 16] = local_direction.x
+        _payload[i * 20 + 17] = local_direction.z
+        _payload[i * 20 + 18] = _compression[i]
+    if updated:
+        multimesh.buffer = _payload
+        if DisplayServer.get_name() == "headless":
+            set_meta("headless_instance_upload", _payload.duplicate())
+    changed_tufts = touched
+    steps += 1
+
+func reset_contact() -> void:
+    _contact_samples.clear()
+    anchor_conflicts = 0
+    material_override.set_shader_parameter("capsule_count",0)
+    for i in poses.size():
+        offsets[i] = Vector2.ZERO
+        velocities[i] = Vector2.ZERO
+        _payload[i * 20 + 16] = 0.0
+        _payload[i * 20 + 17] = 0.0
+        _payload[i * 20 + 18] = 0.0
+        _compression[i] = 0.0
+    multimesh.buffer = _payload
+    if DisplayServer.get_name() == "headless":
+        set_meta("headless_instance_upload", _payload.duplicate())
+    _active.clear()
+    changed_tufts = 0
+    peak_angle = 0.0
+
+func rendered_vertex(index: int, vertex: Vector3) -> Vector3:
+    var bend := Vector2(_payload[index * 20 + 16], _payload[index * 20 + 17])
+    var local_point: Vector3 = Motion.deform(vertex,bend)
+    local_point.y *= 1.0-_payload[index * 20 + 18]
+    var point: Vector3 = global_transform * (poses[index] * local_point)
+    if vertex.y <= 0.0: return point
+    var world_pose: Transform3D = global_transform * poses[index]
+    var width: float = maxf(world_pose.basis.x.length(),world_pose.basis.z.length())
+    return Motion.exclude_capsules(point,world_pose.origin,_root_bound*width,world_pose.basis.y.length()*0.9,_contact_samples)

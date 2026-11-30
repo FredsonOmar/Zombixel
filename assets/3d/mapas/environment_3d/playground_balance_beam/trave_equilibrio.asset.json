@@ -1,0 +1,43 @@
+{
+  "file": "trave_equilibrio.glb",
+  "sha256": "4b23e9aa3cbfb1162928df9b9b5fb663b30b28a20c776ccef45b7d9e94b3d879",
+  "raw_sha256": "1151da1202e6c3e7fc243ac4eeacf03fe756ff94e85c1274a4554c0fda0ce91c",
+  "method": "original local Mixar/bpy script geometry; three analytical scalar materials, no maps",
+  "meshes": 5,
+  "triangles": 60,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.600000023841858,
+      0.0,
+      -0.25
+    ],
+    "max": [
+      1.600000023841858,
+      0.44999998807907104,
+      0.25
+    ],
+    "extent": [
+      3.200000047683716,
+      0.44999998807907104,
+      0.5
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "d920f6341d1debef61b4ed9816f1f019702d8ab770738019fe2d2f2034a19a9d",
+    "build_all.py": "ef164eef3832c9e8d3475b5b2b3c1319ae87b932c816fae7ec1158068e4d9075",
+    "audit_export.py": "01e05960bff0128c441ee73d946269cddcb71e752de31696337f052ffe16e14e",
+    "test_geometry.py": "76853fcb146a8a147cb038e1de288e366f239908c9958356dc619f6689283fc7"
+  },
+  "dependency_hashes": {
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

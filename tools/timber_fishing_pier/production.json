@@ -1,0 +1,21 @@
+{
+  "asset_id": "timber_fishing_pier",
+  "owner": "bus-guardhouse-dock-gantry-sequence",
+  "status": "delivered_pending_visual_review",
+  "authorization": "continue after arched metal shelter; produce one next distinct structure, no retrospective aesthetic approval",
+  "method": "original local script-authored Mixar/bpy geometry and existing PBR library; no external generation or credits",
+  "scope": "one T-shaped timber lakeside fishing pier with board gaps, beams, piles, cosmetic fenders and bollards; artistic dimensions, dry inspection without water or terrain",
+  "excluded": ["bridge between shores", "roof", "boats", "water", "fishing gameplay", "structural engineering", "collisions", "LODs", "integration"],
+  "geometry_writer": "assets worker: build.py, test_assets.py, render.py and staged outputs only",
+  "publication_writer": "parent: claim, production, viewer, launcher, publisher, docs",
+  "model": "assets/environment_3d/timber_fishing_pier/pier_madeira.glb",
+  "staging": "output/timber-fishing-pier/round-a/pier_madeira.glb",
+  "delivery_record": "docs/main/TIMBER_FISHING_PIER_PRODUCTION.md",
+  "evidence": "output/timber-fishing-pier/delivery.json",
+  "sha256": "045ad386ba3db8ceca0b9da963fc888d0883833b82c249cb6dc2b5ec8a514240",
+  "meshes": 101,
+  "triangles": 1212,
+  "visual_approval": false,
+  "godot_tested": false,
+  "central_stop": "preserved; do not run engine while paused"
+}

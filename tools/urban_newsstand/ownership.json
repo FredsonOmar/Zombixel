@@ -1,0 +1,10 @@
+{
+  "asset_id": "urban_newsstand",
+  "owner": "fuel-market-continuous-urban-industrial",
+  "token": "43e7fee8e5c546f3a22b56e87151756e",
+  "scope": "Original compact street newsstand with closed roller shutters, display recesses, entrance door, projecting flat roof/rufos/drainage; no printed covers or logos, no vendor or commerce",
+  "claimed_utc": "2026-11-05T03:47:04.221260+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "delivery_report": "output/urban-newsstand/delivery.json",
+  "authorization": "User: fa\u00e7a sem parar. Sequential visual batch, no per-model approval pauses; not aesthetic approval or integration."
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Entrega de assets 3D"
+  short_description: "Organiza e verifica modelos finais e seus assets"
+  default_prompt: "Use $entrega-assets-3d para organizar e entregar este modelo 3D final."

@@ -1,0 +1,31 @@
+{
+  "asset_id": "concrete_skate_halfpipe",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "8bdde118a1464bb3b02ada1a2160a060",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/concrete_skate_halfpipe/rampa_skate.glb",
+  "method": "Original local Mixar/bpy script geometry with verified concrete PBR; no external generation",
+  "authorization": "Standing goal faça sem parar; sequential resource/render review no intermediate pauses, not human aesthetics or integration",
+  "scope": "Optional static concave concrete halfpipe with continuous flat center/opposed curves, closed supported body/end decks, seated metal coping and deck-rear guards. No people/skateboards/text/graffiti/landscape/sports physics/gameplay; not certified sports equipment.",
+  "protected_baseline": "output/concrete-skate-halfpipe/protected-baseline.json",
+  "non_duplication": "Current claims and project asset/backlog records checked before exclusive claim; no halfpipe found, distinct from sports court/bleachers/livestock ramp/conveyor/weighbridge",
+  "sha256": "15db7252ab350b15e8a8557bbbbe8ec10d394e4decf6b303cc7d8f406ac8542c",
+  "launcher": "Abrir modelo Rampa de skate.vbs",
+  "measured": {"meshes": 11, "triangles": 780, "extent_gltf_xyz_y_up": [8.0, 2.385000144612139, 4.00000055579821]},
+  "verified": {
+    "resources": "Explicit-candidate resource CLI rejected raw handedness defect exit 1/passed false and accepted corrected GLB exit 0/passed true with matching hash; audit zero errors/warnings, three decoded images",
+    "geometry": "11 closed outward positive-volume shells; 45 underside/profile rays, flat center and monotonic opposed curves; 315 free-sky rays within exported coping interior; 16 support footprint samples across 8 coping/guard items, 6 rail/post overlaps; lifted supports and overhead cap rejected",
+    "repeatability": "Two fresh complete serialized builds reproduced same current GLB; correction idempotence/mixed/report-hash controls passed; current recipe and imported-helper dependencies hashed/rechecked at publication",
+    "renders": "Four reimported EEVEE 1000px renders decoded/hash-bound and inspected; detail camera corrected to actual curve/coping junction; browser hero inspected",
+    "viewer": "Actual VBS canonical hash/11 meshes, real buttons/full framing before and after drag/wheel, normal close/crash/unchanged reopen and own processes/listeners cleanup passed, no render errors",
+    "infrastructure": "Seven viewer guard/template/atomic retry tests passed",
+    "preservation": "14/14 explicitly protected prior GLBs byte-identical; other concurrent production namespaces not included in that assertion"
+  },
+  "recovery": "Resumed interrupted worker without repeating valid geometry. Preserved RED observer evidence in recovery-clearance-red: old free-sky rays intersected the intentional coping edge; defined interior from actual coping footprint and checked seating separately, retained same GLB hash and added distributed coping/rail checks. No geometry repair was claimed.",
+  "evidence_root": "output/concrete-skate-halfpipe/",
+  "visual_limits": ["Uniform repeated mineral finish and sharp edges", "Faceted tubes and simple guards, no access stairs", "Finite geometric samples, no sports safety/structural/physics certification"],
+  "pending": ["human aesthetic review", "Godot/runtime", "collisions and LODs", "world integration"],
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

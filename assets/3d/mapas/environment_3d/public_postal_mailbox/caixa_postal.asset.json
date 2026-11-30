@@ -1,0 +1,50 @@
+{
+  "file": "caixa_postal.glb",
+  "sha256": "2f3a1a8acc8a37df3b515ece0b7e0b90cda65c14e118e85c90e00cd07ea8c848",
+  "raw_sha256": "0d825c05bac3932fbf6f9a308780324b287c67c286a31e427cf17dfbaf045ef3",
+  "method": "original local Mixar/bpy script geometry; three analytical scalar materials, no maps",
+  "meshes": 12,
+  "triangles": 144,
+  "bounds_gltf_y_up": {
+    "min": [
+      -0.32499998807907104,
+      0.0,
+      -0.25
+    ],
+    "max": [
+      0.32499998807907104,
+      1.3500000480562449,
+      0.25
+    ],
+    "extent": [
+      0.6499999761581421,
+      1.3500000480562449,
+      0.5
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "2cffabdc02f12ef656c7d5134c09506999f68cab11cc6001a72a2c3cb849d354",
+    "build_all.py": "65c2fdb38e4b4399aa5ef6c087170d7f4ff38345714b3d1cc74e1a510ca1174e",
+    "audit_export.py": "a2b01dab88f1ebf5e22251c23829b8265b5304f20631a183f595d2a7707b872d",
+    "test_geometry.py": "8fe18003d9f8f6e0e85a91394b122dd80622204697996ea473028cd8fa06e992"
+  },
+  "dependency_hashes": {
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "supplementary_validation": {
+    "script": "tools/public_postal_mailbox/validate_supplement.py",
+    "script_sha256": "70c0a2d0bc0c3d3c7100a78a2d1d04769d0c63da49ead8111e3556fe4a122e38",
+    "report": "output/public-postal-mailbox/publication-supplement.json",
+    "report_sha256": "2b1f9adb8f7a88168a02c5d70dd285a260715f99df8cbdf4ba7ccf4c031cf91f",
+    "model_sha256": "2f3a1a8acc8a37df3b515ece0b7e0b90cda65c14e118e85c90e00cd07ea8c848"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

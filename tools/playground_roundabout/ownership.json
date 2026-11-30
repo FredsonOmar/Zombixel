@@ -1,0 +1,34 @@
+{
+  "asset_id": "playground_roundabout",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "fa7cccde2fbe4f66b6cc74bce20e13d1",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-05T22:21:40.818804+00:00",
+  "label": "Gira-gira de praça",
+  "scope": "One original static playground roundabout, approximately 2.2m circular deck diameter on low central supported pedestal/grounded circular base, central cosmetic hub, four small supported seats and four separately anchored open U handgrips. No motor/gear/train, rotation/animation/physics, people, cover, surrounding terrain, printed text/logos, safety certification or gameplay. Distinct from swing/seesaw/sandbox/fitness bars and fountains. Artistic measurements only.",
+  "authorization": "Standing goal faça sem parar; sequential original local script production without intermediate approval, not aesthetic acceptance/integration/external generation.",
+  "source_namespace": "tools/playground_roundabout/",
+  "asset_namespace": "assets/environment_3d/playground_roundabout/",
+  "output_namespace": "output/playground-roundabout/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "staging reports models renders"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publish.py",
+      "viewer_adapter.py",
+      "verify_browser.cjs",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

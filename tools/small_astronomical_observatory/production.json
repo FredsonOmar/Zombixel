@@ -1,0 +1,22 @@
+{
+  "id": "small_astronomical_observatory",
+  "owner": "fountain-follow-on-small-observatory",
+  "label": "Observatorio astronomico compacto",
+  "created_utc": "2026-11-06T11:02:38.326729+00:00",
+  "model": "assets/environment_3d/small_astronomical_observatory/observatorio_compacto.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original compact static astronomical-observatory exterior: grounded low 16-sided mineral plinth, short solid cylindrical/faceted off-white building body, supported circular cornice, closed convex hemispherical low-poly dome in muted blue-gray metal, and a dark material strip on existing dome faces suggesting a closed cosmetic shutter. One modest closed cosmetic door panel seated on the actual front wall face. Approximate artistic envelope 4.6 x 4.6 x 5.4 m revisable. Solid exterior only, no accessible interior, viewing opening, telescope, transparent glazing, working shutter or astronomy system. Dome strip is material assignment, not a raised part, aperture or motion mechanism. Original local Mixar/bpy script-authored convex solids with analytic matte PBR; no external generation or credits. One intact static design only; no balcony/rail/stairs/annex/terrain/scenery/people/text/logos/lights/emission/physics/collision/gameplay. No astronomical, optical, weather, engineering or safety certification. Distinct from lighthouse and industrial tank: broad low cylindrical observatory capped by rounded dome, not a tall tapered tower.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "d578939e6fb1b3ed88db551c7992a93972daaa24d10143a9fa7dd18d0170a167",
+  "meshes": 5,
+  "render_meshes_primitives": 6,
+  "triangles": 350,
+  "bytes": 21496,
+  "dimensions_source_xyz_m": [4.511612415313721, 4.511612415313721, 5.400000095367432],
+  "materials": "Six analytic matte PBR materials, no images; dome uses two material primitives on existing faces",
+  "evidence": "output/small-astronomical-observatory/parent-delivery.json",
+  "preservation": "322/322 baseline files unchanged at parent acceptance; central STOP preserved",
+  "limitations": ["Solid exterior and closed cosmetic door, no interior/telescope/aperture/moving shutter. Dark strip is material assignment on actual dome faces.", "Uniform analytic finishes, 16 sector/five latitude-ring facets, plain door without hardware and noise/angular shadow under cornice.", "Five solids/ten pairs/five interfaces/25 local mutations/68 contributing triangle removals, directional/absolute supports and per-face material domains checked, not optical/astronomical/weather/engineering/safety certification.", "Browser mesh-count observer corrected from glTF mesh count five to six rendered primitive meshes. Original failed log/cleanup preserved, model unchanged; launcher acceptance rerun fully.", "Human appearance/Godot/collision/LOD/gameplay and primary catalog integration pending."],
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

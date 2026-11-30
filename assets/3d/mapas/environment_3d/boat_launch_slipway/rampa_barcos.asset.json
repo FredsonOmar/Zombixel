@@ -1,0 +1,26 @@
+{
+  "id": "boat_launch_slipway",
+  "owner": "bus-guardhouse-dock-gantry-continuous",
+  "label": "Rampa de lançamento de barcos",
+  "sha256": "713aa735843da93059d3830e12ca577336d8359a378924120c94bb4b9aaed6bf",
+  "meshes": 7,
+  "triangles": 1396,
+  "materials": 3,
+  "sources": [],
+  "recipe_sha256": "52ab72e1c17e14b7c46551c18c0cd79cfc6245318c3b260367d2cba9a4a49542",
+  "visual_approval": false,
+  "method": "Geometria original Mixar/bpy local; materiais analíticos uniformes, sem texturas",
+  "scope": "Rampa inclinada com 24 sulcos transversais geométricos, guias e dois cabeços cosméticos; sem água, barco, terreno ou engenharia funcional.",
+  "measured_export_bounds_z_up": [
+    [
+      -2.0,
+      -4.0,
+      0.0
+    ],
+    [
+      2.0,
+      4.0,
+      1.6500000357627869
+    ]
+  ]
+}

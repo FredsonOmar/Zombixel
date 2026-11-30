@@ -1,0 +1,10 @@
+{
+  "asset_id": "concrete_box_culvert",
+  "owner": "fuel-market-continuous-urban-industrial",
+  "token": "ada17c90498d4649b03b0e45f3e2d843",
+  "scope": "Original short concrete road culvert with real box tunnel, deck/headwalls/wingwalls, parapets and supported transitions; no terrain/river/road system or gameplay; distinct from pedestrian footbridge",
+  "claimed_utc": "2026-11-05T03:47:04.230528+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "delivery_report": "output/concrete-box-culvert/delivery.json",
+  "authorization": "User: fa\u00e7a sem parar. Sequential visual batch, no per-model approval pauses; not aesthetic approval or integration."
+}

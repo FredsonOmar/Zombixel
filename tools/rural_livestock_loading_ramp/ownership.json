@@ -1,0 +1,8 @@
+{
+  "owner": "fountain-follow-on-continuous-batch",
+  "id": "rural_livestock_loading_ramp",
+  "label": "Rampa rural de embarque",
+  "model": "assets/environment_3d/rural_livestock_loading_ramp/rampa_embarque.glb",
+  "authorization": "vá fazendo sem parar: sequential technical/render verification, no intermediate approval pause; human appearance approval and engine integration remain pending",
+  "created_utc": "2026-11-05T10:45:17.200252+00:00"
+}

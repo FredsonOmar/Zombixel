@@ -1,0 +1,39 @@
+{
+  "file": "mesa_tenis_externa.glb",
+  "sha256": "21d12604377a575e247ddb6b80e7c8e253394e8078fe68d32c2b8f0e099faaa4",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 45,
+  "triangles": 540,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.3999999854713678,
+      0.0,
+      -0.7799999853596091
+    ],
+    "max": [
+      1.3999999854713678,
+      0.9259999766945839,
+      0.7799999853596091
+    ],
+    "extent": [
+      2.7999999709427357,
+      0.9259999766945839,
+      1.5599999707192183
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "6748a718f9c6da1c4f90855b5697dc4f9fd67f0456fb9458578ed9e4368910ff",
+    "build_all.py": "809f466a8387612e796b3762a762a45760f189bef2e48c78b3bc1697595264c7",
+    "audit_export.py": "f69d6f0e031eb651cdc189727c6cbb236834588657c74913efef52953e484e13",
+    "test_geometry.py": "8058db5f02e28338d6920cc0b7f446fade6b0ef0441b33d172f09af467bbbe56"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

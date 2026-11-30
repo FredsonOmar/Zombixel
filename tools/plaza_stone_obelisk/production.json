@@ -1,0 +1,31 @@
+{
+  "asset_id": "plaza_stone_obelisk",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "bb1b818f711d4c989fdc9bfa85d842d2",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "method": "Original local script-authored Mixar/bpy geometry and verified existing PBR; no external generation",
+  "scope": "Additional optional decorative tapered solid stone obelisk with closed pyramidal tip and stepped base, no inscriptions/symbols/statue/clocks or gameplay. Not a confirmed gameplay requirement.",
+  "model": "assets/environment_3d/plaza_stone_obelisk/obelisco_praca.glb",
+  "launcher": "Abrir modelo Obelisco de pedra.vbs",
+  "protected_baseline": "output/plaza-stone-obelisk/protected-baseline.json",
+  "authorization": "Standing goal faça sem parar, no intermediate approval pause, not human aesthetics or integration",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "0fd2dc8916b37eadcd27173675bb39334a7749488ed229608081623ec96bb291",
+  "measured": {"meshes": 6, "triangles": 186, "extent_gltf_xyz_y_up": [2.5, 6.0, 2.5]},
+  "verified": {
+    "resources": "Current canonical hash matches candidate metadata and PASS audit, zero errors and warnings; three embedded material maps checked",
+    "geometry": "Six closed outward components with positive volume; 25 finite contact samples at five joints, tapered continuous shaft 1.30 to 0.74 width, closed apex, lifted-shaft control rejected",
+    "repeatability": "Two fresh full builds identical; tangent adapter RED/GREEN, idempotence, mixed-basis and report-hash controls passed",
+    "renders": "Four reimported Mixar EEVEE 1000x1000 PNGs hash-bound, decoded and inspected; real browser hero inspected",
+    "viewer": "Actual VBS launcher against canonical hash and six meshes; all view buttons, whole framing also after real drag/wheel, close/crash/reopen cleanup and fresh endpoint passed with zero render errors",
+    "infrastructure": "Seven viewer guard/retry tests passed; publisher create/reuse/different-revision refusal exercised in scratch",
+    "preservation": "All ten previous baseline GLBs byte-identical"
+  },
+  "evidence_root": "output/plaza-stone-obelisk/",
+  "visual_limits": ["Concrete PBR used as mineral stone approximation", "Uniform grey finish, simple sharp-edged pedestal", "Finite contact samples are not exhaustive intersections or structural certification"],
+  "catalog": "Primary catalog preserved without republication; isolated window-scoped viewer verified",
+  "pending": ["human aesthetic review", "Godot import/runtime", "collisions and LODs", "world integration"],
+  "non_duplication": "Current root dirs/claims/batch manifests and backlog reviewed; no exact obelisk production/reservation found before exclusive claim."
+}

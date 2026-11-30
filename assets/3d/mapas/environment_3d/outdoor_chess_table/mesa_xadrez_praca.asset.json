@@ -1,0 +1,39 @@
+{
+  "file": "mesa_xadrez_praca.glb",
+  "sha256": "853e426f049b1cfad068625cbbfbebd29bf7ff26dc751ccc3a64c75d9812ad4c",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 83,
+  "triangles": 996,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.0899999886751175,
+      0.0,
+      -1.0899999886751175
+    ],
+    "max": [
+      1.0899999886751175,
+      0.7300000237300992,
+      1.0899999886751175
+    ],
+    "extent": [
+      2.179999977350235,
+      0.7300000237300992,
+      2.179999977350235
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "b9c818bd7bbe0c6ef064a8fa7d2fb5e2834ced4f0b8d36d280c733999b2c0b30",
+    "build_all.py": "8502ab3dcc6dfae50267ddf244e8b2373772c8103af189ed3ab59f26bdf4e05b",
+    "audit_export.py": "07f9d0d912e9eb26e5f49f043603d7f425095e55db9373460fecb275399b9eca",
+    "test_geometry.py": "cff11c51978acc4fe3b8b26d3fa2de8b948c54e8f03482af7321ddd65edf9afd"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

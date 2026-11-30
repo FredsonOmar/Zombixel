@@ -1,0 +1,1322 @@
+extends RefCounted
+## Shared host authority. Presentation/physics/network belong to the parent world.
+const RATE := 1.5
+const MAX_PLAYERS := 8
+const GENERATION_VERSION: int = preload("res://codigo/mundo/world_layout.gd").GENERATION_VERSION
+var layout
+var players: Dictionary = {}
+var containers: Dictionary = {}
+var shelter: Dictionary = {}
+var barricades: Dictionary = {}
+var bags: Dictionary = {}
+var minute: float = 960.0
+var elapsed_minutes: float = 0.0
+var ended: bool = false
+var next_bag_id: int = 1
+var threat_at: Callable
+var noise: Callable
+var building_threat: Callable
+var entry_under_attack: Callable
+var construction_rules: Dictionary = {"bed": {}, "barricade": {"scrap": 1}, "repair": {}}
+var beds: Dictionary = {}
+var site_storage_levels: Dictionary = {}
+
+func setup(seed: int, generation: int = GENERATION_VERSION) -> void:
+	layout = load("res://codigo/mundo/world_layout.gd").new()
+	layout.generate(seed, generation)
+	players.clear()
+	containers.clear()
+	shelter.clear()
+	barricades.clear()
+	beds.clear()
+	site_storage_levels.clear()
+	construction_rules = {"bed": {}, "barricade": {"scrap": 1}, "repair": {}}
+	bags.clear()
+	minute = 960.0
+	elapsed_minutes = 0.0
+	ended = false
+	next_bag_id = 1
+	for id in layout.containers:
+		var entry: Dictionary = layout.containers[id].duplicate(true)
+		entry.remaining = entry.contents.duplicate(true)
+		entry.next_refill = float(entry.interval)
+		entry.cycle = 0
+		containers[id] = entry
+
+func add_player(identity: String) -> Dictionary:
+	if players.has(identity):
+		set_connected(identity, true)
+		return players[identity]
+	if identity.is_empty() or identity.length() > 128 or players.size() >= MAX_PLAYERS or ended or layout == null:
+		return {}
+	var session = load("res://codigo/sistema/full_session.gd").new()
+	var map = load("res://codigo/mundo/campaign_map.gd").new()
+	map.configure(layout)
+	var record: Dictionary = {"session": session, "map": map, "loot": _new_personal_loot(), "position": layout.returns[players.size()], "connected": true, "status": "active", "return_index": players.size(), "down_remaining": 0.0, "sleeping": false, "sleep_target": 0.0, "revive_target": "", "revive_progress": 0.0, "carried_by": "", "input": {}}
+	session.minute = minute
+	session.elapsed_minutes = elapsed_minutes
+	players[identity] = record
+	record.inspected_rooms = {}
+	_sync_shelter()
+	return record
+
+func set_connected(identity: String, connected: bool) -> void:
+	if players.has(identity):
+		players[identity].connected = connected
+		if not connected:
+			stop_sleep(identity)
+			_cancel_targeting(identity)
+			drop_carried(identity)
+			players[identity].input.clear()
+
+func set_position(identity: String, position: Vector3) -> void:
+	if players.has(identity) and position.is_finite():
+		var record: Dictionary = players[identity]
+		if not record.carried_by.is_empty():
+			return
+		if record.sleeping and record.position.distance_to(position) > 0.5:
+			stop_sleep(identity)
+		record.position = position
+		if _active(identity) and record.session.health > 0.0:
+			var building: Dictionary = layout.building_at(Vector2(position.x, position.z))
+			var room: Dictionary = layout.room_at(position)
+			if not building.is_empty() and not room.is_empty() and _inside(position) and _floor_free(position):
+				record.inspected_rooms[_room_key(str(building.id), room)] = true
+		if record.session.in_shelter and not _shelter_contains(position):
+			leave_shelter(identity)
+		for other_id in players:
+			var other: Dictionary = players[other_id]
+			if other.carried_by == identity:
+				other.position = position
+			if not other.revive_target.is_empty() and not _can_revive(other_id, other.revive_target):
+				cancel_revive(other_id)
+
+func tick(delta: float) -> void:
+	if ended or not is_finite(delta) or delta <= 0.0:
+		return
+	var connected := false
+	for record in players.values():
+		connected = connected or record.connected
+	if not connected:
+		return
+	_sync_shelter()
+	var remaining: float = delta
+	while remaining > 0.00000001 and not ended:
+		var scale: float = _sleep_scale()
+		var step: float = minf(remaining * scale, 1.0)
+		for record in players.values():
+			if record.sleeping:
+				step = minf(step, maxf(0.0000001, (record.sleep_target - elapsed_minutes) / RATE))
+		elapsed_minutes += step * RATE
+		minute = fposmod(minute + step * RATE, 1440.0)
+		for record in players.values():
+			if record.status != "dead":
+				record.session.tick(step, record.sleeping and record.session.in_shelter)
+			record.session.minute = minute
+			record.session.elapsed_minutes = elapsed_minutes
+		remaining = maxf(0.0, remaining - step / scale)
+		_life_step(step)
+		_refill()
+	_sleep_scale()
+
+func _cancel_targeting(identity: String) -> void:
+	cancel_revive(identity)
+	for helper in players:
+		if players[helper].revive_target == identity:
+			cancel_revive(helper)
+
+func damage(identity: String, amount: float) -> void:
+	if ended or not players.has(identity) or not is_finite(amount) or amount <= 0.0:
+		return
+	var record: Dictionary = players[identity]
+	if record.status not in ["active", "downed"]:
+		return
+	stop_sleep(identity)
+	_cancel_targeting(identity)
+	record.session.health = maxf(0.0, record.session.health - amount)
+	if record.session.health <= 0.0 and record.status == "active":
+		_down(identity)
+
+func _down(identity: String) -> void:
+	var record: Dictionary = players[identity]
+	stop_sleep(identity)
+	_cancel_targeting(identity)
+	drop_carried(identity)
+	if not record.carried_by.is_empty():
+		drop_carried(record.carried_by)
+	record.status = "downed"
+	record.down_remaining = 15.0
+	record.session.health = 0.0
+	record.session.in_shelter = false
+	record.input.clear()
+
+func _drop_bag(record: Dictionary) -> void:
+	var contents: Dictionary = {}
+	for kind in record.session.inventory:
+		if record.session.inventory[kind] > 0:
+			contents[kind] = record.session.inventory[kind]
+		record.session.inventory[kind] = 0
+	var weapons: Dictionary = record.session.weapons.duplicate(true)
+	record.session.weapons = {"melee": {}, "firearm": {}}
+	if contents.is_empty() and weapons.melee.is_empty() and weapons.firearm.is_empty():
+		return
+	var id: String = "bag-%d" % next_bag_id
+	next_bag_id += 1
+	bags[id] = {"position": record.position, "contents": contents, "weapons": weapons, "expires": elapsed_minutes + 720.0}
+
+func _return_position(record: Dictionary) -> Vector3:
+	return shelter.position if not shelter.is_empty() else layout.returns[record.return_index]
+
+func respawn(identity: String) -> bool:
+	if ended or not players.has(identity) or players[identity].status != "waiting" or players[identity].session.permadead:
+		return false
+	var record: Dictionary = players[identity]
+	var position: Vector3 = _return_position(record)
+	if _threat(position):
+		return false
+	record.position = position
+	record.status = "active"
+	record.down_remaining = 0.0
+	record.session.health = 100.0
+	record.session.hunger = 100.0
+	record.session.thirst = 100.0
+	record.session.stamina = record.session.stamina_limit()
+	record.session.in_shelter = false
+	record.input.clear()
+	return true
+
+func _life_step(delta: float) -> void:
+	for identity in players:
+		var record: Dictionary = players[identity]
+		if record.session.permadead:
+			if record.status != "dead":
+				_cancel_targeting(identity)
+				stop_sleep(identity)
+				drop_carried(identity)
+				if not record.carried_by.is_empty():
+					drop_carried(record.carried_by)
+				record.status = "dead"
+				record.down_remaining = 0.0
+				record.session.in_shelter = false
+				record.input.clear()
+			continue
+		if record.status == "active" and record.session.health <= 0.0:
+			_down(identity)
+		elif record.status == "downed":
+			record.down_remaining = maxf(0.0, record.down_remaining - delta)
+			if record.down_remaining <= 0.0:
+				_drop_bag(record)
+				_cancel_targeting(identity)
+				if not record.carried_by.is_empty():
+					drop_carried(record.carried_by)
+				record.status = "waiting"
+				record.position = _return_position(record)
+		if record.status == "waiting":
+			respawn(identity)
+		if not record.revive_target.is_empty() and not _can_revive(identity, record.revive_target):
+			cancel_revive(identity)
+	for id in bags.keys():
+		if elapsed_minutes >= bags[id].expires:
+			bags.erase(id)
+	if not players.is_empty() and active_count() == 0:
+		var recoverable := false
+		for record in players.values():
+			recoverable = recoverable or record.status == "downed"
+		ended = not recoverable
+
+func _can_revive(helper: String, target: String) -> bool:
+	if helper == target or not _active(helper) or not players.has(target):
+		return false
+	var a: Dictionary = players[helper]
+	var b: Dictionary = players[target]
+	return a.connected and not a.sleeping and a.carried_by.is_empty() and b.status == "downed" and b.down_remaining > 0.0 and not b.session.permadead and int(a.session.inventory.medicine) > 0 and _near(a.position, b.position)
+
+func begin_revive(helper: String, target: String) -> bool:
+	if not _can_revive(helper, target):
+		return false
+	if players[helper].revive_target != target:
+		cancel_revive(helper)
+		players[helper].revive_target = target
+	return true
+
+func hold_revive(helper: String, target: String, delta: float) -> bool:
+	if not players.has(helper) or players[helper].revive_target != target or not is_finite(delta) or delta <= 0.0:
+		return false
+	if not _can_revive(helper, target):
+		cancel_revive(helper)
+		return false
+	var a: Dictionary = players[helper]
+	a.revive_progress = minf(3.0, a.revive_progress + delta)
+	if a.revive_progress < 3.0:
+		return false
+	var b: Dictionary = players[target]
+	a.session.inventory.medicine -= 1
+	b.status = "active"
+	b.down_remaining = 0.0
+	b.session.health = 50.0
+	if not b.carried_by.is_empty():
+		drop_carried(b.carried_by)
+	_cancel_targeting(target)
+	a.session.award_xp("survival", 1)
+	return true
+
+func cancel_revive(helper: String) -> void:
+	if players.has(helper):
+		players[helper].revive_target = ""
+		players[helper].revive_progress = 0.0
+
+func transfer(sender: String, receiver: String, kind: String, count: int) -> int:
+	if sender == receiver or not _active(sender) or not _active(receiver) or not players[sender].connected or count <= 0:
+		return 0
+	var a: Dictionary = players[sender]
+	var b: Dictionary = players[receiver]
+	if not a.session.inventory.has(kind) or not _near(a.position, b.position):
+		return 0
+	var moved: int = b.session.add_item(kind, mini(count, int(a.session.inventory[kind])))
+	a.session.inventory[kind] -= moved
+	return moved
+
+func recover_bag(identity: String, id: String) -> Dictionary:
+	var result: Dictionary = {"taken": {}, "remaining": {}, "taken_weapons": {}, "remaining_weapons": {}}
+	if not _active(identity) or not players[identity].connected or not bags.has(id):
+		return result
+	var bag: Dictionary = bags[id]
+	if elapsed_minutes >= bag.expires:
+		bags.erase(id)
+		return result
+	result.remaining = bag.contents.duplicate(true)
+	result.remaining_weapons = bag.weapons.duplicate(true)
+	if not _near(players[identity].position, bag.position):
+		return result
+	var session = players[identity].session
+	for kind in bag.contents.keys():
+		var accepted: int = session.add_item(kind, int(bag.contents[kind]))
+		if accepted > 0:
+			result.taken[kind] = accepted
+			bag.contents[kind] -= accepted
+			if bag.contents[kind] <= 0:
+				bag.contents.erase(kind)
+	for slot in ["melee", "firearm"]:
+		if not bag.weapons.get(slot, {}).is_empty() and not session.has_weapon(slot):
+			session.weapons[slot] = bag.weapons[slot].duplicate(true)
+			var weapon_id: String = session.weapons[slot].id
+			if weapon_id.begins_with(slot + "-"):
+				var suffix: String = weapon_id.trim_prefix(slot + "-")
+				if suffix.is_valid_int():
+					session.next_weapon_id = maxi(session.next_weapon_id, int(suffix) + 1)
+			result.taken_weapons[slot] = session.weapons[slot].duplicate(true)
+			bag.weapons[slot] = {}
+	result.remaining = bag.contents.duplicate(true)
+	result.remaining_weapons = bag.weapons.duplicate(true)
+	if bag.contents.is_empty() and bag.weapons.get("melee", {}).is_empty() and bag.weapons.get("firearm", {}).is_empty():
+		bags.erase(id)
+	return result
+
+func carry(helper: String, target: String) -> bool:
+	if helper == target or not _active(helper) or not players[helper].connected or not players.has(target):
+		return false
+	var a: Dictionary = players[helper]
+	var b: Dictionary = players[target]
+	if not a.carried_by.is_empty() or not b.carried_by.is_empty() or not _near(a.position, b.position) or b.session.permadead:
+		return false
+	if b.status != "downed" and (b.status != "active" or b.session.infection < 80.0):
+		return false
+	for record in players.values():
+		if record.carried_by == helper or record.carried_by == target:
+			return false
+	_cancel_targeting(helper)
+	stop_sleep(helper)
+	stop_sleep(target)
+	b.carried_by = helper
+	b.position = a.position
+	b.session.in_shelter = false
+	return true
+
+func drop_carried(helper: String) -> void:
+	for record in players.values():
+		if record.carried_by == helper:
+			record.carried_by = ""
+
+func _building(id: String) -> Dictionary:
+	for building: Dictionary in layout.buildings:
+		if building.id == id:
+			return building
+	return {}
+
+func _room_key(id: String, room: Dictionary) -> String:
+	return "%s:%d:%s" % [id, int(room.floor), str(room.id)]
+
+func shelter_status(identity: String, building_id: String) -> Dictionary:
+	var result: Dictionary = {"checked": 0, "total": 0, "infected": true, "bed": beds.has(building_id), "active": not shelter.is_empty() and shelter.get("building", "") == building_id, "reason": "invalid_building", "can_activate": false}
+	var building: Dictionary = _building(building_id)
+	if building.is_empty():
+		return result
+	result.total = building.rooms.size()
+	if not players.has(identity):
+		result.reason = "invalid_actor"
+		return result
+	for room: Dictionary in building.rooms:
+		if players[identity].inspected_rooms.has(_room_key(building_id, room)):
+			result.checked += 1
+	if building_threat.is_valid():
+		var threat: Variant = building_threat.call(building_id)
+		result.infected = not threat is bool or threat
+	if not _actor_ready(identity):
+		result.reason = "invalid_actor"
+	elif result.active:
+		result.reason = "active"
+	elif not shelter.is_empty():
+		result.reason = "shared_shelter_exists"
+	elif result.checked < result.total:
+		result.reason = "rooms_unchecked"
+	elif not result.bed:
+		result.reason = "bed_required"
+	elif not building_threat.is_valid():
+		result.reason = "threat_unknown"
+	elif result.infected:
+		result.reason = "infected"
+	elif not _near(players[identity].position, beds[building_id].position):
+		result.reason = "too_far"
+	else:
+		result.reason = "ready"
+		result.can_activate = true
+	return result
+
+func _actor_ready(identity: String) -> bool:
+	return _active(identity) and players[identity].connected and players[identity].session.health > 0.0 and players[identity].carried_by.is_empty() and not players[identity].sleeping
+
+## Fixed orientation matches the runtime 1m X by 2m Z bed mesh.
+func _bed_fits(position: Vector3, building: Dictionary) -> bool:
+	if building.is_empty() or not position.is_finite():
+		return false
+	var origin: Vector3 = building.position
+	var floor_index: int = roundi((position.y - origin.y) / 3.2)
+	if floor_index < 0 or floor_index >= int(building.floors) or absf(position.y - origin.y - floor_index * 3.2) > 0.25:
+		return false
+	var local: Vector2 = Vector2(position.x - origin.x, position.z - origin.z)
+	var footprint := Rect2(local - Vector2(0.5, 1.0), Vector2(1.0, 2.0))
+	var interior := Rect2(-building.size * 0.5, building.size)
+	if not interior.encloses(footprint.grow(0.05)):
+		return false
+	for wall: Dictionary in building.get("walls", []):
+		if int(wall.floor) == floor_index and wall.rect.grow(0.05).intersects(footprint, true):
+			return false
+	for stair: Dictionary in building.get("stairs", []):
+		if floor_index not in [int(stair.floor), int(stair.floor) + 1]:
+			continue
+		var start: Vector3 = stair.start - origin
+		var end: Vector3 = stair.end - origin
+		var rect := Rect2(Vector2(start.x, start.z), Vector2.ZERO).expand(Vector2(end.x, end.z)).grow(float(stair.width) * 0.5)
+		if rect.intersects(footprint, true):
+			return false
+	return true
+
+func place_bed(identity: String, position: Vector3) -> bool:
+	if not _actor_ready(identity) or not position.is_finite() or not _near(players[identity].position, position) or int(players[identity].session.inventory.get("bed", 0)) <= 0:
+		return false
+	var building: Dictionary = layout.building_at(Vector2(position.x, position.z))
+	if building.is_empty() or beds.has(building.id) or not _bed_fits(position, building):
+		return false
+	players[identity].session.inventory.bed -= 1
+	beds[building.id] = {"position": position, "owner": identity}
+	return true
+
+func activate_shelter(identity: String, building_id: String) -> bool:
+	if not shelter_status(identity, building_id).can_activate:
+		return false
+	var stash: Dictionary = {}
+	for kind in players[identity].session.inventory:
+		stash[kind] = 0
+	shelter = {"position": beds[building_id].position, "stash": stash, "storage_level": int(site_storage_levels.get(building_id, 0)), "building": building_id, "legacy": false}
+	_sync_shelter()
+	return true
+
+func _shelter_contains(position: Vector3) -> bool:
+	if shelter.is_empty() or not position.is_finite():
+		return false
+	if shelter.get("legacy", false):
+		return _near(position, shelter.position, 4.0)
+	var building: Dictionary = _building(str(shelter.get("building", "")))
+	if building.is_empty():
+		return false
+	var origin: Vector3 = building.position
+	return Rect2(Vector2(origin.x, origin.z) - building.size * 0.5, building.size).has_point(Vector2(position.x, position.z)) and position.y >= origin.y - 0.25 and position.y <= origin.y + (int(building.floors) - 1) * 3.2 + 1.0
+
+func pickup_bed(identity: String, building_id: String) -> bool:
+	if not _actor_ready(identity) or not beds.has(building_id) or (not shelter.is_empty() and shelter.get("building", "") == building_id):
+		return false
+	var session = players[identity].session
+	if not _near(players[identity].position, beds[building_id].position) or not session.inventory.has("bed") or session.bag_count() >= session.capacity:
+		return false
+	session.inventory.bed += 1
+	beds.erase(building_id)
+	return true
+
+func abandon_shelter(identity: String) -> bool:
+	if not _actor_ready(identity) or shelter.is_empty() or not _near(players[identity].position, shelter.position):
+		return false
+	for count: Variant in shelter.stash.values():
+		if count != 0:
+			return false
+	var site: String = str(shelter.get("building", ""))
+	var refund: bool = beds.has(site)
+	var session = players[identity].session
+	if refund and (not session.inventory.has("bed") or session.bag_count() >= session.capacity):
+		return false
+	# Validation precedes synchronization and all shared-state mutations.
+	_sync_shelter()
+	if not site.is_empty():
+		site_storage_levels[site] = int(shelter.storage_level)
+	if refund:
+		session.inventory.bed += 1
+		beds.erase(site)
+	shelter.clear()
+	for record: Dictionary in players.values():
+		record.sleeping = false
+		record.sleep_target = 0.0
+		record.session.shelter_built = false
+		record.session.in_shelter = false
+		record.session.storage_level = 0
+		record.session.stash = {}
+		for kind in record.session.inventory:
+			record.session.stash[kind] = 0
+	return true
+
+func _sync_shelter() -> void:
+	if shelter.is_empty():
+		return
+	for record in players.values():
+		shelter.storage_level = maxi(int(shelter.storage_level), int(record.session.storage_level))
+	for record in players.values():
+		record.session.shelter_built = true
+		record.session.storage_level = shelter.storage_level
+		record.session.stash = shelter.stash
+
+func build_shelter(identity: String, position: Vector3) -> bool:
+	if not position.is_finite():
+		return false
+	var building: Dictionary = layout.building_at(Vector2(position.x, position.z))
+	if building.is_empty() or not _actor_ready(identity) or not _near(players[identity].position, position):
+		return false
+	return activate_shelter(identity, str(building.id))
+
+func enter_shelter(identity: String) -> bool:
+	if not _actor_ready(identity) or not _shelter_contains(players[identity].position):
+		return false
+	_sync_shelter()
+	players[identity].session.in_shelter = true
+	return true
+
+func leave_shelter(identity: String) -> void:
+	if players.has(identity):
+		stop_sleep(identity)
+		players[identity].session.in_shelter = false
+
+func _inside(position: Vector3) -> bool:
+	var point := Vector2(position.x, position.z)
+	for building in layout.buildings:
+		var origin: Vector3 = building.position
+		var local := point - Vector2(origin.x, origin.z)
+		for room in building.rooms:
+			if room.rect.has_point(local) and absf(position.y - origin.y - int(room.floor) * 3.2) <= 1.0:
+				return true
+	return false
+
+func _floor_free(position: Vector3) -> bool:
+	if not position.is_finite():
+		return false
+	var point := Vector2(position.x, position.z)
+	if not layout.bounds.has_point(point):
+		return false
+	if _inside(position):
+		for building in layout.buildings:
+			var origin: Vector3 = building.position
+			var local := point - Vector2(origin.x, origin.z)
+			for wall in building.get("walls", []):
+				if absf(position.y - origin.y - int(wall.floor) * 3.2) <= 1.0 and wall.rect.grow(0.4).has_point(local):
+					return false
+		return true
+	return layout.passable(point) and absf(position.y - layout.height_at(point)) <= 1.0
+
+## Parent AI can scale detection by this value; an actual nearby threat always wakes.
+func sleep_exposure(identity: String) -> float:
+	if not players.has(identity) or not players[identity].sleeping:
+		return 1.0
+	if players[identity].session.in_shelter:
+		return 0.15
+	return 0.35 if _inside(players[identity].position) else 1.0
+
+func _threat(position: Vector3) -> bool:
+	return threat_at.is_valid() and bool(threat_at.call(position))
+
+func start_sleep(identity: String) -> bool:
+	if not _active(identity) or not players[identity].connected:
+		return false
+	var record: Dictionary = players[identity]
+	if not record.carried_by.is_empty() or not _floor_free(record.position) or _threat(record.position):
+		return false
+	var until: float = fposmod(360.0 - minute, 1440.0)
+	if until < 0.000001:
+		until = 1440.0
+	record.sleeping = true
+	record.sleep_target = elapsed_minutes + until
+	return true
+
+func stop_sleep(identity: String) -> void:
+	if players.has(identity):
+		players[identity].sleeping = false
+		players[identity].sleep_target = 0.0
+
+func _sleep_scale() -> float:
+	var sleepers := 0
+	var all_asleep := true
+	for identity in players:
+		var record: Dictionary = players[identity]
+		if record.sleeping and (_threat(record.position) or elapsed_minutes + 0.0000001 >= record.sleep_target or record.status != "active"):
+			stop_sleep(identity)
+		if record.connected and record.status == "active":
+			if not record.sleeping:
+				all_asleep = false
+			else:
+				sleepers += 1
+	return 60.0 if all_asleep and sleepers > 0 else 1.0
+
+func _entry_position(id: String) -> Variant:
+	for building in layout.buildings:
+		if building.id == id:
+			return building.get("entrance")
+	return null
+
+func _valid_entry(identity: String, id: String, position: Vector3) -> bool:
+	if not _active(identity) or not players[identity].connected or not position.is_finite():
+		return false
+	var entry: Variant = _entry_position(id)
+	return entry is Vector3 and entry.distance_to(position) <= 0.25 and _near(players[identity].position, entry)
+
+func set_entry_closed(identity: String, id: String, position: Vector3, closed: bool) -> bool:
+	if not _valid_entry(identity, id, position):
+		return false
+	if barricades.has(id):
+		if barricades[id].get("reinforced", true) and not closed:
+			return false
+		barricades[id].closed = closed
+	else:
+		barricades[id] = {"position": position, "health": 30.0, "closed": closed, "reinforced": false}
+	return true
+
+func set_barricade(identity: String, entry_id: String, position: Vector3) -> bool:
+	if not _valid_entry(identity, entry_id, position) or not _can_pay(identity, "barricade"):
+		return false
+	if barricades.has(entry_id) and barricades[entry_id].get("reinforced", true):
+		return false
+	_pay(identity, "barricade")
+	barricades[entry_id] = {"position": position, "health": 100.0, "closed": true, "reinforced": true}
+	if noise.is_valid():
+		noise.call(position, 20.0)
+	return true
+
+func _cost_valid(value: Variant, pending_allowed: bool = true) -> bool:
+	if not value is Dictionary or (not pending_allowed and value.is_empty()):
+		return false
+	for kind: Variant in value:
+		if not kind is String or not load("res://codigo/sistema/full_session.gd").KINDS.has(kind) or not _whole(value[kind], 1.0, 12.0):
+			return false
+	return true
+
+func _can_pay(identity: String, action: String) -> bool:
+	var cost: Variant = construction_rules.get(action)
+	if not _actor_ready(identity) or not _cost_valid(cost, false):
+		return false
+	for kind: String in cost:
+		if int(players[identity].session.inventory.get(kind, 0)) < int(cost[kind]):
+			return false
+	return true
+
+func _pay(identity: String, action: String) -> void:
+	for kind: String in construction_rules[action]:
+		players[identity].session.inventory[kind] -= int(construction_rules[action][kind])
+
+func repair_barricade(identity: String, id: String) -> bool:
+	if not barricades.has(id) or not _can_pay(identity, "repair") or not _valid_entry(identity, id, barricades[id].position):
+		return false
+	var entry: Dictionary = barricades[id]
+	if not entry.get("reinforced", false) or not _number(entry.health, 0.0000001, 99.999999999) or not entry_under_attack.is_valid():
+		return false
+	var attacked: Variant = entry_under_attack.call(id)
+	if not attacked is bool or attacked:
+		return false
+	_pay(identity, "repair")
+	entry.health = 100.0
+	return true
+
+func damage_barricade(id: String, amount: float) -> void:
+	if barricades.has(id) and is_finite(amount) and amount > 0.0:
+		barricades[id].health = maxf(0.0, barricades[id].health - amount)
+		if barricades[id].health <= 0.0:
+			barricades.erase(id)
+
+func _near(a: Vector3, b: Vector3, reach: float = 2.5) -> bool:
+	return absf(a.y - b.y) <= 1.0 and Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z)) <= reach
+
+func _active(identity: String) -> bool:
+	return not ended and players.has(identity) and players[identity].status == "active" and not players[identity].session.permadead
+
+func _observe_box(identity: String, id: String) -> void:
+	# Only the actor's own completed interaction records loot knowledge.
+	# Nearby allies discover POIs independently, never this mutable loot ledger.
+	var record: Dictionary = players[identity]
+	if record.session.has_map():
+		record.map.observe_container(id, record.loot[id].remaining.is_empty(), elapsed_minutes)
+
+## Personal timers keep the existing campaign interval/cycle cadence, but never
+## inherit anybody else's depleted stock. Each record owns its nested counts.
+func _new_personal_loot() -> Dictionary:
+	var result: Dictionary = {}
+	for id: String in layout.containers:
+		var definition: Dictionary = layout.containers[id]
+		var cycle: int = int(floorf(elapsed_minutes / float(definition.interval)))
+		result[id] = {"remaining": layout.refill_contents(id, cycle), "cycle": cycle,
+			"next_refill": float(definition.interval) * (cycle + 1)}
+	return result
+
+## Detached presentation snapshots. Never infer local stock from the legacy
+## shared containers ledger, and never expose another survivor's private state.
+func container_for(identity: String, id: String) -> Dictionary:
+	if not players.has(identity) or not players[identity].loot.has(id):
+		return {}
+	var result: Dictionary = layout.containers[id].duplicate(true)
+	result.merge(players[identity].loot[id].duplicate(true), true)
+	result["open"] = result.remaining.is_empty()
+	return result
+
+func get_personal_container(identity: String, id: String) -> Dictionary:
+	return container_for(identity, id)
+
+func containers_for(identity: String) -> Dictionary:
+	var result: Dictionary = {}
+	if players.has(identity):
+		for id: String in players[identity].loot:
+			result[id] = container_for(identity, id)
+	return result
+
+func _refill() -> void:
+	for id in containers:
+		var box: Dictionary = containers[id]
+		if elapsed_minutes >= box.next_refill:
+			var cycles: int = int(floorf((elapsed_minutes - box.next_refill) / float(box.interval))) + 1
+			box.cycle += cycles
+			box.remaining = layout.refill_contents(id, int(box.cycle)) if layout.has_method("refill_contents") else box.contents.duplicate(true)
+			box.next_refill += cycles * float(box.interval)
+	# Legacy global stock still advances for old host consumers, but its timer
+	# cannot broadcast or reset any individual's private knowledge or inventory.
+	for record: Dictionary in players.values():
+		for id: String in record.loot:
+			var box: Dictionary = record.loot[id]
+			var interval: float = float(layout.containers[id].interval)
+			if elapsed_minutes >= box.next_refill:
+				var cycles: int = int(floorf((elapsed_minutes - box.next_refill) / interval)) + 1
+				box.cycle += cycles
+				box.remaining = layout.refill_contents(id, int(box.cycle))
+				box.next_refill += cycles * interval
+				record.map.container_refilled(id)
+
+func loot(identity: String, container_id: String) -> Dictionary:
+	var result: Dictionary = {"taken": {}, "remaining": {}}
+	if not players.has(identity) or not players[identity].loot.has(container_id):
+		return result
+	var box: Dictionary = players[identity].loot[container_id]
+	result.remaining = box.remaining.duplicate(true)
+	if not _active(identity) or not players[identity].connected or not _near(players[identity].position, layout.containers[container_id].position):
+		return result
+	var session = players[identity].session
+	for kind in box.remaining.keys():
+		var count: int = session.add_item(kind, int(box.remaining[kind]))
+		if count > 0:
+			result.taken[kind] = count
+			box.remaining[kind] -= count
+			if box.remaining[kind] == 0:
+				box.remaining.erase(kind)
+	if not result.taken.is_empty():
+		session.award_xp("discovery", 1)
+	_observe_box(identity, container_id)
+	result.remaining = box.remaining.duplicate(true)
+	return result
+
+func active_count() -> int:
+	var count := 0
+	for record in players.values():
+		if record.status == "active" and not record.session.permadead:
+			count += 1
+	return count
+
+const SAVE_VERSION := 6
+const MAP_MATERIALS: Array[String] = ["paper", "pencil", "pen", "map"]
+const MAX_INTEGER := 9007199254740991.0
+
+func _pack(value: Variant) -> Variant:
+	if value is Vector3:
+		return {"$v3": [value.x, value.y, value.z]}
+	if value is Vector2:
+		return {"$v2": [value.x, value.y]}
+	if value is Rect2:
+		return {"$rect": [value.position.x, value.position.y, value.size.x, value.size.y]}
+	if value is Dictionary:
+		var result: Dictionary = {}
+		for key in value:
+			result[key] = _pack(value[key])
+		return result
+	if value is Array:
+		var result: Array = []
+		for item in value:
+			result.append(_pack(item))
+		return result
+	return value
+
+func _unpack(value: Variant) -> Variant:
+	if value is Dictionary:
+		if value.size() == 1 and value.has("$v3"):
+			return Vector3(value["$v3"][0], value["$v3"][1], value["$v3"][2])
+		if value.size() == 1 and value.has("$v2"):
+			return Vector2(value["$v2"][0], value["$v2"][1])
+		var result: Dictionary = {}
+		for key in value:
+			result[key] = _unpack(value[key])
+		return result
+	if value is Array:
+		var result: Array = []
+		for item in value:
+			result.append(_unpack(item))
+		return result
+	return value
+
+func _vector(position: Vector3) -> Array:
+	return [position.x, position.y, position.z]
+
+func to_dict() -> Dictionary:
+	_sync_shelter()
+	var records: Dictionary = {}
+	for identity in players:
+		var record: Dictionary = players[identity]
+		records[identity] = {"session": record.session.to_dict(), "map": record.map.to_dict(), "loot": record.loot.duplicate(true), "position": _vector(record.position), "connected": record.connected, "status": record.status, "return_index": record.return_index, "down_remaining": record.down_remaining, "sleeping": record.sleeping, "sleep_target": record.sleep_target, "revive_target": record.revive_target, "revive_progress": record.revive_progress, "carried_by": record.carried_by, "input": _pack(record.input)}
+		records[identity].inspected_rooms = record.inspected_rooms.duplicate(true)
+	var boxes: Dictionary = {}
+	for id in containers:
+		var box: Dictionary = containers[id]
+		boxes[id] = {"remaining": box.remaining.duplicate(true), "next_refill": box.next_refill, "cycle": box.get("cycle", 0)}
+	var base: Dictionary = {}
+	if not shelter.is_empty():
+		base = {"position": _vector(shelter.position), "stash": shelter.stash.duplicate(true), "storage_level": shelter.storage_level, "building": shelter.get("building", ""), "legacy": shelter.get("legacy", false)}
+	var placed: Dictionary = {}
+	for id: String in beds:
+		placed[id] = {"position": _vector(beds[id].position), "owner": beds[id].owner}
+	var entries: Dictionary = {}
+	for id in barricades:
+		var entry: Dictionary = barricades[id]
+		entries[id] = {"position": _vector(entry.position), "health": entry.health, "closed": entry.closed, "reinforced": entry.get("reinforced", true)}
+	var dropped: Dictionary = {}
+	for id in bags:
+		var bag: Dictionary = bags[id]
+		dropped[id] = {"position": _vector(bag.position), "contents": bag.contents.duplicate(true), "weapons": bag.weapons.duplicate(true), "expires": bag.expires}
+	return {"model": "campaign_state", "version": SAVE_VERSION, "seed": layout.seed_value if layout != null else 0, "layout": _pack(layout.to_dict()) if layout != null else {}, "minute": minute, "elapsed_minutes": elapsed_minutes, "ended": ended, "next_bag_id": next_bag_id, "players": records, "containers": boxes, "shelter": base, "barricades": entries, "bags": dropped, "construction_rules": construction_rules.duplicate(true), "beds": placed, "site_storage_levels": site_storage_levels.duplicate(true)}
+
+func _number(value: Variant, low: float = 0.0, high: float = MAX_INTEGER) -> bool:
+	return (value is int or value is float) and is_finite(float(value)) and float(value) >= low and float(value) <= high
+
+func _whole(value: Variant, low: float = 0.0, high: float = MAX_INTEGER) -> bool:
+	return _number(value, low, high) and floorf(float(value)) == float(value)
+
+func _keys(value: Variant, names: Array) -> bool:
+	if not value is Dictionary or value.size() != names.size():
+		return false
+	for name in names:
+		if not value.has(name):
+			return false
+	return true
+
+func _array_numbers(value: Variant, count: int) -> bool:
+	if not value is Array or value.size() != count:
+		return false
+	for number in value:
+		if not _number(number, -1000000000.0, 1000000000.0):
+			return false
+	return true
+
+func _position(value: Variant) -> bool:
+	return _array_numbers(value, 3) and layout.bounds.has_point(Vector2(value[0], value[2])) and absf(float(value[1])) <= 1000.0
+
+func _v3(value: Array) -> Vector3:
+	return Vector3(float(value[0]), float(value[1]), float(value[2]))
+
+func _equivalent(a: Variant, b: Variant) -> bool:
+	if (a is int or a is float) and (b is int or b is float):
+		return is_finite(float(a)) and is_finite(float(b)) and absf(float(a) - float(b)) <= 0.00000001
+	if a is Dictionary and b is Dictionary:
+		if a.size() != b.size():
+			return false
+		for key in a:
+			if not b.has(key) or not _equivalent(a[key], b[key]):
+				return false
+		return true
+	if a is Array and b is Array:
+		if a.size() != b.size():
+			return false
+		for i in range(a.size()):
+			if not _equivalent(a[i], b[i]):
+				return false
+		return true
+	return typeof(a) == typeof(b) and a == b
+
+func _input_valid(value: Variant, depth: int = 0) -> bool:
+	if depth > 8:
+		return false
+	if value is Dictionary:
+		if value.size() > 32:
+			return false
+		if value.has("$v3"):
+			return value.size() == 1 and _array_numbers(value["$v3"], 3)
+		if value.has("$v2"):
+			return value.size() == 1 and _array_numbers(value["$v2"], 2)
+		for key in value:
+			if not key is String or key.length() > 128 or not _input_valid(value[key], depth + 1):
+				return false
+		return true
+	if value is Array:
+		if value.size() > 32:
+			return false
+		for item in value:
+			if not _input_valid(item, depth + 1):
+				return false
+		return true
+	return value == null or value is bool or (value is String and value.length() <= 256) or _number(value, -1000000000.0, 1000000000.0)
+
+func _counts(value: Variant, limit: int, template: Dictionary = {}) -> bool:
+	if not value is Dictionary:
+		return false
+	var total: int = 0
+	var model = load("res://codigo/sistema/full_session.gd")
+	for kind in value:
+		if not kind is String or not model.KINDS.has(kind) or not _whole(value[kind], 1.0, float(limit)):
+			return false
+		if not template.is_empty() and int(value[kind]) > int(template.get(kind, 0)):
+			return false
+		total += int(value[kind])
+	return total <= limit
+
+## The old layout differs ONLY by the four physical-map material counts.
+## Validate its complete historical geometry/loot before replacing the detached
+## layout snapshot; never strip arbitrary incoming fields to make them match.
+func _migrate(data: Dictionary) -> Dictionary:
+	var result: Dictionary = data.duplicate(true)
+	if result.get("model") != "campaign_state" or not _whole(result.get("version"), 2.0, float(SAVE_VERSION)):
+		return {}
+	if float(result.version) == float(SAVE_VERSION):
+		return result
+	if float(result.version) == 5.0:
+		return _migrate_building_shelter(result)
+	if float(result.version) == 4.0:
+		return _migrate_building_shelter(_migrate_personal_loot(result))
+	if not _whole(result.get("seed"), -MAX_INTEGER, MAX_INTEGER) or float(result.seed) == 0.0:
+		return {}
+	var regenerated = load("res://codigo/mundo/world_layout.gd").new()
+	var generation: Variant = result.get("layout", {}).get("generation_version", 1) if result.get("layout") is Dictionary else null
+	if not _whole(generation, 1.0, float(GENERATION_VERSION)):
+		return {}
+	regenerated.generate(int(result.seed), int(generation))
+	var canonical_layout: Dictionary = _pack(regenerated.to_dict())
+	var legacy_layout: Dictionary = canonical_layout.duplicate(true)
+	for box in legacy_layout.containers.values():
+		for kind in MAP_MATERIALS:
+			box.contents.erase(kind)
+	if not _equivalent(legacy_layout, result.get("layout")):
+		return {}
+	# Existing depleted/partial stock and sparse dropped bags stay untouched.
+	# New materials can enter these containers only on a future real refill.
+	for field in ["containers", "bags"]:
+		if result.get(field) is Dictionary:
+			for entry in result[field].values():
+				if entry is Dictionary:
+					var counts: Variant = entry.get("remaining" if field == "containers" else "contents")
+					if counts is Dictionary:
+						for kind in MAP_MATERIALS:
+							if counts.has(kind):
+								return {}
+	if result.get("shelter") is Dictionary and not result.shelter.is_empty():
+		var stash: Variant = result.shelter.get("stash")
+		var kinds: Array[String] = load("res://codigo/sistema/full_session.gd").KINDS.duplicate()
+		kinds.erase("bed")
+		if not stash is Dictionary or stash.size() != kinds.size() - MAP_MATERIALS.size():
+			return {}
+		for kind in kinds:
+			if not MAP_MATERIALS.has(kind) and not stash.has(kind):
+				return {}
+		for kind in MAP_MATERIALS:
+			stash[kind] = 0
+	if float(result.version) == 2.0:
+		var sequence := 1
+		if result.get("bags") is Dictionary:
+			for id in result.bags:
+				if id is String and id.begins_with("bag-") and id.trim_prefix("bag-").is_valid_int():
+					sequence = maxi(sequence, int(id.trim_prefix("bag-")) + 1)
+				if result.bags[id] is Dictionary and not result.bags[id].has("weapons"):
+					result.bags[id].weapons = {"melee": {}, "firearm": {}}
+		result.next_bag_id = result.get("next_bag_id", sequence)
+	# These fields were optional in the first v3 authority integration too.
+	if result.get("players") is Dictionary:
+		for record in result.players.values():
+			if record is Dictionary and not record.has("input"):
+				record.input = {}
+	if result.get("barricades") is Dictionary:
+		for entry in result.barricades.values():
+			if entry is Dictionary and not entry.has("reinforced"):
+				entry.reinforced = true
+	result.version = 4
+	result.layout = canonical_layout
+	return _migrate_building_shelter(_migrate_personal_loot(result))
+
+## Historical shared stock becomes an independent exact copy for every existing
+## survivor. Do not refill, grant new materials, or rewrite the source checkpoint.
+func _migrate_personal_loot(data: Dictionary) -> Dictionary:
+	if not data.get("players") is Dictionary or not data.get("containers") is Dictionary:
+		return {}
+	for record: Variant in data.players.values():
+		if not _keys(record, ["session", "map", "position", "connected", "status", "return_index", "down_remaining", "sleeping", "sleep_target", "revive_target", "revive_progress", "carried_by", "input"]):
+			return {}
+		record["loot"] = data.containers.duplicate(true)
+	data.version = 5
+	return data
+
+## V5 and earlier had no bed keys anywhere. Validate the historical key sets
+## before appending only the new fields; malformed old data must not be healed.
+func _migrate_building_shelter(data: Dictionary) -> Dictionary:
+	if not _keys(data, ["model", "version", "seed", "layout", "minute", "elapsed_minutes", "ended", "next_bag_id", "players", "containers", "shelter", "barricades", "bags"]) or not data.players is Dictionary or not data.shelter is Dictionary:
+		return {}
+	var old_kinds: Array[String] = load("res://codigo/sistema/full_session.gd").KINDS.duplicate()
+	old_kinds.erase("bed")
+	for record: Variant in data.players.values():
+		if not _keys(record, ["session", "map", "loot", "position", "connected", "status", "return_index", "down_remaining", "sleeping", "sleep_target", "revive_target", "revive_progress", "carried_by", "input"]):
+			return {}
+		if not record.loot is Dictionary:
+			return {}
+		if not record.session is Dictionary:
+			return {}
+		if record.session.get("model") == "full_session" and not _whole(record.session.get("version"), 3.0, 4.0):
+			return {}
+		for box: Variant in record.loot.values():
+			if not box is Dictionary or not box.get("remaining") is Dictionary or box.remaining.has("bed"):
+				return {}
+		record.inspected_rooms = {}
+	if not data.shelter.is_empty():
+		if not _keys(data.shelter, ["position", "stash", "storage_level"]) or not _keys(data.shelter.stash, old_kinds):
+			return {}
+		data.shelter.stash.bed = 0
+		data.shelter.building = ""
+		data.shelter.legacy = true
+	for field: String in ["containers", "bags"]:
+		if not data.get(field) is Dictionary:
+			return {}
+		for entry: Variant in data[field].values():
+			var counts: Variant = entry.get("remaining" if field == "containers" else "contents") if entry is Dictionary else null
+			if not counts is Dictionary or counts.has("bed"):
+				return {}
+	data.construction_rules = {"bed": {}, "barricade": {"scrap": 1}, "repair": {}}
+	data.beds = {}
+	data.site_storage_levels = {}
+	data.version = SAVE_VERSION
+	return data
+
+func _restore(data: Dictionary) -> Error:
+	if not _keys(data, ["model", "version", "seed", "layout", "minute", "elapsed_minutes", "ended", "next_bag_id", "players", "containers", "shelter", "barricades", "bags", "construction_rules", "beds", "site_storage_levels"]):
+		return ERR_INVALID_DATA
+	if data.model != "campaign_state" or not _whole(data.version, float(SAVE_VERSION), float(SAVE_VERSION)) or not _whole(data.seed, -MAX_INTEGER, MAX_INTEGER) or float(data.seed) == 0.0:
+		return ERR_INVALID_DATA
+	if not _number(data.minute, 0.0, 1439.999999999) or not _number(data.elapsed_minutes) or not data.ended is bool or not _whole(data.next_bag_id, 1.0):
+		return ERR_INVALID_DATA
+	if not data.players is Dictionary or data.players.size() > MAX_PLAYERS or not data.containers is Dictionary or not data.shelter is Dictionary or not data.barricades is Dictionary or not data.bags is Dictionary:
+		return ERR_INVALID_DATA
+	if not data.layout is Dictionary or not _whole(data.layout.get("generation_version", 1), 1.0, float(GENERATION_VERSION)):
+		return ERR_INVALID_DATA
+	setup(int(data.seed), int(data.layout.get("generation_version", 1)))
+	if not _keys(data.construction_rules, ["bed", "barricade", "repair"]) or not data.beds is Dictionary or not data.site_storage_levels is Dictionary:
+		return ERR_INVALID_DATA
+	for cost: Variant in data.construction_rules.values():
+		if not _cost_valid(cost):
+			return ERR_INVALID_DATA
+	construction_rules = data.construction_rules.duplicate(true)
+	for cost: Dictionary in construction_rules.values():
+		for kind: String in cost:
+			cost[kind] = int(cost[kind])
+	for id: Variant in data.site_storage_levels:
+		if not id is String or _building(id).is_empty() or not _whole(data.site_storage_levels[id], 0.0, 3.0):
+			return ERR_INVALID_DATA
+		site_storage_levels[id] = int(data.site_storage_levels[id])
+	for id: Variant in data.beds:
+		var raw: Variant = data.beds[id]
+		if not id is String or not _keys(raw, ["position", "owner"]) or not _position(raw.position) or not raw.owner is String or not data.players.has(raw.owner) or not _bed_fits(_v3(raw.position), _building(id)):
+			return ERR_INVALID_DATA
+		beds[id] = {"position": _v3(raw.position), "owner": raw.owner}
+	if not _equivalent(_pack(layout.to_dict()), data.layout):
+		return ERR_INVALID_DATA
+	minute = float(data.minute)
+	elapsed_minutes = float(data.elapsed_minutes)
+	ended = data.ended
+	next_bag_id = int(data.next_bag_id)
+	if not data.shelter.is_empty():
+		if not _keys(data.shelter, ["position", "stash", "storage_level", "building", "legacy"]) or not _position(data.shelter.position) or not _whole(data.shelter.storage_level, 0.0, 3.0) or not data.shelter.building is String or not data.shelter.legacy is bool:
+			return ERR_INVALID_DATA
+		var point: Vector3 = _v3(data.shelter.position)
+		if data.shelter.legacy:
+			if not data.shelter.building.is_empty() or not layout.valid_base(Vector2(point.x, point.z)) or absf(point.y - layout.height_at(Vector2(point.x, point.z))) > 1.0:
+				return ERR_INVALID_DATA
+		elif not beds.has(data.shelter.building) or point.distance_to(beds[data.shelter.building].position) > 0.0001 or int(data.shelter.storage_level) < int(site_storage_levels.get(data.shelter.building, 0)):
+			return ERR_INVALID_DATA
+		var stash_validator = load("res://codigo/sistema/full_session.gd").new()
+		if not stash_validator._valid_counts(data.shelter.stash, stash_validator.STORAGE_CAPACITIES[int(data.shelter.storage_level)]):
+			return ERR_INVALID_DATA
+		shelter = {"position": point, "stash": data.shelter.stash.duplicate(true), "storage_level": int(data.shelter.storage_level), "building": data.shelter.building, "legacy": data.shelter.legacy}
+	var indices: Dictionary = {}
+	for identity in data.players:
+		var raw: Variant = data.players[identity]
+		if not identity is String or identity.is_empty() or identity.length() > 128 or not _keys(raw, ["session", "map", "loot", "position", "connected", "status", "return_index", "down_remaining", "sleeping", "sleep_target", "revive_target", "revive_progress", "carried_by", "input", "inspected_rooms"]):
+			return ERR_INVALID_DATA
+		if not _inspections_valid(raw.inspected_rooms):
+			return ERR_INVALID_DATA
+		if not _personal_loot_valid(raw.loot):
+			return ERR_INVALID_DATA
+		if not raw.session is Dictionary or not raw.map is Dictionary or not _position(raw.position) or not raw.connected is bool or not raw.sleeping is bool or not raw.status is String or raw.status not in ["active", "downed", "waiting", "dead"]:
+			return ERR_INVALID_DATA
+		if not _whole(raw.return_index, 0.0, float(layout.returns.size() - 1)) or indices.has(int(raw.return_index)) or not _number(raw.down_remaining, 0.0, 15.0) or not _number(raw.sleep_target) or not _number(raw.revive_progress, 0.0, 2.999999999):
+			return ERR_INVALID_DATA
+		if not raw.revive_target is String or not raw.carried_by is String or not raw.input is Dictionary or not _input_valid(raw.input):
+			return ERR_INVALID_DATA
+		var session = load("res://codigo/sistema/full_session.gd").new()
+		var map = load("res://codigo/mundo/campaign_map.gd").new()
+		map.configure(layout)
+		if session.apply_dict(raw.session) != OK or map.apply_dict(raw.map) != OK:
+			return ERR_INVALID_DATA
+		# Historical map visits already paid exploration XP. Seed only private
+		# receipts on detached loaded objects, never mutate the source document.
+		if float(raw.session.version) < 4.0:
+			for cell: String in map.visited:
+				session.exploration_rewards["cell:" + cell] = true
+			for poi: String in map.discovered:
+				session.exploration_rewards["poi:" + poi] = true
+		if not is_equal_approx(session.minute, minute) or not is_equal_approx(session.elapsed_minutes, elapsed_minutes):
+			return ERR_INVALID_DATA
+		if (raw.status == "dead") != session.permadead or (raw.status == "active" and session.health <= 0.0) or (raw.status != "active" and session.health != 0.0):
+			return ERR_INVALID_DATA
+		if (raw.status == "downed") != (float(raw.down_remaining) > 0.0):
+			return ERR_INVALID_DATA
+		if raw.sleeping and (raw.status != "active" or float(raw.sleep_target) <= elapsed_minutes or float(raw.sleep_target) > elapsed_minutes + 1440.000001):
+			return ERR_INVALID_DATA
+		if not raw.sleeping and float(raw.sleep_target) != 0.0:
+			return ERR_INVALID_DATA
+		if raw.revive_target.is_empty() and float(raw.revive_progress) != 0.0:
+			return ERR_INVALID_DATA
+		if session.shelter_built != not shelter.is_empty() or (shelter.is_empty() and session.in_shelter):
+			return ERR_INVALID_DATA
+		if not shelter.is_empty() and (session.storage_level != shelter.storage_level or not _equivalent(session.stash, shelter.stash)):
+			return ERR_INVALID_DATA
+		if session.in_shelter and (raw.status != "active" or not _shelter_contains(_v3(raw.position))):
+			return ERR_INVALID_DATA
+		var record: Dictionary = raw.duplicate(true)
+		record.session = session
+		record.map = map
+		record.position = _v3(raw.position)
+		record.return_index = int(raw.return_index)
+		record.input = _unpack(raw.input)
+		for box: Dictionary in record.loot.values():
+			box.cycle = int(box.cycle)
+			box.next_refill = float(box.next_refill)
+			for kind: String in box.remaining:
+				box.remaining[kind] = int(box.remaining[kind])
+		players[identity] = record
+		indices[record.return_index] = true
+	if players.is_empty() and not shelter.is_empty():
+		return ERR_INVALID_DATA
+	var carriers: Dictionary = {}
+	for identity in players:
+		var record: Dictionary = players[identity]
+		if not record.revive_target.is_empty() and not _can_revive_loaded(identity, record.revive_target):
+			return ERR_INVALID_DATA
+		if not record.carried_by.is_empty():
+			var helper: String = record.carried_by
+			if helper == identity or not players.has(helper) or carriers.has(helper) or players[helper].status != "active" or not players[helper].carried_by.is_empty() or not _near(record.position, players[helper].position) or record.sleeping or (record.status != "downed" and (record.status != "active" or record.session.infection < 80.0)):
+				return ERR_INVALID_DATA
+			carriers[helper] = identity
+	if data.containers.size() != containers.size():
+		return ERR_INVALID_DATA
+	for id in data.containers:
+		var raw: Variant = data.containers[id]
+		if not containers.has(id) or not _keys(raw, ["remaining", "next_refill", "cycle"]) or not _whole(raw.cycle) or not _number(raw.next_refill, elapsed_minutes, MAX_INTEGER) or float(raw.next_refill) <= elapsed_minutes:
+			return ERR_INVALID_DATA
+		var box: Dictionary = containers[id]
+		var expected: Dictionary = layout.refill_contents(id, int(raw.cycle)) if layout.has_method("refill_contents") else box.contents
+		if not _counts(raw.remaining, 96, expected) or not is_equal_approx(float(raw.next_refill), float(box.interval) * (float(raw.cycle) + 1.0)):
+			return ERR_INVALID_DATA
+		box.remaining = raw.remaining.duplicate(true)
+		for kind in box.remaining:
+			box.remaining[kind] = int(box.remaining[kind])
+		box.next_refill = float(raw.next_refill)
+		box.cycle = int(raw.cycle)
+	for id in data.barricades:
+		var raw: Variant = data.barricades[id]
+		if not id is String or not _keys(raw, ["position", "health", "closed", "reinforced"]) or not _position(raw.position) or not raw.closed is bool or not raw.reinforced is bool or not _number(raw.health, 0.0000001, 100.0 if raw.reinforced else 30.0):
+			return ERR_INVALID_DATA
+		var entry: Variant = _entry_position(id)
+		if not entry is Vector3 or entry.distance_to(_v3(raw.position)) > 0.25 or (raw.reinforced and not raw.closed):
+			return ERR_INVALID_DATA
+		barricades[id] = {"position": _v3(raw.position), "health": float(raw.health), "closed": raw.closed, "reinforced": raw.reinforced}
+	var validator = load("res://codigo/sistema/full_session.gd").new()
+	for id in data.bags:
+		var raw: Variant = data.bags[id]
+		if not id is String or not id.begins_with("bag-") or not id.trim_prefix("bag-").is_valid_int() or not _whole(int(id.trim_prefix("bag-")), 1.0, next_bag_id - 1.0) or not _keys(raw, ["position", "contents", "weapons", "expires"]):
+			return ERR_INVALID_DATA
+		if not _position(raw.position) or not _counts(raw.contents, 12) or not validator._valid_weapons(raw.weapons, int(MAX_INTEGER)) or not _number(raw.expires, elapsed_minutes, elapsed_minutes + 720.000001) or float(raw.expires) <= elapsed_minutes:
+			return ERR_INVALID_DATA
+		var contents: Dictionary = raw.contents.duplicate(true)
+		for kind in contents:
+			contents[kind] = int(contents[kind])
+		bags[id] = {"position": _v3(raw.position), "contents": contents, "weapons": raw.weapons.duplicate(true), "expires": float(raw.expires)}
+	var recoverable := false
+	for record in players.values():
+		recoverable = recoverable or record.status in ["active", "downed"]
+	if ended and recoverable or not ended and not players.is_empty() and not recoverable:
+		return ERR_INVALID_DATA
+	if not shelter.is_empty():
+		for kind in shelter.stash:
+			shelter.stash[kind] = int(shelter.stash[kind])
+	_sync_shelter()
+	return OK
+
+func _inspections_valid(value: Variant) -> bool:
+	if not value is Dictionary:
+		return false
+	var valid: Dictionary = {}
+	for building: Dictionary in layout.buildings:
+		for room: Dictionary in building.rooms:
+			valid[_room_key(str(building.id), room)] = true
+	for key: Variant in value:
+		if not key is String or not valid.has(key) or not value[key] is bool or not value[key]:
+			return false
+	return true
+
+## Snapshot receivers validate against the incoming authority clock before
+## committing it. Supplying a clock never mutates this campaign's live clock.
+func validate_personal_loot(value: Variant, at_minutes: float = -1.0) -> bool:
+	var clock: float = elapsed_minutes if at_minutes == -1.0 else at_minutes
+	return layout != null and _number(clock) and _personal_loot_valid(value, clock, true)
+
+func apply_personal_loot(identity: String, value: Variant, at_minutes: float = -1.0) -> Error:
+	if not players.has(identity):
+		return ERR_INVALID_PARAMETER
+	if not validate_personal_loot(value, at_minutes):
+		return ERR_INVALID_DATA
+	var detached: Dictionary = value.duplicate(true)
+	for box: Dictionary in detached.values():
+		box.cycle = int(box.cycle)
+		box.next_refill = float(box.next_refill)
+		for kind: String in box.remaining:
+			box.remaining[kind] = int(box.remaining[kind])
+	# Network projections contain only nearby containers. Validate every incoming
+	# record before merging; absent distant entries and other owners stay intact.
+	players[identity].loot.merge(detached, true)
+	return OK
+
+func _personal_loot_valid(value: Variant, at_minutes: float = -1.0, subset: bool = false) -> bool:
+	var clock: float = elapsed_minutes if at_minutes == -1.0 else at_minutes
+	if not value is Dictionary or value.size() > layout.containers.size() or (not subset and value.size() != layout.containers.size()):
+		return false
+	for id: Variant in value:
+		var raw: Variant = value[id]
+		if not id is String or not layout.containers.has(id) or not _keys(raw, ["remaining", "next_refill", "cycle"]):
+			return false
+		if not _whole(raw.cycle) or not _number(raw.next_refill) or float(raw.next_refill) <= clock:
+			return false
+		var interval: float = float(layout.containers[id].interval)
+		if float(raw.next_refill) > clock + interval + 0.00000001 or absf(float(raw.next_refill) - interval * (float(raw.cycle) + 1.0)) > 0.00000001:
+			return false
+		if not _counts(raw.remaining, 96, layout.refill_contents(id, int(raw.cycle))):
+			return false
+	return true
+
+func _can_revive_loaded(helper: String, target: String) -> bool:
+	# No threat callback or live-world reads during a transactional restore.
+	if helper == target or not players.has(target):
+		return false
+	var a: Dictionary = players[helper]
+	var b: Dictionary = players[target]
+	return a.status == "active" and a.connected and not a.sleeping and a.carried_by.is_empty() and b.status == "downed" and int(a.session.inventory.medicine) > 0 and _near(a.position, b.position)
+
+func apply_dict(data: Dictionary) -> Error:
+	var migrated: Dictionary = _migrate(data)
+	if migrated.is_empty():
+		return ERR_INVALID_DATA
+	var candidate = get_script().new()
+	var error: Error = candidate._restore(migrated)
+	if error != OK:
+		return error
+	# All validation, including cross-player references, has finished. Runtime
+	# threat/noise callbacks remain bound to this host; no callback is serialized.
+	layout = candidate.layout
+	players = candidate.players
+	containers = candidate.containers
+	shelter = candidate.shelter
+	beds = candidate.beds
+	construction_rules = candidate.construction_rules
+	site_storage_levels = candidate.site_storage_levels
+	barricades = candidate.barricades
+	bags = candidate.bags
+	minute = candidate.minute
+	elapsed_minutes = candidate.elapsed_minutes
+	ended = candidate.ended
+	next_bag_id = candidate.next_bag_id
+	return OK
+
+func save_to(path: String) -> Error:
+	if path.is_empty():
+		return ERR_INVALID_PARAMETER
+	var document: Dictionary = to_dict()
+	var validator = get_script().new()
+	if validator.apply_dict(document) != OK:
+		return ERR_INVALID_DATA
+	var encoded: String = JSON.stringify(document, "", true, true)
+	if encoded.length() > 33554432 or DirAccess.dir_exists_absolute(path):
+		return ERR_FILE_CANT_WRITE
+	# DirAccess.rename_absolute removes the destination first on Windows.
+	# Engine safe-save uses a unique same-directory temporary and ReplaceFileW;
+	# it never exposes a half-written JSON document as the destination.
+	OS.set_use_file_access_save_and_swap(true)
+	var file: FileAccess = FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	file.store_string(encoded)
+	file.flush()
+	var error: Error = file.get_error()
+	file.close()
+	if error != OK:
+		return error
+	var check_file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if check_file == null:
+		return FileAccess.get_open_error()
+	var written: String = check_file.get_as_text()
+	check_file.close()
+	return OK if written == encoded else ERR_FILE_CANT_WRITE
+
+func load_from(path: String) -> Error:
+	if path.is_empty():
+		return ERR_INVALID_PARAMETER
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return FileAccess.get_open_error()
+	if file.get_length() > 33554432:
+		file.close()
+		return ERR_INVALID_DATA
+	var encoded: String = file.get_as_text()
+	file.close()
+	var json := JSON.new()
+	if json.parse(encoded) != OK:
+		return ERR_PARSE_ERROR
+	if not json.data is Dictionary:
+		return ERR_INVALID_DATA
+	return apply_dict(json.data)
+

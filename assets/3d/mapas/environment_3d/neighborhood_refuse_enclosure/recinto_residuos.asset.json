@@ -1,0 +1,36 @@
+{
+  "id": "neighborhood_refuse_enclosure",
+  "label": "Recinto de coleta de resíduos",
+  "sha256": "acd571699ff4f1699169b5dd83a4f549b1f88d703198bb06889198b4ddc4a56a",
+  "meshes": 34,
+  "triangles": 408,
+  "bounds_gltf": [
+    [
+      -1.5,
+      0.0,
+      -0.800000011920929
+    ],
+    [
+      1.5,
+      1.3199999816715717,
+      0.800000011920929
+    ]
+  ],
+  "dimensions_gltf": [
+    3.0,
+    1.3199999816715717,
+    1.600000023841858
+  ],
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "Ten analytic finishes, no image or normal maps, zero tangent corners checked"
+  },
+  "scope": "One original small roofless neighborhood waste collection enclosure: shallow paved pad, opaque back wall and two short side returns with thick coping, open front without gate, three distinct freestanding rectangular closed lidded waste bins with visible supported handles and small base feet. Restrained mineral wall and muted neutral metal/plastic-like finishes; no trash contents, recycling symbols, text, logos, numbers, brand or real product reconstruction. Approximate artistic footprint 3.0 x 1.6 m, low walls about 1.3 m, not user fit dimensions or sanitation/engineering certification. Not the hospital clinical-bin item or industrial raw-material storage bays; the enclosure and three closed outdoor bins are one composition. No terrain, people, trucks, functional waste collection, opening/physics/animation, rainwater/utility networks or gameplay. Local Mixar/bpy script geometry with existing appropriate PBR maps or analytic finishes, no external generation service.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "limitations": [
+    "Uniform untextured surfaces and box-shaped closed bins; stylized low-poly, not photorealistic.",
+    "No opening, functional collection, interior cavity, physics, collision, LOD, animation or gameplay.",
+    "Finite contacts, ground datum and corridor samples are not continuous navigation, sanitation or engineering certification."
+  ]
+}

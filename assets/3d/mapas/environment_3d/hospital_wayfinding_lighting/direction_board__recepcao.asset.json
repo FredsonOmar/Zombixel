@@ -1,0 +1,28 @@
+{
+  "id": "direction_board",
+  "state": "recepcao",
+  "label": "Placa direcional hospitalar",
+  "path": "assets/environment_3d/hospital_wayfinding_lighting/direction_board__recepcao.glb",
+  "dimensions": {
+    "x_m": 1.2000000476837158,
+    "y_m": 0.04700000025331974,
+    "z_m": 0.30000001192092896,
+    "coordinate_system": "autoria Z-up, frente -Y; GLB Y-up"
+  },
+  "sources": [
+    {
+      "path": "tools/hospital_wayfinding_lighting/build.py",
+      "sha256": "8a8bde30d3973f419fb5840eedecc23edc169ef0197340d05f9a9badce43018c",
+      "role": "local original scripted geometry"
+    },
+    {
+      "path": "assets/environment_3d/hospital_wayfinding_lighting/prints/direction_board_recepcao.png",
+      "sha256": "03063d58496339b0f2e7256e429b51b193e449af1d2ef6cb7ba305c37ac3d9ed",
+      "role": "original printed front texture"
+    }
+  ],
+  "usage": "placa ilustrativa não normativa",
+  "sha256": "83803c79d6334c885a832a61cdc6723e7a0d04fe74d555ac570042a99c0150fa",
+  "meshes": 8,
+  "triangles": 566
+}

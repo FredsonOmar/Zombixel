@@ -1,0 +1,64 @@
+{
+  "file": "rampa_skate.glb",
+  "sha256": "15db7252ab350b15e8a8557bbbbe8ec10d394e4decf6b303cc7d8f406ac8542c",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 11,
+  "triangles": 780,
+  "bounds_gltf_y_up": {
+    "min": [
+      -4.0,
+      0.0,
+      -2.000000277899105
+    ],
+    "max": [
+      4.0,
+      2.385000144612139,
+      2.000000277899105
+    ],
+    "extent": [
+      8.0,
+      2.385000144612139,
+      4.00000055579821
+    ]
+  },
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "role": "diffuse",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0",
+      "note": "worn concrete approximation"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "role": "normal_opengl",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0",
+      "note": "worn concrete approximation"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "role": "roughness",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0",
+      "note": "worn concrete approximation"
+    }
+  ],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "2561ca9e32db779ebc98a2c5a5cddc5a384173027ab5a53c9d9cd4ae9d93c891",
+    "build_all.py": "b0950050ab471f005955885e3151fb1a1af46a3157975bf2e0271ef2057fa532",
+    "audit_export.py": "fc4d4c30e6784819375622bf5647d7ba17a2f441c191e5680efd938c6158701d",
+    "test_geometry.py": "c3f8137fc7c4162c5ffaf09e5d30d12fc08bf08c6e1a33b295eb3aaff82e2b65"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

@@ -1,0 +1,37 @@
+{
+  "id": "campground_canvas_ridge_tent",
+  "label": "Barraca de lona com cumeeira",
+  "sha256": "a73bc565bb9dd62ec4e91d523cbcad8f932199d38b47f60479e6d1c4294d0ffd",
+  "meshes": 18,
+  "triangles": 228,
+  "bytes": 21324,
+  "bounds_source_z_up": [
+    [
+      -2.0,
+      -1.5,
+      0.0
+    ],
+    [
+      2.0,
+      1.5,
+      2.5
+    ]
+  ],
+  "scope": "One original static canvas ridge tent on a thin supported groundsheet: two clearly pitched thick canvas slopes, short side skirts, closed triangular rear, frontal canvas panels framing a real open doorway without central pole blocking the passage, grounded end supports and a ridge member, restrained visible ties/pegs if geometrically supported and within scope. One design and intact open-entry state only; artistic approximate envelope 4.0 x 3.0 x 2.5 m revisable. Muted warm canvas, dark timber/metal and dark groundsheet using analytic matte PBR, no image textures required. Hollow unpopulated shell only, no interior furniture, occupants, weapons, ropes across doorway, camping scene, trees, terrain, logos, inscriptions, animation, cloth physics, collision or gameplay. Local Mixar/bpy script-authored mesh, not GUI sculpting or external generation. No weather/watertightness/fire/structural/safety certification. Distinct from existing arched metal shelter, pergola, pavilion and greenhouse.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "materials": "Three analytic matte PBR materials: warm canvas, dark frame, dark groundsheet; no image maps",
+  "evidence": {
+    "completion": "output/campground-canvas-ridge-tent/rev02/completion-report.json",
+    "completion_sha256": "f5c47ff98362fa2922a13f7ca46fa8fc8c266e8a80a11d769c72f009cbd891c4",
+    "acceptance_sha256": "34252b2dc16cd656b00b5551a9f2db53e32d15f24287e708352ef7af76f6d8bd",
+    "publisher_sha256": "bfd2069458f172e8539c2c06cc28fe6814e5d8c60c190b738287cd6fb0af18b4"
+  },
+  "limitations": [
+    "Whole/reverse/top/entry detail exact final renders inspected. Earlier slope-edge gaps are no longer visible; all silhouettes framed.",
+    "Planar canvas gives a rigid simplified house-like appearance, no drape, seams, wrinkles, wear or texture maps. Analytic matte materials only.",
+    "Front detail shows unobstructed central opening but almost all internal framing is occluded by the canvas. Support joints certified only by exported geometric inspection, not pixels.",
+    "Uniform light mineral-like canvas in this lighting and noisy shadowed rear interior are limitations. No cloth/weather/structural certification, Godot or gameplay acceptance."
+  ]
+}

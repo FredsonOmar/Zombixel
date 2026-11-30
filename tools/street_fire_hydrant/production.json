@@ -1,0 +1,32 @@
+{
+  "asset_id": "street_fire_hydrant",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "cdf777a448bb43219f1f6c11b60717cd",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/street_fire_hydrant/hidrante_urbano.glb",
+  "authorization": "Standing continuous original local structure production without intermediate approval; no aesthetic approval or engine/gameplay integration or paid services. Preserve central STOP, engine/regression remain paused; offline local authoring/render/viewer allowed.",
+  "scope": "One original static generic dry street fire hydrant prop: grounded mineral pad, metal foot/stem, six-sided central barrel, supported closed top cap and three short outlet necks with closed end plugs. Muted dark red painted metal/neutral base. Prefer 10-12 closed convex parts and flat polygonal body faces for positive-area nozzle contacts, no hidden pipes, open ports or water. Approximate .9x.6x1.1m artistic proposal revisable, not safety/engineering/function. No real product clone, logos, text/numbers/symbols/chains/hoses/valves/functional internals/water/road/terrain/people/animation/physics/emergency service/UI/gameplay.",
+  "method": "Original local Mixar/bpy scripted mesh, analytical declared materials, no generator/credits",
+  "non_duplication": "Before exclusive claim, docs and current tools JSON manifest/ownership/production searches for fire_hydrant/hydrant/hidrante found no owned target; session hits were earlier candidate searches only. Physical namespaces absent; bicycle repair stand and bleachers explicitly rejected as already produced by other owners.",
+  "protected_baseline": "output/street-fire-hydrant/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "0f6d1cc65d13235c0b4ba99ff41730f0463435ccbd49ba96eb9e27df2467c506",
+  "meshes": 10,
+  "triangles": 512,
+  "dimensions_width_depth_height_m": [0.8999999761581421, 0.6208845973014832, 1.0299999713897705],
+  "technical_evidence": "Final resource zero errors/warnings; two fresh full pipeline builds byte-identical; uniform tangent W measured and hash-proof corrected with idempotence/mixed/hash controls. Ten closed oriented convex shapes, 45 SAT pairs and 45 coplanar checks, nine fixed nominal interfaces with 217 controls including 172 effective contact-triangle removals. Parent supplement adds 29 shape and 19 consumed-material controls, 36 closed-cap first-hit rays/removals and 12 finite free segments with blockers; all ten connected to pad. Original normal and tangent magnitudes checked with distinct dimensionless tolerance 1e-4 (maximum observed tangent magnitude error about4.18e-5), not position tolerance2e-5metres. Earlier partial verifier/report preserved, not relabeled accepted.",
+  "protected_previous_models_unchanged": 33,
+  "launcher": "Abrir modelo Hidrante urbano.vbs",
+  "browser_evidence": "output/street-fire-hydrant/viewer/browser-validation.json; final four views parent-inspected, orbit/zoom/framing/close/crash/unchanged-reopen and exact owned process/listener cleanup passed",
+  "presentation": "Local fill lights improved initially dark metal faces; previous captures archived under viewer/before-inspection-fill. GLB and materials unchanged, self-shadow retained and launcher acceptance repeated. Shared renderer untouched.",
+  "visual_limitations": "Tall hex barrel, cylindrical top and closed flat plugs, visible facets, simple straight profiles/no hardware or chains, uniform analytical colors/no maps, grain and fine alias. Dry static cosmetic depiction, not emergency-service device, no pipe opening or hidden fluid volume.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

@@ -1,0 +1,32 @@
+{
+  "owner": "hospital-corridors-doors-court-continuous-sequence",
+  "authorization": "faça sem parar; no per-item approval pauses, human appearance approval remains pending",
+  "order": [
+    "open_vehicle_wash_bay",
+    "ground_satellite_dish",
+    "rural_cattle_grid"
+  ],
+  "items": [
+    {
+      "asset_id": "open_vehicle_wash_bay",
+      "label": "Baia aberta de lavagem de veículos",
+      "filename": "baia_lavagem.glb",
+      "scope": "One original static roofless vehicle wash bay: thick mineral pad with shallow formed slope toward a real recessed central drain channel, removable-looking slotted drain grates, two low side splash walls with thick coping, open front/back lane, two supported steel uprights and crosshead with short fixed cosmetic hose boom and draped hose seated at its hanger. No vehicle, shed/canopy, fuel pump, working water/electricity, controls, washing simulation, animation, branding or gameplay. Artistic dimensions, not drainage/engineering certification. Distinct from fuel station, storage bays and loading platform."
+    },
+    {
+      "asset_id": "ground_satellite_dish",
+      "label": "Antena parabólica terrestre",
+      "filename": "antena_parabolica.glb",
+      "scope": "One original static ground-mounted communications dish: visibly concave parabolic bowl with volumetric thickness, back radial ribs, central mounting hub on tilted yoke and grounded pedestal with footplate on concrete pad, three supported slender feed arms and small cosmetic feed head at focus. No telecom lattice mast, building, wires, radar motion, signal/communications gameplay, text or symbols. Generic artistic form not commercial reconstruction or functional RF design."
+    },
+    {
+      "asset_id": "rural_cattle_grid",
+      "label": "Mata-burro rural",
+      "filename": "mata_burro.glb",
+      "scope": "One original static rural road cattle grid: short rectangular open-topped shallow concrete pit with supported side/end ledges and real recessed bottom, regularly spaced steel transverse bars over longitudinal bearing beams seated on ledges, two short solid approaches at bar height. Gaps between bars visibly open into pit, short side corner markers only if needed, no gate/fence/animal/vehicle/terrain/road-network, animation or gameplay. Artistic dimensions, not certified load bearing or livestock control. Distinct from livestock loading ramp, culvert and weighbridge."
+    }
+  ],
+  "status": "three_visual_resources_delivered_human_engine_integration_pending",
+  "delivery_report": "output/court-followon-sequence/batch-delivery.json",
+  "policy": "Sequential: finish resource/geometric checks, deterministic rebuild, reimported renders and real canonical launcher checks for each item before next. Do not touch foreign namespaces/shared helpers. Parent alone edits shared backlog/catalog. Preserve central STOP; no Godot/regression or gameplay/world integration."
+}

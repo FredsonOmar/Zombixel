@@ -1,0 +1,22 @@
+{
+  "id": "elevated_irrigation_flume",
+  "owner": "fountain-follow-on-irrigation-flume",
+  "label": "Canaleta elevada de irrigação seca",
+  "created_utc": "2026-11-06T05:37:57.400337+00:00",
+  "model": "assets/environment_3d/elevated_irrigation_flume/canaleta_irrigacao_elevada.glb",
+  "authorization": "Standing continuous original local static environmental structures; no intermediate aesthetic gate, credits or gameplay integration",
+  "scope": "One original short elevated open-top irrigation flume environmental structure: three grounded transverse mineral footings, paired square piers and supported crossheads at three stations, continuous narrow thick channel floor spanning supports, two raised side walls forming an open U trough, open longitudinal ends without dam/pipe/sluice. Optional clearly expressed construction seams only where geometry actually divided and connected, not extra variants. Artistic envelope about 5.0 x 1.5 x 2.2 m revisable. Matte warm-gray concrete analytic materials, no water, sediment or textures required. Distinct from existing ground culvert, canal sluice, stepped spillway, pipe rack and pedestrian bridge; no walkway or access stairs. No terrain, landscape, water, hydraulic simulation, hidden pipe network, pump, gate, text, markings, logos, people, animation, collisions or gameplay. Original local Mixar/bpy script-authored geometry; not an actual engineering design or replica. No hydraulic capacity, slope/flow, structural span/load, watertightness, accessibility, safety or engineering certification.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "079660d809705fd9e9fd00d376140bea3ba5e3a6ae3f6d5010b41e351d7b87a6",
+  "meshes": 15,
+  "triangles": 180,
+  "bytes": 16956,
+  "dimensions_length_width_height_m": [5.0, 1.5, 2.200000047683716],
+  "materials": "One analytic matte warm-gray concrete PBR material, no image maps or tangent basis corners checked",
+  "evidence": "output/elevated-irrigation-flume/parent-delivery.json; completion-report.json; canonical-geometry.json; parent-visual-inspection.json; browser-validation.json; browser-visual-inspection.json",
+  "preservation": "346/348 protected files unchanged. Two foreign soviet_housing GLB differences observed, not restored or attributed. 23 prior models intact, baseline/claim/STOP preserved.",
+  "limitations": ["Uniform analytic pale concrete, sharp rectangular edges, long unsegmented channel and fine EEVEE shadow grain; no textures/weathering.", "Static dry open U trough; no walkway, water, slope/flow, hydraulic simulation, collisions or gameplay.", "Hidden mating planes verified geometrically. Browser self-shadow and ground shadow retained after local light-frustum/near/far/bias adjustment; GLB and shared renderer unchanged.", "No span/load/watertightness/accessibility/engineering/safety certification. Aesthetics, Godot, LOD/integration and primary catalog pending."],
+  "claim": "tools/elevated_irrigation_flume/ownership.json",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

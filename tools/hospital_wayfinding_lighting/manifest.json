@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "owner": "fuel-station-reception-sequence-wayfinding-lighting",
+  "printed_language": "en",
+  "printed_labels": ["RECEPTION", "WARD", "EXAM ROOMS", "LABORATORY", "STAIRS", "EXIT", "FLOOR 1", "FLOOR 2", "EXIT", "STAIRS", "FIRST AID"],
+  "items": [
+    {"id":"direction_board","label":"Placa direcional hospitalar","states":["recepcao","enfermaria","exames","laboratorio","escadas","saida"]},
+    {"id":"floor_plate","label":"Placa de andar","states":["andar_1","andar_2"]},
+    {"id":"exit_sign","label":"Sinal de saída","states":["intact"]},
+    {"id":"stairs_sign","label":"Sinal de escada","states":["intact"]},
+    {"id":"first_aid_sign","label":"Sinal de primeiros socorros","states":["intact"]},
+    {"id":"ceiling_fixture","label":"Luminária de teto","states":["intact_off","broken_off"]},
+    {"id":"wall_fixture","label":"Luminária de parede","states":["intact_off","broken_off"]}
+  ],
+  "excluded": ["existing structures and other-chat reservations including structure_completion_batch", "external hospital name not chosen", "functional lighting, power cycle and emergency light conditional on gameplay", "small room IDs not defined", "world integration", "collision/LOD/navigation implementation", "characters, weapons, vehicles, audio"],
+  "status": "visual_resource_batch_delivered_human_engine_integration_pending"
+}

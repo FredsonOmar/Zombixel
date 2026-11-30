@@ -1,0 +1,28 @@
+{
+  "id": "stairs_sign",
+  "state": "intact",
+  "label": "Sinal de escada",
+  "path": "assets/environment_3d/hospital_wayfinding_lighting/stairs_sign__intact.glb",
+  "dimensions": {
+    "x_m": 0.47999998927116394,
+    "y_m": 0.04700000025331974,
+    "z_m": 0.30000001192092896,
+    "coordinate_system": "autoria Z-up, frente -Y; GLB Y-up"
+  },
+  "sources": [
+    {
+      "path": "tools/hospital_wayfinding_lighting/build.py",
+      "sha256": "8a8bde30d3973f419fb5840eedecc23edc169ef0197340d05f9a9badce43018c",
+      "role": "local original scripted geometry"
+    },
+    {
+      "path": "assets/environment_3d/hospital_wayfinding_lighting/prints/stairs_sign_intact.png",
+      "sha256": "42e2dc0af2f5376816f243fd7c20f9cc6c1a1cf66df451dbac396740c17f10eb",
+      "role": "original printed front texture"
+    }
+  ],
+  "usage": "placa ilustrativa não normativa",
+  "sha256": "dfe88d5e9e73bfce484442c48e3a37bcd5e42298ff6b9d972a39630c1fad7144",
+  "meshes": 8,
+  "triangles": 566
+}

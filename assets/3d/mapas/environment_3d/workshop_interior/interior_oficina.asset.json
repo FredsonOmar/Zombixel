@@ -1,0 +1,1485 @@
+{
+  "schema": 1,
+  "asset_id": "workshop_interior",
+  "owner": "workshop-shed-approved-follow-on-interior",
+  "label": "Interior da oficina — corte de inspeção",
+  "sha256": "ba06b4fc350b7f8a26bea9ebe7f96bd43db27f1b21f415cdc056109aeb50a142",
+  "meshes": 66,
+  "triangles": 1848,
+  "method": "local Python scripted geometry, existing GLB helper; Mixar reimport renders",
+  "scope": "static floor/two-wall cutaway, metal workbench/vise, low cabinet, service shelves and scrap bins",
+  "pieces": {
+    "Piso": {
+      "min": [
+        -4,
+        0,
+        -3
+      ],
+      "max": [
+        4,
+        0.16,
+        3
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Parede_fundo": {
+      "min": [
+        -4,
+        0.16,
+        -3
+      ],
+      "max": [
+        4,
+        3.16,
+        -2.8
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Parede_esquerda": {
+      "min": [
+        -4,
+        0.16,
+        -2.8
+      ],
+      "max": [
+        -3.8,
+        3.16,
+        3
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Bancada_perna_0_0": {
+      "min": [
+        -3.04,
+        0.16,
+        -2.42
+      ],
+      "max": [
+        -2.96,
+        0.94,
+        -2.34
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Bancada_perna_0_1": {
+      "min": [
+        -3.04,
+        0.16,
+        -1.78
+      ],
+      "max": [
+        -2.96,
+        0.94,
+        -1.7
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Bancada_perna_1_0": {
+      "min": [
+        -0.1,
+        0.16,
+        -2.42
+      ],
+      "max": [
+        -0.019999999999999997,
+        0.94,
+        -2.34
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Bancada_perna_1_1": {
+      "min": [
+        -0.1,
+        0.16,
+        -1.78
+      ],
+      "max": [
+        -0.019999999999999997,
+        0.94,
+        -1.7
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Bancada_travessa_0": {
+      "min": [
+        -2.96,
+        0.36,
+        -2.4099999999999997
+      ],
+      "max": [
+        -0.1,
+        0.43,
+        -2.35
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Bancada_travessa_1": {
+      "min": [
+        -2.96,
+        0.36,
+        -1.77
+      ],
+      "max": [
+        -0.1,
+        0.43,
+        -1.71
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Bancada_tampo": {
+      "min": [
+        -3.25,
+        0.94,
+        -2.55
+      ],
+      "max": [
+        0.2,
+        1.02,
+        -1.56
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.004
+    },
+    "Bancada_morsa_base": {
+      "min": [
+        -0.92,
+        1.02,
+        -2.25
+      ],
+      "max": [
+        -0.42,
+        1.08,
+        -1.72
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.003
+    },
+    "Bancada_morsa_corpo": {
+      "min": [
+        -0.82,
+        1.08,
+        -2.21
+      ],
+      "max": [
+        -0.52,
+        1.3,
+        -1.77
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.004
+    },
+    "Bancada_morsa_fixa": {
+      "min": [
+        -0.87,
+        1.3,
+        -2.21
+      ],
+      "max": [
+        -0.47,
+        1.42,
+        -2.12
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Bancada_morsa_movel": {
+      "min": [
+        -0.87,
+        1.3,
+        -1.86
+      ],
+      "max": [
+        -0.47,
+        1.42,
+        -1.77
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Bancada_morsa_mordente_fixo": {
+      "min": [
+        -0.87,
+        1.32,
+        -2.12
+      ],
+      "max": [
+        -0.47,
+        1.4,
+        -2.102
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Bancada_morsa_mordente_movel": {
+      "min": [
+        -0.87,
+        1.32,
+        -1.878
+      ],
+      "max": [
+        -0.47,
+        1.4,
+        -1.86
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Bancada_morsa_fuso": {
+      "min": [
+        -0.695,
+        1.175,
+        -1.77
+      ],
+      "max": [
+        -0.645,
+        1.225,
+        -1.47
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.003
+    },
+    "Bancada_morsa_terminal": {
+      "min": [
+        -0.73,
+        1.14,
+        -1.47
+      ],
+      "max": [
+        -0.61,
+        1.26,
+        -1.41
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Bancada_morsa_manivela": {
+      "min": [
+        -0.69,
+        1.06,
+        -1.41
+      ],
+      "max": [
+        -0.65,
+        1.34,
+        -1.37
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.003
+    },
+    "Armario_plinto": {
+      "min": [
+        0.75,
+        0.16,
+        -2.42
+      ],
+      "max": [
+        2.15,
+        0.28,
+        -1.72
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Armario_corpo": {
+      "min": [
+        0.7,
+        0.28,
+        -2.45
+      ],
+      "max": [
+        2.2,
+        1.08,
+        -1.7
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.004
+    },
+    "Armario_tampo": {
+      "min": [
+        0.66,
+        1.08,
+        -2.48
+      ],
+      "max": [
+        2.24,
+        1.14,
+        -1.65
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.003
+    },
+    "Armario_porta_0": {
+      "min": [
+        0.74,
+        0.32,
+        -1.7
+      ],
+      "max": [
+        1.43,
+        1.04,
+        -1.675
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Armario_puxador_0": {
+      "min": [
+        1.355,
+        0.68,
+        -1.675
+      ],
+      "max": [
+        1.3849999999999998,
+        0.86,
+        -1.635
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Armario_porta_1": {
+      "min": [
+        1.47,
+        0.32,
+        -1.7
+      ],
+      "max": [
+        2.16,
+        1.04,
+        -1.675
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Armario_puxador_1": {
+      "min": [
+        1.5150000000000001,
+        0.68,
+        -1.675
+      ],
+      "max": [
+        1.545,
+        0.86,
+        -1.635
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_poste_0_0": {
+      "min": [
+        1.965,
+        0.16,
+        -0.14500000000000002
+      ],
+      "max": [
+        2.035,
+        2.23,
+        -0.075
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_poste_0_1": {
+      "min": [
+        1.965,
+        0.16,
+        0.475
+      ],
+      "max": [
+        2.035,
+        2.23,
+        0.545
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_poste_1_0": {
+      "min": [
+        3.3649999999999998,
+        0.16,
+        -0.14500000000000002
+      ],
+      "max": [
+        3.435,
+        2.23,
+        -0.075
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_poste_1_1": {
+      "min": [
+        3.3649999999999998,
+        0.16,
+        0.475
+      ],
+      "max": [
+        3.435,
+        2.23,
+        0.545
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_trilho_0_0": {
+      "min": [
+        2.035,
+        0.34500000000000003,
+        -0.14500000000000002
+      ],
+      "max": [
+        3.365,
+        0.4,
+        -0.075
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_trilho_0_1": {
+      "min": [
+        2.035,
+        0.34500000000000003,
+        0.475
+      ],
+      "max": [
+        3.365,
+        0.4,
+        0.545
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_prateleira_0": {
+      "min": [
+        2.035,
+        0.4,
+        -0.145
+      ],
+      "max": [
+        3.365,
+        0.44,
+        0.545
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_trilho_1_0": {
+      "min": [
+        2.035,
+        0.8949999999999999,
+        -0.14500000000000002
+      ],
+      "max": [
+        3.365,
+        0.95,
+        -0.075
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_trilho_1_1": {
+      "min": [
+        2.035,
+        0.8949999999999999,
+        0.475
+      ],
+      "max": [
+        3.365,
+        0.95,
+        0.545
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_prateleira_1": {
+      "min": [
+        2.035,
+        0.95,
+        -0.145
+      ],
+      "max": [
+        3.365,
+        0.99,
+        0.545
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_trilho_2_0": {
+      "min": [
+        2.035,
+        1.445,
+        -0.14500000000000002
+      ],
+      "max": [
+        3.365,
+        1.5,
+        -0.075
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_trilho_2_1": {
+      "min": [
+        2.035,
+        1.445,
+        0.475
+      ],
+      "max": [
+        3.365,
+        1.5,
+        0.545
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_prateleira_2": {
+      "min": [
+        2.035,
+        1.5,
+        -0.145
+      ],
+      "max": [
+        3.365,
+        1.54,
+        0.545
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_trilho_3_0": {
+      "min": [
+        2.035,
+        2.045,
+        -0.14500000000000002
+      ],
+      "max": [
+        3.365,
+        2.1,
+        -0.075
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_trilho_3_1": {
+      "min": [
+        2.035,
+        2.045,
+        0.475
+      ],
+      "max": [
+        3.365,
+        2.1,
+        0.545
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_prateleira_3": {
+      "min": [
+        2.035,
+        2.1,
+        -0.145
+      ],
+      "max": [
+        3.365,
+        2.14,
+        0.545
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_caixa_0_fundo": {
+      "min": [
+        2.1350000000000002,
+        0.44,
+        -0.009999999999999981
+      ],
+      "max": [
+        2.565,
+        0.465,
+        0.41000000000000003
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Estante_caixa_0_esquerda": {
+      "min": [
+        2.1350000000000002,
+        0.465,
+        -0.009999999999999981
+      ],
+      "max": [
+        2.16,
+        0.6799999999999999,
+        0.41000000000000003
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Estante_caixa_0_direita": {
+      "min": [
+        2.54,
+        0.465,
+        -0.009999999999999981
+      ],
+      "max": [
+        2.565,
+        0.6799999999999999,
+        0.41000000000000003
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Estante_caixa_0_frente": {
+      "min": [
+        2.16,
+        0.465,
+        0.385
+      ],
+      "max": [
+        2.54,
+        0.6799999999999999,
+        0.41000000000000003
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Estante_caixa_0_tras": {
+      "min": [
+        2.16,
+        0.465,
+        -0.009999999999999981
+      ],
+      "max": [
+        2.54,
+        0.6799999999999999,
+        0.01500000000000002
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Estante_caixa_0_sucata_0": {
+      "min": [
+        2.221,
+        0.465,
+        0.099
+      ],
+      "max": [
+        2.479,
+        0.495,
+        0.133
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_caixa_0_sucata_1": {
+      "min": [
+        2.221,
+        0.465,
+        0.183
+      ],
+      "max": [
+        2.479,
+        0.495,
+        0.21700000000000003
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_caixa_0_sucata_2": {
+      "min": [
+        2.221,
+        0.465,
+        0.267
+      ],
+      "max": [
+        2.479,
+        0.495,
+        0.30100000000000005
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_caixa_1_fundo": {
+      "min": [
+        2.835,
+        0.99,
+        -0.009999999999999981
+      ],
+      "max": [
+        3.2649999999999997,
+        1.015,
+        0.41000000000000003
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Estante_caixa_1_esquerda": {
+      "min": [
+        2.835,
+        1.015,
+        -0.009999999999999981
+      ],
+      "max": [
+        2.86,
+        1.23,
+        0.41000000000000003
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Estante_caixa_1_direita": {
+      "min": [
+        3.2399999999999998,
+        1.015,
+        -0.009999999999999981
+      ],
+      "max": [
+        3.2649999999999997,
+        1.23,
+        0.41000000000000003
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Estante_caixa_1_frente": {
+      "min": [
+        2.86,
+        1.015,
+        0.385
+      ],
+      "max": [
+        3.2399999999999998,
+        1.23,
+        0.41000000000000003
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Estante_caixa_1_tras": {
+      "min": [
+        2.86,
+        1.015,
+        -0.009999999999999981
+      ],
+      "max": [
+        3.2399999999999998,
+        1.23,
+        0.01500000000000002
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Estante_caixa_1_sucata_0": {
+      "min": [
+        2.921,
+        1.015,
+        0.099
+      ],
+      "max": [
+        3.179,
+        1.045,
+        0.133
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_caixa_1_sucata_1": {
+      "min": [
+        2.921,
+        1.015,
+        0.183
+      ],
+      "max": [
+        3.179,
+        1.045,
+        0.21700000000000003
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Estante_caixa_1_sucata_2": {
+      "min": [
+        2.921,
+        1.015,
+        0.267
+      ],
+      "max": [
+        3.179,
+        1.045,
+        0.30100000000000005
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Recipiente_chao_fundo": {
+      "min": [
+        0.675,
+        0.16,
+        0.54
+      ],
+      "max": [
+        1.425,
+        0.185,
+        1.16
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Recipiente_chao_esquerda": {
+      "min": [
+        0.675,
+        0.185,
+        0.54
+      ],
+      "max": [
+        0.7000000000000001,
+        0.61,
+        1.16
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Recipiente_chao_direita": {
+      "min": [
+        1.4000000000000001,
+        0.185,
+        0.54
+      ],
+      "max": [
+        1.425,
+        0.61,
+        1.16
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Recipiente_chao_frente": {
+      "min": [
+        0.7000000000000001,
+        0.185,
+        1.135
+      ],
+      "max": [
+        1.4000000000000001,
+        0.61,
+        1.16
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Recipiente_chao_tras": {
+      "min": [
+        0.7000000000000001,
+        0.185,
+        0.54
+      ],
+      "max": [
+        1.4000000000000001,
+        0.61,
+        0.5650000000000001
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.001
+    },
+    "Recipiente_chao_sucata_0": {
+      "min": [
+        0.8250000000000001,
+        0.185,
+        0.709
+      ],
+      "max": [
+        1.275,
+        0.215,
+        0.743
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Recipiente_chao_sucata_1": {
+      "min": [
+        0.8250000000000001,
+        0.185,
+        0.833
+      ],
+      "max": [
+        1.275,
+        0.215,
+        0.867
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    },
+    "Recipiente_chao_sucata_2": {
+      "min": [
+        0.8250000000000001,
+        0.185,
+        0.957
+      ],
+      "max": [
+        1.275,
+        0.215,
+        0.991
+      ],
+      "shape": "beveled_box",
+      "bevel": 0.002
+    }
+  },
+  "contacts": [
+    {
+      "child": "Parede_fundo",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Parede_esquerda",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_perna_0_0",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_perna_0_1",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_perna_1_0",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_perna_1_1",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_travessa_0",
+      "support": "Bancada_perna_0_0",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_perna_1_0",
+      "support": "Bancada_travessa_0",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_travessa_1",
+      "support": "Bancada_perna_0_1",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_perna_1_1",
+      "support": "Bancada_travessa_1",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_tampo",
+      "support": "Bancada_perna_0_0",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_tampo",
+      "support": "Bancada_perna_0_1",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_tampo",
+      "support": "Bancada_perna_1_0",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_tampo",
+      "support": "Bancada_perna_1_1",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_morsa_base",
+      "support": "Bancada_tampo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_morsa_corpo",
+      "support": "Bancada_morsa_base",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_morsa_fixa",
+      "support": "Bancada_morsa_corpo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_morsa_movel",
+      "support": "Bancada_morsa_corpo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_morsa_mordente_fixo",
+      "support": "Bancada_morsa_fixa",
+      "axis": 2,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_morsa_movel",
+      "support": "Bancada_morsa_mordente_movel",
+      "axis": 2,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_morsa_fuso",
+      "support": "Bancada_morsa_corpo",
+      "axis": 2,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_morsa_terminal",
+      "support": "Bancada_morsa_fuso",
+      "axis": 2,
+      "kind": "above"
+    },
+    {
+      "child": "Bancada_morsa_manivela",
+      "support": "Bancada_morsa_terminal",
+      "axis": 2,
+      "kind": "above"
+    },
+    {
+      "child": "Armario_plinto",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Armario_corpo",
+      "support": "Armario_plinto",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Armario_tampo",
+      "support": "Armario_corpo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Armario_porta_0",
+      "support": "Armario_corpo",
+      "axis": 2,
+      "kind": "above"
+    },
+    {
+      "child": "Armario_puxador_0",
+      "support": "Armario_porta_0",
+      "axis": 2,
+      "kind": "above"
+    },
+    {
+      "child": "Armario_porta_1",
+      "support": "Armario_corpo",
+      "axis": 2,
+      "kind": "above"
+    },
+    {
+      "child": "Armario_puxador_1",
+      "support": "Armario_porta_1",
+      "axis": 2,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_0_0",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_0_1",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_1_0",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_1_1",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_trilho_0_0",
+      "support": "Estante_poste_0_0",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_1_0",
+      "support": "Estante_trilho_0_0",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_trilho_0_1",
+      "support": "Estante_poste_0_1",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_1_1",
+      "support": "Estante_trilho_0_1",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_prateleira_0",
+      "support": "Estante_trilho_0_0",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_prateleira_0",
+      "support": "Estante_trilho_0_1",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_trilho_1_0",
+      "support": "Estante_poste_0_0",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_1_0",
+      "support": "Estante_trilho_1_0",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_trilho_1_1",
+      "support": "Estante_poste_0_1",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_1_1",
+      "support": "Estante_trilho_1_1",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_prateleira_1",
+      "support": "Estante_trilho_1_0",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_prateleira_1",
+      "support": "Estante_trilho_1_1",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_trilho_2_0",
+      "support": "Estante_poste_0_0",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_1_0",
+      "support": "Estante_trilho_2_0",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_trilho_2_1",
+      "support": "Estante_poste_0_1",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_1_1",
+      "support": "Estante_trilho_2_1",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_prateleira_2",
+      "support": "Estante_trilho_2_0",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_prateleira_2",
+      "support": "Estante_trilho_2_1",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_trilho_3_0",
+      "support": "Estante_poste_0_0",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_1_0",
+      "support": "Estante_trilho_3_0",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_trilho_3_1",
+      "support": "Estante_poste_0_1",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_poste_1_1",
+      "support": "Estante_trilho_3_1",
+      "axis": 0,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_prateleira_3",
+      "support": "Estante_trilho_3_0",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_prateleira_3",
+      "support": "Estante_trilho_3_1",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_0_fundo",
+      "support": "Estante_prateleira_0",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_0_esquerda",
+      "support": "Estante_caixa_0_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_0_direita",
+      "support": "Estante_caixa_0_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_0_frente",
+      "support": "Estante_caixa_0_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_0_tras",
+      "support": "Estante_caixa_0_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_0_sucata_0",
+      "support": "Estante_caixa_0_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_0_sucata_1",
+      "support": "Estante_caixa_0_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_0_sucata_2",
+      "support": "Estante_caixa_0_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_1_fundo",
+      "support": "Estante_prateleira_1",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_1_esquerda",
+      "support": "Estante_caixa_1_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_1_direita",
+      "support": "Estante_caixa_1_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_1_frente",
+      "support": "Estante_caixa_1_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_1_tras",
+      "support": "Estante_caixa_1_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_1_sucata_0",
+      "support": "Estante_caixa_1_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_1_sucata_1",
+      "support": "Estante_caixa_1_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Estante_caixa_1_sucata_2",
+      "support": "Estante_caixa_1_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Recipiente_chao_fundo",
+      "support": "Piso",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Recipiente_chao_esquerda",
+      "support": "Recipiente_chao_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Recipiente_chao_direita",
+      "support": "Recipiente_chao_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Recipiente_chao_frente",
+      "support": "Recipiente_chao_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Recipiente_chao_tras",
+      "support": "Recipiente_chao_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Recipiente_chao_sucata_0",
+      "support": "Recipiente_chao_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Recipiente_chao_sucata_1",
+      "support": "Recipiente_chao_fundo",
+      "axis": 1,
+      "kind": "above"
+    },
+    {
+      "child": "Recipiente_chao_sucata_2",
+      "support": "Recipiente_chao_fundo",
+      "axis": 1,
+      "kind": "above"
+    }
+  ],
+  "floor_datum": 0,
+  "floor_top": 0.16,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "declared_license": "CC0-1.0; project acquisition manifest"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "declared_license": "CC0-1.0; project acquisition manifest"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "declared_license": "CC0-1.0; project acquisition manifest"
+    },
+    {
+      "path": "assets/residential_quality/textures/brick_wall_006/brick_wall_006_diff_1k.jpg",
+      "sha256": "4af90c68ddaee080daaa41f3c3d974d47d7549fdf33014d756dd0d6d75622819",
+      "declared_license": "CC0-1.0; project acquisition manifest"
+    },
+    {
+      "path": "assets/residential_quality/textures/brick_wall_006/brick_wall_006_nor_gl_1k.jpg",
+      "sha256": "de73dbb74d1f686ea79f0d6d150af2aa73b95937cc019b9f37a2db60c4b8e074",
+      "declared_license": "CC0-1.0; project acquisition manifest"
+    },
+    {
+      "path": "assets/residential_quality/textures/brick_wall_006/brick_wall_006_rough_1k.jpg",
+      "sha256": "851da6fa14f89b810f17ef8898a53c2f316f0969f5d89a802439e4d41eaa8cc6",
+      "declared_license": "CC0-1.0; project acquisition manifest"
+    }
+  ],
+  "dependencies": [
+    {
+      "path": "tools/workshop_interior/build.py",
+      "sha256": "c66376eb42baf8ddcdf81cbe5c89d9278ffea593aa33bf68c91a2ac88206f515"
+    },
+    {
+      "path": "tools/build_ak47_classic.py",
+      "sha256": "fec1d778cbd1f16dbbb7fc6bea294a7afe42a7f248512e7dac898e7ab8be6a5a"
+    },
+    {
+      "path": "tools/soviet_housing/materials.py",
+      "sha256": "c56abc4c5198ed67b12489cb6992dbd57eacece955238bda8332cf037dc95e08"
+    }
+  ],
+  "limitations": [
+    "Original artistic dimensions; no certified engineering or exterior fit",
+    "Cabinet closed/static, no mechanical function",
+    "Cutaway walls are inspection presentation, not camera occlusion/gameplay",
+    "No collision, LODs, animation, icons or Godot integration"
+  ]
+}

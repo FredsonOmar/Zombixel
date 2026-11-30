@@ -1,0 +1,77 @@
+{
+  "file": "pergola_praca.glb",
+  "sha256": "3506bacef3e22927cc5e9c1b40864e14abe9852943ed6be9866ba258c5f069ac",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 48,
+  "triangles": 576,
+  "bounds_gltf_y_up": {
+    "min": [
+      -2.9000000953674316,
+      0.0,
+      -1.75
+    ],
+    "max": [
+      2.9000000953674316,
+      3.0399999991059303,
+      1.75
+    ],
+    "extent": [
+      5.800000190734863,
+      3.0399999991059303,
+      3.5
+    ]
+  },
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "role": "diffuse",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "role": "normal_opengl",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "role": "roughness",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "role": "diffuse",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "role": "normal_opengl",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "role": "roughness",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0"
+    }
+  ],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "a445af2b58b0b5a3175037ed9bfde4448b57ad2116905070cbe3f5cd0dce2cd5",
+    "build_all.py": "49bad4adaf8862048871c62e8dd6a4eb29bc95a9d89895d8cd131142a7f34b49",
+    "audit_export.py": "7f32e87f17824b086003b78078e8f91d27147828ebf02ab47c051791b651b1a1",
+    "test_geometry.py": "4440d3b5018f20479f7595df54cba6b9f7d0b3e6323928af36344d35f89fed1c"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

@@ -1,0 +1,10 @@
+{
+  "asset_id":"plaza_clock_tower",
+  "owner":"water-tower-footbridge-continuous-structures",
+  "scope":"original solid masonry public-square clock tower with four static clock faces; exterior only, no clock simulation, bell or interiors",
+  "claim_method":"atomic exclusive mkdir tools/plaza_clock_tower",
+  "authorization":"faça sem parar; same visual-only local production sequence, no intermediate approvals, not aesthetic acceptance",
+  "status":"reserved",
+  "asset_namespace":"assets/environment_3d/plaza_clock_tower/",
+  "output_namespace":"output/plaza-clock-tower/"
+}

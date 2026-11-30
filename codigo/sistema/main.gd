@@ -1,0 +1,217 @@
+extends Node2D
+
+const PLAYER_SCRIPT = preload("res://codigo/jogador/player.gd")
+const ENEMY_SCRIPT = preload("res://codigo/inimigos/enemy.gd")
+const PICKUP_SCRIPT = preload("res://codigo/combate/pickup.gd")
+const SHELTER_SCRIPT = preload("res://codigo/mundo/shelter.gd")
+const HUD_SCRIPT = preload("res://codigo/interface/hud.gd")
+
+const SUPPLIES_REQUIRED := 3
+const INTERACTION_RANGE := 64.0
+
+var player: CharacterBody2D
+var shelter: Node2D
+var hud: Control
+var pickups: Array[Node2D] = []
+var enemies: Array[CharacterBody2D] = []
+var finished := false
+
+func _ready() -> void:
+	_build_ground()
+	_build_obstacles()
+	_build_shelter()
+	_build_player()
+	_build_pickups()
+	_build_enemies()
+	_build_hud()
+	_update_hud()
+
+func _process(_delta: float) -> void:
+	if finished:
+		if Input.is_action_just_pressed("restart"):
+			get_tree().reload_current_scene()
+		return
+	if Input.is_action_just_pressed("interact"):
+		interact_nearest()
+	_update_hud()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if finished and event.is_action_pressed("restart"):
+		get_tree().reload_current_scene()
+
+func _draw() -> void:
+	draw_rect(Rect2(-1100, -850, 2200, 1700), Color("#283a30"), true)
+	# Worn footpaths connect the camp to nearby scavenging spots.
+	var road := PackedVector2Array([Vector2(-760, 180), Vector2(-480, 120), Vector2(-220, 42), Vector2(0, 0), Vector2(230, -70), Vector2(500, -130), Vector2(760, -180)])
+	draw_polyline(road, Color("#695c43"), 94.0, true)
+	draw_polyline(road, Color("#887753"), 76.0, true)
+	var side_path := PackedVector2Array([Vector2(-60, 0), Vector2(-120, -180), Vector2(-250, -370), Vector2(-310, -650)])
+	draw_polyline(side_path, Color("#695c43"), 70.0, true)
+	draw_polyline(side_path, Color("#887753"), 56.0, true)
+	for i in range(100):
+		var x := float((i * 193) % 1900) - 950.0
+		var y := float((i * 317) % 1450) - 725.0
+		var radius := 2.0 + float(i % 4)
+		draw_circle(Vector2(x, y), radius, Color(0.74, 0.70, 0.52, 0.10))
+	draw_rect(Rect2(-760, -700, 1520, 1400), Color("#92a177"), false, 3.0)
+
+func _build_ground() -> void:
+	queue_redraw()
+
+func _build_obstacles() -> void:
+	_add_obstacle(Vector2(205, -12), Vector2(150, 108), Color("#625548"))
+	_add_obstacle(Vector2(420, 175), Vector2(112, 86), Color("#5b5947"))
+	_add_obstacle(Vector2(-375, 255), Vector2(132, 94), Color("#655344"))
+	_add_obstacle(Vector2(-470, -330), Vector2(180, 112), Color("#5a5848"))
+	_add_obstacle(Vector2(580, -410), Vector2(92, 150), Color("#625548"))
+	_add_obstacle(Vector2(0, -500), Vector2(280, 70), Color("#53634e"))
+	_add_obstacle(Vector2(0, 500), Vector2(280, 70), Color("#53634e"))
+	_add_obstacle(Vector2(-700, 0), Vector2(70, 1400), Color("#53634e"))
+	_add_obstacle(Vector2(700, 0), Vector2(70, 1400), Color("#53634e"))
+
+func _add_obstacle(at: Vector2, dimensions: Vector2, color: Color) -> void:
+	var body := StaticBody2D.new()
+	body.position = at
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var shape := RectangleShape2D.new()
+	shape.size = dimensions
+	var collision := CollisionShape2D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	var polygon := Polygon2D.new()
+	polygon.polygon = PackedVector2Array([Vector2(-dimensions.x/2, -dimensions.y/2), Vector2(dimensions.x/2, -dimensions.y/2), Vector2(dimensions.x/2, dimensions.y/2), Vector2(-dimensions.x/2, dimensions.y/2)])
+	polygon.color = color
+	body.add_child(polygon)
+	var trim := Polygon2D.new()
+	trim.polygon = PackedVector2Array([Vector2(-dimensions.x/2 + 7, -dimensions.y/2 + 7), Vector2(dimensions.x/2 - 7, -dimensions.y/2 + 7), Vector2(dimensions.x/2 - 7, -dimensions.y/2 + 12), Vector2(-dimensions.x/2 + 7, -dimensions.y/2 + 12)])
+	trim.color = Color("#ad936c")
+	body.add_child(trim)
+	add_child(body)
+
+func _build_shelter() -> void:
+	shelter = SHELTER_SCRIPT.new()
+	shelter.position = Vector2.ZERO
+	shelter.activated.connect(_on_shelter_activated)
+	add_child(shelter)
+
+func _build_player() -> void:
+	player = PLAYER_SCRIPT.new()
+	player.name = "Survivor"
+	player.position = Vector2(0, 64)
+	player.health_changed.connect(_on_health_changed)
+	player.attack_requested.connect(_on_attack_requested)
+	player.defeated.connect(_on_player_defeated)
+	add_child(player)
+
+func _build_pickups() -> void:
+	_add_pickup("Enlatado", Color("#d7ae65"), Vector2(255, -165))
+	_add_pickup("Remédio", Color("#84aaa0"), Vector2(-285, -230))
+	_add_pickup("Sucata", Color("#bc8767"), Vector2(345, 315))
+	_add_pickup("Água", Color("#8db5bb"), Vector2(-485, 350))
+
+func _add_pickup(label: String, tint: Color, at: Vector2) -> void:
+	var pickup: Node2D = PICKUP_SCRIPT.new()
+	pickup.resource_name = label
+	pickup.tint = tint
+	pickup.position = at
+	pickup.collected.connect(_on_pickup_collected)
+	pickups.append(pickup)
+	add_child(pickup)
+
+func _build_enemies() -> void:
+	_add_enemy(Vector2(110, -205))
+	_add_enemy(Vector2(-350, 70))
+
+func _add_enemy(at: Vector2) -> void:
+	var enemy: CharacterBody2D = ENEMY_SCRIPT.new()
+	enemy.position = at
+	enemy.target = player
+	enemy.attacked_player.connect(_on_enemy_attack)
+	enemy.removed.connect(_on_enemy_removed)
+	enemies.append(enemy)
+	add_child(enemy)
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 10
+	add_child(layer)
+	hud = HUD_SCRIPT.new()
+	layer.add_child(hud)
+
+func _update_hud() -> void:
+	if not is_instance_valid(hud) or not is_instance_valid(player):
+		return
+	var hint := ""
+	var nearest: Node2D = _nearest_interactable()
+	if is_instance_valid(nearest) and player.global_position.distance_to(nearest.global_position) <= INTERACTION_RANGE:
+		hint = nearest.interaction_hint()
+	hud.objective = "Volte ao abrigo" if player.supplies >= SUPPLIES_REQUIRED else "Encontre %d suprimentos e volte ao abrigo." % (SUPPLIES_REQUIRED - player.supplies)
+	hud.set_state(player.health, player.supplies, hint)
+
+func _nearest_interactable() -> Node2D:
+	var nearest: Node2D = shelter
+	var nearest_distance := player.global_position.distance_to(shelter.global_position)
+	for pickup in pickups:
+		if not is_instance_valid(pickup):
+			continue
+		var distance := player.global_position.distance_to(pickup.global_position)
+		if distance < nearest_distance:
+			nearest = pickup
+			nearest_distance = distance
+	return nearest
+
+func interact_nearest() -> void:
+	var nearest := _nearest_interactable()
+	if player.global_position.distance_to(nearest.global_position) > INTERACTION_RANGE:
+		return
+	nearest.interact(player)
+
+func perform_melee_attack() -> void:
+	_on_attack_requested(player.global_position, player.facing)
+
+func _on_attack_requested(origin: Vector2, direction: Vector2) -> void:
+	var target_enemy: CharacterBody2D
+	var best_distance := 62.0
+	for enemy in enemies:
+		if not is_instance_valid(enemy):
+			continue
+		var offset := enemy.global_position - origin
+		var distance := offset.length()
+		if distance < best_distance and distance > 0.0 and direction.dot(offset.normalized()) > 0.15:
+			target_enemy = enemy
+			best_distance = distance
+	if is_instance_valid(target_enemy):
+		target_enemy.take_damage(25)
+		hud.show_notice("Golpe acertou", 0.8)
+	else:
+		hud.show_notice("O golpe cortou o ar", 0.8)
+
+func _on_pickup_collected(label: String) -> void:
+	player.add_supply(label)
+	hud.show_notice("Encontrado: " + label)
+	pickups = pickups.filter(func(item): return is_instance_valid(item))
+	_update_hud()
+
+func _on_shelter_activated() -> void:
+	if player.supplies >= SUPPLIES_REQUIRED:
+		finished = true
+		player.controls_enabled = false
+		hud.show_ending("Expedição concluída — suprimentos garantidos.")
+	else:
+		var missing: int = SUPPLIES_REQUIRED - player.supplies
+		hud.show_notice("Ainda faltam %d suprimentos." % missing)
+
+func _on_enemy_attack(amount: int, position: Vector2) -> void:
+	player.take_damage(amount, position)
+	hud.show_notice("Você foi ferido!", 1.0)
+
+func _on_health_changed(_value: int) -> void:
+	_update_hud()
+
+func _on_player_defeated() -> void:
+	finished = true
+	hud.show_ending("Você não conseguiu voltar ao abrigo.")
+
+func _on_enemy_removed(enemy: Node2D) -> void:
+	enemies.erase(enemy)

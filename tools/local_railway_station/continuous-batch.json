@@ -1,0 +1,11 @@
+{
+  "owner": "water-tower-footbridge-continuous-structures",
+  "authorization": "faça sem parar; no per-model approval pauses for this sequence; aesthetic approval remains pending",
+  "record": "docs/main/CONTINUOUS_STRUCTURE_SEQUENCE.md",
+  "items": [
+    {"id":"local_railway_station","label":"Estação ferroviária pequena","states":["intact"],"model":"assets/environment_3d/local_railway_station/estacao_ferroviaria.glb"},
+    {"id":"rural_masonry_oven","label":"Forno rural de alvenaria","states":["unlit"],"model":"assets/environment_3d/rural_masonry_oven/forno_alvenaria.glb"},
+    {"id":"telecom_lattice_mast","label":"Mastro de telecomunicações","states":["intact"],"model":"assets/environment_3d/telecom_lattice_mast/mastro_telecom.glb"}
+  ],
+  "status": "resource_batch_verified_human_engine_integration_pending"
+}

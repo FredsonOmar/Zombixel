@@ -1,0 +1,31 @@
+{
+  "asset_id": "rural_static_grindstone",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "9201f8349e244684bd0e4f9e5f77588a",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/rural_static_grindstone/rebolo_rural_estatico.glb",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance/engine/gameplay integration/paid services. Preserve STOP engine/regression pause; local offline authoring/resource/render/viewer allowed.",
+  "scope": "One original static outdoor rural grindstone display: grounded Slab/sourceZup x±.60 y±.65 z0...10; FrontPost x±.09 y[-.52,-.40] z.10...95;RearPost x±.09 y[.40,.52] z.10...95; Wheel closed convex24-sided cylinder axisY,centerXZ(0,.80),radius.40,y[-.06,.06];FrontAxle closed convex24-sided cylinder samecenter radius.06 y[-.40,-.06];RearAxle same radius.06 y[.06,.40]. Exactly6closedconvexparts (3boxes/3facetedcylinders). Cylinders use angles2pi*i/24 samealignment for wheel and axles. Fixed supports:2fullpostbottom/slab patches and4positive-area complete24gonaxle-cap interfaces FrontPost→FrontAxle y=-.40,FrontAxle→Wheel y=-.06,Wheel→RearAxle y=.06,RearAxle→RearPost y=.40,normal+Y;noaxlepassingthroughsolidwheel. Wheelbottom.40m leaves.30m nominal clearance above slab. Artistic1.20x1.30x1.20m revisable, not sharpening/load/safety/machinery/engineering. Three analytic scalar matte materials mineralSlab/neutralstoneWheel/darkpaintedmetalposts+axles,nomaps. No blade/tool/crank/pedal/motor/belt/water/person/terrain/text/logo/roof/lights/rotation/animation/physics/function/gameplay/servicecredits.",
+  "method": "Original local Mixar/bpy script-authored geometry, three analytical scalar materials, no generator/credits",
+  "non_duplication": "Docs/tool JSON claims/manifest/production/physical directories/history searched for rebolo/grindstone/sharpening wheel/pedra de afiar; no equivalent. Not the waterwheel/mill, cable reel, mooring equipment or functional sharpener; no previous namespace modified.",
+  "protected_baseline": "output/rural-static-grindstone/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "4062c601b1cef4bdd2fd48ebe40e80417e3b958238218fc2c180615b42c9d39d",
+  "meshes": 6,
+  "triangles": 312,
+  "dimensions_width_depth_height_m": [1.2000000476837158, 1.2999999523162842, 1.2000000476837158],
+  "technical_evidence": "Current final resource zero errors/warnings and two fresh full pipelines byte-identical; uniform W repair measured/hash-proven/idempotence/mixed/hash controls. Three complete boxes and three closed outward convex24gon cylinders proved by independent vertices/closed oriented edges/positive volume;15 SAT-coplanar pairs plus18 pair controls. Six fixed nominal interfaces (two full post bases, four entire polygonal axle-cap patches),30 removed/gap/penetration/positive-partial-nominal-coverage controls and100 effective contributing-triangle removals. Slab full grounding/seven datum-removal-bottom controls,24 nominal-shape mutations,15 consumed-material mutations.220 first-hit wheel/shaft/post/slab rays with removed/offset controls and31 finite clear segments (15 below wheel,16 radially outside wheel) with blockers; nominal wheel-slab gap.30m. Original unit attributes and936 normal-winding corners verified; shaft segments attach at wheel faces without passing through solid disk. Actual builder/pipeline guards/publication/viewer/process-identity passed; nominal patch loss is not structural support certification.",
+  "protected_previous_models_unchanged": 42,
+  "launcher": "Abrir modelo Rebolo rural estatico.vbs",
+  "browser_evidence": "output/rural-static-grindstone/viewer/browser-validation.json; four screenshots parent-inspected against canonical hash;6meshes/presets/framing/orbit/zoom/close/crash/unchanged-reopen and exact owned browser/supervisor/listener cleanup passed",
+  "visual_limitations": "Uniform light mineral disk on squared dark posts/slab, visibly faceted wheel and axle cylinders, no grain/bevels/wear/bearing detail/fasteners. Fine offline contact-shadow grain; bright browser lighting gives simple angular post/shaft shadows over wheel, without repeated ripple in inspected views. Front projection hides shafts/rear post, top shows wheel edge rather than face, elevated exposes both axle spans; opposite offline view similar due symmetry. No crank/pedal/motor/rotation or functional sharpening, user aesthetics, machinery safety or engine acceptance.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

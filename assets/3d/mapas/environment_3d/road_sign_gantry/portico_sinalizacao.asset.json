@@ -1,0 +1,49 @@
+{
+  "file": "portico_sinalizacao.glb",
+  "sha256": "93a51a4e9ec749d241e314f41dc5415e6583989ee0a9dd4640d2a6f8f680fb39",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 58,
+  "triangles": 696,
+  "bounds_gltf_y_up": {
+    "min": [
+      -4.225000023841858,
+      0.0,
+      -0.5249999761581421
+    ],
+    "max": [
+      4.225000023841858,
+      5.0450000166893005,
+      0.6000000014901161
+    ],
+    "extent": [
+      8.450000047683716,
+      5.0450000166893005,
+      1.1249999776482582
+    ]
+  },
+  "sources": [
+    {
+      "path": "output/road-sign-gantry/town.png",
+      "sha256": "525a5495ffef91a10cc6d47e8964ef3d756dabd7b8f4bd9faf80faf4961d5c73",
+      "role": "original locally authored sign artwork"
+    },
+    {
+      "path": "output/road-sign-gantry/industry.png",
+      "sha256": "dabff34a3047c948cd6c0284428a097da19b0ec6a65345060cc1eb28dc779d84",
+      "role": "original locally authored sign artwork"
+    }
+  ],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "cf1cc98c2589e920ca080b0c3132b67bde52cd5197124c1e8445ca1f61d1d3e5",
+    "build_all.py": "3bdcba549f023299823f16ecfcec2cefb6c1c871e8ac105181a71f2f7cb3c4e2",
+    "audit_export.py": "5e994adc8a2f0f85ae7d61567c856b557f5de4dbc2e4d8e07c050b2142d13529",
+    "test_geometry.py": "fdd1bd844c12d28b732142b94f09887f458898f71d4a9fcb3e1f4c3ddf50aeb0"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text_language": "English",
+  "printed_labels": [
+    "TOWN CENTER",
+    "INDUSTRIAL AREA"
+  ]
+}

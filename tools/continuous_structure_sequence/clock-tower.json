@@ -1,0 +1,9 @@
+{
+  "owner":"water-tower-footbridge-continuous-structures",
+  "authorization":"faça sem parar; continuous original exterior structures, no intermediate approval pauses",
+  "record":"docs/main/PLAZA_CLOCK_TOWER_PRODUCTION.md",
+  "items":[
+    {"id":"plaza_clock_tower","label":"Torre de relógio de praça","states":["static"],"model":"assets/environment_3d/plaza_clock_tower/torre_relogio.glb"}
+  ],
+  "status":"resource_delivery_verified_human_engine_integration_pending"
+}

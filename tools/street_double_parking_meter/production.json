@@ -1,0 +1,32 @@
+{
+  "asset_id": "street_double_parking_meter",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "2762fe64fc0448c192427c9469a6e79d",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/street_double_parking_meter/parquimetro_duplo.glb",
+  "authorization": "Standing goal faca sem parar and reauthorization faca em parar; original local script production without intermediate approval, not human acceptance/integration/paid services. STOP preserved blocks engine/regression only; offline Mixar/resource/render/browser authorized.",
+  "scope": "One original static generic double parking meter: one grounded mineral pad/central post/short crosshead supporting two distinct compact metal housings, each with blank dark inset display and one small cosmetic round control. Restrained grey/blue metal, no branding or tariff numerals. Approx.70x.45x1.6m artistic estimate, not userconstraint. Display recesses closed, nonfunctional devices. No text/numbers/currency/icons/slots/paymentservice/cars/road/terrain/people/wires/lights/anims/physics/UI/gameplay or electronic/safety certification.",
+  "method": "Original local Mixar/bpy script with declared analytical materials; no external service/credits",
+  "non_duplication": "Live docs/tool JSON claims/batch manifests/namespaces/history searched for parking_meter/parquimetro/parquímetro; none before exclusive claim. Distinct from mailbox/telephone booth and parcel lockers.",
+  "protected_baseline": "output/street-double-parking-meter/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "c756e94041738e793b7b2bc170762b8a9e0de84fc7f0dfb62e20b01782c10aba",
+  "meshes": 17,
+  "triangles": 300,
+  "dimensions_width_depth_height_m": [0.699999988079071, 0.44999998807907104, 1.6299999952316284],
+  "technical_evidence": "Final resource zero errors/warnings; two current fresh pipelines byte-identical, W correction proof/idempotence/negative controls passed. 15 boxes and two closed convex cylinders, 136 pairs, 34 fixed-footprint contacts, 155 effective contact-triangle removals, 190 other controls, 50 display first-hit rays, 16 free segments with blockers and five actual-pipeline lifecycle cases; not certification. Recipe and seven helper hashes mandatory. Initial insufficient crosshead support archived and repaired.",
+  "protected_previous_models_unchanged": 32,
+  "launcher": "Abrir modelo Parquimetro duplo.vbs",
+  "browser_evidence": "output/street-double-parking-meter/viewer/browser-validation.json; final four images parent-inspected, orbit/zoom/framing/close/crash/unchanged-reopen and exact owned process/listener cleanup passed",
+  "presentation": "Local shadow frustum/map/near-far/bias corrected diagonal stripes below crosshead, self-shadow retained and GLB unchanged. Earlier presentation archived and real launcher fully repeated. Fine residual alias remains.",
+  "visual_limitations": "Square simple profiles/flat analytical materials/no hardware or text; dark blank closed display niches and round nonfunctional controls. No payment service or electronics, physics, mechanical safety or engineering certification.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

@@ -1,0 +1,42 @@
+{
+  "id": "concrete_storm_drain_catch_basin",
+  "label": "Caixa pluvial de concreto com grelha",
+  "sha256": "2fb7ce9d6ac6bf507cae6923fc32d4f93b6e2e02cc148b6bf66e5a0b83a8467b",
+  "meshes": 20,
+  "triangles": 240,
+  "bounds_gltf": [
+    [
+      -0.8999999910593033,
+      0.0,
+      -0.6000000238418579
+    ],
+    [
+      0.8999999910593033,
+      0.800000011920929,
+      0.6000000238418579
+    ]
+  ],
+  "dimensions_gltf": [
+    1.7999999821186066,
+    0.800000011920929,
+    1.2000000476837158
+  ],
+  "scope": "One original small grated concrete drainage inspection box as an isolated environmental structure. Rectangular bottom slab, four thick walls forming a visible dry recess, inset rectangular metal frame seated on a concrete inner ledge, and parallel metal grille bars supported at both ends with real open slots. Artistic envelope about 1.8 x 1.2 x 0.8 m revisable. Whole box shown without terrain, no plumbing outlet or functional water flow claimed. Floor sealed, top visibly grated, no hidden drain or underground network, no lid motion. No street/curb/terrain/water/debris/pipes/signs/text/logos/person/animation/collisions/gameplay. Original local script Mixar/bpy geometry, analytic matte mineral and dark coated metal materials. Not hydraulic capacity, accessibility, load/roadworthiness, engineering, sealing or safety certified. Distinct from existing open culvert, canal sluice, swimming pool and refuse enclosure; no copies of their geometry.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "Two analytic matte PBR materials; no image maps or tangent basis corners checked"
+  },
+  "evidence": {
+    "completion_sha256": "1852eb10391a8b8747f8a334cc23b17d13f5fc555fdde951924e9a74424cd06a",
+    "geometry_sha256": "9a33adc80df24b615f7530b5ba4a2030fee59eb768caffecbdea7fb260bc0c4c",
+    "publisher_sha256": "51a2c4c785977016002758fba02fd7a5a827cf7575185bc66d9858c59549575b"
+  },
+  "limitations": [
+    "Uniform analytic mineral/metal materials, sharp rectangular edges and repeated grille bars; no texture maps or detailed fixings.",
+    "Static dry recessed box with sealed bottom, no outlet or plumbing; grille not operable. No hydraulic capacity, road load, accessibility, engineering or safety certification.",
+    "Finite triangle/contact/ray checks do not certify physics, Godot, collision, LOD, gameplay or aesthetic approval.",
+    "Repeatability in same environment; bundled exporter/runtime not independently inventoried."
+  ]
+}

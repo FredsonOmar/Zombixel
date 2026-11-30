@@ -1,0 +1,31 @@
+{
+  "license": "CC0-1.0",
+  "license_url": "https://polyhaven.com/license",
+  "asset_page": "https://polyhaven.com/a/dirty_concrete",
+  "files": [
+    {
+      "path": "assets/residential_quality/textures/dirty_concrete/dirty_concrete_diff_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dirty_concrete/dirty_concrete_diff_1k.jpg",
+      "bytes": 666452,
+      "md5": "c6a8dc8bd2aa5f81e7038561f7e602a8",
+      "sha256": "322c588a5e883c27743c9555833ca3c4e95fbb20796a81559bb082a94569ce2c",
+      "role": "Diffuse"
+    },
+    {
+      "path": "assets/residential_quality/textures/dirty_concrete/dirty_concrete_nor_gl_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dirty_concrete/dirty_concrete_nor_gl_1k.jpg",
+      "bytes": 350169,
+      "md5": "bf8286fc94f90dbc117efafe5bb381c0",
+      "sha256": "9a22ecfaa7e84544790bb908e1b9cba7da69a4aebb62d992465a2f67348a865a",
+      "role": "nor_gl"
+    },
+    {
+      "path": "assets/residential_quality/textures/dirty_concrete/dirty_concrete_rough_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dirty_concrete/dirty_concrete_rough_1k.jpg",
+      "bytes": 276785,
+      "md5": "8a2d15060edb6eee11f454670dd6d228",
+      "sha256": "abda4fa5656cc36bc4ee492ca3a27cbdc5b01bbd90e2081134f885b44857eafe",
+      "role": "Rough"
+    }
+  ]
+}

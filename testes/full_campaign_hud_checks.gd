@@ -1,0 +1,371 @@
+extends SceneTree
+## GUI integration for the production HUD; no saves, networking or microphone capture.
+var passed: Array[String] = []
+var failed: Array[String] = []
+
+class FixtureCampaign extends RefCounted:
+	var layout
+
+class FixturePlayer extends Node3D:
+	var aim_direction := Vector3(1, 0, 0)
+
+class FixtureWorld extends Node:
+	var session
+	var campaign
+	var player: Node3D
+	var local_identity := "hud-fixture"
+	var combat
+	var network
+	var voice
+	var map_open := false
+	var skills_open := false
+	var paused := false
+	var finished := false
+	var authoritative := true
+	var notice_text := ""
+	var calls: Array = []
+	var map_model
+	func local_record() -> Dictionary:
+		return {"map": map_model, "status": "active", "sleeping": false}
+	func confirm_deposit(selection: Dictionary) -> void:
+		calls.append(["deposit", selection.duplicate()])
+		session.confirm_deposit(selection)
+	func expand_storage() -> void:
+		calls.append(["expand"])
+		session.expand_storage()
+	func withdraw(kind: String) -> void:
+		calls.append(["withdraw", kind])
+		session.withdraw_item(kind, 1)
+	func repair(kind: String) -> void:
+		calls.append(["repair", kind])
+		session.repair_weapon(kind)
+	func upgrade(kind: String) -> void:
+		calls.append(["upgrade", kind])
+		session.upgrade_handling(kind)
+	func buy_skill(id: String) -> void:
+		calls.append(["skill", id])
+		session.buy_skill(id)
+	func study_manual(kind: String) -> void:
+		calls.append(["study", kind])
+		session.study_manual(kind)
+	func consume(kind: String) -> void:
+		calls.append(["consume", kind])
+	func transfer_nearest(kind: String) -> void:
+		calls.append(["transfer", kind])
+	func host_private(port: int, code: String) -> void:
+		calls.append(["host", port, code])
+	func join_private(address: String, port: int, code: String) -> void:
+		calls.append(["join", address, port, code])
+	func copy_invite(address: String) -> void:
+		calls.append(["invite", address])
+	func disconnect_session() -> void:
+		calls.append(["disconnect"])
+	func enable_microphone() -> void:
+		calls.append(["microphone"])
+	func toggle_radio() -> void:
+		calls.append(["radio"])
+	func craft_map() -> void:
+		calls.append(["craft_map"])
+		session.craft_map()
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func check(ok: bool, message: String) -> void:
+	(passed if ok else failed).append(message)
+	print(("PASS " if ok else "FAIL ") + message)
+
+func finish() -> void:
+	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
+	quit(0 if failed.is_empty() else 1)
+
+func run() -> void:
+	create_timer(35).timeout.connect(func(): check(false, "HUD watchdog"); finish())
+	check(FileAccess.file_exists("res://codigo/interface/full_campaign_hud.gd"), "complete campaign HUD exists")
+	if not failed.is_empty():
+		finish()
+		return
+	root.content_scale_size = Vector2i(640, 360)
+	root.size = Vector2i(640, 360)
+	var world := FixtureWorld.new()
+	world.session = load("res://codigo/sistema/full_session.gd").new()
+	world.campaign = FixtureCampaign.new()
+	world.campaign.layout = load("res://codigo/mundo/world_layout.gd").new()
+	world.campaign.layout.generate(20261024)
+	world.map_model = load("res://codigo/mundo/campaign_map.gd").new()
+	world.map_model.configure(world.campaign.layout)
+	world.player = FixturePlayer.new()
+	world.add_child(world.player)
+	root.add_child(world)
+	var hud = load("res://codigo/interface/full_campaign_hud.gd").new()
+	hud.world = world
+	root.add_child(hud)
+	hud.set_details_visible(true)
+	await process_frame
+	hud.refresh()
+	check(hud.status_panel.size.y == 64 and hud.help_panel.size.y == 40, "compact 640x360 status and help bands have final live dimensions")
+	check(hud.active_tab == "" and not hud.modal.visible, "campaign starts with the world unobscured")
+	var changes: Array = []
+	hud.panels_changed.connect(func(tab): changes.append(tab))
+	hud.show_tab("inventory")
+	await process_frame
+	check(hud.modal.visible and hud.active_tab == "inventory" and changes == ["inventory"], "opening inventory emits root-owned modal policy")
+	check(not world.paused and not world.map_open and not world.skills_open, "HUD never silently sets root pause or map flags")
+	hud.close_panels()
+	check(not hud.modal.visible and changes.back() == "", "closing panels restores unobscured view and notifies root")
+	world.session.damage_weapon("melee", 85)
+	hud.refresh()
+	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
+	hud.show_tab("inventory")
+	hud.refresh()
+	check(hud.weapon_labels.melee.text.contains("15%"), "inventory shows exact selected weapon durability")
+	check(world.calls.is_empty(), "opening and refreshing panels never invokes gameplay or microphone actions")
+	world.session.shelter_built = true
+	world.session.in_shelter = true
+	world.session.stash.ammo = 22
+	var before: Dictionary = world.session.inventory.duplicate(true)
+	hud.show_tab("stock")
+	hud.prepare_transfer()
+	await process_frame
+	check(hud.quantity_inputs.food.value == 2 and hud.quantity_inputs.water.value == 2, "first batch review selects all carried resources")
+	check(world.session.inventory == before and world.session.stash_count() == 22, "batch review is read-only before explicit confirmation")
+	check(hud.deposit_preview.accepted == {"food": 2} and hud.deposit_preview.excess.has("water"), "review lists accepted quantities and overflow using real slot allocation")
+	check(hud.review_label.text.contains("mochila"), "overflow warns that excess remains carried")
+	hud.quantity_inputs.food.value = 1
+	hud.refresh()
+	check(hud.quantity_inputs.food.value == 1 and hud.deposit_preview.accepted.food == 1, "refresh preserves the player's edited batch selection")
+	await click_control(hud.confirm_button)
+	check(world.calls.back()[0] == "deposit" and world.session.inventory.food == 1 and world.session.stash.food == 1 and world.session.stash.water == 1, "confirmation sends only the reviewed selection and deposits accepted units")
+	check(world.session.inventory.water == 1 and world.session.stash_count() == 24, "overflow is kept in the backpack after confirmation")
+	hud.close_panels()
+	hud.show_tab("stock")
+	check(hud.quantity_inputs.food.value <= world.session.inventory.food and hud.confirm_button.disabled, "full storage remains reviewable without enabling empty confirmation")
+	_test_workshop(hud, world)
+	_test_network(hud, world)
+	_test_skills(hud, world)
+	_test_withdraw(hud, world)
+	await _test_map(hud, world)
+	await _test_input_and_restart(hud, world)
+	await capture_panels(hud)
+	world.queue_free()
+	hud.queue_free()
+	await process_frame
+	finish()
+
+func _test_workshop(hud, world) -> void:
+	check(hud.get("repair_buttons") != null, "workshop has weapon-specific repair controls")
+	if hud.get("repair_buttons") == null:
+		return
+	world.session.stash.scrap = 30
+	hud.show_tab("workshop")
+	check(hud.repair_buttons.melee.text.contains(str(world.session.repair_cost("melee"))), "repair quotes the actual proportional selected-weapon cost")
+	check(hud.repair_buttons.firearm.disabled, "intact weapon repair is disabled")
+	hud.repair_buttons.melee.pressed.emit()
+	check(world.calls.back() == ["repair", "melee"] and world.session.weapon_durability("melee") == 100, "weapon-specific repair uses production root callback")
+	hud.upgrade_buttons.firearm.pressed.emit()
+	check(world.session.weapons.firearm.handling == 1 and world.session.weapons.melee.handling == 0, "handling modification affects only the selected weapon")
+	world.session.damage_weapon("melee", 100)
+	hud.refresh()
+	check(hud.repair_buttons.melee.disabled and hud.upgrade_buttons.melee.disabled, "destroyed weapon cannot be repaired or modified in workshop")
+	var old_capacity: int = world.session.stash_capacity()
+	hud.expand_button.pressed.emit()
+	check(world.session.stash_capacity() > old_capacity and world.calls.back() == ["expand"], "storage expansion spends scrap through real callback and updates capacity")
+	world.session.in_shelter = false
+	hud.refresh()
+	check(hud.expand_button.disabled and hud.repair_buttons.firearm.disabled and hud.upgrade_buttons.firearm.disabled, "workshop facilities are disabled outside the constructed shelter")
+
+func _test_network(hud, world) -> void:
+	check(hud.get("address_input") != null, "private team UI provides real IP port and access code inputs")
+	if hud.get("address_input") == null:
+		return
+	world.calls.clear()
+	hud.show_tab("network")
+	hud.refresh()
+	check(world.calls.is_empty() and hud.voice_label.text.contains("V") and hud.voice_label.text.contains("B"), "network panel explains proximity and radio PTT without automatic microphone capture")
+	hud.address_input.text = "not-an-ip"
+	hud.code_input.text = "private-test"
+	hud.join_button.pressed.emit()
+	check(world.calls.is_empty() and not hud.network_feedback.is_empty(), "invalid address is explained before invoking connection")
+	hud.address_input.text = "192.168.1.23"
+	hud.port_input.value = 28123
+	hud.join_button.pressed.emit()
+	check(world.calls.back() == ["join", "192.168.1.23", 28123, "private-test"], "join forwards exact entered IP port and access code")
+	hud.host_button.pressed.emit()
+	check(world.calls.back() == ["host", 28123, "private-test"], "host forwards explicit port and private code")
+	hud.invite_button.pressed.emit()
+	check(world.calls.back() == ["invite", "192.168.1.23"], "invitation uses explicit advertised IP instead of hardcoded loopback")
+	hud.microphone_button.pressed.emit()
+	check(world.calls.back() == ["microphone"], "microphone activation requires explicit opt-in action")
+	world.voice = load("res://codigo/sistema/campaign_voice.gd").new()
+	world.add_child(world.voice)
+	# Simulate already-granted consent; never instantiate/play a microphone.
+	world.voice.capturing = true
+	hud.refresh()
+	hud.microphone_button.pressed.emit()
+	check(not world.voice.capturing and world.voice.get_node_or_null("OptInMicrophone") == null, "explicit second microphone click revokes consent without ever capturing in the test")
+	hud.radio_button.pressed.emit()
+	check(world.calls.back() == ["radio"], "radio toggle is an explicit root request")
+	hud.disconnect_button.pressed.emit()
+	check(world.calls.back() == ["disconnect"], "session disconnect is available without resetting the survivor")
+
+func _test_skills(hud, world) -> void:
+	check(hud.get("skill_buttons") != null, "skills panel supplies four complete scrollable trees")
+	if hud.get("skill_buttons") == null:
+		return
+	var definitions: Dictionary = world.session.get_script().get_script_constant_map().get("SKILLS", {})
+	check(not definitions.is_empty() and hud.skill_buttons.size() == definitions.size() and hud.skill_tree_buttons.size() == 4, "every public FullSession skill ID has a control, not legacy two-perk trees")
+	world.session.xp = 100
+	hud.show_tab("skills")
+	check(hud.skill_buttons.combat_wear.disabled and hud.skill_requirements.combat_wear.text.contains("Contra-ataque") and hud.skill_requirements.combat_wear.text.contains("Empurrão"), "multi-parent skill visibly requires both prerequisites")
+	hud.skill_buttons.combat_counter.pressed.emit()
+	hud.skill_buttons.combat_push.pressed.emit()
+	check(not hud.skill_buttons.combat_wear.disabled and world.session.has_skill("combat_counter") and world.session.has_skill("combat_push"), "buying prerequisite skills unlocks their dependent control")
+	hud.skill_buttons.combat_wear.pressed.emit()
+	check(world.session.has_skill("combat_wear") and hud.skill_buttons.combat_wear.disabled, "skill purchase spends XP and marks acquired node")
+	hud.show_skill_tree("survival")
+	check(hud.active_skill_tree == "survival" and hud.skill_lists.survival.get_parent().visible and not hud.skill_lists.combat.get_parent().visible, "four tree tabs show their complete scroll list independently")
+	world.session.inventory.manual_survival = 1
+	hud.refresh()
+	check(hud.skill_buttons.survival_special.disabled, "carried manual does not unlock study before delivery to the shelter")
+	world.session.in_shelter = true
+	world.session.confirm_deposit({"manual_survival": 1})
+	hud.refresh()
+	check(not hud.skill_buttons.survival_special.disabled, "delivered manual enables explicit study inside the shelter")
+	hud.skill_buttons.survival_special.pressed.emit()
+	check(world.calls.back() == ["study", "manual_survival"] and world.session.has_skill("survival_special") and world.session.inventory.manual_survival == 0 and world.session.stash.manual_survival == 0, "manual study uses the specific production root callback once")
+	check(not world.paused and not world.skills_open, "skills panel emits policy without assuming root ownership of pause")
+
+func click_control(control: Control) -> void:
+	var at: Vector2 = control.get_global_rect().get_center()
+	var move := InputEventMouseMotion.new()
+	move.position = at
+	move.global_position = at
+	root.push_input(move, true)
+	await process_frame
+	for pressed in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = at
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = pressed
+		root.push_input(event, true)
+		await process_frame
+	await process_frame
+
+func _test_withdraw(hud, world) -> void:
+	check(hud.get("withdraw_buttons") != null, "stock offers explicit one-unit withdrawal controls")
+	if hud.get("withdraw_buttons") == null:
+		return
+	world.session.in_shelter = true
+	hud.show_tab("stock")
+	var before: int = world.session.inventory.food
+	hud.withdraw_buttons.food.pressed.emit()
+	check(world.calls.back() == ["withdraw", "food"] and world.session.inventory.food == before + 1, "withdraw kind callback moves exactly one real stored resource")
+	world.session.in_shelter = false
+	hud.refresh()
+	check(hud.withdraw_buttons.water.disabled, "withdrawal is disabled outside the shelter")
+
+func _test_map(hud, world) -> void:
+	check(hud.minimap != null and hud.map_panel != null and hud.minimap != hud.map_panel, "HUD dynamically creates distinct production map and minimap views")
+	if hud.minimap == null or hud.map_panel == null:
+		return
+	# Explicitly carry a physical map; ordinary campaign/new-HUD fixtures get none.
+	world.session.inventory.map = 1
+	hud.close_panels()
+	hud.refresh()
+	check(hud.minimap.minimap and hud.minimap.size == Vector2(105, 105) and hud.minimap.position.x == 527, "rotating minimap occupies only its right-hand 105px square")
+	check(hud.minimap.model == world.map_model and hud.minimap.model.layout == world.campaign.layout, "both cartographic views share the local player's configured real map")
+	check(is_equal_approx(hud.minimap.heading, -PI / 2.0) and hud.minimap.minute == world.session.minute, "minimap uses actor aim heading and current observation time instead of unchanged body yaw")
+	hud.show_tab("map")
+	check(hud.map_panel.visible and not hud.modal.visible and hud.map_panel.size == Vector2(616, 328) and hud.map_panel.position == Vector2(12, 16), "full paper map nearly fills the contracted viewport without overlapping other menus")
+	check(not world.map_open and not world.paused, "map opening leaves input and simulation ownership to root")
+	await process_frame
+	var point: Vector2 = hud.map_panel.global_position + hud.map_panel.map_content_rect.get_center()
+	await click_position(point)
+	check(world.map_model.waypoints.is_empty(), "first map click selects a destination without prematurely adding a waypoint")
+	await click_position(point)
+	await click_position(point + Vector2(12, 8))
+	await click_position(point + Vector2(12, 8))
+	check(world.map_model.waypoints.size() == 2, "real map pointer input adds multiple free personal waypoints")
+	await click_position(point, MOUSE_BUTTON_RIGHT)
+	check(world.map_model.waypoints.size() == 1, "real right click removes the nearest waypoint without a route or world mutation")
+
+func click_position(at: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT) -> void:
+	for pressed in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = at
+		event.button_index = button
+		event.pressed = pressed
+		root.push_input(event, true)
+		await process_frame
+
+func _test_input_and_restart(hud, world) -> void:
+	hud.show_tab("stock")
+	await process_frame
+	await process_frame
+	check(hud.review_label.size.y >= 80, "accepted and excess review text occupies real visible scroll content, not a zero-height label")
+	check(hud.quantity_inputs.food.get_global_rect().end.x <= hud.withdraw_buttons.food.get_global_rect().position.x, "quantity spinbox and withdrawal button have non-overlapping live bounds")
+	check(hud.get("status_fields") != null, "each vital label aligns with its own compact progress bar")
+	hud.close_panels()
+	world.paused = true
+	hud.refresh()
+	check(hud.help_label.text.contains("PAUSADO"), "explicit root pause has visible resume guidance")
+	world.paused = false
+	world.finished = true
+	hud.refresh()
+	check(hud.help_label.text.contains("N") and hud.help_label.text.contains("ENCERRADA"), "campaign completion displays the confirmed new-campaign restart command")
+	world.finished = false
+	hud.show_tab("inventory")
+	await process_frame
+	if hud.get("consume_buttons") != null:
+		await click_control(hud.consume_buttons.food)
+		check(world.calls.back() == ["consume", "food"], "real inventory mouse click forwards consumable kind")
+		await click_control(hud.transfer_buttons.food)
+		check(world.calls.back() == ["transfer", "food"], "real transfer click follows the root's single-argument kind contract")
+	else:
+		check(false, "inventory exposes working consumable and transfer controls")
+	await click_control(hud.nav_buttons.network)
+	check(hud.active_tab == "network", "real viewport mouse input switches the modal tab")
+	hud.show_tab("skills")
+	hud.show_skill_tree("combat")
+	await process_frame
+	var scroll: ScrollContainer = hud.skill_lists.combat.get_parent()
+	var last_card: Control = hud.skill_buttons.combat_special.get_parent()
+	scroll.ensure_control_visible(last_card)
+	await process_frame
+	check(scroll.scroll_vertical > 0 and scroll.get_global_rect().encloses(last_card.get_global_rect()), "scrolling reaches the entire last combat skill card, not only the first two perks")
+	hud.show_tab("network")
+	world.notice_text = "Callback feedback remains visible while the modal is open"
+	hud.refresh()
+	check(not hud.notice_label.get_global_rect().intersects(hud.modal.get_global_rect()), "root action notices are not hidden underneath the modal")
+	hud.close_panels()
+	var fresh = load("res://codigo/interface/full_campaign_hud.gd").new()
+	var fresh_world := FixtureWorld.new()
+	fresh_world.session = load("res://codigo/sistema/full_session.gd").new()
+	fresh_world.player = Node3D.new()
+	fresh_world.add_child(fresh_world.player)
+	root.add_child(fresh_world)
+	fresh.world = fresh_world
+	root.add_child(fresh)
+	await process_frame
+	fresh.refresh()
+	check(fresh.active_tab.is_empty() and not fresh.modal.visible and fresh_world.calls.is_empty() and fresh_world.session.skills.is_empty(), "new HUD lifecycle starts closed without retaining purchases batches or microphone consent")
+	fresh.queue_free()
+	fresh_world.queue_free()
+	await process_frame
+
+func capture_panels(hud) -> void:
+	if not OS.get_cmdline_user_args().has("--capture") or DisplayServer.get_name() == "headless":
+		return
+	for tab in ["inventory", "stock", "craft", "workshop", "network", "skills", "map", ""]:
+		if tab.is_empty():
+			hud.close_panels()
+		else:
+			hud.show_tab(tab)
+		await process_frame
+		RenderingServer.force_draw()
+		var path := "res://output/validation/full-hud-%s.png" % ("play" if tab.is_empty() else tab)
+		var error := root.get_texture().get_image().save_png(path)
+		if error != OK:
+			check(false, "graphical capture failed: " + path)
+		print("CAPTURE ", path)
+

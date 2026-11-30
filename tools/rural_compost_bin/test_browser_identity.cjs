@@ -1,0 +1,23 @@
+/* Offline ownership guards: never launch or kill a process. */
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
+const source=fs.readFileSync(path.join(__dirname,'verify_browser.cjs'),'utf8').split('(async()=>{')[0];
+let record={pid:24292,name:'bash.exe',started:120,command:'unrelated task'};
+const context={require:n=>n==='child_process'?{spawn(){throw Error('not allowed')},spawnSync(){return {status:0,stdout:JSON.stringify(record)}}}:require(n),__dirname,console,setTimeout};
+vm.createContext(context);vm.runInContext(source,context);
+const session={opened_at:100,closed_at:110,profile:'C:/fixture/viewer/browser-profile'};
+assert.equal(context.alive(24292,session,'browser_pid'),false,'Reused PID is not the closed browser');
+record={pid:24292,name:'msedge.exe',started:102,command:'msedge.exe --user-data-dir="C:/fixture/viewer/browser-profile"'};
+assert.equal(context.alive(24292,session,'browser_pid'),true,'Exact session browser must be detected');
+record={...record,started:120};
+assert.equal(context.alive(24292,session,'browser_pid'),false,'New process after close must not match');
+record={...record,started:102,command:'msedge.exe --user-data-dir="C:/unrelated/profile"'};
+assert.equal(context.alive(24292,session,'browser_pid'),false,'Other browser profile is foreign');
+record={pid:300,name:'python.exe',started:99,command:'python.exe "'+path.resolve(__dirname,'review.py')+'"'};
+assert.equal(context.alive(300,session,'server_pid'),true,'Exact supervisor must be detected');
+record={...record,command:'python.exe foreign_adapter.py'};
+assert.equal(context.alive(300,session,'server_pid'),false,'Other supervisor is foreign');
+record={pid:24292,name:'msedge.exe',started:102,command:'msedge.exe --user-data-dir="C:/fixture/viewer/browser-profile"'};
+session.owned_processes={browser_pid:{...record}};
+record={...record,started:103};
+assert.equal(context.alive(24292,session,'browser_pid'),false,'Captured process creation identity must remain exact');
+console.log('PASS 7 process ownership controls; no process launched or terminated');

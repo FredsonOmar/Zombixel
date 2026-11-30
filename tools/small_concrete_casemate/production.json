@@ -1,0 +1,21 @@
+{
+  "id": "small_concrete_casemate",
+  "owner": "fountain-follow-on-concrete-casemate",
+  "label": "Casamata compacta de concreto",
+  "created_utc": "2026-11-06T10:18:28.155704+00:00",
+  "model": "assets/environment_3d/small_concrete_casemate/casamata_concreto.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate, no external credits or engine integration",
+  "scope": "One original compact static rectangular concrete casemate shell, thick grounded floor slab, two solid side walls, front wall divided around one actual horizontal observation slit and rear wall divided around one open centered doorway, thick supported slightly overhanging flat roof. Approximate artistic envelope 4.2 x 3.2 x 2.5 m revisable. All rectangular parts closed convex solids with planar area-contact support, true open doorway and slit verified, hollow unpopulated shell only, not a furnished/inhabitable interior composition. Original local Mixar/bpy script-authored mesh with matte analytic concrete PBR, no external generation or credits. One design intact static state only; no door leaf, weapons, firing systems, embrasure mechanics, people, props, terrain, earth mound, landscape, textures required, logos, inscriptions, physics, collisions, damage simulation or gameplay. Not a real bunker design; no ballistic, blast, shelter, accessibility, weather, structural or safety certification. Distinct from existing guardhouse, electrical cabin, tomb, culvert and tent.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "3f804aa77ae547c1e7e3425364410c880aed086dff52b120f2ad04afbe9f01c9",
+  "meshes": 11,
+  "triangles": 132,
+  "bytes": 16864,
+  "dimensions_source_xyz_m": [4.2, 3.2, 2.5],
+  "materials": "One analytic matte concrete PBR, no image maps",
+  "evidence": "output/small-concrete-casemate/parent-delivery.json",
+  "preservation": "311/311 baseline files unchanged at parent acceptance; central STOP preserved",
+  "limitations": ["Uniform untextured concrete, sharp rectangular corners and simple flat roof without service detail.", "Original low-contrast captures preserved; parent-render corrected only lights/camera, no GLB/material edits. EEVEE shadow grain and faint diagonal browser shading remain.", "25 joints/55 pairs/125 local mutations/93 contributing triangle removals, original slit/doorway volumes and supplemental room/entry/slit voids checked. No physics/ballistic/shelter/weather/engineering/safety certification.", "Human appearance/Godot/collision/LOD/gameplay and primary catalog integration pending."],
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

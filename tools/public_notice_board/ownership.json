@@ -1,0 +1,32 @@
+{
+  "asset_id": "public_notice_board",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "15d60de7f3a44ee0aacae5a851540f11",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T04:29:05.354920+00:00",
+  "label": "Mural publico de avisos vazio",
+  "scope": "One original static freestanding empty public noticeboard: two grounded pads, two vertical posts, four perimeter frame rails and one thick blank recessed cork-like panel. Prefer9convexpieces, panel supported full bottom edge plus side/top contacts. Restrained darkgreen metal frame/mineral pads/warm muted board. Approx1.7x.5x2.1m artistic proposal only, not user constraint. Distinct from roadside advertising billboard. No papers/pins/glass/doors/roof/text/logos/symbols/people/terrain/lighting/animation/physics/UI/quests/gameplay or structural certification.",
+  "authorization": "Standing goal faca sem parar and reauthorization faca em parar; original local scripted production without intermediate approval, not human acceptance or integration. STOP preserved blocks engine/regression, offline Mixar/resource/render/browser authorized.",
+  "source_namespace": "tools/public_notice_board/",
+  "asset_namespace": "assets/environment_3d/public_notice_board/",
+  "output_namespace": "output/public-notice-board/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "own focused tests and staging files"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

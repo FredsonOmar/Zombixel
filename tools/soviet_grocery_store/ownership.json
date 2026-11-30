@@ -1,0 +1,39 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "owner": "current-chat-soviet-grocery-store-2026-11",
+  "token": "a56e44d5d17f36480d45bd9fb062a3768fb8529b4f11252e2cc78c95de4c0416",
+  "status": "staged_for_review",
+  "scope": "One original static exterior model based on the user-provided abandoned one-story neighborhood grocery photo: rectangular low-rise mass, flat roof/parapet with coping and limited service details, cream and faded terracotta peeling plaster, recessed central glazed entrance under a shallow concrete canopy, steps and simple railings, barred/gridded display windows, small side window, generic wall light, sparse graffiti-like wear without copying lettering, and freestanding litter bin. English-only generic sign text; no real logos. Exterior only; no invented interior, gameplay, collision, LOD or real-world measurements/certification. Reuse local assets/material maps when verified. Distinct from existing neighborhood_shop exterior and interior; do not alter them.",
+  "source_image": "references/soviet-grocery-store/user-reference.png",
+  "source_sha256": "a56e44d5d17f36480d45bd9fb062a3768fb8529b4f11252e2cc78c95de4c0416",
+  "method": "Local script-authored geometry with installed Mixar/bpy; no external generation or service credits.",
+  "human_visual_acceptance": "pending",
+  "engine_gameplay_integration": "not_authorized",
+  "candidate_path": "output/soviet-grocery-store/v3-reference-study/model-r3/soviet_grocery_store_v3.glb",
+  "candidate_sha256": "8290b52a9887afd829a2d6bce9b0d9447b5a5e3d685e0c38c94e62a55f4763e3",
+  "previous_candidate_reference_match": "rejected_by_user",
+  "pending_surface_revision": {
+    "id": "v4",
+    "path": "output/soviet-grocery-store/v4-localized-finish/candidate-d/soviet_grocery_store_v4.glb",
+    "sha256": "f48b55b60dfa3d35284121b7afe946a0881e625dbec41cbb86ae37c7055fbc0d",
+    "visual_acceptance": "pending",
+    "canonical_publication": false
+  },
+  "pending_component_revision": {
+    "id": "v6-reference-sign",
+    "path": "output/soviet-grocery-store/v6-reference-sign/candidate-b/soviet_grocery_store_v6.glb",
+    "sha256": "3b8a168ae5217433b012f579e131f322450a9be37ace6c3cd41208462f78c9e7",
+    "text": "ПРОДУКТЫ",
+    "scope": "Only reference sign lettering; explicit Cyrillic override for this asset",
+    "visual_acceptance": "approved_sign_only",
+    "accepted_scope": "Appearance of displayed ПРОДУКТЫ sign only",
+    "whole_building_acceptance": "not_inferred"
+  },
+  "previous_pending_component_revision": {
+    "id": "v5-no-blue",
+    "path": "output/soviet-grocery-store/v5-no-blue/candidate/soviet_grocery_store_v5.glb",
+    "sha256": "27a815fd0dc52d61be28c053dc49b4b0a4ed93da0bc7396ff984adeff11b1544",
+    "scope": "Remove only blue wall scrawl",
+    "visual_acceptance": "pending"
+  }
+}

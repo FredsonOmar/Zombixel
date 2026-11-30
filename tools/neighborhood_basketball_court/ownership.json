@@ -1,0 +1,12 @@
+{
+  "asset_id": "neighborhood_basketball_court",
+  "owner": "hospital-corridors-doors-roadside-sequence",
+  "claim_method": "atomic exclusive source directory creation",
+  "claimed_utc": "2026-11-05T11:39:55.199106+00:00",
+  "scope": "Original outdoor neighborhood basketball court, one static environmental design; no bleachers, roof, sports simulation or gameplay",
+  "status": "delivered",
+  "delivery_model": "assets/environment_3d/neighborhood_basketball_court/quadra_basquete.glb",
+  "delivery_sha256": "499dded6222789bf81f8137e41bc1f95d81af911b917e535d2337262e9587363",
+  "aesthetic_approval": "pending",
+  "integration": "pending"
+}

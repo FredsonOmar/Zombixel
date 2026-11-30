@@ -1,0 +1,21 @@
+{
+  "id": "plaza_mineral_memorial_arch",
+  "owner": "fountain-follow-on-memorial-arch",
+  "label": "Arco monumental de praca",
+  "created_utc": "2026-11-06T11:24:05.933998+00:00",
+  "model": "assets/environment_3d/plaza_mineral_memorial_arch/arco_monumental_praca.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original freestanding plaza memorial arch: two grounded mineral foundation pads, two thick rectangular piers topped by shallow springing blocks, and a single thick semicircular arch assembled from nine real convex trapezoidal wedge voussoirs with continuous radial planar contacts and a truly open pedestrian-scale span. Restrained warm pale mineral body and one slightly darker central wedge; no applied decorations or inscriptions. Approximate artistic envelope 4.0 x 1.2 x 4.0 m revisable. No flat lintel, top attic/entablature, statue, religious or national symbols, text, plaque, lights, railings, building, wall extensions, bridge deck, landscape, people, physics, collision or gameplay. One intact static original local Mixar/bpy script-authored design using analytic matte PBR, no external generation or credits. Not a replica, actual entrance gate, functioning bridge, load-bearing or safety/engineering design. Distinct from walled gateway and masonry arch bridge: independent small commemorative arch with no side walls or roadway. Open span is a geometric visual region only, not engine pathfinding or accessibility certification.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "a1fc20c6e8aa8623dc98a9024d5c655d0b7203d77f19cb092b5b5191712edf8f",
+  "meshes": 15,
+  "triangles": 180,
+  "bytes": 18504,
+  "dimensions_source_xyz_m": [3.75, 1.2000000476837158, 3.824932813644409],
+  "materials": "Two analytic matte mineral PBR materials, no images",
+  "evidence": "output/plaza-mineral-memorial-arch/parent-delivery.json",
+  "preservation": "325/325 baseline files unchanged at parent acceptance, central STOP preserved",
+  "limitations": ["Nine wedge voussoirs are real solids but flush uniform seams/imposts are subtle in renders; faceted low-poly arch, no mortar or weathering.", "Original nominal side-face index typo preserved with failed parent-geometry.json; specification-parent.json corrects only indices, GLB/builder/material unchanged.", "14 directional planar interfaces/70 local mutations/56 contributing triangle removals/105 distinct pairs and conservative open-span volume checked, no load/structural/safety/accessibility certification.", "Human appearance/Godot/collision/LOD/gameplay and primary catalog integration pending."],
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

@@ -1,0 +1,33 @@
+{
+  "asset_id": "harvested_fiber_tuft",
+  "revision": "02",
+  "label": "Fibras colhidas — estudo 02",
+  "sha256": "b6f05da96cb14443efeadd5bbd4689dabcaf1db011093631e0d0ab79dabf0b28",
+  "meshes": 64,
+  "triangles": 25344,
+  "images": 0,
+  "materials": 3,
+  "bytes": 3864292,
+  "method": "Original local scripted Mixar/bpy geometry; invalid tangent XYZ reconstructed from exported triangle UVs and W corrected, geometry bytes untouched",
+  "dimensions_m_gltf_y_up": [
+    0.16574807465076447,
+    0.00017637670680414885,
+    0.046793119981884956
+  ],
+  "species": "not_selected",
+  "human_approval": "pending",
+  "gameplay_engine_integration": "not_authorized",
+  "appearance_limits": [
+    "Nearly planar aligned/combed handful rather than volumetric tangled fibers.",
+    "Common correlated wave and separated nearly parallel strands remain stylized.",
+    "Analytical finish, not microscopic botanical or photorealistic fiber reconstruction."
+  ],
+  "geometry_report": "output/harvested-fiber-tuft/refinement-02/geometry-qa/final-geometry.json",
+  "repeatability": "output/harvested-fiber-tuft/refinement-02/repeatability-frame-v1.json",
+  "pixel_review": "output/harvested-fiber-tuft/refinement-02/pixel-review-frame-a.json",
+  "source_images": [],
+  "copyright": "Original locally authored geometry; manufacturer photos comparison-only, not embedded or redistributed.",
+  "preserved_previous_model": "assets/environment_3d/harvested_fiber_tuft/fibras_colhidas.glb",
+  "preserved_previous_sha256": "9670c20337bb53d1bc29369b7bb3b832bc14b2420b166c4c90204f3f47e32230",
+  "delivery_state": "technical_visual_study_delivered_human_appearance_and_engine_pending"
+}

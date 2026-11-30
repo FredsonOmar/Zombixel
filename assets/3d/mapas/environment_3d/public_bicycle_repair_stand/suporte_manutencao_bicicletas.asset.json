@@ -1,0 +1,37 @@
+{
+  "id": "public_bicycle_repair_stand",
+  "label": "Suporte público de manutenção de bicicletas",
+  "sha256": "eba1956abf1ed41c99071e8e036c1cb883d462434cadbcae5df8a484e68d997f",
+  "meshes": 15,
+  "triangles": 180,
+  "bounds_gltf": [
+    [
+      -0.3199999928474426,
+      0.0,
+      -0.5899999737739563
+    ],
+    [
+      0.5799999833106995,
+      1.399999976158142,
+      0.2800000011920929
+    ]
+  ],
+  "dimensions_gltf": [
+    0.8999999761581421,
+    1.399999976158142,
+    0.8699999749660492
+  ],
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "Three analytic PBR finishes, no image maps, no tangent basis checked"
+  },
+  "scope": "One original freestanding public bicycle maintenance pedestal: low ground foundation/footplate, single stable metal column, upper supported crosshead with two separated parallel projecting support arms and dark protective caps, small shallow attached empty tool tray with physical rim and two supported brackets. A static empty support, not a bicycle parking rack, workshop building or functional repair system. Proposed artistic envelope about 0.9 x 0.8 x 1.5 m, revisable, not engineering/ergonomics/load or bicycle compatibility certification. No bicycle, repair tools, tether cables, pump, pressure gauge, electricity, screen, logos, letters, numbers, symbols, building, terrain, people, animation, physics or gameplay. Original local Mixar/bpy script geometry with restrained analytic PBR materials, not a commercial product replica.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "limitations": [
+    "Straight square-section supports and uniform analytic finishes; no detailed welds or fasteners.",
+    "Static empty pedestal and shallow tray, not bicycle compatibility, load or repair certification; no tools, pump, physics or gameplay.",
+    "Planar box and finite ray tests are not engineering or engine acceptance.",
+    "Repeatability measured in same environment; bundled exporter not independently hashed."
+  ]
+}

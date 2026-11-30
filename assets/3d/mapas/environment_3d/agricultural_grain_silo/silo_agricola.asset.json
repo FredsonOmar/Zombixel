@@ -1,0 +1,50 @@
+{
+  "asset_id": "agricultural_grain_silo",
+  "file": "silo_agricola.glb",
+  "sha256": "3c35fe25f8a3a5c0b2fe114de22ea3dda097697e8daaf59371eef992f7848173",
+  "meshes": 160,
+  "triangles": 30448,
+  "method": "Geometria autoral local por script Mixar/bpy",
+  "unit": "metros artísticos",
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "role": "diffuse",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      }
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "role": "roughness",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      }
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "role": "normal_opengl",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      }
+    }
+  ],
+  "authored_textures": [
+    "Original zinc grain 256x256",
+    "Original zinc roughness 256x256"
+  ],
+  "visual_approval": "approved_by_user_sim_mas_n_avance",
+  "engine_import": "not tested"
+}

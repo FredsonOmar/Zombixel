@@ -1,0 +1,56 @@
+/* Real VBS, final hash, fresh CDP endpoint, input and owned lifetime. */
+const {chromium}=require('C:/Users/Freds/AppData/Local/hermes/hermes-agent/node_modules/playwright');
+const fs=require('fs'),path=require('path'),assert=require('assert'),net=require('net');
+const {spawn,spawnSync}=require('child_process');
+const root=path.resolve(__dirname,'../..'),out=path.join(root,'output/rural-masonry-oven/viewer');
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+function read(){return JSON.parse(fs.readFileSync(path.join(out,'review-session.json'),'utf8'))}
+async function until(fn,timeout=60000){const end=Date.now()+timeout;while(Date.now()<end){const v=await fn();if(v)return v;await delay(200)}throw Error('Timeout waiting for well review')}
+function endpoint(file){try{const stat=fs.statSync(file),text=fs.readFileSync(file,'utf8');return {key:JSON.stringify([stat.ino,stat.mtimeMs,stat.ctimeMs,stat.size,text]),lines:text.trim().split(/\r?\n/)}}catch(e){if(e.code==='ENOENT')return null;throw e}}
+function fresh(before,after){return !!after&&(!before||after.key!==before.key)&&/^\d+$/.test(after.lines[0])&&/^\/devtools\/browser\/.+/.test(after.lines[1]||'')}
+async function portOpen(port){return new Promise(r=>{const s=net.connect({host:'127.0.0.1',port:Number(port)});s.on('connect',()=>{s.destroy();r(true)});s.on('error',()=>r(false))})}
+function alive(pid){return Number.isInteger(pid)&&spawnSync('powershell.exe',['-NoProfile','-Command',`if(Get-Process -Id ${pid} -ErrorAction SilentlyContinue){exit 0}else{exit 1}`],{windowsHide:true}).status===0}
+function endpointTests(){const a={key:'stale',lines:['1234','/devtools/browser/old']};assert(!fresh(a,a));assert(!fresh(a,null));assert(!fresh(a,{key:'new',lines:['1234']}));assert(fresh(a,{key:'new',lines:['1235','/devtools/browser/new']}));assert(fresh(null,a))}
+(async()=>{
+ endpointTests();fs.mkdirSync(out,{recursive:true});
+ const expected=JSON.parse(fs.readFileSync(path.join(root,'assets/environment_3d/rural_masonry_oven/forno_alvenaria.asset.json'),'utf8'));
+ const results=[];
+ for(const mode of ['close','crash','unchanged-reopen']){
+  const stateFile=path.join(out,'review-session.json');
+  if(fs.existsSync(stateFile)){const old=read();assert(!alive(old.server_pid)&&!alive(old.browser_pid),'Owned review already running; do not interfere')}
+  const epFile=path.join(out,'browser-profile','DevToolsActivePort'),beforeEndpoint=endpoint(epFile),before=Date.now()/1000;
+  const child=spawn('C:/Windows/System32/cscript.exe',['//nologo',path.join(root,'Abrir modelo Forno de alvenaria.vbs')],{cwd:root,windowsHide:true,env:{...process.env,G19_REVIEW_QA:'1'},stdio:'ignore'});
+  let browser,state,page;const errors=[];
+  try{
+   state=await until(()=>{if(!fs.existsSync(stateFile))return false;const s=read();return s.opened_at>=before&&!s.closed_at&&s});
+   assert.equal(state.sha256,expected.sha256);
+   const ep=await until(async()=>{const e=endpoint(epFile);return fresh(beforeEndpoint,e)&&await portOpen(e.lines[0])&&e});
+   browser=await chromium.connectOverCDP('http://127.0.0.1:'+ep.lines[0]);
+   page=await until(()=>browser.contexts().flatMap(c=>c.pages()).find(p=>p.url().includes('127.0.0.1:'+state.port)));
+   page.on('pageerror',e=>errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
+   await page.waitForFunction(()=>window.__modelViewerState?.loaded,null,{timeout:60000});
+   assert.equal(await page.evaluate(()=>__modelViewerState.meshes),expected.meshes);
+   assert.equal(await page.evaluate(()=>__modelViewerState.slug),'rural-masonry-oven');
+   if(mode==='close'){
+    await page.setViewportSize({width:1200,height:820});
+    for(const [name,view] of [['hero','three-quarter'],['front','front'],['reverse','reverse'],['top','top']]){
+     await page.evaluate(v=>__modelViewerTest.setView(v),view);await delay(400);
+     const framing=await page.evaluate(()=>{const {scene,camera}=__modelViewerTest;scene.updateMatrixWorld(true);camera.updateMatrixWorld(true);let tested=0,outside=0;scene.traverse(n=>{if(!n.isMesh||n.geometry.type==='PlaneGeometry')return;n.geometry.computeBoundingBox();const b=n.geometry.boundingBox;for(const x of [b.min.x,b.max.x])for(const y of [b.min.y,b.max.y])for(const z of [b.min.z,b.max.z]){const p=camera.position.clone().set(x,y,z).applyMatrix4(n.matrixWorld).project(camera);tested++;if(Math.abs(p.x)>.99||Math.abs(p.y)>.99||p.z< -1||p.z>1)outside++}});return {tested,outside}});
+     assert(framing.tested>=expected.meshes*8);assert.equal(framing.outside,0,'clipped '+view);
+     await page.screenshot({path:path.join(out,'browser-'+name+'.png')});
+    }
+    await page.evaluate(()=>__modelViewerTest.setView('front'));
+    const p=await page.evaluate(()=>__modelViewerTest.camera.position.toArray());await page.mouse.move(400,400);await page.mouse.down();await page.mouse.move(650,460,{steps:12});await page.mouse.up();await delay(500);assert.notDeepEqual(await page.evaluate(()=>__modelViewerTest.camera.position.toArray()),p);
+    const d=await page.evaluate(()=>__modelViewerTest.camera.position.distanceTo(__modelViewerTest.controls.target));await page.mouse.wheel(0,-250);await delay(500);assert(await page.evaluate(()=>__modelViewerTest.camera.position.distanceTo(__modelViewerTest.controls.target))<d);
+   }
+   assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>__modelViewerTest.errors),[]);
+   if(mode==='crash')assert.equal(spawnSync('C:/Windows/System32/taskkill.exe',['/PID',String(state.browser_pid),'/F','/T'],{windowsHide:true}).status,0);else await page.close();
+   await until(()=>read().closed_at&&read().browser_pid===state.browser_pid);await until(async()=>!await portOpen(state.port));await until(async()=>!await portOpen(ep.lines[0]));await until(()=>child.exitCode!==null);assert.equal(child.exitCode,0);assert(!alive(state.server_pid)&&!alive(state.browser_pid));
+   results.push({mode,sha256:state.sha256,fresh_endpoint:true,listener_closed:true,supervisor_closed:true,browser_closed:true});
+  }catch(e){
+   const record={mode,error:String(e),state,errors};if(page)try{record.url=page.url();record.runtime=await page.evaluate(()=>({state:window.__modelViewerState,errors:window.__modelViewerTest?.errors,status:document.body.innerText}));await page.screenshot({path:path.join(out,'failure-'+mode+'.png')})}catch{}
+   fs.writeFileSync(path.join(out,'failure-'+mode+'.json'),JSON.stringify(record,null,2));throw e;
+  }finally{if(browser)try{await browser.close()}catch{};if(state&&!read().closed_at&&alive(state.browser_pid))spawnSync('C:/Windows/System32/taskkill.exe',['/PID',String(state.browser_pid),'/F','/T'],{windowsHide:true})}
+ }
+ const report={model:'rural-masonry-oven',meshes:expected.meshes,sha256:expected.sha256,endpoint_controls:true,orbit:true,zoom:true,render_errors:[],results};fs.writeFileSync(path.join(out,'browser-validation.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,0 +1,34 @@
+{
+  "asset_id": "coiled_rope_prop",
+  "label": "Corda enrolada",
+  "sha256": "156ee47592e3522d8436fea2ec2bf5e48455e8a9eee964a5bde0e04ce0dfb121",
+  "meshes": 1,
+  "triangles": 5780,
+  "bytes": 868424,
+  "images": 0,
+  "dimensions_m_z_up": [
+    0.2000432014465332,
+    0.18806494027376175,
+    0.013439999893307686
+  ],
+  "sources": [],
+  "method": "Original local scripted Mixar/bpy solid spiral rope; shallow three-lobed twist, analytical matte hemp-like finish, no image sources",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/coiled_rope_prop/publish.py": "2b39813105dcfe97a39970ace33195cdb03b212bcf25a3266b69428d8f333faf",
+    "tools/coiled_rope_prop/check_geometry.py": "4bb8acbfe7cef12482ab9a6013dc36a1a9224a82950d9900d083d2af1fd928de",
+    "tools/transfer_hose_prop/check_geometry.py": "3679b88596083882140e1b411e1c215864724bf4a8c3ff04a9e8ee6b4eeef5c1",
+    "tools/rural_fence_stile/contact_common.py": "7eb9adfd3ad91b0bf6b6a700eee946aa66576f1a12a63d716179113f9ece4ab3",
+    "tools/bulk_material_storage_bays/test_joints.py": "9f68f0d9b2d0605ca691a6d2f8d83dcb5f5402bfd384c03016425342cd504742",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/coiled-rope-prop/delivery.json"
+}

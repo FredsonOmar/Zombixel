@@ -1,0 +1,38 @@
+{
+  "file": "cabine_energia.glb",
+  "sha256": "e439f111e03d5b576ebce55d8440bed918d56d73556bb23ad6c656c283974455",
+  "source": "tools/electrical_service_cabin/build.py",
+  "method": "geometria original por script Mixar/bpy",
+  "dimensions_m_xyz_z_up": [
+    5.315000057220459,
+    3.9200000762939453,
+    3.1449999809265137
+  ],
+  "meshes": 49,
+  "triangles": 652,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "role": "diffuse",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "role": "normal_opengl",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "role": "roughness",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0"
+    }
+  ],
+  "scope": "Exterior visual sem interior, funcao eletrica, colisao ou integracao; dimensoes artisticas nao certificadas.",
+  "tangent_correction": "Per-accessor W reversal, only after UV-derivative audit proved every sampled tangent handedness inverted; tools/electrical_service_cabin/fix_tangents.py"
+}

@@ -1,0 +1,37 @@
+{
+  "id": "plaza_mineral_memorial_arch",
+  "label": "Arco monumental de praca",
+  "sha256": "a1fc20c6e8aa8623dc98a9024d5c655d0b7203d77f19cb092b5b5191712edf8f",
+  "meshes": 15,
+  "triangles": 180,
+  "bytes": 18504,
+  "bounds_source_z_up": [
+    [
+      -1.875,
+      -0.6000000238418579,
+      0.0
+    ],
+    [
+      1.875,
+      0.6000000238418579,
+      3.824932813644409
+    ]
+  ],
+  "scope": "One original freestanding plaza memorial arch: two grounded mineral foundation pads, two thick rectangular piers topped by shallow springing blocks, and a single thick semicircular arch assembled from nine real convex trapezoidal wedge voussoirs with continuous radial planar contacts and a truly open pedestrian-scale span. Restrained warm pale mineral body and one slightly darker central wedge; no applied decorations or inscriptions. Approximate artistic envelope 4.0 x 1.2 x 4.0 m revisable. No flat lintel, top attic/entablature, statue, religious or national symbols, text, plaque, lights, railings, building, wall extensions, bridge deck, landscape, people, physics, collision or gameplay. One intact static original local Mixar/bpy script-authored design using analytic matte PBR, no external generation or credits. Not a replica, actual entrance gate, functioning bridge, load-bearing or safety/engineering design. Distinct from walled gateway and masonry arch bridge: independent small commemorative arch with no side walls or roadway. Open span is a geometric visual region only, not engine pathfinding or accessibility certification.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "materials": "Two analytic matte mineral PBR materials; no image maps",
+  "evidence": {
+    "completion": "output/plaza-mineral-memorial-arch/parent-completion.json",
+    "completion_sha256": "d59d347c8f1fda995cb75af4fee5f92e480d3bf4b057af175b558c905d1ce382",
+    "acceptance_sha256": "b84f10623c2b258c5255a3c533f11e0fd937f14f67a3b0506bd257cf27ec8a82",
+    "publisher_sha256": "ffcb93cba8d851029fb99bc0c1cf5dd1e7e4ed68c4e760acbe138f41471737f1"
+  },
+  "limitations": [
+    "Four exact reimported PNGs inspected. Whole/opposite/elevated show full arch/pads and genuinely open span; crown detail intentionally crops lower piers.",
+    "Nine wedge voussoirs form a visibly faceted semicircular arch with slightly darker central wedge. Uniform flush contacts make individual joints and impost seams visually subtle, not clearly articulated masonry.",
+    "Sharp edges/analytic untextured mineral finish/no mortar or weathering are limitations; hidden radial mating surfaces proven geometrically only.",
+    "Original independent specification had malformed side-face indices; source and RED preserved. Corrected specification fixes indices only, no candidate/builder/normal/material changes. No load/engineering/safety/accessibility or Godot/gameplay acceptance."
+  ]
+}

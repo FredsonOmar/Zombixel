@@ -1,0 +1,74 @@
+{
+  "id": "double_open",
+  "sha256": "52f211e00bfa15ef9f614edc774f136da3b94cc9ff736af61da212943ddbd66a",
+  "bytes": 1524516,
+  "meshes": 39,
+  "vertices": 936,
+  "triangles": 468,
+  "embedded_images": 2,
+  "nodes": 41,
+  "label": "Dupla — aberta",
+  "file": "double_open.glb",
+  "design": "double",
+  "state": "open",
+  "dimensions_y_up_m": [
+    1.9,
+    2.2,
+    0.9774999999999999
+  ],
+  "pivots_mixar_z_up": {
+    "HingePivot_0": {
+      "location": [
+        -0.874,
+        -0.035,
+        0.0
+      ],
+      "matrix_world": [
+        -0.0,
+        1.0,
+        0.0,
+        -0.874,
+        -1.0,
+        -0.0,
+        0.0,
+        -0.035,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "HingePivot_1": {
+      "location": [
+        0.874,
+        -0.035,
+        0.0
+      ],
+      "matrix_world": [
+        -0.0,
+        -1.0,
+        0.0,
+        0.874,
+        1.0,
+        -0.0,
+        0.0,
+        -0.035,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "method": "Original local script geometry, Mixar/bpy; no external generation",
+  "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+  "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+}

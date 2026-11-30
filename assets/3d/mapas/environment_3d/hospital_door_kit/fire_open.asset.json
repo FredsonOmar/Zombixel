@@ -1,0 +1,49 @@
+{
+  "id": "fire_open",
+  "sha256": "8aec4cd3c6ede883619989d432538843611880cb42a9110945088fcef52accd8",
+  "bytes": 1474628,
+  "meshes": 15,
+  "vertices": 360,
+  "triangles": 180,
+  "embedded_images": 2,
+  "nodes": 16,
+  "label": "Corta-fogo — aberta",
+  "file": "fire_open.glb",
+  "design": "fire",
+  "state": "open",
+  "dimensions_y_up_m": [
+    1.08,
+    2.2,
+    1.025
+  ],
+  "pivots_mixar_z_up": {
+    "HingePivot_0": {
+      "location": [
+        -0.464,
+        -0.035,
+        0.0
+      ],
+      "matrix_world": [
+        -0.0,
+        1.0,
+        0.0,
+        -0.464,
+        -1.0,
+        -0.0,
+        0.0,
+        -0.035,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "method": "Original local script geometry, Mixar/bpy; no external generation",
+  "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+  "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+}

@@ -1,0 +1,39 @@
+{
+  "id": "neighborhood_stepped_cinema",
+  "label": "Cinema de bairro com fachada escalonada",
+  "sha256": "2dd9488562fc94f8d0e860c47404cf694c7dd9296ef3cc9b83901934ba8c0a17",
+  "meshes": 15,
+  "triangles": 180,
+  "bytes": 23952,
+  "bounds_source_z_up": [
+    [
+      -4.400000095367432,
+      -4.499999821186066,
+      0.0
+    ],
+    [
+      4.400000095367432,
+      5.399999797344208,
+      5.4000000059604645
+    ]
+  ],
+  "scope": "One original static neighborhood cinema exterior: grounded foundation, deep low solid auditorium body with authored flat roof slab and restrained rear service block, attached shallow taller front entrance volume with a stepped central facade/sign-band silhouette, broad entrance marquee supported on two slim grounded-on-foundation columns, two large closed opaque entrance-door panels, two empty dark poster-display panels and a blank unbranded sign fascia. Approximate artistic envelope8.8x10x5.5m revisable. Distinct from shops, fire station and community hall through deep auditorium, stepped front face, low entrance marquee and paired poster panels. One intact exterior design only; no actual interior, screen, seats, tickets, projection, functioning glazing, movie artwork, text, symbols, logos, lamps, emissive lights, people, vehicles, terrain, animation, collision, gameplay or integration. Roof, marquee and columns require finite-area real supports and no interpenetration or exterior same-facing coplanar overlap. Original local Mixar/bpy script-authored geometry, restrained matte mineral/painted metal/opaque panel PBR without external assets, services or credits. Printed signage would be English if separately authorized; blank fascia now. No occupancy, evacuation, accessibility, load, weatherproofing or safety certification. Additional artistic composition, not an approved gameplay requirement.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "sources": [],
+  "materials": "Seven analytic mineral/foundation/roof/accent/door/poster/sign PBR roles; no image maps",
+  "evidence": {
+    "completion": "output/neighborhood-stepped-cinema/parent-completion.json",
+    "completion_sha256": "7b28180bf6c701f614088345e692c3675774a24056779c963dc8a813fd4afefa",
+    "acceptance_sha256": "cefd08620e91b6a39861146f76571800618feb6ee6ce819014f790788bacc26a",
+    "publisher_sha256": "45f7610a2245a43995721498bd4a88c2b663d2a662c01457ca30aeed33053cea"
+  },
+  "limitations": [
+    "Quatro renders reimportados inspecionados: corpo profundo de auditorium e entrada mais alta, coroamento central em degrau/faixa lisa vazia, marquise espessa com dois postes, duas portas e dois painéis vazios.",
+    "Vistas gerais completas; detalhe frontal intencionalmente recortado mostra postes/marquise/portas e letreiro liso. Topo mostra coberturas separadas e pequeno bloco de serviço traseiro.",
+    "Materiais uniformes matte, quinas retas, coberturas sem drenagem/ferragens/parapeitos detalhados; painéis e portas sem caixilhos/maçanetas/cartazes/texto. Sem aparência realista aprovada.",
+    "Portas e painéis opacos cosméticos sobre corpos sólidos; nenhum interior, projeção, assentos, bilheteria, luminoso ou mecanismo funcional produzido.",
+    "Aprovação estética humana, colisões, LODs, Godot e integração pendentes. Encerrar esta sequência após a entrega deste cinema conforme pedido do usuário; não iniciar outro asset."
+  ]
+}

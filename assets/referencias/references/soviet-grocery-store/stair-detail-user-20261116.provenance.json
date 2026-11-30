@@ -1,0 +1,29 @@
+{
+  "status": "complementary_stair_surface_detail_received_and_inspected",
+  "timestamp": "2026-11-16T19:47:05.116585-03:00",
+  "user_source": "C:\\Users\\Freds\\Downloads\\Escadaria Industrial Desgastada em Alta Definição.png",
+  "preserved_copy": "C:\\Projects\\jogo godot 2\\references\\soviet-grocery-store\\stair-detail-user-20261116.png",
+  "sha256": "1101d60d773720a477cf8c3d4583ffd6ba7a696571f508411e2eab17a1540b9f",
+  "size": [
+    2158,
+    729
+  ],
+  "source_preserved": true,
+  "reference_role": "Supplementary visible concrete wear/profile detail. Original grocery full-scene reference remains main composition target, not replaced.",
+  "observed": "Local high-contrast pits/aggregate-like inclusions; irregular shallow chipped lips with small angular contours and pale worn tops; darker deposits under edges, visible narrow fissure/joint-like lines, greenish areas on side. These are visible image properties, not measured material/geometry claims.",
+  "inspected_native_region_xyxy": [
+    700,
+    380,
+    1640,
+    690
+  ],
+  "not_inferred": [
+    "Not verified as the same exact staircase or an original photograph",
+    "No metric depths or unseen construction",
+    "No copying brick wall, different doors/rails, vegetation or entire layout",
+    "No automatic replacement of accepted variants or gameplay integration"
+  ],
+  "gate_resolution": "Supersedes need for a clear visible concrete-detail guide. Exact-scene geometric reconstruction and dimensions remain unverified; not a reason to ask again for this already-received detail image.",
+  "next_bounded_correction": "Use distinct edge-connected small losses and granular surface breakup rather than broad cloudy color patches or shading-only microvariations; keep main scene layout/rails/door/bell/plaster and both accepted alternatives fixed.",
+  "model_changed": false
+}

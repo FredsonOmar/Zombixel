@@ -1,0 +1,28 @@
+{
+  "id": "direction_board",
+  "state": "exames",
+  "label": "Placa direcional hospitalar",
+  "path": "assets/environment_3d/hospital_wayfinding_lighting/direction_board__exames.glb",
+  "dimensions": {
+    "x_m": 1.2000000476837158,
+    "y_m": 0.04700000025331974,
+    "z_m": 0.30000001192092896,
+    "coordinate_system": "autoria Z-up, frente -Y; GLB Y-up"
+  },
+  "sources": [
+    {
+      "path": "tools/hospital_wayfinding_lighting/build.py",
+      "sha256": "8a8bde30d3973f419fb5840eedecc23edc169ef0197340d05f9a9badce43018c",
+      "role": "local original scripted geometry"
+    },
+    {
+      "path": "assets/environment_3d/hospital_wayfinding_lighting/prints/direction_board_exames.png",
+      "sha256": "0f59bd6d98fdc34bfd9a950e35633082c5f3ab9df8a64f25e26bcf50902cbe02",
+      "role": "original printed front texture"
+    }
+  ],
+  "usage": "placa ilustrativa não normativa",
+  "sha256": "d8d8e96b6a6f90495f8ece70449e649e7b671453e27ed8b7d73825419fc60160",
+  "meshes": 8,
+  "triangles": 566
+}

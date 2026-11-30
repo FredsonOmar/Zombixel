@@ -1,0 +1,48 @@
+{
+  "id": "glock19-gen5",
+  "label": "Glock 19 Gen5 · estudo autoral",
+  "revision": 1,
+  "status": "awaiting_visual_approval",
+  "file": "assets/weapons/glock19_gen5.glb",
+  "recipe": "tools/build_glock19_reference.py",
+  "source": "Local script-authored surface geometry; no AI generation or third-party mesh",
+  "reference_images": [
+    {
+      "path": "C:\\Users\\Freds\\Downloads\\Referencias-3D\\Armas\\Glock-19-Gen5-PSP-GNR\\01-Frente-direta-muzzle-frame-102.png",
+      "sha256": "7629abf7e01dfa2767641e4eed0b15c72ba45e6cb4f0779dc7a767314a035158"
+    },
+    {
+      "path": "C:\\Users\\Freds\\Downloads\\Referencias-3D\\Armas\\Glock-19-Gen5-PSP-GNR\\02-Traseira-direta-frame-004.png",
+      "sha256": "1abe526f59461ba83fb55428111b79a09beea33cd0e4d3d8862b4655dc7dad35"
+    },
+    {
+      "path": "C:\\Users\\Freds\\Downloads\\Referencias-3D\\Armas\\Glock-19-Gen5-PSP-GNR\\03-Lateral-frame-002.png",
+      "sha256": "0d3d09919d4467cd24a90a265e390f8466bba26de6c084671d7947626065bd46"
+    },
+    {
+      "path": "C:\\Users\\Freds\\Downloads\\Referencias-3D\\Armas\\Glock-19-Gen5-PSP-GNR\\04-Lateral-oposta-frame-027.png",
+      "sha256": "ce9e66a8c629963e0d9848cf09db01e2a3b989027cf090da3e8a31ef99f92a53"
+    }
+  ],
+  "units": "arbitrary art units; proportions estimated visually",
+  "branding": "No copied trademarks, serials or lettering",
+  "runtime_integrated": false,
+  "meshes": 56,
+  "triangles": 6430,
+  "modules": [
+    "Frame",
+    "Slide",
+    "Grip",
+    "Magazine",
+    "Controls",
+    "Sights",
+    "Muzzle"
+  ],
+  "sha256": "787eb39d6c6208cc660beccbdd9b659cf03309c7ce398ab852236a74525ca3f3",
+  "bytes": 721072,
+  "limitations": [
+    "Exterior cosmetic approximation, not functional geometry",
+    "No rig, animation, inventory icon or gameplay integration",
+    "Appearance awaits user approval"
+  ]
+}

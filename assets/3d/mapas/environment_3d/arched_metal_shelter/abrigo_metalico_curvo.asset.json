@@ -1,0 +1,113 @@
+{
+  "id": "arched_metal_shelter",
+  "owner": "bus-guardhouse-dock-gantry-sequence",
+  "label": "Abrigo metálico semicilíndrico",
+  "sha256": "21c51d2891d593764d79984ca646262db9d8c8e8c9f1df67cd3f4d57f9532795",
+  "meshes": 294,
+  "triangles": 53700,
+  "materials": 6,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      },
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      },
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      },
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001"
+    }
+  ],
+  "method": "geometria original por script local Mixar/bpy",
+  "scope": "exterior estático; sem interior explorável, portas animadas ou gameplay",
+  "visual_approval": false,
+  "recipe_sha256": "77bec9a78b41b471678939a151bd0428b6d4a03ab52b38ece530df511e71f797",
+  "tangent_basis": {
+    "before": {
+      "checked_corner_samples": 161100,
+      "wrong_t_direction": 0,
+      "wrong_w_sign": 161100,
+      "degenerate_uv_triangles": 0,
+      "examples": [
+        {
+          "mesh": 0,
+          "node": [
+            "Arco reforço"
+          ],
+          "triangle": 0
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Arco reforço"
+          ],
+          "triangle": 0
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Arco reforço"
+          ],
+          "triangle": 0
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Arco reforço"
+          ],
+          "triangle": 1
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Arco reforço"
+          ],
+          "triangle": 1
+        }
+      ]
+    },
+    "after": {
+      "checked_corner_samples": 161100,
+      "wrong_t_direction": 0,
+      "wrong_w_sign": 0,
+      "degenerate_uv_triangles": 0,
+      "examples": []
+    },
+    "corrected_accessors": 294
+  },
+  "measured_export_bounds_z_up": [
+    [
+      -3.190000057220459,
+      -5.175000190734863,
+      0.0
+    ],
+    [
+      3.190000057220459,
+      5.175000190734863,
+      3.2799999713897705
+    ]
+  ]
+}

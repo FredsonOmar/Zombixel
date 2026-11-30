@@ -1,0 +1,26 @@
+{
+  "asset_id": "ground_satellite_dish",
+  "label": "Antena parabólica terrestre",
+  "sha256": "6bb5bb9c221a40092c7c25de7e5746ff5e2acae5fbc7293b8c12703a0f06b2b6",
+  "meshes": 61,
+  "triangles": 4592,
+  "dimensions_y_up_m": [
+    3.200000047683716,
+    3.992849461734295,
+    2.292191743850708
+  ],
+  "embedded_images": 0,
+  "method": "Original locally scripted Mixar/bpy geometry; analytical PBR basecolor/roughness/metalness, no source texture images or external generation",
+  "sources": [],
+  "builder_sha256": "da9185795be8ab068863cecde8bded81fed3bd505463c91c5d20066728b2a91f",
+  "scope": "One original static ground-mounted communications dish: visibly concave parabolic bowl with volumetric thickness, back radial ribs, central mounting hub on tilted yoke and grounded pedestal with footplate on concrete pad, three supported slender feed arms and small cosmetic feed head at focus. No telecom lattice mast, building, wires, radar motion, signal/communications gameplay, text or symbols. Generic artistic form not commercial reconstruction or functional RF design.",
+  "aesthetic_approval": "pending",
+  "engine_integration": "pending; central STOP preserved",
+  "limitations": [
+    "Static artistic environment, not engineered/certified equipment",
+    "Analytical uniform materials, faceted tubes/curves; not approved photorealism",
+    "No collision, LOD, animation, operating systems or gameplay integration"
+  ],
+  "geometry_report": "output/ground-satellite-dish/geometry-final.json",
+  "render_manifest": "output/ground-satellite-dish/final-renders/render-manifest.json"
+}

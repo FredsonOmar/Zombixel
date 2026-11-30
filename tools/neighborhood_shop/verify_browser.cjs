@@ -1,0 +1,60 @@
+/* Real shop launcher, graphical loading, orbit/zoom and owned-window cleanup. */
+const {chromium}=require('C:/Users/Freds/AppData/Local/hermes/hermes-agent/node_modules/playwright');
+const fs=require('fs'),path=require('path'),assert=require('assert'),net=require('net');
+const {spawn,spawnSync}=require('child_process');
+const root=path.resolve(__dirname,'../..'),out=path.join(root,'output/neighborhood-shop');
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+const read=()=>JSON.parse(fs.readFileSync(path.join(out,'review-session.json'),'utf8'));
+async function until(fn,timeout=60000){const end=Date.now()+timeout;while(Date.now()<end){const v=await fn();if(v)return v;await delay(150)}throw Error('Timed out waiting for shop review state')}
+async function portOpen(port){return new Promise(r=>{const s=net.connect({host:'127.0.0.1',port});s.on('connect',()=>{s.destroy();r(true)});s.on('error',()=>r(false))})}
+function stateIfFresh(before){if(!fs.existsSync(path.join(out,'review-session.json')))return false;const s=read();return s.opened_at>=before&&!s.closed_at&&s}
+(async()=>{
+ const expected=JSON.parse(fs.readFileSync(path.join(root,'assets/environment_3d/neighborhood_shop/neighborhood_shop.asset.json'),'utf8'));
+ const results=[];
+ for(const mode of ['close','crash']){
+  const before=Date.now()/1000;
+  const child=spawn('C:/Windows/System32/cscript.exe',['//nologo',path.join(root,'Abrir modelo Loja de bairro.vbs')],{cwd:root,env:{...process.env,G19_REVIEW_QA:'1'},stdio:'ignore'});
+  let browser,state;
+  try{
+   state=await until(()=>stateIfFresh(before));
+   const endpointFile=path.join(state.profile,'DevToolsActivePort');
+   const port=await until(async()=>{if(!fs.existsSync(endpointFile))return false;const p=fs.readFileSync(endpointFile,'utf8').trim().split(/\r?\n/)[0];return await portOpen(Number(p))&&p});
+   browser=await chromium.connectOverCDP('http://127.0.0.1:'+port);
+   const page=await until(()=>browser.contexts().flatMap(c=>c.pages()).find(p=>p.url().includes('127.0.0.1:'+state.port)));
+   const errors=[];page.on('pageerror',e=>errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
+   await page.waitForFunction(()=>window.__modelViewerState?.loaded,null,{timeout:60000});
+   assert.equal(await page.evaluate(()=>__modelViewerState.meshes),expected.meshes);
+   assert.equal(state.sha256,expected.sha256);
+   if(mode==='close'){
+    await page.setViewportSize({width:1050,height:850});
+    for(const [name,view] of [['hero','three-quarter'],['front','front'],['reverse','reverse'],['top','top']]){
+     await page.evaluate(v=>__modelViewerTest.setView(v),view);await delay(350);
+     await page.screenshot({path:path.join(out,'browser-'+name+'.png')});
+    }
+    await page.evaluate(()=>__modelViewerTest.setView('front'));
+    const beforeOrbit=await page.evaluate(()=>__modelViewerTest.camera.position.toArray());
+    await page.mouse.move(400,400);await page.mouse.down();await page.mouse.move(660,460,{steps:12});await page.mouse.up();await delay(400);
+    assert.notDeepEqual(await page.evaluate(()=>__modelViewerTest.camera.position.toArray()),beforeOrbit);
+    const d=await page.evaluate(()=>__modelViewerTest.camera.position.distanceTo(__modelViewerTest.controls.target));
+    await page.mouse.wheel(0,-250);await delay(400);
+    assert(await page.evaluate(()=>__modelViewerTest.camera.position.distanceTo(__modelViewerTest.controls.target))<d);
+    assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>__modelViewerTest.errors),[]);
+    await page.close();
+   }else{
+    const killed=spawnSync('C:/Windows/System32/taskkill.exe',['/PID',String(state.browser_pid),'/F','/T'],{encoding:'utf8'});
+    assert.equal(killed.status,0,killed.stderr);
+   }
+   await until(()=>read().closed_at&&read().browser_pid===state.browser_pid);
+   await until(async()=>!(await portOpen(state.port)));
+   await until(async()=>!(await portOpen(Number(port))));
+   await until(()=>child.exitCode!==null);
+   assert.equal(child.exitCode,0);
+   results.push({mode,exit_reason:read().exit_reason,listener_closed:true,launcher_exit:child.exitCode,sha256:state.sha256});
+  }finally{
+   if(browser)try{await browser.close()}catch{}
+   if(state&&!read().closed_at)spawnSync('C:/Windows/System32/taskkill.exe',['/PID',String(state.browser_pid),'/F','/T']);
+  }
+ }
+ const report={model:expected.id,triangles:expected.triangles,meshes:expected.meshes,orbit:true,zoom:true,render_errors:[],results};
+ fs.writeFileSync(path.join(out,'browser-validation.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
+})().catch(e=>{console.error(e);process.exitCode=1});

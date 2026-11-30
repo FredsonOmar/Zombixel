@@ -1,0 +1,59 @@
+{
+  "asset_id": "rural_timber_broken_fence",
+  "label": "Cerca rural quebrada",
+  "sha256": "e1cfda1534097d483d65abcbdd2cb760c2f24afadc2698e81042da40a2a740b2",
+  "meshes": 9,
+  "triangles": 108,
+  "bytes": 1935960,
+  "images": 3,
+  "dimensions_m_z_up": [
+    2.3399999141693115,
+    0.3400000035762787,
+    1.4500000476837158
+  ],
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_diff_1k.jpg"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_nor_gl_1k.jpg"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_rough_1k.jpg"
+    }
+  ],
+  "method": "Original local scripted Mixar/bpy geometry; verified timber PBR maps plus analytical mineral footing",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/rural_timber_broken_fence/publish.py": "4102a269c3eee31fc707d274776f798c0c02b3c25879b51c6c905d2f979db035",
+    "tools/rural_timber_broken_fence/check_geometry.py": "62342aff8610530d31a57bdeb8f168d4055ab4350d0399e43efe471f4c38a598",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d",
+    "tools/rural_fence_stile/contact_common.py": "7eb9adfd3ad91b0bf6b6a700eee946aa66576f1a12a63d716179113f9ece4ab3",
+    "tools/rural_fence_stile/planar_common.py": "e3286bec91b322f844f87be04a8d6b2c0552c216a64535bbefa65f30ebcd5cef",
+    "tools/bulk_material_storage_bays/test_joints.py": "9f68f0d9b2d0605ca691a6d2f8d83dcb5f5402bfd384c03016425342cd504742"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/rural-timber-broken-fence/delivery.json"
+}

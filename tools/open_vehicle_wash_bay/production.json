@@ -1,0 +1,45 @@
+{
+  "asset_id": "open_vehicle_wash_bay",
+  "owner": "hospital-corridors-doors-court-continuous-sequence",
+  "status": "delivered_for_evaluation",
+  "model": "assets/environment_3d/open_vehicle_wash_bay/baia_lavagem.glb",
+  "sha256": "e3793cc5ed59b8de206cd9d7195f3a87c913d5aa64fe5c019ee04f7d751f0164",
+  "run_pair": [
+    "run3",
+    "run4"
+  ],
+  "source_sha256": "7e0ba908fa51685f5cdbada856ab0c795ba296ba0693493fd1dc7c4bba3e74a8",
+  "geometry_script_sha256": "ae9af5a9a5b629b134a8e1c2a77b36b3537fcd020d11f98dce2a611e8157e70e",
+  "geometry_observer_sha256": "66112de54e6b466a48537826b5c42a40441b35cbeef0eb707dee4c947d5ecaf1",
+  "metadata": {
+    "asset_id": "open_vehicle_wash_bay",
+    "label": "Baia aberta de lavagem de veículos",
+    "sha256": "e3793cc5ed59b8de206cd9d7195f3a87c913d5aa64fe5c019ee04f7d751f0164",
+    "meshes": 88,
+    "triangles": 1440,
+    "dimensions_y_up_m": [
+      5.6399997770786285,
+      4.009999930858612,
+      8.0
+    ],
+    "embedded_images": 0,
+    "method": "Original locally scripted Mixar/bpy geometry; analytical PBR basecolor/roughness/metalness, no source texture images or external generation",
+    "sources": [],
+    "builder_sha256": "7e0ba908fa51685f5cdbada856ab0c795ba296ba0693493fd1dc7c4bba3e74a8",
+    "scope": "One original static roofless vehicle wash bay: thick mineral pad with shallow formed slope toward a real recessed central drain channel, removable-looking slotted drain grates, two low side splash walls with thick coping, open front/back lane, two supported steel uprights and crosshead with short fixed cosmetic hose boom and draped hose seated at its hanger. No vehicle, shed/canopy, fuel pump, working water/electricity, controls, washing simulation, animation, branding or gameplay. Artistic dimensions, not drainage/engineering certification. Distinct from fuel station, storage bays and loading platform.",
+    "aesthetic_approval": "pending",
+    "engine_integration": "pending; central STOP preserved",
+    "limitations": [
+      "Static artistic environment, not engineered/certified equipment",
+      "Analytical uniform materials, faceted tubes/curves; not approved photorealism",
+      "No collision, LOD, animation, operating systems or gameplay integration"
+    ],
+    "geometry_report": "output/open-vehicle-wash-bay/geometry-final.json",
+    "render_manifest": "output/open-vehicle-wash-bay/final-renders/render-manifest.json"
+  },
+  "pending": [
+    "human aesthetics",
+    "Godot, collision, LOD, gameplay integration"
+  ],
+  "delivery_report": "output/open-vehicle-wash-bay/delivery.json"
+}

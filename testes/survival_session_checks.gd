@@ -1,0 +1,363 @@
+extends SceneTree
+
+var passed: Array[String] = []
+var failed: Array[String] = []
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func check(value: bool, label: String) -> void:
+	if value:
+		passed.append(label)
+		print("PASS ", label)
+	else:
+		failed.append(label)
+		print("FAIL ", label)
+
+func _finish() -> void:
+	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
+	quit(0 if failed.is_empty() else 1)
+
+func _run() -> void:
+	if not FileAccess.file_exists("res://codigo/sistema/survival_session.gd"):
+		check(false, "survival session feature exists")
+		_finish()
+		return
+	var script = load("res://codigo/sistema/survival_session.gd")
+	var session = script.new()
+	session.begin_outing()
+	check(session.collect("first-food", "food"), "outing collects a stable food pickup")
+	session.return_home()
+	check(session.in_shelter and session.bag_count() == 0 and session.stash.food == 3,
+		"return home deposits expedition loot")
+	check(not session.collect("first-food", "food"), "deposited pickup remains collected")
+	_test_survival(script)
+	_test_crafting(script)
+	_test_persistence(script)
+	_test_dictionary_checkpoint(script)
+	_finish()
+
+func _test_dictionary_checkpoint(script) -> void:
+	var session = script.new()
+	for method in ["to_dict", "apply_dict"]:
+		if not session.has_method(method):
+			check(false, "world checkpoint provides " + method)
+			return
+	session.begin_outing()
+	session.collect("checkpoint-water", "water")
+	session.firearm_durability = 28.5
+	var document: Dictionary = session.to_dict()
+	check(document.model == "survival_session" and document.version == 1
+		and document.state == _state(session), "world checkpoint uses versioned model envelope")
+	document.state.inventory.water = 7
+	document.state.collected["detached"] = true
+	check(session.inventory.water == 1 and not session.collected.has("detached"),
+		"checkpoint dictionary is detached from live nested dictionaries")
+	var restarted = script.new()
+	check(restarted.apply_dict(session.to_dict()) == OK and _state(restarted) == _state(session),
+		"world wrapper restores survival through validated dictionary API")
+	var before := _state(restarted)
+	var invalid: Dictionary = session.to_dict()
+	invalid.state.health = "corrupt"
+	check(restarted.apply_dict(invalid) == ERR_INVALID_DATA and _state(restarted) == before,
+		"invalid world checkpoint cannot partially mutate model")
+	invalid = session.to_dict()
+	invalid.state.collected[123] = true
+	check(restarted.apply_dict(invalid) == ERR_INVALID_DATA and _state(restarted) == before,
+		"dictionary checkpoint rejects non-string stable ids")
+	var detached: Dictionary = session.to_dict()
+	restarted.apply_dict(detached)
+	detached.state.inventory.water = 0
+	check(restarted.inventory.water == 1, "applied checkpoint does not retain mutable aliases")
+
+const SAVE_PATH := "res://output/validation/session-test-save.json"
+const STATE_FIELDS := ["inventory", "stash", "capacity", "hunger", "thirst", "health", "minute",
+	"in_shelter", "resting", "expedition", "condition_index", "collected",
+	"firearm_durability", "melee_durability", "handling_level"]
+
+func _state(session) -> Dictionary:
+	var result: Dictionary = {}
+	for field in STATE_FIELDS:
+		var value = session.get(field)
+		result[field] = value.duplicate(true) if value is Dictionary else value
+	return result
+
+func _write_fixture(text: String, path: String = SAVE_PATH) -> bool:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		check(false, "owned save fixture can be written")
+		return false
+	file.store_string(text)
+	file.close()
+	return true
+
+func _reject_fixture(session, text: String, label: String) -> void:
+	var before := _state(session)
+	if _write_fixture(text):
+		check(session.load_from(SAVE_PATH) != OK and _state(session) == before, label)
+
+func _test_persistence(script) -> void:
+	var session = script.new()
+	for method in ["save_to", "load_from"]:
+		if not session.has_method(method):
+			check(false, "explicit persistence provides " + method)
+			return
+	if FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(SAVE_PATH + ".tmp"):
+		check(false, "save test refuses to touch a pre-existing fixture")
+		return
+	check(session.load_from(SAVE_PATH) != OK and _state(session) == _state(script.new()),
+		"missing explicit save reports error without changing fresh state")
+	session.upgrade_handling()
+	session.firearm_durability = 34.5
+	session.melee_durability = 72.25
+	session.begin_outing()
+	session.collect("save-food", "food")
+	session.collect("save-ammo", "ammo")
+	session.hunger = 60.25
+	session.thirst = 70.5
+	session.health = 42.75
+	session.tick(2.0)
+	var expected := _state(session)
+	check(session.save_to(SAVE_PATH) == OK and FileAccess.file_exists(SAVE_PATH)
+		and not FileAccess.file_exists(SAVE_PATH + ".tmp"), "atomic save writes own fixture and removes temporary file")
+	if not FileAccess.file_exists(SAVE_PATH):
+		return
+	var saved_text := FileAccess.get_file_as_string(SAVE_PATH)
+	var saved = JSON.parse_string(saved_text)
+	if not saved is Dictionary or not saved.has("state"):
+		check(false, "save has a versioned model state envelope")
+		DirAccess.remove_absolute(SAVE_PATH)
+		return
+	check(saved.get("version") == 1 and saved.get("model") == "survival_session",
+		"save schema identifies survival session version one")
+	var restarted = script.new()
+	check(restarted.expedition == 0 and restarted.handling_level == 0 and restarted.collected.is_empty(),
+		"new model never auto-loads an existing save")
+	check(restarted.load_from(SAVE_PATH) == OK and _state(restarted) == expected,
+		"explicit reload restores every model field and fractional values")
+	check(typeof(restarted.inventory.food) == TYPE_INT and typeof(restarted.stash.scrap) == TYPE_INT,
+		"JSON reload restores integer resource counts")
+	check(not restarted.collect("save-food", "food"), "reload preserves stable pickup deduplication")
+	restarted.die()
+	check(restarted.save_to(SAVE_PATH) == OK, "death state atomically replaces an existing save")
+	var after_death = script.new()
+	check(after_death.load_from(SAVE_PATH) == OK and _state(after_death) == _state(restarted)
+		and after_death.bag_count() == 0 and after_death.health == 55.0
+		and after_death.handling_level == 1 and after_death.collected.has("save-food"),
+		"death then application restart preserves durable progression but not lost bag")
+	after_death.begin_outing()
+	after_death.collect("second-outing-scrap", "scrap")
+	after_death.return_home()
+	after_death.resting = true
+	check(after_death.save_to(SAVE_PATH) == OK and restarted.load_from(SAVE_PATH) == OK
+		and restarted.resting and restarted.stash.scrap == 1 and restarted.expedition == 2,
+		"post-restart expedition deposit and shelter rest persist")
+	_reject_fixture(restarted, "{", "truncated JSON is rejected transactionally")
+	_reject_fixture(restarted, "[]", "non-object JSON is rejected transactionally")
+	_reject_fixture(restarted, "{}", "unrelated JSON save is rejected transactionally")
+	for field in ["version", "model", "state"]:
+		var missing: Dictionary = saved.duplicate(true)
+		missing.erase(field)
+		_reject_fixture(restarted, JSON.stringify(missing), "missing envelope field " + field)
+	var bad_version: Dictionary = saved.duplicate(true)
+	bad_version.version = 2
+	_reject_fixture(restarted, JSON.stringify(bad_version), "future schema version is rejected")
+	var foreign_model: Dictionary = saved.duplicate(true)
+	foreign_model.model = "another_game"
+	_reject_fixture(restarted, JSON.stringify(foreign_model), "foreign model save is rejected")
+	for field in STATE_FIELDS:
+		var missing: Dictionary = saved.duplicate(true)
+		missing.state.erase(field)
+		_reject_fixture(restarted, JSON.stringify(missing), "missing state field " + field)
+	var mutations := [
+		["health", "100"], ["health", -1], ["health", 101], ["hunger", null],
+		["thirst", true], ["minute", 1440], ["minute", -1], ["in_shelter", 1],
+		["resting", "false"], ["capacity", 0], ["capacity", 9], ["expedition", -1],
+		["expedition", 1.5], ["condition_index", 3], ["condition_index", 1],
+		["handling_level", 2], ["firearm_durability", -1], ["melee_durability", 101],
+		["inventory", []], ["stash", {"scrap": 0}], ["collected", []],
+		["collected", {"save-food": false}], ["collected", {"": true}],
+		["inventory", {"food": 9, "water": 0, "medicine": 0, "scrap": 0, "ammo": 0}],
+		["inventory", {"food": 0.5, "water": 0, "medicine": 0, "scrap": 0, "ammo": 0}],
+		["stash", {"food": 0, "water": 0, "medicine": 0, "scrap": -1, "ammo": 0}],
+		["inventory", {"food": true, "water": 0, "medicine": 0, "scrap": 0, "ammo": 0}],
+	]
+	for index in range(mutations.size()):
+		var invalid: Dictionary = saved.duplicate(true)
+		invalid.state[mutations[index][0]] = mutations[index][1]
+		_reject_fixture(restarted, JSON.stringify(invalid), "invalid field case %d %s" % [index, mutations[index][0]])
+	var overflow_document: Dictionary = saved.duplicate(true)
+	overflow_document.state.health = "__nonfinite__"
+	var excessive_number := JSON.stringify(overflow_document).replace('"__nonfinite__"', "1e9999")
+	check(excessive_number != JSON.stringify(saved), "non-finite fixture actually changes a numeric field")
+	_reject_fixture(restarted, excessive_number, "non-finite JSON health is rejected")
+	_write_fixture(saved_text)
+	var before_bad_save := FileAccess.get_file_as_string(SAVE_PATH)
+	restarted.health = NAN
+	check(restarted.save_to(SAVE_PATH) != OK and FileAccess.get_file_as_string(SAVE_PATH) == before_bad_save,
+		"invalid in-memory state cannot overwrite a valid save")
+	restarted.health = 55.0
+	_write_fixture("foreign temporary file", SAVE_PATH + ".tmp")
+	check(restarted.save_to(SAVE_PATH) != OK and FileAccess.get_file_as_string(SAVE_PATH) == before_bad_save
+		and FileAccess.get_file_as_string(SAVE_PATH + ".tmp") == "foreign temporary file",
+		"pre-existing temporary file is preserved and save fails safely")
+	check(DirAccess.remove_absolute(SAVE_PATH + ".tmp") == OK, "test removes only its own temporary fixture")
+	check(restarted.save_to(SAVE_PATH + "/cannot-save.json") != OK,
+		"save IO failure returns a non-success error")
+	check(DirAccess.remove_absolute(SAVE_PATH) == OK and not FileAccess.file_exists(SAVE_PATH),
+		"test cleans up only its owned isolated save fixture")
+
+func _test_crafting(script) -> void:
+	var session = script.new()
+	for method in ["repair_weapon", "upgrade_handling", "reload_duration"]:
+		if not session.has_method(method):
+			check(false, "shelter progression provides " + method)
+			return
+	check(session.reload_duration() == 2.2, "untrained firearm reload takes 2.2 seconds")
+	check(not session.repair_weapon("firearm") and not session.repair_weapon("melee")
+		and not session.repair_weapon("unknown") and session.stash.scrap == 4,
+		"full or unknown weapons cannot spend repair scrap")
+	session.firearm_durability = 15.0
+	session.melee_durability = 25.0
+	session.begin_outing()
+	check(not session.repair_weapon("firearm") and not session.upgrade_handling()
+		and session.stash.scrap == 4 and session.firearm_durability == 15.0,
+		"repairs and handling upgrades require shelter")
+	session.return_home()
+	check(session.repair_weapon("firearm") and session.firearm_durability == 100.0
+		and session.melee_durability == 25.0 and session.stash.scrap == 2,
+		"firearm repair costs two stash scrap and restores only firearm")
+	check(session.repair_weapon("melee") and session.melee_durability == 100.0
+		and session.stash.scrap == 0, "melee repair costs two stash scrap")
+	session.firearm_durability = 0.0
+	session.stash.scrap = 1
+	session.inventory.scrap = 7
+	check(not session.repair_weapon("firearm") and not session.upgrade_handling()
+		and session.firearm_durability == 0.0 and session.stash.scrap == 1,
+		"crafting cannot spend carried scrap or insufficient stash")
+	session.deposit()
+	check(session.upgrade_handling() and session.handling_level == 1
+		and session.stash.scrap == 4 and session.reload_duration() == 1.5,
+		"deposited scrap funds one handling upgrade and faster reload")
+	check(not session.upgrade_handling() and session.stash.scrap == 4,
+		"handling upgrade is one-time and cannot spend twice")
+	session.die()
+	check(session.handling_level == 1 and session.reload_duration() == 1.5
+		and session.firearm_durability == 0.0, "death preserves upgraded reload and broken firearm")
+
+func _test_survival(script) -> void:
+	var session = script.new()
+	for method in ["consume", "tick", "die", "is_night", "minutes_until_dark"]:
+		if not session.has_method(method):
+			check(false, "survival progression provides " + method)
+			return
+	check(session.inventory == {"food": 0, "water": 0, "medicine": 0, "scrap": 0, "ammo": 0}
+		and session.stash == {"food": 2, "water": 2, "medicine": 1, "scrap": 4, "ammo": 6}
+		and session.capacity == 8 and session.health == 100.0 and session.hunger == 100.0
+		and session.thirst == 100.0 and session.minute == 960.0 and session.in_shelter
+		and not session.resting and session.expedition == 0 and session.condition_index == 0
+		and session.collected.is_empty() and session.firearm_durability == 100.0
+		and session.melee_durability == 100.0 and session.handling_level == 0,
+		"fresh model has exact survival defaults")
+	check(not session.collect("bad-kind", "stone") and not session.collect("", "food")
+		and session.collected.is_empty(), "invalid pickups do not reserve a stable id")
+	for index in range(8):
+		session.collect("ammo-%d" % index, "ammo")
+	check(session.bag_count() == 8 and not session.collect("overflow", "food")
+		and not session.collected.has("overflow"), "each ammo counts toward eight-item capacity")
+	session.deposit()
+	check(session.bag_count() == 0 and session.stash.ammo == 14,
+		"deposit transfers every inventory item without loss")
+	session.hunger = 80.0
+	session.thirst = 70.0
+	session.health = 80.0
+	check(session.consume("food") and session.consume("water") and session.consume("medicine")
+		and session.hunger == 100.0 and session.thirst == 100.0 and session.health == 100.0
+		and session.stash.food == 1 and session.stash.water == 1 and session.stash.medicine == 0,
+		"shelter consumes stash and caps each restored vital")
+	check(not session.consume("medicine") and not session.consume("scrap")
+		and not session.consume("ammo") and not session.consume("stone"),
+		"absent and non-consumable resources cannot be consumed")
+	session.hunger = 10.0
+	session.thirst = 10.0
+	session.health = 10.0
+	session.consume("food")
+	session.consume("water")
+	session.stash.medicine = 1
+	session.consume("medicine")
+	check(session.hunger == 45.0 and session.thirst == 50.0 and session.health == 45.0,
+		"food water and medicine restore exact amounts")
+	session.hunger = 100.0
+	session.thirst = 100.0
+	session.health = 50.0
+	session.tick(10.0)
+	check(session.minute == 960.0 and session.health == 50.0 and session.hunger == 100.0
+		and session.thirst == 100.0, "shelter idle freezes clock and vitals")
+	session.resting = true
+	session.tick(10.0)
+	check(session.minute == 975.0 and session.health == 70.0 and session.hunger == 100.0
+		and session.thirst == 100.0, "shelter rest advances time and heals without resource drain")
+	session.begin_outing()
+	check(not session.in_shelter and not session.resting and session.expedition == 1
+		and session.condition_index == 0, "first outing resets rest and selects first condition")
+	session.stash.medicine = 1
+	check(not session.consume("medicine") and session.stash.medicine == 1,
+		"outing cannot consume stash")
+	session.collect("outside-food", "food")
+	session.hunger = 20.0
+	check(session.consume("food") and session.hunger == 55.0 and session.inventory.food == 0,
+		"outing consumes carried food")
+	session.hunger = 100.0
+	session.tick(10.0)
+	check(is_equal_approx(session.hunger, 99.0) and is_equal_approx(session.thirst, 98.4)
+		and is_equal_approx(session.health, 72.5) and session.minute == 990.0,
+		"outing advances clock drains needs and naturally heals")
+	session.hunger = 50.0
+	session.thirst = 100.0
+	session.tick(1.0)
+	check(session.health == 72.5, "natural healing requires both needs above fifty")
+	session.hunger = 0.0
+	session.thirst = 0.0
+	session.tick(10.0)
+	check(session.hunger == 0.0 and session.thirst == 0.0 and session.health == 64.5,
+		"empty needs cause one combined starvation damage rate")
+	session.health = 0.2
+	session.tick(1.0)
+	check(session.health == 0.0, "starvation clamps health at zero")
+	session.minute = 1439.0
+	session.tick(2.0)
+	check(session.minute == 2.0 and session.is_night() and session.minutes_until_dark() == 0.0,
+		"clock wraps at midnight and night reports no time until dark")
+	for minute in [0.0, 359.9, 1080.0, 1439.0]:
+		session.minute = minute
+		check(session.is_night(), "night boundary %.1f" % minute)
+	for minute in [360.0, 960.0, 1079.0]:
+		session.minute = minute
+		check(not session.is_night() and session.minutes_until_dark() == 1080.0 - minute,
+			"daylight countdown %.1f" % minute)
+	session.minute = 960.0
+	session.tick(-1.0)
+	session.tick(NAN)
+	session.tick(INF)
+	check(session.minute == 960.0 and session.health == 0.0,
+		"invalid delta cannot rewind or corrupt survival state")
+	session.firearm_durability = 37.0
+	session.melee_durability = 42.0
+	session.handling_level = 1
+	session.collect("lost-scrap", "scrap")
+	session.thirst = 70.0
+	var before_stash: Dictionary = session.stash.duplicate()
+	session.die()
+	check(session.in_shelter and not session.resting and session.bag_count() == 0
+		and session.health == 55.0 and session.hunger == 35.0 and session.thirst == 70.0,
+		"death returns home clears bag and restores minimum needs")
+	check(session.stash == before_stash and session.collected.has("lost-scrap")
+		and session.firearm_durability == 37.0 and session.melee_durability == 42.0
+		and session.handling_level == 1 and session.expedition == 1,
+		"death preserves stash pickup history wear and upgrade progression")
+	check(not session.collect("lost-scrap", "scrap"), "death cannot respawn already collected loot")
+	for index in range(2, 6):
+		session.begin_outing()
+		check(session.expedition == index and session.condition_index == (index - 1) % 3,
+			"expedition %d cycles conditions" % index)
+		session.return_home()

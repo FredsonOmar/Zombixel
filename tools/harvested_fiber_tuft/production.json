@@ -1,0 +1,21 @@
+{
+  "asset_id": "harvested_fiber_tuft",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "tools/harvested_fiber_tuft/ownership.json",
+  "scope": "Backlog Fibra colhida ONLY: ONE loose extracted plantlike fiber TUFT VISUALresource,9separate narrow wavy tapered solid strips laid nexttoeachother on authoringdatum. NOT plant/leaves/speciesselection/harvestableplant or finishedrope/knottedbundle/sticks. LocaloriginalMixar/bpy no services/credits. Exactly9closed outward meshes fiber_01..fiber_09. Independent artistZup formula for strip i=0..8: L=.150-.006*(i%3),xoffset=.003*((i%3)-1),baseY=.0045*(i-4). Nine sections k=0..8,t=k/8,x=xoffset+(t-.5)*L,y=baseY+.00065*sin(pi*(t+.15*i)),z=.0006. Eight crossanglesphi=2*pi*j/8 at eachsection; taper=.35 at k0or8,.75atk1or7,1other; vertex=(x,y+.0015*taper*cos(phi),.0006+.0006*taper*sin(phi)); connect adjacentsectionswith closedoutwardflatfaces andfilledends. Cross sections inYZ plane, longaxesX, no interpenetratingstrandtwist. Middle undersidevertices k2..6 j6datum0;endsslightlyliftedbytaperintended,not entirestrip continuouslysupported. Adjacentstrip centerseparation.0045 withmaxwave1.3mm andwidth3mm leave at least.2mm positiveYgap (actual verify). Maxheight.0012m,artistwidth~.04,length~.156 revisionsonlyifvisualneed,noinflateheightforrender. Two analytical matte straw colors: eveni Pale fiber analytical(.48,.36,.19,1),oddi Dark fiber analytical(.31,.245,.14,1),metal0roughness.94,0images. Thin wavy taper/fibrous silhouette broadstylizedstrands not microscopic strands or anatomicalspeciesclaim. No wraps/ties/bands/cloth/rope/leafbase/labels/text/logos/symbols/decor/noexternaltextures. No plant-species selection;actualharvestableplant/backlogFibra vegetal remainsunset. Independent nominalsurface/topology/strandseparation/datum to be validated,parentQA. Do not mergeinto3Dplane/alpha cards or continuous flatmat. One resourcegroupnot9inventoryitems/quantity/mass/recipeyield. No physics/nav/collision/animation/harvest/ropefabrication/lootregistration/icon/Godot/regression/gameplay/safety/strength/manufacturingcertification. STOP/handoff/journal/previousmodelsunchanged;humanaesthetic/icon/engineintegrationpending.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy without intermediate approval; no aesthetic acceptance or external credits/gameplay/engine permission.",
+  "model": "assets/environment_3d/harvested_fiber_tuft/fibras_colhidas.glb",
+  "output": "output/harvested-fiber-tuft",
+  "protected_baseline": "output/harvested-fiber-tuft/protected-baseline.json",
+  "baseline_files": 959,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "9670c20337bb53d1bc29369b7bb3b832bc14b2420b166c4c90204f3f47e32230",
+  "meshes": 9,
+  "triangles": 1260,
+  "delivery": "output/harvested-fiber-tuft/delivery.json",
+  "record": "docs/main/HARVESTED_FIBER_TUFT_PRODUCTION.md"
+}

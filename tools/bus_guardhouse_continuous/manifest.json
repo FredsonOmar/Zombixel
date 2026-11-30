@@ -1,0 +1,91 @@
+{
+  "owner": "bus-guardhouse-dock-gantry-continuous",
+  "authorization": "faça sem parar",
+  "sequence": "one asset built, technically validated, rendered and real launcher tested before next geometry job; no intermediate approval questions",
+  "visual_approval": false,
+  "integration": "not authorized",
+  "items": [
+    {
+      "id": "rural_washhouse",
+      "status": "delivered_pending_visual_review",
+      "sha256": "ec663339e42d67bcd2074a0292bd0580d7783b12b93d1fc8bf2fb00e948fad0a",
+      "label": "Lavadouro comunitário aberto",
+      "file": "lavadouro_comunitario.glb",
+      "slug": "rural-washhouse",
+      "scope": "one open-air four-basin communal washstand structure with real dry cavities, inclined scrub surfaces, cosmetic taps, supports and paving; no roof, water, laundry machines or gameplay"
+    },
+    {
+      "id": "cemetery_columbarium",
+      "status": "delivered_pending_visual_review",
+      "sha256": "a0fca44d76ac83d50ad9dc708ea7c0b2dc57386eb2ed9dca60af99e3a5b892b6",
+      "label": "Columbário de alvenaria",
+      "file": "columbario_alvenaria.glb",
+      "slug": "cemetery-columbarium",
+      "scope": "one freestanding masonry niche wall with alternating closed blank plaques and true recessed empty niches, coping and ground-supported base; no inscriptions, remains, urns, religious symbols, chapel or gameplay"
+    },
+    {
+      "id": "boat_launch_slipway",
+      "status": "delivered_pending_visual_review",
+      "sha256": "713aa735843da93059d3830e12ca577336d8359a378924120c94bb4b9aaed6bf",
+      "label": "Rampa de lançamento de barcos",
+      "file": "rampa_barcos.glb",
+      "slug": "boat-launch-slipway",
+      "scope": "one static sloped concrete launch ramp with transverse anti-slip grooves, shaped side curbs and two cosmetic bollards on supported upper pads; no water, boat, terrain, boat mechanics or engineering"
+    },
+    {
+      "id": "roadside_billboard",
+      "status": "delivered_pending_visual_review",
+      "sha256": "fb93266c703fa7fb48a21bc181f6ee2577e2cb6b5c3381a74d31806ff2f562b3",
+      "label": "Painel publicitário de estrada",
+      "file": "painel_publicitario.glb",
+      "slug": "roadside-billboard",
+      "scope": "one blank freestanding roadside advertising board with steel perimeter and rear stiffeners, two posts on footplates and concrete footings; no text, logos, electrical function, ladder, catwalk or road-spanning gantry"
+    },
+    {
+      "id": "concrete_helipad",
+      "status": "delivered_pending_visual_review",
+      "sha256": "1ad0dede7cac6969a2361597ae40e099fb8b7d0faafdeb93dbab72c085b1a4e9",
+      "label": "Heliponto de concreto",
+      "file": "heliponto_concreto.glb",
+      "slug": "concrete-helipad",
+      "scope": "one original octagonal supported concrete pad, geometric H/perimeter markings, access apron and nonfunctional marker fixtures; no helicopter, aviation certification/operation, working lights, terrain or gameplay"
+    },
+    {
+      "id": "road_noise_barrier",
+      "status": "delivered_pending_visual_review",
+      "sha256": "03d4b7a1b5d3ce771bad85020f48c0c3d35dad3b3b4e611b0874ce681b4eb59d",
+      "label": "Barreira acústica viária",
+      "file": "barreira_acustica.glb",
+      "slug": "road-noise-barrier",
+      "scope": "one freestanding three-bay acoustic-screen composition, four posts with footplates/footings, opaque ribbed panels/caps; no road/terrain/gate/advertisement, acoustic simulation or engineering certification"
+    },
+    {
+      "id": "railway_level_crossing",
+      "status": "delivered_pending_visual_review",
+      "sha256": "ec8fd460d70624d84ab8ff0ea0142c81e12e2c69aa1151d9a4e16317a49a03f2",
+      "label": "Passagem ferroviária em nível",
+      "file": "passagem_nivel.glb",
+      "slug": "railway-level-crossing",
+      "scope": "one static rail/road crossing with short rails/sleepers, low ballast plinth, segmented paving and real flangeway gaps, two raised cosmetic barrier/signal assemblies on independent pads; no traffic, train, animation, safety simulation, rail network or certification"
+    },
+    {
+      "id": "concrete_stepped_spillway",
+      "status": "delivered_pending_visual_review",
+      "sha256": "3b138626f783c108e7f87f80289b362b5a8a86e8590e72cb8813b0a11e5ce718",
+      "label": "Vertedouro escalonado seco",
+      "file": "vertedouro_escalonado.glb",
+      "slug": "concrete-stepped-spillway",
+      "scope": "one dry stepped concrete channel with upper apron, six descending solid bed steps, supported curb segments and low outlet apron; no water, terrain, dam, gate, bridge, pedestrian staircase, hydraulic function or engineering certification"
+    },
+    {
+      "id": "vehicle_inspection_pit",
+      "status": "production_in_progress",
+      "label": "Fosso de inspeção veicular",
+      "file": "fosso_inspecao.glb",
+      "slug": "vehicle-inspection-pit",
+      "scope": "one cutaway pit with closed floor, deep open recess, two supported wheel-side ledges, end walls, short internal stair and unlit wall lamps; no vehicle, lift, building, tools, fluids, functional equipment or certification"
+    }
+  ],
+  "status": "production_in_progress",
+  "protected_files": 284
+}

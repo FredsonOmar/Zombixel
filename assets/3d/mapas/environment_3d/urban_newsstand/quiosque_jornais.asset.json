@@ -1,0 +1,17 @@
+{
+  "asset_id": "urban_newsstand",
+  "method": "original script-authored geometry, Mixar/bpy",
+  "sources": [],
+  "materials": "Locally authored analytic PBR painted sheet, zinc, steel and concrete; no external textures or scans",
+  "meshes": 65,
+  "triangles": 780,
+  "dimensions_m_z_up": [
+    3.549999952316284,
+    2.755000114440918,
+    2.7200000286102295
+  ],
+  "scope": "artistic approximation, static closed exterior; no gameplay, collision or structural certification",
+  "sha256": "75dc0cd55f36a85e9d2327e52614b43c75b538d8262bd3f72866cd9deaa84f5d",
+  "raw_sha256": "cb32574cc05fd58552b2476650a494f099734a274f80659772c6a3b6ab8454a8",
+  "tangent_correction": "flip_proven_all_inverted_w"
+}

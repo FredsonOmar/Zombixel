@@ -1,0 +1,26 @@
+{
+  "id": "railway_level_crossing",
+  "owner": "bus-guardhouse-dock-gantry-continuous",
+  "label": "Passagem ferroviária em nível",
+  "sha256": "ec8fd460d70624d84ab8ff0ea0142c81e12e2c69aa1151d9a4e16317a49a03f2",
+  "meshes": 46,
+  "triangles": 744,
+  "materials": 9,
+  "sources": [],
+  "recipe_sha256": "03d47ba94ab6d955347eaf1f49264048a72a0ed050e13fe41496f63792ad8950",
+  "visual_approval": false,
+  "method": "script local bpy; materiais analíticos",
+  "scope": "prop estático cosmético; sem mecânica ou certificação",
+  "measured_export_bounds_z_up": [
+    [
+      -4.0,
+      -4.0,
+      0.0
+    ],
+    [
+      4.0,
+      4.0,
+      4.470000192523003
+    ]
+  ]
+}

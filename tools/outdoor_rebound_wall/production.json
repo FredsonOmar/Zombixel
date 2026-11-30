@@ -1,0 +1,32 @@
+{
+  "asset_id": "outdoor_rebound_wall",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "167b91ed53b44a5b8d273d4e862ab3ce",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/outdoor_rebound_wall/parede_rebote.glb",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance, engine/gameplay integration or paid services. Preserve STOP engine/regression pause, local offline authoring/resource/render/viewer allowed.",
+  "scope": "One original static outdoor practice/rebound wall: grounded low mineral slab, broad vertical mineral panel, two rear triangular convex buttresses and restrained horizontal painted-material stripe integrated by splitting wall into adjacent solid regions, no overlapping decal. Approx4.4x1.4x2.7m artistic proposal revisable not sport/engineering/structural safety. Front face continuous and free, no hoop/net/ball/people/court/terrain/roof/text/numbers/logos/lights/animation/physics/sport function/gameplay/paidservices. Different from blank noticeboard and road noise barrier. Prefer6meaningfulclosedconvexpieces.",
+  "method": "Original local Mixar/bpy script-authored geometry, analytical material factors, no generator/credits",
+  "non_duplication": "Current docs/tool JSON claims/manifest/production, physical namespaces and session history searched for rebound wall/practice wall/parede de rebote/parede de treino/frontao; no equivalent target.",
+  "protected_baseline": "output/outdoor-rebound-wall/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "f25f0e86167e5d63cd40e8329c53b425d56d34ec2ff479027a72582f1bf0432b",
+  "meshes": 6,
+  "triangles": 64,
+  "dimensions_width_depth_height_m": [4.400000095367432, 1.399999976158142, 2.700000047683716],
+  "technical_evidence": "Final resource zero errors/warnings; two fresh full pipelines byte-identical; measured uniform W repair/hash proof/idempotence/mixed/hash controls. Four axis boxes and two closed convex triangular prisms, 15 SAT/coplanar pairs, 11 nominal fixed-footprint contacts including all three buttress/wall-region patches on each side. 55 removed/normal gap/penetration/positive nominal-footprint-loss controls and42 effective triangle removals, seven datum controls/18 shape mutations/15 consumed-material mutations;143 frontal first-hit/removal/obstruction rays, eight buttress slope rays/removals and24 finite clear segments with blockers. Nominal-footprint loss explicitly distinguished from physical support remaining on larger slab. Original attributes and192normal-winding corners checked. Real builder/pipeline guards/publication/viewer/identity passed.",
+  "protected_previous_models_unchanged": 37,
+  "launcher": "Abrir modelo Parede externa de rebote.vbs",
+  "browser_evidence": "output/outdoor-rebound-wall/viewer/browser-validation.json; final four screenshots parent-inspected, hash/load/six meshes/presets/framing/orbit/zoom/close/crash/unchanged-reopen and exact owned browser/supervisor/listener cleanup passed",
+  "presentation": "Initial visible ripple/stripe artifact archived in before-local-depth-shadow and before-shadow-bias; only local camera depth range and shadow frustum/bias were changed. Full launcher repeated and final pixels inspected; front ripples removed, self-shadow/material/GLB retained, shared renderer untouched. No isolated attribution to one setting is claimed.",
+  "visual_limitations": "Simple square mineral panels/cream stripe/two triangular buttresses, uniform analytical factors without texture grain/hardware/paint wear, fine render grain and subtle shadow differences; top is edge/footprint view. Not sport, structural stability or ball-rebound functionality certified.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

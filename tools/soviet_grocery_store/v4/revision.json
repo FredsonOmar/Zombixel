@@ -1,0 +1,17 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v4_localized_finish",
+  "baseline": "output/soviet-grocery-store/v3-reference-study/model-r3/soviet_grocery_store_v3.glb",
+  "baseline_sha256": "8290b52a9887afd829a2d6bce9b0d9447b5a5e3d685e0c38c94e62a55f4763e3",
+  "output_root": "output/soviet-grocery-store/v4-localized-finish",
+  "reference": "references/soviet-grocery-store/user-reference.png",
+  "reference_sha256": "a56e44d5d17f36480d45bd9fb062a3768fb8529b4f11252e2cc78c95de4c0416",
+  "authorized_scope": "Refine only plaster/paint/concrete surface maps: reduce uniform scattered chips, use clustered flaking, fine mineral grain and localized grime. Keep current dominant cream/terracotta palette. No geometry, text, glazing, metal or lighting redesign.",
+  "geometry_preservation": "All original non-image bufferView bytes, all accessors, node transforms, topology, attributes, UVs, tangents, materials and assignments remain EXACT. Only nine image payloads for existing cream/red/concrete materials change; offsets/lengths relocate during repack.",
+  "shared_scope": "Existing UVs/materials also cover side/hidden closure surfaces and concrete roof/coping; replacement maps affect these shared surfaces too. Do not describe this as front-only.",
+  "material_language": "English signage unchanged",
+  "method": "Original local NumPy/Pillow texture authoring, no reference-photo projection, downloads or paid generation",
+  "human_visual_acceptance": "pending",
+  "canonical_publication": false,
+  "engine_integration": false
+}

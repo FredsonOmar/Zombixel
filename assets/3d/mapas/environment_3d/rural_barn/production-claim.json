@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "owner": "neighborhood-shop-sequence",
+  "id": "rural_barn",
+  "scope": "original rural barn exterior; not workshop shed, rural fence or shelter batch",
+  "namespace": "assets/environment_3d/rural_barn",
+  "status": "produced_awaiting_visual_approval",
+  "model": "assets/environment_3d/rural_barn/celeiro_rural.glb",
+  "sha256": "3ba738854ea4980a4985311d6c65a2df0dc8fae675fe4e342ced86261a5f2c98",
+  "production_document": "docs/main/RURAL_BARN_PRODUCTION.md"
+}

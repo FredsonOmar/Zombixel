@@ -1,0 +1,38 @@
+{
+  "asset_id": "rural_hand_pump",
+  "label": "Bomba manual rural",
+  "sha256": "810fa27a13ad615e89e61055ed18d66c70e96ea3ab8f98ffbbd6c7625ba4eede",
+  "meshes": 9,
+  "triangles": 236,
+  "bytes": 43652,
+  "images": 0,
+  "materials": 4,
+  "dimensions_m_z_up": [
+    1.0000000298023224,
+    0.5,
+    1.0549999475479126
+  ],
+  "sources": [],
+  "method": "Original local script Mixar/bpy; analytical matte materials, static solid cosmetic pump body/lever/closed spout, no pressure/water mechanism",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "geometry_report": "output/rural-hand-pump/final-geometry.json",
+  "qa_dependencies": {
+    "tools/rural_hand_pump/check_geometry.py": "a552159cacd9297bf922a7dc3e7ebdfe5f80d6a57cd232c70caa67f0cc0e378a",
+    "tools/rare_cure_vial/check_geometry.py": "7490dc775e3b2a9fed8ca777c110348045359cf83976cd0c9313b809ce353caf",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d",
+    "tools/rural_fence_stile/contact_common.py": "7eb9adfd3ad91b0bf6b6a700eee946aa66576f1a12a63d716179113f9ece4ab3",
+    "tools/rural_fence_stile/planar_common.py": "e3286bec91b322f844f87be04a8d6b2c0552c216a64535bbefa65f30ebcd5cef",
+    "tools/bulk_material_storage_bays/test_joints.py": "9f68f0d9b2d0605ca691a6d2f8d83dcb5f5402bfd384c03016425342cd504742",
+    "tools/portable_fuel_container/check_geometry.py": "b7f4a43e38fa3190aae3e1606fe48eb77ec508b4b197a4b2a4bf356b05fecbea",
+    "tools/fuel_station/validate.py": "bc5331b90e00928cb09f21c4373f7b46cefeffff3aa434729c5a174010484c63",
+    "tools/neighborhood_garage_row/audit_export.py": "3c91ccb5b4d7500451068723a9806ffeaafa8c977fb9752f5f7dea1aa3f8e2e4"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ]
+}

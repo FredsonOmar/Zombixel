@@ -1,0 +1,22 @@
+{
+  "asset_id": "industrial_open_skip",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "tools/industrial_open_skip/ownership.json",
+  "scope": "One original static open industrial construction-waste skip: dry empty tapered steel receptacle with a real open cavity, closed thick bottom and four thick inclined walls, upper rim, two grounded longitudinal skids, restrained exterior stiffeners and solid lifting lugs attached to walls. No loose debris, truck, wheels, lid, hydraulics, branding or printed text, terrain, animation, logistics or gameplay. Optional environmental composition, approximately 3.5x1.8x1.5 metres artistic envelope, not load/transport/structural certification. Distinct from hospital bins, freight container, bulk storage bays and hopper.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/industrial_open_skip/cacamba_aberta.glb",
+  "output": "output/industrial-open-skip",
+  "protected_baseline": "output/industrial-open-skip/protected-baseline.json",
+  "baseline_files": 762,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "5a7ada721d5c6eaeedf9ed3d33325efdcbf333623636b2bc4f93262498e7b761",
+  "meshes": 14,
+  "triangles": 204,
+  "delivery": "output/industrial-open-skip/delivery.json",
+  "record": "docs/main/INDUSTRIAL_OPEN_SKIP_PRODUCTION.md",
+  "preservation": "760/762 exact; two foreign Soviet-housing GLBs match review-08, not restored"
+}

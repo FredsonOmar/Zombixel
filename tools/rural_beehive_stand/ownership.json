@@ -1,0 +1,15 @@
+{
+  "asset_id": "rural_beehive_stand",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "1be1f83aae4ecca0df9cee12180cda56",
+  "claimed_utc": "2026-11-05T23:23:33.599542+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "scope": "One original static rural apiary composition: two grounded trestles supporting two longitudinal timber beams and THREE spaced closed wooden beehive stacks, each bottom landing board, two stacked box bodies and a shallow overhanging cap; narrow real recessed entrance slit with closed interior/back, no open simulation. One design with three repeated exemplars, not three designs. Approximately 2.8x0.9x1.4m artistic envelope, revisable, not bee husbandry/ergonomic/structural/weatherproof certification. No bees, honey, frames, internal comb, terrain, roof shelter, fence, lettering, labels, symbols, brands, lids opening, animation, function or gameplay. Distinct from feeding rack, picnic table, workbench, crates and poultry coop. Original unbranded rural prop, no exact commercial product clone.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "method": "Original local scripted Mixar/bpy, verified existing timber PBR and restrained analytical painted caps; no new services.",
+  "source_namespace": "tools/rural_beehive_stand/",
+  "asset_namespace": "assets/environment_3d/rural_beehive_stand/",
+  "output_namespace": "output/rural-beehive-stand/",
+  "human_approval": "pending",
+  "printed_language": "en_if_any_no_text_planned"
+}

@@ -1,0 +1,15 @@
+from pathlib import Path
+import importlib.util
+import json
+import os
+import sys
+ROOT=Path(__file__).resolve().parents[3]
+UNIT=ROOT/'output/soviet-housing-video-exterior/review-65/canopy-flat07'
+if __name__=='__main__':
+    spec=importlib.util.spec_from_file_location('flat07_camera',ROOT/'tools/soviet_housing/symmetric_section02/prepare_inspection.py')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);module.UNIT=UNIT
+    module.main()
+    out=Path(sys.argv[sys.argv.index('--out')+1])
+    p=out/'project.godot';text=p.read_text();p.write_text(text.replace('hermes_symmetric_section02_inspection','hermes_canopy_flat07_inspection'))
+    claim=json.loads((UNIT/'claim.json').read_text());os.link(claim['source_model'],out/'baseline05.glb')
+    os.link(Path(__file__).with_name('compare_canopy.gd'),out/'compare_canopy.gd')

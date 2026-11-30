@@ -1,0 +1,18 @@
+{
+  "id": "park_open_air_amphitheater",
+  "owner": "fountain-follow-on-open-air-amphitheater",
+  "label": "Anfiteatro aberto de parque",
+  "created_utc": "2026-11-06T17:48:30.990369+00:00",
+  "model": "assets/environment_3d/park_open_air_amphitheater/anfiteatro_parque.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original static open-air park amphitheater environmental composition: three low broad concentric semicircular terraced seating rows formed by finite convex polygonal wedges, all lower faces resting on ground or a genuine declared foundation, plus a separate low solid stage within the open central area and a generous open forecourt. Approximate artistic envelope11x7x0.9m revisable. Distinct from straight sports bleachers and raised roofed bandstand: low semicircular open-air bowl facing a stage, no roof or tower. Preserve visibly different tier heights and connected continuous arc rows with finite-area side joints; complete top and riser geometry, no floating slabs, external coplanar overlap or positive-volume interpenetration. Original local Mixar/bpy script-authored geometry, analytical matte concrete/stone PBR, no external assets, services or credits. No people, chairs, lights, speakers, signs, rails, roof, backstage, underground space, terrain, animation, collision, gameplay, acoustic/occupancy/accessibility/structural/safety certification. Static scenery additional composition, not approved gameplay requirement.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "5820ea60bda0bd8e42e8b2f4ea0643fb4a2aee03bdaa9d3fb6b068f16f42f713",
+  "meshes": 25,
+  "triangles": 300,
+  "bytes": 29592,
+  "delivery": "output/park-open-air-amphitheater/parent-delivery.json",
+  "launcher": "Abrir modelo Anfiteatro aberto.vbs",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

@@ -1,0 +1,10 @@
+{
+  "asset_id": "neighborhood_garage_row",
+  "owner": "fuel-station-reception-wayfinding-garage-sequence",
+  "token": "b42d00b2a4a74860b7e771ec4612ddfc",
+  "scope": "original three-bay neighborhood lockup garage exterior, closed sectional doors, no workshop/interior/vehicles/gameplay",
+  "claimed_utc": "2026-11-04T23:41:30.584203+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "model": "assets/environment_3d/neighborhood_garage_row/garagens_bairro.glb",
+  "sha256": "454278f9bf4ab2c9225e628f60bd7f1d02318072f83cca5bde893c3a86c5207e"
+}

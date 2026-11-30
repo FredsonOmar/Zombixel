@@ -1,0 +1,59 @@
+{
+  "file": "obelisco_praca.glb",
+  "sha256": "0fd2dc8916b37eadcd27173675bb39334a7749488ed229608081623ec96bb291",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 6,
+  "triangles": 186,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.25,
+      0.0,
+      -1.25
+    ],
+    "max": [
+      1.25,
+      6.0,
+      1.25
+    ],
+    "extent": [
+      2.5,
+      6.0,
+      2.5
+    ]
+  },
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "role": "diffuse",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0",
+      "note": "concrete approximation for mineral stone"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "role": "normal_opengl",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0",
+      "note": "concrete approximation for mineral stone"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "role": "roughness",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0",
+      "note": "concrete approximation for mineral stone"
+    }
+  ],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "7eaa2cbecd8d4d99fe5e6ca0ae75176aa303396f721cba84b9ef13f41bd45930",
+    "build_all.py": "052caaf67d3770e7a0b91f2638bde597654f1448c974bbd3092fc6e23bc49478",
+    "audit_export.py": "1ae5cc0f03f946dfce4d39d5370648a32082f2400d1a259487851870974a9fc2",
+    "test_geometry.py": "c79e7dda70139806da798948c9b6714ef02264c8bdb03414e5ce41a643290875"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

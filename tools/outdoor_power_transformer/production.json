@@ -1,0 +1,30 @@
+{
+  "asset_id": "outdoor_power_transformer",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "2be688745e8845c4be9445e1646ac282",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/outdoor_power_transformer/transformador_externo.glb",
+  "method": "Original local Mixar/bpy script geometry, analytic painted metal/ceramic and existing verified concrete PBR; no external generation",
+  "authorization": "Standing goal faça sem parar; sequential technical/render checks without intermediate approval pauses, not human aesthetics or integration",
+  "scope": "Optional generic static ground-mounted transformer art, tank/runners/plinth, supported radiator groups, three ribbed top bushings, supported small reservoir and hatch. No wires/circuit/energized effects/building/fence/text/function/gameplay; not an electrical design or engineering claim.",
+  "protected_baseline": "output/outdoor-power-transformer/protected-baseline.json",
+  "non_duplication": "Live claim IDs, assets and project documentation reviewed before atomic exclusive claim; no existing transformer, distinct from enclosed electrical service cabin and storage tank",
+  "sha256": "a13086d54ff7fb25beb65e20878c5c50097b0d27379b50aec2745cb781e28516",
+  "launcher": "Abrir modelo Transformador externo.vbs",
+  "measured": {"meshes": 38, "triangles": 2648, "extent_gltf_xyz_y_up": [3.0, 2.680000066757202, 2.450000047683716]},
+  "verified": {
+    "resources": "Current canonical GLB/metadata hash matches PASS audit with no errors or warnings; UV/normal/tangent and three embedded material images checked",
+    "geometry": "38 closed positive-volume shells; 59 joint-pair checks with 555 positive finite-ray observations, 18 fin gaps and exported radius profiles of 3 ribbed bushings; lifted-support control rejected",
+    "repeatability": "Two fresh complete builds byte-identical and correction RED/GREEN/idempotence/mixed/report hash controls passed",
+    "renders": "Four reimported EEVEE 1000px PNGs decoded/hash-bound and visually inspected plus actual browser hero",
+    "viewer": "Real VBS canonical hash/38 meshes, view buttons/full framing before and after drag/wheel; close/crash/unchanged reopen/fresh endpoints and own process/listener cleanup passed, no render errors",
+    "infrastructure": "Seven viewer claim/template/atomic retry guard tests passed",
+    "preservation": "All thirteen previous baseline GLBs byte-identical"
+  },
+  "evidence_root": "output/outdoor-power-transformer/",
+  "visual_limits": ["Simple analytic painted metal/ceramic, uniform finish", "Faceted reservoir and bushings, sharp corners", "Side hatch mostly obscured by fins in delivered cameras", "Finite checks, not exhaustive intersections or electrical/structural certification"],
+  "pending": ["human aesthetic review", "Godot/runtime", "collisions and LODs", "world integration"],
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

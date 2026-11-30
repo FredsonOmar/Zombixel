@@ -1,0 +1,242 @@
+{
+  "label": "Torre de observação florestal",
+  "sha256": "ca76598aef6bc1ebb830ca7785c759ebf3ec6a356f26f6f29a92ce35cfdc0cce",
+  "meshes": 99,
+  "triangles": 1438,
+  "provenance": {
+    "method": "Original local script-authored geometry using Mixar/bpy",
+    "sources": [
+      {
+        "asset_id": "wood_planks",
+        "role": "diffuse",
+        "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_diff_1k.jpg",
+        "bytes": 609525,
+        "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+        "official_md5": "922505c35c2d0dc6a44da7ac77757134",
+        "decoded_format": "JPEG",
+        "decoded_mode": "RGB",
+        "width": 1024,
+        "height": 1024,
+        "channel_means": [
+          120.512,
+          88.2712,
+          56.7815
+        ],
+        "channel_stddev": [
+          12.919,
+          10.8167,
+          9.2217
+        ],
+        "extrema": [
+          [
+            27,
+            193
+          ],
+          [
+            18,
+            166
+          ],
+          [
+            3,
+            137
+          ]
+        ],
+        "runtime_channel": "RGB sRGB",
+        "license": "CC0-1.0",
+        "source": "https://polyhaven.com/a/wood_planks"
+      },
+      {
+        "asset_id": "wood_planks",
+        "role": "normal_opengl",
+        "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_nor_gl_1k.jpg",
+        "bytes": 652441,
+        "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+        "official_md5": "98d2313130880f8ed7b87e843f6ba149",
+        "decoded_format": "JPEG",
+        "decoded_mode": "RGB",
+        "width": 1024,
+        "height": 1024,
+        "channel_means": [
+          127.2638,
+          127.0448,
+          251.4722
+        ],
+        "channel_stddev": [
+          7.9202,
+          15.2123,
+          10.2314
+        ],
+        "extrema": [
+          [
+            12,
+            241
+          ],
+          [
+            6,
+            246
+          ],
+          [
+            109,
+            255
+          ]
+        ],
+        "runtime_channel": "RGB tangent-space +Y, linear",
+        "license": "CC0-1.0",
+        "source": "https://polyhaven.com/a/wood_planks"
+      },
+      {
+        "asset_id": "wood_planks",
+        "role": "roughness",
+        "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_rough_1k.jpg",
+        "bytes": 299757,
+        "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+        "official_md5": "69c9313315808cc9d858a648c2335fec",
+        "decoded_format": "JPEG",
+        "decoded_mode": "L",
+        "width": 1024,
+        "height": 1024,
+        "channel_means": [
+          219.6861
+        ],
+        "channel_stddev": [
+          4.1843
+        ],
+        "extrema": [
+          192,
+          253
+        ],
+        "runtime_channel": "R (linear)",
+        "license": "CC0-1.0",
+        "source": "https://polyhaven.com/a/wood_planks"
+      },
+      {
+        "asset_id": "concrete_floor_worn_001",
+        "role": "diffuse",
+        "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+        "bytes": 118806,
+        "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+        "official_md5": "e35597cca586150b1ab2aa9a331a39c5",
+        "decoded_format": "JPEG",
+        "decoded_mode": "RGB",
+        "width": 1024,
+        "height": 1024,
+        "channel_means": [
+          85.9762,
+          86.4451,
+          84.079
+        ],
+        "channel_stddev": [
+          3.6645,
+          3.7257,
+          3.9889
+        ],
+        "extrema": [
+          [
+            32,
+            161
+          ],
+          [
+            32,
+            162
+          ],
+          [
+            30,
+            157
+          ]
+        ],
+        "runtime_channel": "RGB sRGB",
+        "license": "CC0-1.0",
+        "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+      },
+      {
+        "asset_id": "concrete_floor_worn_001",
+        "role": "normal_opengl",
+        "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+        "bytes": 110906,
+        "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+        "official_md5": "9de6626758f8793b71182b892c110827",
+        "decoded_format": "JPEG",
+        "decoded_mode": "RGB",
+        "width": 1024,
+        "height": 1024,
+        "channel_means": [
+          127.6109,
+          127.4435,
+          251.2262
+        ],
+        "channel_stddev": [
+          2.7394,
+          2.7367,
+          3.2866
+        ],
+        "extrema": [
+          [
+            82,
+            157
+          ],
+          [
+            66,
+            163
+          ],
+          [
+            191,
+            255
+          ]
+        ],
+        "runtime_channel": "RGB tangent-space +Y, linear",
+        "license": "CC0-1.0",
+        "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+      },
+      {
+        "asset_id": "concrete_floor_worn_001",
+        "role": "roughness",
+        "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+        "bytes": 181942,
+        "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+        "official_md5": "b158eae73029ac6a849481274a0e1b35",
+        "decoded_format": "JPEG",
+        "decoded_mode": "RGB",
+        "width": 1024,
+        "height": 1024,
+        "channel_means": [
+          137.9786,
+          137.9786,
+          137.9786
+        ],
+        "channel_stddev": [
+          7.399,
+          7.399,
+          7.399
+        ],
+        "extrema": [
+          [
+            92,
+            233
+          ],
+          [
+            92,
+            233
+          ],
+          [
+            92,
+            233
+          ]
+        ],
+        "runtime_channel": "R (linear)",
+        "license": "CC0-1.0",
+        "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+      }
+    ]
+  },
+  "limitations": [
+    "Artistic scale; no engineering or safety certification.",
+    "Windows are opaque blue-grey analytical glazing, not transmission glass.",
+    "Not imported in engine or integrated; human appearance approval pending."
+  ]
+}

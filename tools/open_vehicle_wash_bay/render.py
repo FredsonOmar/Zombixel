@@ -1,0 +1,13 @@
+"""Four inspection renders of reimported staging GLB, no asset modification."""
+from pathlib import Path
+import bpy,sys,json,hashlib
+from mathutils import Vector
+R=Path(__file__).resolve().parents[2]; O=R/'output/open-vehicle-wash-bay';P=Path(sys.argv[sys.argv.index('--')+1]); H=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+bpy.ops.object.select_all(action='SELECT');bpy.ops.object.delete(use_global=False);bpy.ops.import_scene.gltf(filepath=str(P));obs=[o for o in bpy.context.scene.objects if o.type=='MESH'];bpy.context.view_layer.update();pts=[o.matrix_world@Vector(v) for o in obs for v in o.bound_box];lo=Vector([min(p[i] for p in pts) for i in range(3)]);hi=Vector([max(p[i] for p in pts) for i in range(3)]);c=(lo+hi)/2;span=max(hi-lo);sc=bpy.context.scene;sc.render.engine='BLENDER_EEVEE';sc.eevee.taa_render_samples=32;sc.render.resolution_x=1200;sc.render.resolution_y=900;sc.render.resolution_percentage=100;sc.render.image_settings.file_format='PNG';sc.world=bpy.data.worlds.new('Inspection');sc.world.color=(.28,.28,.28)
+bpy.ops.mesh.primitive_plane_add(size=span*8,location=(c.x,c.y,lo.z-.04));floor=bpy.context.object;floor.name='Backdrop not in asset';mat=bpy.data.materials.new('backdrop');mat.diffuse_color=(.19,.20,.20,1);floor.data.materials.append(mat)
+for direction,power,size in [((1,-2,3),55,2),((-2,-.5,2),28,2),((0,2,3),40,1.5)]:
+ d=bpy.data.lights.new('Light','AREA');d.energy=power*span*span;d.shape='DISK';d.size=span*size;o=bpy.data.objects.new('Light',d);sc.collection.objects.link(o);o.location=c+Vector(direction)*span;o.rotation_euler=(c-o.location).to_track_quat('-Z','Y').to_euler()
+d=bpy.data.cameras.new('Camera');cam=bpy.data.objects.new('Camera',d);sc.collection.objects.link(cam);sc.camera=cam;d.type='ORTHO';images=[]
+for name,direction in [('overview',(1,-1.5,1.2)),('opposite',(-1,1.5,1.2)),('top',(.02,-.05,2.5)),('end',(0,-2,.8))]:
+ v=Vector(direction).normalized();cam.location=c+v*span*3;cam.rotation_euler=(-v).to_track_quat('-Z','Y').to_euler();rot=cam.rotation_euler.to_quaternion().inverted();proj=[rot@(p-c) for p in pts];aspect=sc.render.resolution_x/sc.render.resolution_y;d.ortho_scale=max(2*max(abs(p.x) for p in proj),2*max(abs(p.y) for p in proj)*aspect)*1.12;path=O/(name+'.png');sc.render.filepath=str(path);bpy.ops.render.render(write_still=True);images.append({'view':name,'sha256':H(path),'path':str(path),'camera':list(cam.location),'ortho_scale':d.ortho_scale})
+(O/'render-manifest.json').write_text(json.dumps({'model':str(P),'model_sha256':H(P),'script_sha256':H(Path(__file__)),'renderer':'Mixar EEVEE reimport','bounds':[list(lo),list(hi)],'images':images},indent=2),encoding='utf8')

@@ -1,0 +1,22 @@
+{
+  "asset_id": "rural_hay_feeder",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "tools/rural_hay_feeder/ownership.json",
+  "scope": "One original static empty freestanding rural hay-feeding rack: two grounded end trestles with four feet, longitudinal base and upper support rails, open V-shaped cradle made of spaced inclined wooden slats, narrow solid bottom board and open top, restrained side/end stops. No hay, animal, roof, water trough, terrain, fence, wheels, markings, function, animation or gameplay. Approximately 2.4x1.2x1.4 metres artistic dimensions, not livestock safety/ergonomics/load certification. Distinct from picnic tables, workbenches, washhouse basins, hopper, cattle grid and livestock loading ramp.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/rural_hay_feeder/comedouro_feno.glb",
+  "output": "output/rural-hay-feeder",
+  "protected_baseline": "output/rural-hay-feeder/protected-baseline.json",
+  "baseline_files": 786,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "0560c0e99b1c35af25cd868342ba9afc6b3d0e699822d11203d13d84604a3688",
+  "meshes": 35,
+  "triangles": 420,
+  "delivery": "output/rural-hay-feeder/delivery.json",
+  "record": "docs/main/RURAL_HAY_FEEDER_PRODUCTION.md",
+  "preservation": "786/786 byte-identical; no foreign files restored"
+}

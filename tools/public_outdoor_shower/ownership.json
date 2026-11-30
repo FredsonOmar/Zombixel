@@ -1,0 +1,32 @@
+{
+  "asset_id": "public_outdoor_shower",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "e87142fdfb484a8eac8f685be7260e4b",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T03:41:20.544387+00:00",
+  "label": "Ducha externa dupla seca",
+  "scope": "One original static dry double outdoor shower: low mineral floor slab, one central metal upright, two opposite short overhead arms ending in downward shower-head disks, two small cosmetic control knobs attached to upright. No flowing water/real plumbing/drain/pipes outside silhouette/pool/people/terrain/text/logos/symbols/animation/physics/gameplay or engineering/health certification. Approx1.4x0.9x2.35m artistic estimate only, not user constraint. Closed head disks cosmetic, not perforated working fixtures.",
+  "authorization": "Standing goal faca sem parar; original local scripted production without intermediate approval; not aesthetic acceptance or integration. STOP preserved: no Godot/regression, offline Mixar/resource/render/browser authorized.",
+  "source_namespace": "tools/public_outdoor_shower/",
+  "asset_namespace": "assets/environment_3d/public_outdoor_shower/",
+  "output_namespace": "output/public-outdoor-shower/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "staging models reports renders"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

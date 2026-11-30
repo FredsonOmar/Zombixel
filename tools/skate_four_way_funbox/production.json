@@ -1,0 +1,31 @@
+{
+  "asset_id": "skate_four_way_funbox",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "202114ea039c4bc893424210b7218891",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/skate_four_way_funbox/plataforma_skate_quatro_rampas.glb",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance/engine/gameplay integration/paid services. Preserve STOP engine/regression pause; local offline authoring/resource/render/viewer allowed.",
+  "scope": "One original static low four-way skate funbox: rectangular grounded central plateau and four grounded straight triangular-prism approach ramps attached to its four sides, cross-shaped footprint with open corner regions intentional. Five closed convex solids; flat top0.45m, plateau1.6x1.2m, each ramp1m run; envelope3.6x3.2x.45m artistic revisable not safety/sport/engineering. Analytic mineral plateau/ramps, no images. No curvedhalfpipe/bowl/rails/stairs/coping/hardware/ball/skateboard/person/terrain/text/logo/lights/animation/physics/sport function/gameplay/paidservices.",
+  "method": "Original local Mixar/bpy script-authored geometry, analytical mineral material factors, no generator/credits",
+  "non_duplication": "Current docs/tool JSON claims/manifest/production/physical directories and history searched for funbox/skate box/piramide skate/caixote skate; no equivalent. Halfpipe already produced remains distinct, not altered.",
+  "protected_baseline": "output/skate-four-way-funbox/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "bf0adf9e91ab62e481216f60b5208aeaec3995422b529acada7fd19e8765685e",
+  "meshes": 5,
+  "triangles": 44,
+  "dimensions_width_depth_height_m": [3.5999999046325684, 3.200000047683716, 0.44999998807907104],
+  "technical_evidence": "Current final resource zero errors/warnings, two fresh full pipelines byte-identical; measured W repair/hash proof/idempotence/mixed/hash controls. Five closed oriented convex solids, 10 SAT/coplanar pairs plus15 pair controls; four fixed-footprint plateau/ramp interfaces with20 removal/gap/penetration/positive-partial-coverage controls and16 effective contact-triangle removals. Five complete grounded footprints with27 negative datum/removal controls,20 independent nominal-vertex shape mutations. 191 first-hit plateau/slope/transition rays each with removed/raised negatives,12 transition pairs and36 intentional corner void segments with blockers. All5 material slots checked,11 consumed-material mutations; original attributes and132 normal-winding corners verified. Real builder/pipeline guards/publication/viewer/process-identity tests passed.",
+  "protected_previous_models_unchanged": 38,
+  "launcher": "Abrir modelo Plataforma skate quatro rampas.vbs",
+  "browser_evidence": "output/skate-four-way-funbox/viewer/browser-validation.json; four screenshots parent-inspected against canonical hash;5meshes/presets/framing/orbit/zoom/close/crash/unchanged-reopen and exact owned browser/supervisor/listener cleanup passed",
+  "visual_limitations": "Simple flat-topped cross-shaped low form, four straight ramps with exposed triangular sides and intentionally open corner quadrants. Two uniform analytical mineral materials without concrete grain/wear/coping/hardware. Browser light temperature and simple contact shadows differ from offline renders; low front camera occludes rear ramp. No visible ripple, joint gap or additional vertical step in inspected images; finite samples are not sports, skater collision, structural, gameplay or human appearance acceptance.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

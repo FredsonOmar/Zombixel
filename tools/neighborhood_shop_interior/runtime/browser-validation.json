@@ -1,0 +1,43 @@
+{
+  "model": "neighborhood_shop_interior",
+  "triangles": 684,
+  "meshes": 57,
+  "orbit": true,
+  "zoom": true,
+  "render_errors": [],
+  "results": [
+    {
+      "mode": "close",
+      "exit_reason": "browser-exited",
+      "listener_closed": true,
+      "owned_pids_gone": true,
+      "server_pid": 20720,
+      "browser_pid": 8480,
+      "port": 62556,
+      "launcher_exit": 0,
+      "sha256": "096417217f989a609b920c884c31b9de8cfa5807b7e254b73a409eca5bb76455"
+    },
+    {
+      "mode": "crash",
+      "exit_reason": "browser-exited",
+      "listener_closed": true,
+      "owned_pids_gone": true,
+      "server_pid": 29424,
+      "browser_pid": 10332,
+      "port": 49718,
+      "launcher_exit": 0,
+      "sha256": "096417217f989a609b920c884c31b9de8cfa5807b7e254b73a409eca5bb76455"
+    },
+    {
+      "mode": "reopen",
+      "exit_reason": "browser-exited",
+      "listener_closed": true,
+      "owned_pids_gone": true,
+      "server_pid": 20668,
+      "browser_pid": 22308,
+      "port": 57003,
+      "launcher_exit": 0,
+      "sha256": "096417217f989a609b920c884c31b9de8cfa5807b7e254b73a409eca5bb76455"
+    }
+  ]
+}

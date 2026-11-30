@@ -1,0 +1,21 @@
+{
+  "asset_id": "timber_closed_door_insert",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "tools/timber_closed_door_insert/ownership.json",
+  "scope": "Selected Porta e janela backlog ONE closed timber door visual INSERT, original static design:3paintedframepieces2jambs+header,onesolidwoodoverlayleaf,twooriginalraisedrectangularwoodpanelsandonesimpleopenUgrip5metalboxes(2pads2standoffs1bar). No wallbuilding/glass/window/barricadeboards/hinges/lockingmechanic. Jambsx[-.60,-.45],[.45,.60],y[-.06,.06],z0..2.12;headerx[-.60,.60]samey,z2.12..2.24;leafx[-.51,.51]y[-.10,-.06]z.03..2.10 overlayjambfrontsby.06eachfullheight2.07, intentionalvisualmountnotfunctionalhingedjoinery. Raisedpanelsx[-.39,.39],y[-.12,-.10],z[.22,.88],[1.18,1.96]. Handlepadsx[.42,.48]y[-.12,-.10]z[.98,1.04],[1.12,1.18]; standoffsx[.435,.465]y[-.18,-.12]z[.995,1.025],[1.135,1.165];outerbarx[.435,.465]y[-.21,-.18]z[.995,1.165]. Whole11closedboxpiecesapprox1.20x.27x2.24m artisticrevisable, uprightdatum0 notinstalledfloor/wallcert. ExistingverifiedwoodPBRleafpanels+analyticaldarkpaintframe/metalgrip nocredits/services. No textlogos/people/terrain/animation/physics/collision/navigation/gameplay/openclose/hingepivot/lock/security/load/engineeringcert. Previouswindow/fenceartifactsunchanged. Overlayleafcontactpatchesvisualonly—notrealinstallationorhingedoperation.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/timber_closed_door_insert/porta_madeira_fechada.glb",
+  "output": "output/timber-closed-door-insert",
+  "protected_baseline": "output/timber-closed-door-insert/protected-baseline.json",
+  "baseline_files": 893,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "0f9201d43bae6e28dfb1185a00d144fc384d06fd6795d1d4a61938371e69e7b8",
+  "meshes": 11,
+  "triangles": 132,
+  "delivery": "output/timber-closed-door-insert/delivery.json",
+  "record": "docs/main/TIMBER_CLOSED_DOOR_INSERT_PRODUCTION.md"
+}

@@ -1,0 +1,15 @@
+{
+  "production_id": "nature_rocks_01",
+  "owner": "nature-assets-conversation-2026-11-06",
+  "status": "produced_for_visual_review",
+  "method": "Geometria procedural autoral em Mixar 4.3.5 (bpy), sem gerador externo; materiais minerais foscos com variação de cor por vértice.",
+  "gameplay_integration": "not_integrated",
+  "godot_import_validation": "passed_isolated_fixture_godot_4.7.2",
+  "aesthetic_acceptance": "pending_user_review",
+  "assets": [
+    {"id":"rock_rounded","name_pt_br":"Rocha arredondada","file":"rock_rounded.glb","sha256":"307940041770041b71a2f59615f6625116041653c3136b41b4bc9a60dd9fcbad","bytes":152496,"triangles":5120,"meshes":1,"materials":1,"preview":"../../../output/nature-rocks-01/staging/rock_rounded_preview.png"},
+    {"id":"rock_fractured","name_pt_br":"Pedra irregular","file":"rock_fractured.glb","sha256":"08b054451049a0437db2d0d39fd7ed61d5bc1c43132aadeee4e408016fb00939","bytes":152500,"triangles":5120,"meshes":1,"materials":1,"preview":"../../../output/nature-rocks-01/staging/rock_fractured_preview.png"},
+    {"id":"rock_slab","name_pt_br":"Laje rochosa","file":"rock_slab.glb","sha256":"dccb966309e0e2ffe5ca1888de8278aa45f5555e7e50a1816297118d265c5a51","bytes":152488,"triangles":5120,"meshes":1,"materials":1,"preview":"../../../output/nature-rocks-01/staging/rock_slab_preview.png"}
+  ],
+  "notes": ["Props estáticos; não são uma coleção completa de natureza.","Escala artística provisória, sem calibração por referência física.","Os três GLBs foram importados e instanciados em fixture Godot 4.7.2 isolada; hashes das cópias conferem com os arquivos canônicos e o manifesto. Isso valida o importador, não a apresentação no jogo.","Aparência revista em render do GLB reimportado no Mixar; apresentação visual em Godot, gameplay, colisão/LOD e aprovação estética permanecem pendentes.","Materiais usam fatores e cores por vértice; sem mapas de textura separados."]
+}

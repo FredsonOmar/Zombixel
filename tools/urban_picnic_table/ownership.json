@@ -1,0 +1,31 @@
+{
+  "asset_id": "urban_picnic_table",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "8872d7470f8049f9a0c394dcd375d82e",
+  "claimed_utc": "2026-11-05T21:43:21.829002+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "scope": "One original freestanding integrated outdoor picnic table: thick spaced timber tabletop boards, two longitudinal slatted bench seats, two shared steel trestle end frames with low seated cross-supports and restrained diagonals, four grounded feet/footplates. Clear leg and seat access gaps, no backrests, umbrella, shelter, paving/terrain, food or tableware, occupants, furniture interactions or gameplay. Compact artistic dimensions, no ergonomics/load rating/engineering certification. Distinct from standalone staff benches, workbenches and market counters; optional environmental composition.",
+  "authorization": "Standing goal faça sem parar, original local structures sequentially, no intermediate appearance approval; no aesthetic acceptance, paid generation or gameplay integration.",
+  "method": "Original local script-authored Mixar/bpy; suitable verified existing wood PBR and analytical coated steel, no fabricated texture provenance.",
+  "human_approval": "pending",
+  "engine_integration": "not_authorized",
+  "worker_files": [
+    "build.py",
+    "build_all.py",
+    "audit_export.py",
+    "geometry_common.py",
+    "test_geometry.py",
+    "test_joints.py",
+    "render.py"
+  ],
+  "parent_files": [
+    "ownership.json",
+    "production.json",
+    "review.py",
+    "publish.py",
+    "verify_browser.cjs",
+    "verify_delivery.py",
+    "build_delivery_board.py",
+    "test_viewer_infrastructure.py"
+  ]
+}

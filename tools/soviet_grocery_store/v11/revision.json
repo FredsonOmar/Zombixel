@@ -1,0 +1,21 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v11_all_glass_transparent",
+  "owner": "grocery-all-glass-v11-local-session",
+  "baseline": "output/soviet-grocery-store/v10-pull-metal/candidate/soviet_grocery_store_v10.glb",
+  "baseline_sha256": "af3fb0c079430226f45d5f6397a4b33140c2f6413f23eb50b41145341c28bfdb",
+  "scope": "All existing glass sheets must transmit: six entrance sheets plus three front display panes and one left-side pane. Assign the four remaining opaque sheets the unchanged entrance optical material. Remove only opaque blocking surfaces within the existing glazing footprints; retain frame/grilles, pull, lights and all unrelated architecture.",
+  "existing_glass_material": "V9 Entrance clear optical glass",
+  "old_opaque_glass_material": "Dusty opaque glazing - painted shelf impression",
+  "inventory": {"entrance_sheets": 6,"front_display_sheets": 3,"side_sheets": 1,"total_sheets": 10,"glass_triangles": 20,"render_primitive_users": 7},
+  "apertures_Zup": [
+    {"id":"front_1","plane_axis":1,"plane":-3.415,"u_axis":0,"u":[-0.46,1.47],"v_axis":2,"v":[1.37,3.47],"blocking_role":"Closed dark backing","blocking_bounds":[[-0.52,-3.39,1.29],[1.53,-3.15,3.56]]},
+    {"id":"front_2","plane_axis":1,"plane":-3.415,"u_axis":0,"u":[1.78,3.71],"v_axis":2,"v":[1.37,3.47],"blocking_role":"Closed dark backing","blocking_bounds":[[1.72,-3.39,1.29],[3.77,-3.15,3.56]]},
+    {"id":"front_3","plane_axis":1,"plane":-3.415,"u_axis":0,"u":[4.02,5.95],"v_axis":2,"v":[1.37,3.47],"blocking_role":"Closed dark backing","blocking_bounds":[[3.96,-3.39,1.29],[6.01,-3.15,3.56]]},
+    {"id":"side","plane_axis":0,"plane":-6.55,"u_axis":1,"u":[0.26,1.96],"v_axis":2,"v":[1.51,3.03],"blocking_role":"Closed dark backing","blocking_bounds":[[-6.54,0.19,1.44],[-6.515,2.02,3.10]],"wall_role":"Textured weathered mineral plaster","wall_bounds":[[-6.5,-3.4,0.34],[-6.27,3.4,4.35]]}
+  ],
+  "hole_constraints": "Use the precise existing pane footprint, cutting only blocking front/back faces of the selected backing boxes and the left wall behind the side pane. Retain all border surfaces outside the aperture and add inward-facing reveals across backing/wall thickness to close cut material edges. No removed exterior wall outside this one side-window opening; no new room or furniture.",
+  "preserve": "All original materials and image bytes (old glazing bitmap may remain unused), full corrected v10 pull, transparent entrance, approved sign, source references, unrelated active triangle-corner records and nonempty categories. Keep v10 in place.",
+  "integration": "not_authorized",
+  "human_visual_acceptance": "pending"
+}

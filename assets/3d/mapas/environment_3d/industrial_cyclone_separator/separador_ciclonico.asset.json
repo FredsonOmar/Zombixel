@@ -1,0 +1,39 @@
+{
+  "id": "industrial_cyclone_separator",
+  "label": "Separador ciclonico industrial",
+  "sha256": "8f6cf54bf50720410ef6250fcb8fc067dab9f834b3a80e39b619618fb28c8c5f",
+  "meshes": 11,
+  "triangles": 324,
+  "bytes": 20620,
+  "bounds_source_z_up": [
+    [
+      -1.0788638591766357,
+      -1.2000000476837158,
+      0.0
+    ],
+    [
+      1.3188637495040894,
+      1.2000000476837158,
+      4.5
+    ]
+  ],
+  "scope": "One original static exterior industrial cyclone separator composition: faceted closed upper cylindrical vessel, downward tapered closed cone and short closed discharge stub, top vertical exhaust neck and one short tangential rectangular inlet attached to a real facet, on a supported open steel frame with grounded feet. Artistic envelope about 2.8x2.4x4.5m revisable; choose dimensions and exact support geometry to provide finite-area planar contacts with no interpenetration. Distinct from rectangular bulk hopper and tall silo: round squat upper vessel, prominent downward cone, top neck and short side inlet. Exterior solid closed visual representation; no hollow flow path, fan, motor, dust, processing, pneumatic physics, working valves, ladder, platform, people, branding, text, collision, gameplay or engineering/load/safety certification. Original local Mixar/bpy script-authored geometry and analytical matte metal/concrete PBR, no external generation or credits.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "sources": [],
+  "materials": "Three analytic vessel/frame/inlet metal PBR materials; no image maps",
+  "evidence": {
+    "completion": "output/industrial-cyclone-separator/parent-completion.json",
+    "completion_sha256": "a1455f5842291fbc34977b0cdca5ee085e67fb24a3be8a6767172489c1438910",
+    "acceptance_sha256": "7227bfbca9171127dd2583bdfc0852be8aa11d46bf061b0c27d30ac15c880d29",
+    "publisher_sha256": "3e19e1fb7f3030d8273b114ade3b2d2fa6e6644dbd457363cf0fdd5152cc8b38"
+  },
+  "limitations": [
+    "Quatro renders rev3 inspecionados: vaso facetado/cone/pescoço superior/descarga fechada/quatro pernas; vistas gerais completas e detalhe intencionalmente recortado.",
+    "Entrada corrigida tem eixo longitudinal Y paralelo à tangente da faceta X e contato lateral de área positiva; é geometria exterior fechada sem canal de fluxo funcional.",
+    "Contatos vaso-frame são laterais em facetas planas, com apoios fixos visuais; não assentamento inferior ou validação mecânica de solda/carga.",
+    "Materiais metálicos analíticos uniformes, sem mapas, desgaste, soldas, flanges ou parafusos; render cinza de baixo contraste não é realismo industrial aprovado.",
+    "Sem fluxo interno, fan, motor, pó, filtragem, pressão, colisões, LODs ou gameplay. Aprovação estética humana, Godot e integração pendentes."
+  ]
+}

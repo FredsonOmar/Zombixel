@@ -1,0 +1,29 @@
+{
+  "asset_id": "truck_weighbridge",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "f6fa6071753d492c970340e6a8f3ba11",
+  "claimed_utc": "2026-11-05T11:24:28.935375+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "authorization": "Standing user goal faça sem parar: next distinct static structure, no per-model approval pause; not aesthetic acceptance or integration.",
+  "scope": "One original low outdoor truck weighing platform: segmented supported deck, two solid approach ramps, longitudinal support beams/plinths, low side wheel-guide rails outside the lane and a blank static indicator pedestal. No booth/building, roof, vehicle, functioning scale/electronics, logistics, road system or gameplay. Artistic dimensions, no engineering certification.",
+  "method": "Local original script-authored Mixar/bpy geometry, verified existing concrete PBR and analytic painted metal; no paid/external generation.",
+  "worker_files": [
+    "build.py",
+    "build_all.py",
+    "audit_export.py",
+    "test_geometry.py",
+    "test_joints.py",
+    "render.py"
+  ],
+  "parent_files": [
+    "ownership.json",
+    "production.json",
+    "publish.py",
+    "review.py",
+    "verify_browser.cjs",
+    "verify_delivery.py",
+    "test_viewer_infrastructure.py"
+  ],
+  "human_approval": "pending",
+  "engine_integration": "not_authorized"
+}

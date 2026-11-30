@@ -1,0 +1,21 @@
+{
+  "id": "urban_underpass_stair_entrance",
+  "owner": "fountain-follow-on-underpass-stair",
+  "label": "Acesso rebaixado com escada urbana",
+  "created_utc": "2026-11-06T10:48:34.467673+00:00",
+  "model": "assets/environment_3d/urban_underpass_stair_entrance/acesso_rebaixado_escada.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits/engine integration",
+  "scope": "One original static cutaway entrance assembly for an urban pedestrian underpass: grounded foundation slab, lower landing, twelve equal visible stair rises with supported solid treads, upper landing exactly level with the twelfth tread, two substantial parallel retaining side walls with supported coping, open top and unobstructed upper/lower ends. Artistic approximate 6 x 2.8 x 3.3 m revisable. Datum zero is bottom of standalone foundation, not installed street/terrain level; the higher landing would align with street later. One intact static design only; no full tunnel, underground rooms, terrain excavation, road, canopy, railings required, doors, lights, text, symbols, people, props, physics, collisions or gameplay. Original local Mixar/bpy script-authored convex solids, matte analytic concrete and restrained darker coping without external generation or credits. A closed side wall is not an accessible route; only the central treads/landings are intended visually open. No accessibility, stair-code, retaining strength, drainage, load, civil engineering or safety certification. Distinct from modular free-standing staircase, vehicle inspection pit, culvert and mine portal; not installed or walkable in gameplay.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "4ece45fc725d8e36fa490e750f716469ee6d9ee2e649182f44bddd63dc963d9f",
+  "meshes": 18,
+  "triangles": 216,
+  "bytes": 27400,
+  "dimensions_source_xyz_nominal_m": [6.0, 2.8, 3.3],
+  "materials": "Two analytic matte concrete/coping PBR materials, no images",
+  "evidence": "output/urban-underpass-stair-entrance/parent-delivery.json",
+  "preservation": "318/318 baseline files unchanged at parent acceptance; central STOP preserved",
+  "limitations": ["Standalone cutaway on its foundation datum, not installed terrain or a complete tunnel.", "Twelve measured 0.18 m rises, 0.32 m treads, upper landing level with final tread. No human headroom/code/accessibility certification; conservative clearance prisms only 0.10 m high.", "Uniform materials/straight edges/flat coping, no rails, nosings, drainage or tactile paving; upper-looking-down views naturally hide riser faces.", "55 interfaces/275 mutations/200 contributing triangle removals/153 pairs/14 opening prisms checked; not physics or civil engineering.", "Browser light raised locally to keep whole ground shadow in frame; self-shadow retained, GLB/material/shared renderer intact.", "Human appearance/Godot/collision/LOD/gameplay/terrain installation and primary catalog integration pending."],
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

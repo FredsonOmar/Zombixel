@@ -1,0 +1,26 @@
+{
+  "asset_id": "park_bocce_lane",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "3ac7463f11bf40a4b2ce8514487f20e1",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T10:32:39.196611+00:00",
+  "label": "Pista de bocha de praça vazia",
+  "scope": "One original static empty ornamental park bocce lane: low grounded rectangular slab, one recessed ochre solid surface region and four thick mineral perimeter boards. Six closed boxes; horizontal surface interior bounded on all four sides, not a deep empty pool or halfpipe. SourceZup slab x±1.6 y±6 z0...08; surface x±1.4 y±5.7 z.08...16; long side boards x[-1.6,-1.4] or[1.4,1.6], y±6 z.08...35; end boards x±1.4 y[-6,-5.7] or[5.7,6] z.08...35. Artistic3.2x12x.35m revisable, not official sporting dimensions/safety/engineering. Two scalar analytical mineral materials (neutral slab/boards, muted ochre surface), no maps. No balls/equipment/lines/text/logo/net/fence/people/terrain/lighting/roof/gameplay/physics/credits.",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance/engine/gameplay integration/paid services. Preserve STOP engine/regression pause; local offline authoring/resource/render/viewer allowed.",
+  "source_namespace": "tools/park_bocce_lane/",
+  "asset_namespace": "assets/environment_3d/park_bocce_lane/",
+  "output_namespace": "output/park-bocce-lane/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "staging/authoring-01 raw/inventory/recipe/log"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "QA/pipeline/render/publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

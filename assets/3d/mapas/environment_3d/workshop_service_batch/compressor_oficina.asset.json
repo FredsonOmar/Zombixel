@@ -1,0 +1,531 @@
+{
+  "schema": 1,
+  "id": "workshop_air_compressor",
+  "asset_id": "workshop_air_compressor",
+  "owner": "workshop-shed-approved-follow-on-continuous-service",
+  "label": "Compressor estacionário de oficina",
+  "sha256": "6207682d979e9b53d655438d0eba061c44ae9c1ed931d76bb49a5475260ee591",
+  "meshes": 17,
+  "triangles": 1268,
+  "pieces": {
+    "Reservatorio_arredondado": {
+      "shape": "rounded_tank",
+      "center": [
+        0,
+        0.5,
+        0
+      ],
+      "radius": 0.24,
+      "core_left": -0.55,
+      "core_right": 0.55,
+      "sides": 48
+    },
+    "Sapata_0": {
+      "shape": "box",
+      "min": [
+        -0.5,
+        0,
+        -0.22
+      ],
+      "max": [
+        -0.19999999999999998,
+        0.05,
+        0.22
+      ]
+    },
+    "Berco_inferior_0": {
+      "shape": "prism_x",
+      "left": -0.43,
+      "right": -0.26999999999999996,
+      "profile": [
+        [
+          0.2921539030917347,
+          -0.11999999999999993
+        ],
+        [
+          0.27826891219729116,
+          -0.09184402376762152
+        ],
+        [
+          0.2681778016906236,
+          -0.06211657082460499
+        ],
+        [
+          0.2620532332702855,
+          -0.03132628613281242
+        ],
+        [
+          0.26,
+          2.9391523179536474e-17
+        ],
+        [
+          0.2620532332702855,
+          0.03132628613281248
+        ],
+        [
+          0.26817780169062366,
+          0.06211657082460504
+        ],
+        [
+          0.2782689121972912,
+          0.09184402376762157
+        ],
+        [
+          0.2921539030917347,
+          0.11999999999999998
+        ],
+        [
+          0.05,
+          0.11999999999999998
+        ],
+        [
+          0.05,
+          -0.11999999999999993
+        ]
+      ]
+    },
+    "Sapata_1": {
+      "shape": "box",
+      "min": [
+        0.19999999999999998,
+        0,
+        -0.22
+      ],
+      "max": [
+        0.5,
+        0.05,
+        0.22
+      ]
+    },
+    "Berco_inferior_1": {
+      "shape": "prism_x",
+      "left": 0.26999999999999996,
+      "right": 0.43,
+      "profile": [
+        [
+          0.2921539030917347,
+          -0.11999999999999993
+        ],
+        [
+          0.27826891219729116,
+          -0.09184402376762152
+        ],
+        [
+          0.2681778016906236,
+          -0.06211657082460499
+        ],
+        [
+          0.2620532332702855,
+          -0.03132628613281242
+        ],
+        [
+          0.26,
+          2.9391523179536474e-17
+        ],
+        [
+          0.2620532332702855,
+          0.03132628613281248
+        ],
+        [
+          0.26817780169062366,
+          0.06211657082460504
+        ],
+        [
+          0.2782689121972912,
+          0.09184402376762157
+        ],
+        [
+          0.2921539030917347,
+          0.11999999999999998
+        ],
+        [
+          0.05,
+          0.11999999999999998
+        ],
+        [
+          0.05,
+          -0.11999999999999993
+        ]
+      ]
+    },
+    "Plataforma_superior": {
+      "shape": "prism_x",
+      "left": -0.4,
+      "right": 0.4,
+      "profile": [
+        [
+          0.84,
+          -0.16970562748477142
+        ],
+        [
+          0.84,
+          0.16970562748477142
+        ],
+        [
+          0.6697056274847715,
+          0.16970562748477142
+        ],
+        [
+          0.6904048016698965,
+          0.14610274296209294
+        ],
+        [
+          0.7078460969082653,
+          0.11999999999999998
+        ],
+        [
+          0.7217310878027088,
+          0.09184402376762155
+        ],
+        [
+          0.7318221983093764,
+          0.06211657082460498
+        ],
+        [
+          0.7379467667297145,
+          0.031326286132812374
+        ],
+        [
+          0.74,
+          0.0
+        ],
+        [
+          0.7379467667297145,
+          -0.031326286132812374
+        ],
+        [
+          0.7318221983093764,
+          -0.06211657082460498
+        ],
+        [
+          0.7217310878027088,
+          -0.09184402376762155
+        ],
+        [
+          0.7078460969082653,
+          -0.11999999999999998
+        ],
+        [
+          0.6904048016698965,
+          -0.14610274296209294
+        ],
+        [
+          0.6697056274847715,
+          -0.16970562748477142
+        ]
+      ]
+    },
+    "Carenagem": {
+      "shape": "box",
+      "min": [
+        -0.36,
+        0.84,
+        -0.16
+      ],
+      "max": [
+        0.02,
+        1.12,
+        0.16
+      ]
+    },
+    "Motor_cosmetico": {
+      "shape": "box",
+      "min": [
+        0.1,
+        0.84,
+        -0.12
+      ],
+      "max": [
+        0.36,
+        1.05,
+        0.12
+      ]
+    },
+    "Ligacao_cosmetica": {
+      "shape": "box",
+      "min": [
+        0.02,
+        0.91,
+        -0.04
+      ],
+      "max": [
+        0.1,
+        0.97,
+        0.04
+      ]
+    },
+    "Aleta_0": {
+      "shape": "box",
+      "min": [
+        -0.3,
+        0.9,
+        0.16
+      ],
+      "max": [
+        -0.282,
+        1.04,
+        0.17
+      ]
+    },
+    "Aleta_1": {
+      "shape": "box",
+      "min": [
+        -0.245,
+        0.9,
+        0.16
+      ],
+      "max": [
+        -0.227,
+        1.04,
+        0.17
+      ]
+    },
+    "Aleta_2": {
+      "shape": "box",
+      "min": [
+        -0.19,
+        0.9,
+        0.16
+      ],
+      "max": [
+        -0.17200000000000001,
+        1.04,
+        0.17
+      ]
+    },
+    "Aleta_3": {
+      "shape": "box",
+      "min": [
+        -0.13499999999999998,
+        0.9,
+        0.16
+      ],
+      "max": [
+        -0.11699999999999998,
+        1.04,
+        0.17
+      ]
+    },
+    "Aleta_4": {
+      "shape": "box",
+      "min": [
+        -0.07999999999999999,
+        0.9,
+        0.16
+      ],
+      "max": [
+        -0.061999999999999986,
+        1.04,
+        0.17
+      ]
+    },
+    "Conexao_tubo": {
+      "shape": "box",
+      "min": [
+        0.36,
+        0.91,
+        -0.025
+      ],
+      "max": [
+        0.42,
+        0.96,
+        0.025
+      ]
+    },
+    "Tubo_vertical": {
+      "shape": "box",
+      "min": [
+        0.38,
+        0.96,
+        -0.02
+      ],
+      "max": [
+        0.42,
+        1.08,
+        0.02
+      ]
+    },
+    "Tampa_tubo": {
+      "shape": "box",
+      "min": [
+        0.37,
+        1.08,
+        -0.03
+      ],
+      "max": [
+        0.43,
+        1.11,
+        0.03
+      ]
+    }
+  },
+  "contacts": [
+    {
+      "child": "Berco_inferior_0",
+      "support": "Sapata_0",
+      "axis": 1
+    },
+    {
+      "child": "Berco_inferior_1",
+      "support": "Sapata_1",
+      "axis": 1
+    },
+    {
+      "child": "Carenagem",
+      "support": "Plataforma_superior",
+      "axis": 1
+    },
+    {
+      "child": "Motor_cosmetico",
+      "support": "Plataforma_superior",
+      "axis": 1
+    },
+    {
+      "child": "Ligacao_cosmetica",
+      "support": "Carenagem",
+      "axis": 0
+    },
+    {
+      "child": "Motor_cosmetico",
+      "support": "Ligacao_cosmetica",
+      "axis": 0
+    },
+    {
+      "child": "Aleta_0",
+      "support": "Carenagem",
+      "axis": 2
+    },
+    {
+      "child": "Aleta_1",
+      "support": "Carenagem",
+      "axis": 2
+    },
+    {
+      "child": "Aleta_2",
+      "support": "Carenagem",
+      "axis": 2
+    },
+    {
+      "child": "Aleta_3",
+      "support": "Carenagem",
+      "axis": 2
+    },
+    {
+      "child": "Aleta_4",
+      "support": "Carenagem",
+      "axis": 2
+    },
+    {
+      "child": "Conexao_tubo",
+      "support": "Motor_cosmetico",
+      "axis": 0
+    },
+    {
+      "child": "Tubo_vertical",
+      "support": "Conexao_tubo",
+      "axis": 1
+    },
+    {
+      "child": "Tampa_tubo",
+      "support": "Tubo_vertical",
+      "axis": 1
+    }
+  ],
+  "special": [
+    {
+      "kind": "tank_saddle",
+      "support": "Berco_inferior_0",
+      "tank": "Reservatorio_arredondado",
+      "side": "below",
+      "x_range": [
+        -0.43,
+        -0.26999999999999996
+      ],
+      "cy": 0.5,
+      "radius": 0.24,
+      "indices": [
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28
+      ],
+      "sides": 48
+    },
+    {
+      "kind": "tank_saddle",
+      "support": "Berco_inferior_1",
+      "tank": "Reservatorio_arredondado",
+      "side": "below",
+      "x_range": [
+        0.26999999999999996,
+        0.43
+      ],
+      "cy": 0.5,
+      "radius": 0.24,
+      "indices": [
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28
+      ],
+      "sides": 48
+    },
+    {
+      "kind": "tank_saddle",
+      "support": "Plataforma_superior",
+      "tank": "Reservatorio_arredondado",
+      "side": "above",
+      "x_range": [
+        -0.4,
+        0.4
+      ],
+      "cy": 0.5,
+      "radius": 0.24,
+      "indices": [
+        -6,
+        -5,
+        -4,
+        -3,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "sides": 48
+    }
+  ],
+  "sources": [],
+  "materials": "analytical core glTF metallic/roughness, no image maps",
+  "method": "local original scripted geometry; Mixar reimport for inspection",
+  "dependencies": [
+    {
+      "path": "tools/workshop_service_batch/build.py",
+      "sha256": "2c14ab4e54e62553300bac138ff65b0ed6ea76d4b395a73c0bfdab7ff6ab8943"
+    },
+    {
+      "path": "tools/build_ak47_classic.py",
+      "sha256": "fec1d778cbd1f16dbbb7fc6bea294a7afe42a7f248512e7dac898e7ab8be6a5a"
+    }
+  ],
+  "status": "authored_technical_review_pending",
+  "limitations": [
+    "Artistic dimensions, not engineering or product clone",
+    "Static cosmetic components, no mechanical function, fluids, animation or gameplay",
+    "Human appearance, Godot, collision, LOD and integration pending"
+  ]
+}

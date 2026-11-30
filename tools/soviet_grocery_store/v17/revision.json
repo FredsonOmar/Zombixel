@@ -1,0 +1,15 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v17_visible_concrete_finish",
+  "baseline": "output/soviet-grocery-store/v16-grilles/candidate-c/soviet_grocery_store_v16.glb",
+  "baseline_sha256": "b9d8f58ad7c0e8d08e85a8c8b9be571ae4bf29832b9b4b5a294b1b735e474259",
+  "reference": "references/soviet-grocery-store/user-reference.png",
+  "reference_sha256": "a56e44d5d17f36480d45bd9fb062a3768fb8529b4f11252e2cc78c95de4c0416",
+  "scope": "Material base-colour only on visible front/left concrete below z=4.1: canopy, sill/lintel, exterior steps/landing and plinth. Preserve geometry, every UV/normal/tangent and original materials/images; clone concrete colour bindings for selected users. No back/right facade, building roof/coping, soffit or white interior finish changes. Existing normal/roughness retained. No added chips geometry, plants, decals, lights or interior content.",
+  "maps": ["vertical_front", "vertical_side", "horizontal_stairs", "horizontal_trim"],
+  "atlas_size": [2048, 1024],
+  "selection": "Only original V13 Exterior concrete_vertical/horizontal. Exclude centroid z>=4.1. Exterior step/landing region x[-4.60,-.80], y[-5.5,-3.27], z[-.01,.72], or front-facing surfaces centroid y<-3.33 and normal y<-.01, or left-facing centroid x<-6.49 and normal x<-.01. Horizontal source only if upward-facing and centroid on front y<-3.33 or left x<-6.49. Never select soffit. Classify vertical orientation from source UV projection dominant |nx|>|ny|; horizontal step region vs other visible trim.",
+  "appearance_intent": "Reduce pristine uniform concrete using bounded mineral mottling, interrupted water staining on canopy/sill faces, tread-edge dirt and ground-local dampness. Variation must have surface/contact causes; no random evenly scattered holes/confetti. Artistic colour placement, not measured concrete deterioration or new physical relief.",
+  "human_visual_acceptance": "pending",
+  "engine_gameplay_integration": "not_authorized"
+}

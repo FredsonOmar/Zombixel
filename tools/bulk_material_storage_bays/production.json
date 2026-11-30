@@ -1,0 +1,13 @@
+{
+  "asset_id": "bulk_material_storage_bays",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "scope": "One original outdoor three-compartment bulk-material storage bay structure: concrete slab/back wall/shared dividers with sloped open-front ends, coping/joints, static empty compartments and cosmetic front drainage; no roof, heaps, vehicles, recycling/commerce/storage gameplay or other-chat structures.",
+  "authorization": "Standing user goal: faça sem parar; next distinct structure, no intermediate approval pause; no aesthetic approval or integration.",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "delivery_report": "output/bulk-material-storage-bays/delivery.json",
+  "claim": "tools/bulk_material_storage_bays/ownership.json",
+  "model": "assets/environment_3d/bulk_material_storage_bays/baias_agregados.glb",
+  "output": "output/bulk-material-storage-bays",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved"
+}

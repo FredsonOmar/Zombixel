@@ -1,0 +1,11 @@
+{
+  "owner":"water-tower-footbridge-continuous-structures",
+  "authorization":"faça sem parar; follow-on rural batch, no approval pauses or retrospective acceptance",
+  "items":[
+    {"id":"rural_wind_pump","label":"Catavento rural","states":["static"],"model":"assets/environment_3d/rural_wind_pump/catavento_rural.glb"},
+    {"id":"rural_poultry_coop","label":"Galinheiro elevado","states":["intact"],"model":"assets/environment_3d/rural_poultry_coop/galinheiro_rural.glb"}
+  ],
+  "status":"published_with_disclosed_visual_limitation_human_engine_integration_pending",
+  "visual_limitations":["Galinheiro: pequeno triângulo escuro na ponta da cumeeira permanece visível, causa não comprovada; não declarar ausência de defeito."],
+  "delivery_board":"output/continuous-structure-sequence/rural-follow-on/structures-review-board.png"
+}

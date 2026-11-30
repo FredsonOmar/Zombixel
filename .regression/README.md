@@ -1,0 +1,39 @@
+# Regressão automatizada — Poeira e Abrigo
+
+## Executar
+
+Na raiz `C:/Projects/jogo godot 2`:
+
+```powershell
+python .regression/test_runner.py
+python .regression/run.py
+# Motor alternativo:
+python .regression/run.py --godot 'C:/caminho/Godot.exe'
+```
+
+Contrato do executor central: `.regression/project.json`; `{python}` é resolvido pelo central para seu interpretador. Não foi criado watcher, agendamento nem processo persistente. A observação inclui `assets` (texturas, malhas, áudio, fontes), cenas, scripts, testes, ferramentas e configuração; exclui `.godot`, output, dist, cache, resultados e estado temporário.
+
+Motor encontrado e exercitado: Godot **4.7.2.stable.steam.ed1daf0bf**, em `C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe`. Também aceita `--godot`/`GODOT_EXE`; o caminho explícito do contrato prevalece sobre a variável.
+
+## Execução e limites
+
+- Descobre recursivamente `tests/*_test.gd` e `tests/*_checks.gd`; os dois testes atuais são `actor_animation_test.gd` e `urban_runtime_test.gd`. Arquivos `capture_*` e o `smoke_test.gd.uid` órfão não são testes executáveis.
+- Roda ambos no Godot real, sem janela, com passo fixo de 60 Hz e áudio Dummy. Verifica troca de quadros/texturas, ataque/preparação/impacto, movimento, colisão, coleta, HUD, combate, perseguição, dano, vitória, derrota e reinício. A opção gráfica de screenshot do teste urbano não é executada neste modo.
+- Importa e executa cópia temporária em `.regression/state/`, sem aproveitar `.godot`, outputs ou relatórios anteriores; saves e credenciais não são lidos. Os arquivos originais do jogo não são alterados. Apenas temporários produzidos pelo próprio runner são limpos.
+- Versão: limite 15 s; importação fria: 900 s (ajustável por `--import-timeout`); cada suíte: 240 s. O acervo atual levou 393–517 s para importar em cópias isoladas; o antigo limite de 180 s interrompia a importação e causava falhas de carregamento em cascata. Timeout encerra somente a árvore filha. Os testes existentes também têm watchdogs internos. Falhar uma suíte não impede executar as seguintes. O limite de 900 s do passo externo no contrato central continua separado e pode não comportar o lote completo; esta correção não altera scheduler/STOP nem esse contrato.
+- Saídas: **0** aprovado, **1** falha (incluindo zero testes, `SCRIPT ERROR`, erro do motor, timeout, marcador ausente/inconsistente ou exit code não zero), **2** dependência indisponível. Falha prevalece sobre bloqueio.
+- Relatórios e stdout/stderr são arquivados em `.regression/results/<UTC>/summary.json` e logs associados. `verificacoes_gameplay` não inclui testes do runner; `verificacoes_recursos` separa validações de assets quando existirem. Sem prova visual/humana implícita: headless não estabelece legibilidade, estética nem sensação de controle.
+
+## Manutenção
+
+Aplique RED → GREEN nos testes de infraestrutura antes de mudar o runner. Para gameplay, mantenha os testes na pasta `tests` e cubra ação, progresso, conclusão e reinício pelo caminho de integração existente. Preserve os marcadores `RESULT`/`ANIMATION RESULT` e mensagens `PASS`/`FAIL`; um protocolo novo exige teste RED do parser. Suítes novas com nome `_test.gd`/`_checks.gd` são descobertas automaticamente. Não reduza critérios nem altere gameplay só para tornar verde uma regressão; registre falhas herdadas separadamente.
+
+O runner compartilhado com o outro projeto também reconhece testes de recursos/Blender, sem acrescentá-los à prova de gameplay. Ele não executa geradores de arte nem capturas sem assertions. Handoff e jornal permanecem sujeitos à aprovação do usuário conforme as instruções locais.
+
+## Evidência em 22/10/2026
+
+- Infraestrutura: **12 testes aprovados** em execução real; as fixtures Godot/Python usadas nesses testes não contam como gameplay.
+- Gameplay: **28 verificações aprovadas**, duas suítes de 14 cada, sem falhas nem bloqueios. Importação sem erros. Código final **0**.
+- Relatório final: `.regression/results/20261022T100947.363477Z/summary.json`.
+- Repetição anterior também aprovada: `.regression/results/20261022T100332.275545Z/summary.json`.
+- Nenhum script/cena/teste de gameplay existente foi alterado. Não se realizou nesta tarefa avaliação humana nem inspeção visual de uma janela renderizada.

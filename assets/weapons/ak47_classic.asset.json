@@ -1,0 +1,44 @@
+{
+  "id": "ak47-classic",
+  "label": "AK-47 autoral · referência fotográfica",
+  "revision": 2,
+  "visual_reference": "User-supplied photo image_d84052.png; visual proportions only. No photo pixels or third-party geometry copied.",
+  "file": "assets/weapons/ak47_classic.glb",
+  "status": "awaiting_visual_approval",
+  "runtime_integrated": false,
+  "appearance": "Downward sloping walnut stock, dark textured grip, broader curved steel magazine, rounded wooden handguard; photo-guided cosmetic silhouette.",
+  "purpose": "Cosmetic game mesh only. Original approximate silhouette; not a mechanical or manufacturing model.",
+  "recipe": "tools/build_ak47_classic.py",
+  "source": "Original authored geometry and procedural textures; no downloaded model or artwork.",
+  "license": "Original project artwork; no new third-party source.",
+  "meshes": 130,
+  "triangles": 5740,
+  "sha256": "6d54b39f9830c1a31b55c53c8343ce8a48d067ce8b89420402a76674d5ecd1a2",
+  "separate_visual_nodes": [
+    "Wood_stock",
+    "Receiver_shell",
+    "Wood_lower_handguard",
+    "Dark_pistol_grip",
+    "Magazine_visual",
+    "Barrel",
+    "Front_sight_hood"
+  ],
+  "customization_modules": [
+    "StockModule",
+    "ReceiverModule",
+    "GripModule",
+    "MagazineModule",
+    "HandguardModule",
+    "BarrelModule",
+    "SightModule"
+  ],
+  "textures": "Two original PNG material maps embedded in GLB; not loose standalone images.",
+  "not_in_scope": [
+    "Character poses",
+    "Hand fitting",
+    "Reload animation",
+    "Inventory icon",
+    "Gameplay stats",
+    "Functional internals"
+  ]
+}

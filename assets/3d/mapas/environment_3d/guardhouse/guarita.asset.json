@@ -1,0 +1,162 @@
+{
+  "id": "guardhouse",
+  "label": "Guarita de vigilância",
+  "sha256": "0b0da2e50fa770e11ecf7c017150ee3d4f70ca8768a9a090c3de7e9e377e488a",
+  "meshes": 118,
+  "triangles": 8264,
+  "bounds_z_up": [
+    [
+      -2.180000066757202,
+      -1.975000023841858,
+      0.0
+    ],
+    [
+      2.180000066757202,
+      2.3450000286102295,
+      3.3999998569488525
+    ]
+  ],
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      }
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      }
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/concrete_floor_worn_001",
+      "authors": {
+        "Dimitrios Savva": "Photography",
+        "Rico Cilliers": "Processing"
+      }
+    },
+    {
+      "path": "assets/residential_quality/textures/white_plaster_02/white_plaster_02_diff_1k.jpg",
+      "sha256": "a1ebbe091bd1ae93d2abd5de8d69f9003a8d0ee6532bcf9a87c2492c97051f23",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/white_plaster_02",
+      "authors": {
+        "Rob Tuytel": "All"
+      }
+    },
+    {
+      "path": "assets/residential_quality/textures/white_plaster_02/white_plaster_02_rough_1k.jpg",
+      "sha256": "4ff1fe957cd161b07f721fe6c28a9459c8c2e8ec65627a26c16e483a07c80d85",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/white_plaster_02",
+      "authors": {
+        "Rob Tuytel": "All"
+      }
+    },
+    {
+      "path": "assets/residential_quality/textures/white_plaster_02/white_plaster_02_nor_gl_1k.jpg",
+      "sha256": "eb572ca3630d5bfde72e2601b1f02412da23ca005cd19384dced8690be4cb783",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "asset_page": "https://polyhaven.com/a/white_plaster_02",
+      "authors": {
+        "Rob Tuytel": "All"
+      }
+    }
+  ],
+  "apertures": [
+    {
+      "wall": "Parede frontal",
+      "axis": "X",
+      "coordinate": -1.46,
+      "span": [
+        -1.38,
+        1.38
+      ],
+      "height": [
+        1.36,
+        2.47
+      ]
+    },
+    {
+      "wall": "Parede lateral esquerda",
+      "axis": "Y",
+      "coordinate": -1.71,
+      "span": [
+        -0.97,
+        0.97
+      ],
+      "height": [
+        1.36,
+        2.47
+      ]
+    },
+    {
+      "wall": "Parede lateral direita",
+      "axis": "Y",
+      "coordinate": 1.71,
+      "span": [
+        -0.97,
+        0.97
+      ],
+      "height": [
+        1.36,
+        2.47
+      ]
+    },
+    {
+      "wall": "Parede traseira",
+      "axis": "X",
+      "coordinate": 1.46,
+      "span": [
+        0.38,
+        1.35
+      ],
+      "height": [
+        0.28,
+        2.49
+      ]
+    }
+  ],
+  "method": "geometria original local por script Mixar/bpy",
+  "dimensions_note": "metros artísticos propostos, não levantamento real",
+  "scope": "exterior estático sem interior explorável, colisões, navegação ou integração",
+  "visual_approval": false,
+  "material_tint_factors": {
+    "Reboco pintado marfim gasto": [
+      0.72,
+      0.72,
+      0.64,
+      1
+    ],
+    "Pintura inferior verde cinza": [
+      0.25,
+      0.34,
+      0.29,
+      1
+    ],
+    "Membrana da cobertura": [
+      0.28,
+      0.3,
+      0.29,
+      1
+    ]
+  }
+}

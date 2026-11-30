@@ -1,0 +1,10 @@
+{
+  "asset_id": "industrial_horizontal_tank",
+  "owner": "fuel-market-continuous-urban-industrial",
+  "token": "c60a6aab7fa4462094a1fe02563723e5",
+  "scope": "Original ground-mounted horizontal cylindrical tank with dished endcaps, two saddles on concrete plinths, static hatch and cosmetic capped pipe stubs; no pressure/storage/chemical function, not water tower or silo",
+  "claimed_utc": "2026-11-05T03:47:04.238661+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "delivery_report": "output/industrial-horizontal-tank/delivery.json",
+  "authorization": "User: fa\u00e7a sem parar. Sequential visual batch, no per-model approval pauses; not aesthetic approval or integration."
+}

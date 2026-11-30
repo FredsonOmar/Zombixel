@@ -1,0 +1,8 @@
+{
+  "asset_id": "loading_dock",
+  "owner": "bus-shelter-guardhouse-sequence",
+  "scope": "standalone covered loading platform; not workshop, footbridge or hospital",
+  "status": "first_visual_version_delivered_pending_user_review",
+  "model": "assets/environment_3d/loading_dock/plataforma_carga.glb",
+  "sha256": "3ad18599406de6035815258b3cb6555b958d2feba236576578484c53f3e62d75"
+}

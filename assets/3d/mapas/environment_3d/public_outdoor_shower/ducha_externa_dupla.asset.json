@@ -1,0 +1,51 @@
+{
+  "file": "ducha_externa_dupla.glb",
+  "sha256": "e8d95ce638c821ac2ecddadea575076d58c9429e57ddad62fc877933f2f4205c",
+  "raw_sha256": "8ea2300b7234c73084fe7e6d2fc1b004b91aca671dc89d54721c936240aee5ff",
+  "tangent_correction": "corrected",
+  "method": "original local Mixar/bpy geometry; analytical scalar materials",
+  "meshes": 8,
+  "triangles": 544,
+  "bounds_gltf_y_up": {
+    "min": [
+      -0.699999988079071,
+      0.0,
+      -0.44999998807907104
+    ],
+    "max": [
+      0.699999988079071,
+      2.240000046789646,
+      0.44999998807907104
+    ],
+    "extent": [
+      1.399999976158142,
+      2.240000046789646,
+      0.8999999761581421
+    ]
+  },
+  "sources": [],
+  "inventory": "inventory.json",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "a127c23b00874b85f494fc0510da6702e4d1a72278f4aa78b8c5a722a573839d",
+    "build_all.py": "6644c25f14c2d27e08c042ff9d41257caae9d0e8fd773374a3b85f94c2a57947",
+    "audit_export.py": "db77c6579e5758a83b4a88a4c353ef5138f11f7e8bd238bde5e8cd02b8040090",
+    "test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a"
+  },
+  "supplementary_validation": {
+    "script": "tools/public_outdoor_shower/validate_presentation_geometry.py",
+    "script_sha256": "cdc3a8ef18f7f125db334c3c1b6b082e607555c3ae72d7834d552688ee6fe7f0",
+    "report": "output/public-outdoor-shower/publication-supplement.json",
+    "report_sha256": "a77b067d8b14eade9358bf8c718af4d7d540ce31fb4d148b36977ced16ee7c5a",
+    "model_sha256": "e8d95ce638c821ac2ecddadea575076d58c9429e57ddad62fc877933f2f4205c"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

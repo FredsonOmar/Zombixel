@@ -1,0 +1,35 @@
+{
+  "status": "complete",
+  "model": "assets/environment_3d/public_square_bandstand/coreto_praca.glb",
+  "model_sha256": "5ad234ac1d58da82b2a4a5b479f139cb3a21d773af27d27a7a24411082d7aa7a",
+  "script_sha256": "9fc3dedefb259c8cbb4e54002b6098a104d13a3a7fa99d0a61cf128729ee5ac9",
+  "renderer": "Mixar / Cycles",
+  "resolution": [
+    1000,
+    650
+  ],
+  "samples": 8,
+  "assumptions": "Entrance faces -Y in Mixar Z-up; inspect framing and unobstructed eaves.",
+  "images": [
+    {
+      "view": "hero",
+      "file": "assets/environment_3d/public_square_bandstand/hero.png",
+      "sha256": "1ba8e7e1f07f95792df80f418604d0fa4817e1b43958a9333531cf367017567d"
+    },
+    {
+      "view": "reverse",
+      "file": "assets/environment_3d/public_square_bandstand/reverse.png",
+      "sha256": "36875b6347bd3af0004eb5d2daff236b722c7c7ed3222439ad8fc5af3d6e1654"
+    },
+    {
+      "view": "roof",
+      "file": "assets/environment_3d/public_square_bandstand/roof.png",
+      "sha256": "95744c0cd96d8243bfa4d47e98eeb0653e79ef20c84eda5d4ce6eed2884226f7"
+    },
+    {
+      "view": "detail",
+      "file": "assets/environment_3d/public_square_bandstand/detail.png",
+      "sha256": "83405eb3463f4754c6356340fc3e5e42a23af24667aacb9ef9bb3c4d14488ccf"
+    }
+  ]
+}

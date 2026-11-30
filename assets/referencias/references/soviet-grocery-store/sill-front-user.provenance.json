@@ -1,0 +1,21 @@
+{
+  "source_upload": "C:\\CommandDeck\\hermes\\image_cache\\uploads\\f6263a1a_image.png",
+  "saved_reference": "C:\\Projects\\jogo godot 2\\references\\soviet-grocery-store\\sill-front-user.png",
+  "sha256": "aa5a5cbb27a3c14a58847a5a103e3ac68b64e7ecceb89c0782e490a3fff94fd9",
+  "format": "PNG",
+  "dimensions": [
+    2170,
+    725
+  ],
+  "role": "Supplemental sillfront reference in response to profile evidence request. Analysis only,no model change.",
+  "observations": [
+    "Frontal pale strip with many dark pinpoints,pits and irregular gray/brown discoloration.",
+    "Narrow upper surface/lip visible immediately below lower windowframe.",
+    "Vertical interruptions and branching dark marks near mullion bases;cannot establish whether every mark is a construction joint or crack.",
+    "Thin dark contact boundary above redwall;preserve distinction from a physical void."
+  ],
+  "evidence_update": "New clear front supports analysis of frontal finish,visible edge and wall/frame relationships. Prior front-detail visibility gap superseded. Lateral projection/underside/full crosssection and physical dimensions still unverified. Do not require another paintclose or invent unseen depth.",
+  "scope": "No geometry/normal/roughness/new physical relief authorized by imageanalysis. Existing continuous colour-only work not resumed during this analysis.",
+  "appearance_accepted": false,
+  "asset_changed": false
+}

@@ -1,0 +1,44 @@
+{
+  "file": "plataforma_skate_quatro_rampas.glb",
+  "sha256": "bf0adf9e91ab62e481216f60b5208aeaec3995422b529acada7fd19e8765685e",
+  "raw_sha256": "2e4ef65edda722632bd58dfd251e4f316fb0402faaacd225c768a8bb1638fd67",
+  "method": "original local Mixar/bpy script geometry; two analytical scalar materials, no maps",
+  "meshes": 5,
+  "triangles": 44,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.7999999523162842,
+      0.0,
+      -1.600000023841858
+    ],
+    "max": [
+      1.7999999523162842,
+      0.44999998807907104,
+      1.600000023841858
+    ],
+    "extent": [
+      3.5999999046325684,
+      0.44999998807907104,
+      3.200000047683716
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "3a3e023e56106e5535392848b6491b303c2283994ba365d915dbf9e5a80cd209",
+    "build_all.py": "6e9ef08377e2e4e194f98b8b3d74b49e52444d7bd63eb8ad4a26161d56d1dc93",
+    "audit_export.py": "9343944f5f75859b956be88cd9994da456b0d373b8d1f7511406fa30f63243dc",
+    "test_geometry.py": "4a2d3f8837169551a4db4107887faee9e11889b2553ceec777d08cc34ba63b4c"
+  },
+  "dependency_hashes": {
+    "tools/campground_fire_pit/test_geometry.py": "4d050b92f8f0ebfbd77600bb5b4368504a0dc83a8fa59c3438520840200ecce4",
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

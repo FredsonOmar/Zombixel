@@ -1,0 +1,384 @@
+extends Control
+## Individual cartography plus confirmed waypoint input. Parent owns map visibility,
+## simulation policy, observer updates and heading (Godot yaw, radians).
+
+const MapModel = preload("res://codigo/mundo/campaign_map.gd")
+const INK: Color = Color("302a23")
+const MUTED: Color = Color("857767")
+const UNKNOWN: Color = Color("dfcca2")
+const WALKED: Color = Color("3d6552")
+const PLAYER: Color = Color("8de9da")
+const GOLD: Color = Color("e8bd77")
+const CONFIRM_RADIUS: float = 8.0
+
+var model: RefCounted:
+	set(value):
+		if model == value:
+			return
+		model = value
+		_centered = false
+		_clear_pending()
+		if is_node_ready():
+			refresh()
+var player_position: Vector3 = Vector3.ZERO
+var heading: float = 0.0
+var minute: float = 0.0
+var has_physical_map: bool = true
+var replacement_pending: bool = false
+var _replacement_buttons: Array[Button] = []
+var _replacement_hover: int = -1
+var _paper_texture: Texture2D
+var _handwriting: GDScript
+var minimap: bool = false:
+	set(value):
+		minimap = value
+		_apply_mode()
+		_clear_pending()
+		if is_node_ready():
+			refresh()
+var map_content_rect: Rect2 = Rect2(10, 32, 356, 166)
+var zoom: float = 1.0
+var map_center: Vector2 = Vector2.ZERO
+var pending_destination: Vector2 = Vector2.ZERO
+var has_pending_destination: bool = false
+var navigation_notice: String = ""
+var _pending_saved: bool = false
+var _canvas: Control
+var _display: Dictionary = {"regions": {}, "pois": {}, "containers": {}, "observations": {}}
+
+var _dragging: bool = false
+var _centered: bool = false
+var _configured_layout: RefCounted
+
+func _init() -> void:
+	_apply_mode()
+	focus_mode = Control.FOCUS_NONE
+
+func _ready() -> void:
+	_paper_texture = load("res://assets/cartography/paper_background.svg")
+	_handwriting = load("res://assets/cartography/handwritten_labels.gd")
+	_canvas = Control.new()
+	_canvas.name = "Cartography"
+	_canvas.clip_contents = true
+	_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_canvas.draw.connect(_draw_cartography)
+	add_child(_canvas)
+	for i: int in range(10):
+		var button := Button.new()
+		button.text = str(i + 1)
+		button.position = Vector2(250 + i * 32, 301)
+		button.add_theme_font_size_override("font_size", 10)
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("30433e")
+		style.border_color = Color("759386")
+		style.set_border_width_all(1)
+		style.content_margin_top = 2
+		style.content_margin_bottom = 2
+		style.content_margin_left = 2
+		style.content_margin_right = 2
+		button.add_theme_stylebox_override("normal", style)
+		var hover: StyleBoxFlat = style.duplicate()
+		hover.bg_color = Color("526f61")
+		button.add_theme_stylebox_override("hover", hover)
+		button.add_theme_stylebox_override("pressed", hover)
+		button.add_theme_stylebox_override("focus", hover)
+		button.size = Vector2(29, 22)
+		button.tooltip_text = "Substituir a marca destacada " + str(i + 1)
+		button.visible = false
+		button.pressed.connect(replace_selected_waypoint.bind(i))
+		button.mouse_entered.connect(func(): _replacement_hover = i; refresh())
+		button.mouse_exited.connect(func(): _replacement_hover = -1; refresh())
+		add_child(button)
+		# Adding to the tree resolves inherited theme metrics; only then size it.
+		button.size = Vector2(29, 22)
+		_replacement_buttons.append(button)
+	mouse_exited.connect(func(): _dragging = false)
+	visibility_changed.connect(_visibility_updated)
+	refresh()
+
+func _visibility_updated() -> void:
+	_dragging = false
+	if not is_visible_in_tree():
+		_clear_pending()
+
+func _clear_pending() -> void:
+	replacement_pending = false
+	_replacement_hover = -1
+	for button: Button in _replacement_buttons: button.hide()
+	has_pending_destination = false
+	navigation_notice = ""
+	pending_destination = Vector2.ZERO
+	_pending_saved = false
+	queue_redraw()
+	if is_instance_valid(_canvas):
+		_canvas.queue_redraw()
+
+func _apply_mode() -> void:
+	size = Vector2(105, 105) if minimap else Vector2(616, 328)
+	map_content_rect = Rect2(4, 4, 97, 97) if minimap else Rect2(24, 34, 568, 239)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE if minimap else Control.MOUSE_FILTER_STOP
+	if is_instance_valid(_canvas):
+		_canvas.position = map_content_rect.position
+		_canvas.size = map_content_rect.size
+
+func refresh() -> void:
+	_apply_mode()
+	_display = {"regions": {}, "pois": {}, "containers": {}, "observations": {}}
+	if has_physical_map and model != null and model.layout != null:
+		if not _centered or _configured_layout != model.layout:
+			_clear_pending()
+			map_center = model.layout.bounds.get_center()
+			zoom = 1.0
+			_centered = true
+			_configured_layout = model.layout
+		_display.pois = model.get_discovered_pois()
+		map_center = model.layout.bounds.get_center()
+		zoom = 1.0
+	for button: Button in _replacement_buttons:
+		button.visible = replacement_pending and not minimap
+	queue_redraw()
+	if is_instance_valid(_canvas):
+		_canvas.queue_redraw()
+
+func get_display_data() -> Dictionary:
+	return _display.duplicate(true)
+
+func get_hovered_container() -> String:
+	return ""
+
+## Compatibility accessor; no regions are known in advance.
+func get_region_label_rects() -> Dictionary:
+	return {}
+
+func _scale() -> float:
+	if minimap:
+		return 1.3
+	if model == null or model.layout == null:
+		return 1.0
+	return minf(map_content_rect.size.x / model.layout.bounds.size.x, map_content_rect.size.y / model.layout.bounds.size.y)
+
+func world_to_map(point: Vector2) -> Vector2:
+	var center: Vector2 = Vector2(player_position.x, player_position.z) if minimap else map_center
+	var delta: Vector2 = point - center
+	if minimap and _rotates():
+		delta = delta.rotated(heading)
+	return map_content_rect.get_center() + delta * _scale()
+
+func map_to_world(point: Vector2) -> Vector2:
+	var delta: Vector2 = (point - map_content_rect.get_center()) / _scale()
+	if minimap and _rotates():
+		delta = delta.rotated(-heading)
+	return delta + (Vector2(player_position.x, player_position.z) if minimap else map_center)
+
+func _gui_input(event: InputEvent) -> void:
+	if minimap or not has_physical_map or not is_visible_in_tree():
+		return
+	if event is InputEventMouseMotion:
+		accept_event()
+		return
+	if not event is InputEventMouseButton:
+		return
+	accept_event() # Includes the sidebar: modal map buttons must not hit the world.
+	if not event.pressed or model == null or model.layout == null or not map_content_rect.has_point(event.position):
+		return
+	match event.button_index:
+		MOUSE_BUTTON_LEFT:
+			if replacement_pending:
+				var selected: int = _waypoint_at(event.position, CONFIRM_RADIUS)
+				if selected >= 0: replace_selected_waypoint(selected)
+			else:
+				_select_or_confirm(event.position)
+		MOUSE_BUTTON_RIGHT:
+			model.remove_waypoint(_waypoint_at(event.position, CONFIRM_RADIUS))
+			_clear_pending()
+	refresh()
+
+func _clamp_center() -> void:
+	if model != null and model.layout != null:
+		map_center = map_center.clamp(model.layout.bounds.position, model.layout.bounds.end)
+
+func _select_or_confirm(point: Vector2) -> void:
+	var saved: int = _waypoint_at(point, CONFIRM_RADIUS)
+	var same_candidate: bool = has_pending_destination and point.distance_to(world_to_map(pending_destination)) <= CONFIRM_RADIUS
+	# Resolve saved coordinates again: authority snapshots can reorder indices.
+	if same_candidate and _pending_saved:
+		same_candidate = saved >= 0 and model.waypoints[saved].is_equal_approx(pending_destination)
+	elif same_candidate:
+		same_candidate = saved == -1
+	if same_candidate:
+		var confirmed: bool = model.set_active_destination(saved) if _pending_saved else model.add_waypoint(pending_destination)
+		if confirmed:
+			_clear_pending()
+		else:
+			replacement_pending = true
+			navigation_notice = "Limite 10 · substitua a marca:"
+		return
+	var candidate: Vector2 = model.waypoints[saved] if saved >= 0 else map_to_world(point)
+	if not candidate.is_finite() or not model.layout.bounds.has_point(candidate):
+		_clear_pending()
+		return
+	pending_destination = candidate
+	navigation_notice = ""
+	has_pending_destination = true
+	_pending_saved = saved >= 0
+
+func _waypoint_at(point: Vector2, radius: float) -> int:
+	var closest: int = -1
+	var distance: float = radius * radius
+	for i: int in range(model.waypoints.size()):
+		var candidate: float = world_to_map(model.waypoints[i]).distance_squared_to(point)
+		if candidate <= distance:
+			closest = i
+			distance = candidate
+	return closest
+
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), Color("13221f") if minimap else UNKNOWN)
+	draw_rect(Rect2(Vector2.ZERO, size), Color("7c927b") if minimap else MUTED, false, 1.0)
+	if minimap:
+		return
+	_draw_paper_edges()
+	_text(self, Vector2(24, 23), "MAPA PESSOAL", INK, 13)
+	_text(self, Vector2(210, 22), "Mundo ativo · parado e vulnerável", INK, 10)
+	_text(self, Vector2(520, 22), "N ↑", INK, 11)
+	_text(self, Vector2(24, 288), "Clique: selecionar; segundo clique: confirmar · Direito: remover marca próxima", INK, 10)
+	var message: String = navigation_notice
+	if message.is_empty():
+		message = "Seleção aguardando confirmação" if has_pending_destination else "Sem destino ativo" if model == null or not model.has_active_destination() else "Destino ativo · sem rota automática"
+	_text(self, Vector2(24, 316), message, INK, 10)
+
+func _draw_cartography() -> void:
+	_canvas.draw_rect(Rect2(Vector2.ZERO, map_content_rect.size), Color("13221f") if minimap else Color("e6d6b2"))
+	if minimap and not has_physical_map:
+		_text(_canvas, Vector2(20, 51), "SEM MAPA", Color("9eac9c"), 10)
+		_text(_canvas, Vector2(11, 66), "Fabrique em Criação", Color("9eac9c"), 8)
+	if not has_physical_map or model == null or model.layout == null:
+		return
+	_canvas.draw_set_transform(-map_content_rect.position)
+	if model.has_method("get_recorded_streets"):
+		for stroke: Variant in model.get_recorded_streets():
+			_draw_world_stroke(stroke, Color("bdcbbd") if minimap else INK)
+	for id: String in _display.pois:
+		var poi: Dictionary = _display.pois[id]
+		var origin: Vector2 = Vector2(poi.position.x, poi.position.z)
+		var at: Vector2 = world_to_map(origin)
+		var color: Color = (Color("91a18e") if poi.looted else Color("dce6d6")) if minimap else (MUTED if poi.looted else INK)
+		if poi.get("footprint") is Rect2:
+			_world_rect(poi.footprint, color, false)
+		if minimap and model.has_method("get_recorded_interiors"):
+			var floor_index: int = floori((player_position.y - float(poi.position.y) + 0.05) / MapModel.FLOOR_HEIGHT)
+			_draw_interior(model.get_recorded_interiors(id, floor_index), color)
+		if map_content_rect.has_point(at):
+			var label_rect: Rect2 = poi_label_rect(at, str(poi.title))
+			if minimap:
+				_text(_canvas, label_rect.position + Vector2(0, 9), str(poi.title), color, 9, label_rect.size.x)
+			else:
+				_handwriting.draw_label(_canvas, str(poi.title), label_rect.position, 7.5, color)
+	for point: Vector2 in model.waypoints:
+		_waypoint_icon(_canvas, world_to_map(point)) # Identical icons, no numbers/names.
+	if model.has_active_destination():
+		var target: Vector2 = world_to_map(model.waypoints[model.active_destination])
+		var destination_ink: Color = GOLD if minimap else Color("a34e2d")
+		_canvas.draw_arc(target, 5, 0, TAU, 16, destination_ink, 2.0, true)
+		_canvas.draw_circle(target, 1.3, destination_ink)
+	if replacement_pending:
+		for i: int in range(model.waypoints.size()):
+			var mark: Vector2 = world_to_map(model.waypoints[i])
+			_text(_canvas, mark + Vector2(5, -4), str(i + 1), Color("386882"), 9)
+			if i == _replacement_hover: _canvas.draw_arc(mark, 8, 0, TAU, 20, GOLD, 2)
+	if has_pending_destination and not minimap:
+		_canvas.draw_arc(world_to_map(pending_destination), 7.0, 0, TAU, 24, Color("386882"), 1.0)
+	var player: Vector2 = world_to_map(Vector2(player_position.x, player_position.z))
+	_canvas.draw_circle(player, 4.0, Color("10231d"))
+	_canvas.draw_circle(player, 2.5, PLAYER)
+	var forward: Vector2 = Vector2(0, -8) if minimap and _rotates() else Vector2(-sin(heading), -cos(heading)) * 8
+	var tip: Vector2 = player + forward
+	_canvas.draw_line(player, tip, PLAYER, 1.5)
+	_canvas.draw_polyline(PackedVector2Array([tip - forward.normalized().rotated(-0.65) * 4, tip, tip - forward.normalized().rotated(0.65) * 4]), PLAYER, 1.5)
+	_canvas.draw_set_transform(Vector2.ZERO)
+
+## Fit known-place names inside both viewports, even at the minimap edges.
+func poi_label_rect(at: Vector2, title: String) -> Rect2:
+	var inset: Rect2 = map_content_rect.grow(-2.0)
+	var measured: float = get_theme_default_font().get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x if minimap or _handwriting == null else _handwriting.measure_label(title, 7.5).x
+	var width: float = minf(measured, inset.size.x)
+	var position: Vector2 = at + Vector2(7, -6)
+	if position.x + width > inset.end.x:
+		position.x = at.x - 7 - width
+		if position.x < inset.position.x:
+			position.x = at.x - width * 0.5
+			position.y = at.y + 9
+			if position.y + 12 > inset.end.y:
+				position.y = at.y - 19
+	position = position.clamp(inset.position, inset.end - Vector2(width, 12))
+	return Rect2(position, Vector2(width, 12))
+
+func _poi_icon(canvas: CanvasItem, at: Vector2, color: Color) -> void:
+	canvas.draw_rect(Rect2(at + Vector2(-3, 0), Vector2(6, 5)), color, false, 1.0)
+	canvas.draw_polyline(PackedVector2Array([at + Vector2(-4, 0), at + Vector2(0, -4), at + Vector2(4, 0)]), color, 1.0)
+
+func _waypoint_icon(canvas: CanvasItem, at: Vector2) -> void:
+	var tint: Color = GOLD if minimap else Color("386882")
+	canvas.draw_line(at - Vector2(4, 0), at + Vector2(4, 0), tint, 1.5)
+	canvas.draw_line(at - Vector2(0, 4), at + Vector2(0, 4), tint, 1.5)
+
+func _world_rect(rect: Rect2, color: Color, filled: bool) -> void:
+	var points: PackedVector2Array = PackedVector2Array([world_to_map(rect.position), world_to_map(Vector2(rect.end.x, rect.position.y)), world_to_map(rect.end), world_to_map(Vector2(rect.position.x, rect.end.y))])
+	if filled:
+		_canvas.draw_colored_polygon(points, color)
+	else:
+		points.append(points[0])
+		_canvas.draw_polyline(points, color, 1.2 if minimap else 2.0, true)
+
+func _text(canvas: CanvasItem, at: Vector2, value: String, color: Color, font_size: int, width: float = -1.0) -> void:
+	canvas.draw_string(get_theme_default_font(), at, value, HORIZONTAL_ALIGNMENT_LEFT, width, font_size, color)
+
+func _rotates() -> bool:
+	return model != null and model.get("minimap_rotates") == true
+
+func replace_selected_waypoint(index: int) -> void:
+	if not replacement_pending or not has_pending_destination or model == null or not has_physical_map:
+		return
+	if model.has_method("replace_waypoint") and model.replace_waypoint(index, pending_destination):
+		_clear_pending()
+	refresh()
+
+func _draw_paper_edges() -> void:
+	if _paper_texture != null:
+		draw_texture_rect(_paper_texture, Rect2(Vector2.ZERO, size), false)
+	for i: int in range(95):
+		var x: float = 5 + fposmod(i * 73.73, size.x - 10)
+		var y: float = 4 + fposmod(i * 41.31, 16)
+		var tone := Color(0.36, 0.26, 0.13, 0.08 + fposmod(i * 0.13, 0.13))
+		draw_line(Vector2(x, y), Vector2(x + 3, y + 1), tone)
+		draw_line(Vector2(x, size.y - y), Vector2(x + 4, size.y - y - 1), tone)
+	for i: int in range(24):
+		var y: float = 8 + i * 13.0
+		draw_line(Vector2(4, y), Vector2(18, y + 5), Color(0.4, 0.3, 0.2, 0.17))
+		draw_line(Vector2(size.x - 15, y), Vector2(size.x - 3, y + 3), Color(0.4, 0.3, 0.2, 0.17))
+
+func _draw_world_stroke(stroke: Variant, color: Color) -> void:
+	if not (stroke is Array or stroke is PackedVector2Array) or stroke.size() < 2:
+		return
+	var points := PackedVector2Array()
+	for value: Variant in stroke:
+		if value is Vector2: points.append(world_to_map(value))
+	if points.size() < 2: return
+	_canvas.draw_polyline(points, color, 1.2 if minimap else 2.0, true)
+	if not minimap:
+		for i: int in range(points.size()): points[i] += Vector2(sin(i * 3.7) * 0.45, cos(i * 2.1) * 0.35)
+		_canvas.draw_polyline(points, Color(color, 0.28), 1.0, true)
+
+func _draw_interior(records: Variant, color: Color) -> void:
+	if records is Dictionary:
+		for value: Variant in records.values(): _draw_interior(value, color)
+	elif records is Array:
+		for value: Variant in records:
+			if value is Rect2:
+				_world_rect(value, Color(color, 0.12), true)
+			else:
+				_draw_interior(value, color)
+	elif records is PackedVector2Array:
+		_draw_world_stroke(records, color)
+
+

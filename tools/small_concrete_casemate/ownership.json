@@ -1,0 +1,9 @@
+{
+  "id": "small_concrete_casemate",
+  "owner": "fountain-follow-on-concrete-casemate",
+  "label": "Casamata compacta de concreto",
+  "created_utc": "2026-11-06T10:18:28.155704+00:00",
+  "model": "assets/environment_3d/small_concrete_casemate/casamata_concreto.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate, no external credits or engine integration",
+  "scope": "One original compact static rectangular concrete casemate shell, thick grounded floor slab, two solid side walls, front wall divided around one actual horizontal observation slit and rear wall divided around one open centered doorway, thick supported slightly overhanging flat roof. Approximate artistic envelope 4.2 x 3.2 x 2.5 m revisable. All rectangular parts closed convex solids with planar area-contact support, true open doorway and slit verified, hollow unpopulated shell only, not a furnished/inhabitable interior composition. Original local Mixar/bpy script-authored mesh with matte analytic concrete PBR, no external generation or credits. One design intact static state only; no door leaf, weapons, firing systems, embrasure mechanics, people, props, terrain, earth mound, landscape, textures required, logos, inscriptions, physics, collisions, damage simulation or gameplay. Not a real bunker design; no ballistic, blast, shelter, accessibility, weather, structural or safety certification. Distinct from existing guardhouse, electrical cabin, tomb, culvert and tent."
+}

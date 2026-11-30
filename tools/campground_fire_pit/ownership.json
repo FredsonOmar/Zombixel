@@ -1,0 +1,26 @@
+{
+  "asset_id": "campground_fire_pit",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "de89a908e96145a08743dadfbbcfc5d2",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T09:40:12.225579+00:00",
+  "label": "Anel externo de fogueira vazio",
+  "scope": "One original static dry empty outdoor fire-pit ring: grounded low octagonal mineral slab plus eight thick trapezoidal stone wall segments forming a closed octagonal ring with open top and visible recessed slab floor. Nine closed convex pieces, exterior only. Approximate1.6x1.6x.45metres artistic proposal revisable, not safety/load/engineering/heat certification. Each segment bottom whole footprint supported on slab, adjacent radial side faces opposite/contact no volume overlap or same-facing exterior overlay. No fire/embers/ash/wood/grill/food/roof/seats/people/terrain/text/marks/animation/physics/thermal/functional cooking/gameplay/paidservices. Different from rural oven and pedestal grill.",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human acceptance, engine/gameplay integration or paid service. Preserve STOP central engine/regression pause; local offline authoring/resource/render/viewer allowed.",
+  "source_namespace": "tools/campground_fire_pit/",
+  "asset_namespace": "assets/environment_3d/campground_fire_pit/",
+  "output_namespace": "output/campground-fire-pit/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "staging/authoring-01 raw/inventory/recipe/log"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "QA/pipeline/render/publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

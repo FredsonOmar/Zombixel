@@ -1,0 +1,50 @@
+{
+  "file": "plataformas_equilibrio.glb",
+  "sha256": "86d78d31031a11e8ccb7934a4ccfc31f600a402a3a4437a6a57fc5c294e97ff8",
+  "raw_sha256": "5ae9c9c603878236097a0909ae13cc16228bbecca503076bfd895d44bb4571f2",
+  "tangent_correction": "corrected",
+  "method": "original local Mixar/bpy geometry; analytical scalar materials",
+  "meshes": 15,
+  "triangles": 3780,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.850000023841858,
+      0.0,
+      -0.5
+    ],
+    "max": [
+      1.850000023841858,
+      0.5499999895691872,
+      0.5
+    ],
+    "extent": [
+      3.700000047683716,
+      0.5499999895691872,
+      1.0
+    ]
+  },
+  "sources": [],
+  "inventory": "inventory.json",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "d9e493f81e27e1eacbbfd5fd6817851c3c432d4a73312f13cc0c5ed62105998d",
+    "build_all.py": "0c8944a2e4121560dfafe21de90de62dc71c89ec8bc80d74e8f299228e2c14ba",
+    "audit_export.py": "f3a05fc191b4c825d71577041f61ac2e708133f9ecfc35d401cf5c11a9bea36e",
+    "test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5"
+  },
+  "supplementary_validation": {
+    "script": "tools/playground_stepping_pods/validate_design.py",
+    "script_sha256": "d3a95530207e8cb2a42ee6a70d2d59c5339b3ecd19f021a6f015d45f8e124298",
+    "report": "output/playground-stepping-pods/publication-design.json",
+    "report_sha256": "b5c2fb04fc516ac3db90eb41a75f55c3dc2f92b1bfb881c5fa56ef1ac6936329",
+    "model_sha256": "86d78d31031a11e8ccb7934a4ccfc31f600a402a3a4437a6a57fc5c294e97ff8"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

@@ -1,0 +1,41 @@
+{
+  "label": "Galpão de oficina industrial",
+  "sha256": "d713f2882269f66f558fe372e7e1ed99de6f337998ad7e474c739d0780fc23e0",
+  "meshes": 189,
+  "triangles": 2244,
+  "method": "geometria original por script local Mixar/bpy",
+  "scope": "exterior visual sem interior, colisão ou integração",
+  "dimensions_note": "dimensões artísticas propostas em metros",
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/brick_wall_006/brick_wall_006_diff_1k.jpg",
+      "sha256": "4af90c68ddaee080daaa41f3c3d974d47d7549fdf33014d756dd0d6d75622819",
+      "license": "CC0-1.0 Poly Haven; ver assets/residential_quality/PROVENANCE.json"
+    },
+    {
+      "path": "assets/residential_quality/textures/brick_wall_006/brick_wall_006_nor_gl_1k.jpg",
+      "sha256": "de73dbb74d1f686ea79f0d6d150af2aa73b95937cc019b9f37a2db60c4b8e074",
+      "license": "CC0-1.0 Poly Haven; ver assets/residential_quality/PROVENANCE.json"
+    },
+    {
+      "path": "assets/residential_quality/textures/brick_wall_006/brick_wall_006_rough_1k.jpg",
+      "sha256": "851da6fa14f89b810f17ef8898a53c2f316f0969f5d89a802439e4d41eaa8cc6",
+      "license": "CC0-1.0 Poly Haven; ver assets/residential_quality/PROVENANCE.json"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "license": "CC0-1.0 Poly Haven; ver assets/residential_quality/PROVENANCE.json"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "license": "CC0-1.0 Poly Haven; ver assets/residential_quality/PROVENANCE.json"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "license": "CC0-1.0 Poly Haven; ver assets/residential_quality/PROVENANCE.json"
+    }
+  ]
+}

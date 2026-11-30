@@ -1,0 +1,9 @@
+{
+  "id": "elevated_irrigation_flume",
+  "owner": "fountain-follow-on-irrigation-flume",
+  "label": "Canaleta elevada de irrigação seca",
+  "created_utc": "2026-11-06T05:37:57.400337+00:00",
+  "model": "assets/environment_3d/elevated_irrigation_flume/canaleta_irrigacao_elevada.glb",
+  "authorization": "Standing continuous original local static environmental structures; no intermediate aesthetic gate, credits or gameplay integration",
+  "scope": "One original short elevated open-top irrigation flume environmental structure: three grounded transverse mineral footings, paired square piers and supported crossheads at three stations, continuous narrow thick channel floor spanning supports, two raised side walls forming an open U trough, open longitudinal ends without dam/pipe/sluice. Optional clearly expressed construction seams only where geometry actually divided and connected, not extra variants. Artistic envelope about 5.0 x 1.5 x 2.2 m revisable. Matte warm-gray concrete analytic materials, no water, sediment or textures required. Distinct from existing ground culvert, canal sluice, stepped spillway, pipe rack and pedestrian bridge; no walkway or access stairs. No terrain, landscape, water, hydraulic simulation, hidden pipe network, pump, gate, text, markings, logos, people, animation, collisions or gameplay. Original local Mixar/bpy script-authored geometry; not an actual engineering design or replica. No hydraulic capacity, slope/flow, structural span/load, watertightness, accessibility, safety or engineering certification."
+}

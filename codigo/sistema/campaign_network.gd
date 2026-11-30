@@ -1,0 +1,547 @@
+extends Node
+## Private, host-authoritative ENet transport. No world mutations or automatic saves.
+## Eight persistent survivors per campaign: one host + seven guest registry slots.
+## Disconnected guests retain their slot; only token-authenticated rejoin reuses it.
+## host(port, code, bind_address="*"); tests MUST bind 127.0.0.1.
+## join(..., identity="") reclaims ONLY with reconnect_token set to that player's
+## saved token. Store get_local_credentials() privately on that client's device;
+## host saves export_identity_registry() privately alongside the campaign. Neither
+## belongs in snapshots/invites/logs. Import the registry before host(). Host local
+## identity can be restored by setting local_identity before host().
+## ENet is not encrypted: invitations/tokens require a trusted LAN/VPN; no Steam,
+## NAT traversal, WAN relay or host migration is provided. Firewall/UDP forwarding
+## is needed for direct WAN. Authentication does not secure hostile-network sniffing.
+## voice_received on HOST is a routing REQUEST, never permission to play. The world
+## validates distance/radio/charge, then calls route_voice(source,pcm,radio,audience).
+## voice_playback is authorized local playback (also for the host). Clients receive
+## voice_playback ONLY; voice_received is exclusively the host's uplink request.
+## Never auto-relay voice_received.
+## Public signal error_occurred(reason) surfaces asynchronous failures; methods
+## return Error for synchronous failure. peer_left never destroys a survivor.
+## Reference APIs: docs.godotengine.org/en/stable/classes/{class_enetmultiplayerpeer,
+## class_scenemultiplayer,class_crypto}.html (checked against Godot 4.7.2).
+
+signal peer_joined(peer_id: int, identity: String)
+signal peer_left(peer_id: int, identity: String)
+signal command_received(peer_id: int, command: Dictionary)
+signal snapshot_received(state: Dictionary)
+signal session_closed(reason: String)
+signal voice_received(peer_id: int, pcm: PackedByteArray, radio: bool)
+signal voice_playback(peer_id: int, pcm: PackedByteArray, radio: bool)
+signal error_occurred(reason: String)
+signal identity_ready(identity: String)
+signal credentials_changed
+
+const MAX_PLAYERS := 8
+const MAX_COMMAND_BYTES := 4096
+const MAX_SNAPSHOT_BYTES := 196608
+const MAX_AUTH_BYTES := 2048
+const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
+const AUTH_TIMEOUT := 3.0
+const CONNECT_TIMEOUT := 7.0
+const PROTOCOL := 1
+
+var is_host := false
+var active := false
+var local_identity := ""
+var reconnect_token := ""
+var peers: Dictionary = {}
+var last_error := ""
+var _api: SceneMultiplayer
+var _enet: ENetMultiplayerPeer
+var _code := ""
+var _port := 27970
+var _registry: Dictionary = {} # identity -> SHA256(token) hex, not published.
+var _challenges: Dictionary = {}
+var _accepted: Dictionary = {}
+var _pending_hashes: Dictionary = {} # New survivors commit only after auth completes.
+var _rates: Dictionary = {}
+var _joining := false
+var _deadline := 0
+var _closing := false
+var _close_deadline := 0
+var _crypto := Crypto.new()
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+func host(port: int = 27970, code: String = "", bind_address: String = "*") -> Error:
+	if _enet != null:
+		return _fail(ERR_ALREADY_IN_USE, "Session already open")
+	if port < 1 or port > 65535 or code.length() > 128 or (bind_address != "*" and not bind_address.is_valid_ip_address()):
+		return _fail(ERR_INVALID_PARAMETER, "Invalid host address, port or code")
+	if not local_identity.is_empty() and (not _hex(local_identity, 32) or _registry.has(local_identity)):
+		return _fail(ERR_INVALID_DATA, "Host identity must be valid and excluded from guest registry")
+	_code = code if not code.is_empty() else _random(12)
+	_port = port
+	_prepare(true)
+	_enet.set_bind_ip(bind_address)
+	var result := _enet.create_server(port, MAX_PLAYERS - 1, 3)
+	if result != OK:
+		_teardown()
+		return _fail(result, "Cannot create ENet host")
+	_api.multiplayer_peer = _enet
+	is_host = true
+	active = true
+	if local_identity.is_empty():
+		local_identity = _random(16)
+	peers[1] = local_identity
+	identity_ready.emit(local_identity)
+	peer_joined.emit(1, local_identity)
+	return OK
+
+func join(address: String, port: int, code: String, identity: String = "") -> Error:
+	if _enet != null:
+		return _fail(ERR_ALREADY_IN_USE, "Session already open")
+	if not address.is_valid_ip_address() or port < 1 or port > 65535 or code.is_empty() or code.length() > 128:
+		return _fail(ERR_INVALID_PARAMETER, "An IP address, port and access code are required")
+	if not identity.is_empty() and (not _hex(identity, 32) or not _hex(reconnect_token, 64)):
+		return _fail(ERR_UNAUTHORIZED, "Saved survivor requires its own reconnect token")
+	local_identity = identity
+	_code = code
+	_prepare(false)
+	var result := _enet.create_client(address, port, 3)
+	if result != OK:
+		_teardown()
+		return _fail(result, "Cannot create ENet client")
+	_api.multiplayer_peer = _enet
+	_joining = true
+	_deadline = Time.get_ticks_msec() + int(CONNECT_TIMEOUT * 1000)
+	return OK
+
+func _prepare(server: bool) -> void:
+	is_host = server
+	_closing = false
+	_api = SceneMultiplayer.new()
+	_api.root_path = get_path()
+	_api.server_relay = false
+	_api.allow_object_decoding = false
+	_api.auth_timeout = AUTH_TIMEOUT
+	_api.auth_callback = _authenticate
+	_api.peer_authenticating.connect(_authenticating)
+	_api.peer_authentication_failed.connect(_auth_failed)
+	_api.peer_connected.connect(_connected)
+	_api.peer_disconnected.connect(_disconnected)
+	_api.peer_packet.connect(_packet)
+	_api.connection_failed.connect(_connection_failed)
+	_api.server_disconnected.connect(_server_left)
+	_enet = ENetMultiplayerPeer.new()
+	# Explicitly polled private API; no global SceneTree multiplayer replacement.
+
+func _process(_delta: float) -> void:
+	if _api == null:
+		return
+	if _closing and Time.get_ticks_msec() >= _close_deadline:
+		_teardown()
+		return
+	var result := _api.poll()
+	if result != OK:
+		_fail(result, "ENet polling failed")
+		_end("Network polling failed")
+		return
+	if _joining and Time.get_ticks_msec() >= _deadline:
+		_fail(ERR_TIMEOUT, "Connection/authentication timed out or session full")
+		_end("Connection timed out")
+
+func _authenticating(id: int) -> void:
+	if not is_host:
+		return
+	if _closing or peers.size() + _accepted.size() >= MAX_PLAYERS:
+		_reject(id, "Session full")
+		return
+	var nonce := _random(32)
+	_challenges[id] = nonce
+	_auth_send(id, {"type": "challenge", "nonce": nonce, "version": PROTOCOL})
+
+func _auth_send(id: int, data: Dictionary) -> void:
+	var result := _api.send_auth(id, JSON.stringify(data).to_utf8_buffer())
+	if result != OK:
+		_fail(result, "Authentication send failed")
+
+func _authenticate(id: int, bytes: PackedByteArray) -> void:
+	if bytes.size() > MAX_AUTH_BYTES:
+		_reject(id, "Authentication packet too large")
+		return
+	var value = JSON.parse_string(bytes.get_string_from_utf8())
+	if not value is Dictionary or value.get("version", PROTOCOL) != PROTOCOL:
+		_reject(id, "Invalid authentication protocol")
+		return
+	var kind = value.get("type", "")
+	if is_host:
+		if kind != "proof" or not _challenges.has(id) or _accepted.has(id):
+			_reject(id, "Unexpected authentication proof")
+			return
+		var nonce: String = _challenges[id]
+		var identity = value.get("identity", "")
+		if not identity is String or (identity != "" and not _hex(identity, 32)):
+			_reject(id, "Invalid survivor identity")
+			return
+		var expected := _proof(_code.sha256_buffer(), nonce + ":code:" + identity)
+		if not _secure_equal(expected, value.get("code_proof", "")):
+			_reject(id, "Access code rejected")
+			return
+		var token := ""
+		if identity != "":
+			if not _registry.has(identity) or peers.values().has(identity) or _accepted.values().has(identity):
+				_reject(id, "Survivor unavailable")
+				return
+			expected = _proof(String(_registry[identity]).hex_decode(), nonce + ":survivor:" + identity)
+			if not _secure_equal(expected, value.get("identity_proof", "")):
+				_reject(id, "Survivor token rejected")
+				return
+		else:
+			if _registry.size() + _pending_hashes.size() >= MAX_PLAYERS - 1:
+				_reject(id, "Campaign already has eight persistent survivors")
+				return
+			# Only the host chooses new identity; a name alone never reclaims one.
+			identity = _random(16)
+			token = _random(32)
+			_pending_hashes[id] = token.sha256_text()
+		_accepted[id] = identity
+		_auth_send(id, {"type": "accepted", "identity": identity, "token": token, "host_identity": local_identity})
+		var result := _api.complete_auth(id)
+		if result != OK:
+			_fail(result, "Host complete_auth failed")
+	else:
+		if id != 1:
+			return
+		if kind == "challenge":
+			var nonce = value.get("nonce", "")
+			if not nonce is String or not _hex(nonce, 64):
+				_reject(id, "Invalid host challenge")
+				return
+			_auth_send(1, {"type": "proof", "identity": local_identity,
+				"code_proof": _proof(_code.sha256_buffer(), nonce + ":code:" + local_identity),
+				"identity_proof": _proof(reconnect_token.sha256_buffer(), nonce + ":survivor:" + local_identity)})
+		elif kind == "accepted":
+			var identity = value.get("identity", "")
+			var token = value.get("token", "")
+			var host_identity = value.get("host_identity", "")
+			if not _hex(identity, 32) or not _hex(host_identity, 32) or (local_identity != "" and local_identity != identity) or (token != "" and not _hex(token, 64)) or (local_identity == "" and token == ""):
+				_reject(id, "Invalid host acceptance")
+				return
+			local_identity = identity
+			if token != "":
+				reconnect_token = token
+			peers[1] = host_identity
+			var result := _api.complete_auth(1)
+			if result != OK:
+				_fail(result, "Client complete_auth failed")
+		elif kind == "rejected":
+			_fail(ERR_UNAUTHORIZED, str(value.get("reason", "Authentication rejected")))
+			call_deferred("_end", "Authentication rejected")
+		else:
+			_reject(id, "Unexpected host authentication packet")
+
+func _reject(id: int, reason: String) -> void:
+	_fail(ERR_UNAUTHORIZED, reason)
+	if _api != null and _api.get_authenticating_peers().has(id):
+		_auth_send(id, {"type": "rejected", "reason": reason})
+		_disconnect_later(id)
+
+func _disconnect_later(id: int) -> void:
+	var saved_api := _api
+	await get_tree().create_timer(0.15).timeout
+	if saved_api != null and saved_api == _api and (_api.get_authenticating_peers().has(id) or _api.get_peers().has(id)):
+		_api.disconnect_peer(id)
+
+func _auth_failed(id: int) -> void:
+	_challenges.erase(id)
+	_accepted.erase(id)
+	_pending_hashes.erase(id)
+	_fail(ERR_UNAUTHORIZED, "Peer authentication failed or timed out")
+	if not is_host:
+		call_deferred("_end", "Authentication failed")
+
+func _connected(id: int) -> void:
+	if is_host:
+		if not _accepted.has(id):
+			_api.disconnect_peer(id)
+			return
+		peers[id] = _accepted[id]
+		if _pending_hashes.has(id):
+			_registry[peers[id]] = _pending_hashes[id]
+			_pending_hashes.erase(id)
+			credentials_changed.emit()
+		_accepted.erase(id)
+		_challenges.erase(id)
+		peer_joined.emit(id, peers[id])
+		_publish_roster()
+	else:
+		active = true
+		_joining = false
+		peers[_enet.get_unique_id()] = local_identity
+		identity_ready.emit(local_identity)
+		credentials_changed.emit()
+		peer_joined.emit(id, str(peers.get(id, "")))
+
+func _disconnected(id: int) -> void:
+	var identity: String = peers.get(id, "")
+	peers.erase(id)
+	_rates.erase(str(id) + ":command")
+	_rates.erase(str(id) + ":voice")
+	if identity != "":
+		peer_left.emit(id, identity)
+	if is_host and not _closing:
+		_publish_roster()
+
+func _connection_failed() -> void:
+	_fail(ERR_CANT_CONNECT, "ENet connection failed")
+	call_deferred("_end", "Connection failed")
+
+func _server_left() -> void:
+	call_deferred("_end", "Host disconnected; no migration")
+
+func _publish_roster() -> void:
+	for id in peers:
+		if id != 1:
+			_send(id, {"type": "roster", "peers": peers})
+
+func submit(command: Dictionary) -> Error:
+	if not active or _closing:
+		return _fail(ERR_UNAVAILABLE, "No active session")
+	if not _valid(command) or var_to_bytes(command).size() > MAX_COMMAND_BYTES:
+		return _fail(ERR_INVALID_DATA, "Command too large or invalid")
+	if is_host:
+		command_received.emit(1, command.duplicate(true))
+		return OK
+	return _send(1, {"type": "command", "data": command})
+
+func send_snapshot(peer_id: int, state: Dictionary) -> Error:
+	# Personalized fog/session/chunks belong only to this authenticated recipient.
+	if not active or not is_host or _closing:
+		return _fail(ERR_UNAUTHORIZED, "Only active host publishes snapshots")
+	if peer_id == 1 or not peers.has(peer_id):
+		return _fail(ERR_INVALID_PARAMETER, "Snapshot recipient is not an authenticated client")
+	if not _valid(state) or var_to_bytes(state).size() > MAX_SNAPSHOT_BYTES:
+		return _fail(ERR_INVALID_DATA, "Snapshot too large or invalid")
+	return _send(peer_id, {"type": "snapshot", "data": state}, 2)
+
+func broadcast_snapshot(state: Dictionary) -> Error:
+	if not active or not is_host or _closing:
+		return _fail(ERR_UNAUTHORIZED, "Only active host publishes snapshots")
+	if not _valid(state) or var_to_bytes(state).size() > MAX_SNAPSHOT_BYTES:
+		return _fail(ERR_INVALID_DATA, "Snapshot too large or invalid")
+	for id in peers:
+		if id != 1:
+			var result := _send(id, {"type": "snapshot", "data": state}, 2)
+			if result != OK:
+				return result
+	return OK
+
+func send_voice(pcm: PackedByteArray, radio: bool) -> Error:
+	if not active or _closing:
+		return _fail(ERR_UNAVAILABLE, "No active voice session")
+	if not _valid_pcm(pcm):
+		return _fail(ERR_INVALID_DATA, "Voice must be bounded PCM16 mono")
+	if is_host:
+		voice_received.emit(1, pcm, radio)
+		return OK
+	return _send(1, {"type": "voice", "pcm": pcm, "radio": radio}, 1, true)
+
+func route_voice(source: int, pcm: PackedByteArray, radio: bool, audience: Array) -> Error:
+	# World supplies a validated audience, never a client-supplied recipient list.
+	if not active or not is_host or not peers.has(source) or not _valid_pcm(pcm) or audience.size() > MAX_PLAYERS:
+		return _fail(ERR_INVALID_PARAMETER, "Invalid host voice route")
+	for target in audience:
+		if not target is int or not peers.has(target):
+			return _fail(ERR_INVALID_PARAMETER, "Voice audience includes unauthenticated listener")
+	var seen: Dictionary = {}
+	for target in audience:
+		if target == source or seen.has(target):
+			continue
+		seen[target] = true
+		if target == 1:
+			voice_playback.emit(source, pcm, radio)
+		else:
+			var result := _send(target, {"type": "voice_relay", "source": source, "pcm": pcm, "radio": radio}, 1, true)
+			if result != OK:
+				return result
+	return OK
+
+func _send(id: int, data: Dictionary, channel: int = 0, unreliable: bool = false) -> Error:
+	if _api == null:
+		return _fail(ERR_UNAVAILABLE, "Network closed")
+	var result := _api.send_bytes(var_to_bytes(data), id, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED if unreliable else MultiplayerPeer.TRANSFER_MODE_RELIABLE, channel)
+	if result != OK:
+		return _fail(result, "Network packet send failed")
+	return OK
+
+func _packet(id: int, bytes: PackedByteArray) -> void:
+	if not active or _closing or not peers.has(id) or (not is_host and id != 1):
+		_fail(ERR_UNAUTHORIZED, "Packet sender is not authenticated authority")
+		return
+	if bytes.size() > MAX_SNAPSHOT_BYTES + 1024 or bytes.size() < 4 or (is_host and bytes.size() > MAX_COMMAND_BYTES + 1024):
+		_fail(ERR_INVALID_DATA, "Incoming packet exceeds bound")
+		return
+	# Object decoding is deliberately disabled; no resource loading/RPC execution.
+	var data = bytes_to_var(bytes)
+	if not data is Dictionary or not _valid(data):
+		_fail(ERR_INVALID_DATA, "Invalid packet data")
+		return
+	var kind = data.get("type", "")
+	if is_host:
+		if kind == "command" and data.get("data") is Dictionary and var_to_bytes(data.data).size() <= MAX_COMMAND_BYTES and _rate(id, "command", 90):
+			# Identity/position in payload have NO authority; world uses peers[id].
+			command_received.emit(id, data.data)
+		elif kind == "voice" and data.get("pcm") is PackedByteArray and data.get("radio") is bool and _valid_pcm(data.pcm) and _rate(id, "voice", 65):
+			voice_received.emit(id, data.pcm, data.radio)
+		else:
+			_fail(ERR_UNAUTHORIZED, "Client packet rejected: invalid type, size or rate")
+	else:
+		if kind == "snapshot" and data.get("data") is Dictionary and var_to_bytes(data.data).size() <= MAX_SNAPSHOT_BYTES:
+			snapshot_received.emit(data.data)
+		elif kind == "roster" and data.get("peers") is Dictionary and _valid_roster(data.peers):
+			var old := peers.duplicate()
+			peers = data.peers
+			for member in old:
+				if not peers.has(member):
+					peer_left.emit(member, old[member])
+			for member in peers:
+				if not old.has(member):
+					peer_joined.emit(member, peers[member])
+		elif kind == "voice_relay" and data.get("source") is int and peers.has(data.source) and data.get("pcm") is PackedByteArray and data.get("radio") is bool and _valid_pcm(data.pcm):
+			voice_playback.emit(data.source, data.pcm, data.radio)
+		elif kind == "close":
+			call_deferred("_end", "Host closed session")
+		else:
+			_fail(ERR_INVALID_DATA, "Invalid host packet")
+
+func _rate(id: int, kind: String, limit: int) -> bool:
+	var key := str(id) + ":" + kind
+	var second := Time.get_ticks_msec() / 1000
+	var entry: Array = _rates.get(key, [second, 0])
+	if entry[0] != second:
+		entry = [second, 0]
+	entry[1] += 1
+	_rates[key] = entry
+	return entry[1] <= limit
+
+func _valid(value: Variant, depth: int = 0) -> bool:
+	if depth > 12:
+		return false
+	match typeof(value):
+		TYPE_NIL, TYPE_BOOL, TYPE_INT:
+			return true
+		TYPE_FLOAT:
+			return is_finite(value)
+		TYPE_STRING, TYPE_STRING_NAME:
+			return value.length() <= MAX_SNAPSHOT_BYTES
+		TYPE_VECTOR2:
+			return value.is_finite()
+		TYPE_VECTOR3:
+			return value.is_finite()
+		TYPE_PACKED_BYTE_ARRAY:
+			return value.size() <= MAX_SNAPSHOT_BYTES
+		TYPE_ARRAY:
+			if value.size() > 8192:
+				return false
+			for item in value:
+				if not _valid(item, depth + 1):
+					return false
+			return true
+		TYPE_DICTIONARY:
+			if value.size() > 4096:
+				return false
+			for key in value:
+				if not (key is String or key is StringName or key is int) or not _valid(key, depth + 1) or not _valid(value[key], depth + 1):
+					return false
+			return true
+	return false
+
+func _valid_roster(roster: Dictionary) -> bool:
+	if roster.is_empty() or roster.size() > MAX_PLAYERS or not roster.has(1) or not roster.has(_enet.get_unique_id()) or roster.get(_enet.get_unique_id()) != local_identity:
+		return false
+	var identities: Array = []
+	for id in roster:
+		if not id is int or id <= 0 or not _hex(roster[id], 32) or identities.has(roster[id]):
+			return false
+		identities.append(roster[id])
+	return true
+
+func _valid_pcm(pcm: PackedByteArray) -> bool:
+	return not pcm.is_empty() and pcm.size() <= MAX_PCM_BYTES and pcm.size() % 2 == 0
+
+func invite(address: String = "127.0.0.1") -> String:
+	if not is_host or not active or not address.is_valid_ip_address():
+		_fail(ERR_UNAVAILABLE, "No host invitation available")
+		return ""
+	return ("[%s]:%d#%s" if address.contains(":") else "%s:%d#%s") % [address, _port, _code]
+
+func get_local_credentials() -> Dictionary:
+	return {"identity": local_identity, "token": reconnect_token}
+
+func export_identity_registry() -> Dictionary:
+	return _registry.duplicate(true)
+
+func import_identity_registry(registry: Dictionary) -> Error:
+	if _enet != null or registry.size() > MAX_PLAYERS - 1:
+		return _fail(ERR_INVALID_PARAMETER, "Restore at most seven guest identities before opening session")
+	for identity in registry:
+		if not _hex(identity, 32) or not _hex(registry[identity], 64) or identity == local_identity:
+			return _fail(ERR_INVALID_DATA, "Invalid survivor credential registry")
+	_registry = registry.duplicate(true)
+	return OK
+
+func close_session() -> void:
+	if _enet == null or _closing:
+		return
+	_closing = true
+	_joining = false
+	if is_host:
+		for id in peers:
+			if id != 1:
+				_send(id, {"type": "close"})
+		# Give reliable close packet time to leave; caller can save synchronously
+		# on session_closed, before node disposal. Also handles abrupt host death.
+		_close_deadline = Time.get_ticks_msec() + 250
+		active = false
+		session_closed.emit("Host closed session")
+	else:
+		_end("Left session")
+
+func _end(reason: String) -> void:
+	if _enet == null:
+		return
+	_teardown()
+	session_closed.emit(reason)
+
+func _teardown() -> void:
+	active = false
+	_joining = false
+	_closing = false
+	if _enet != null:
+		_enet.close()
+	_enet = null
+	_api = null
+	peers.clear()
+	_challenges.clear()
+	_accepted.clear()
+	_pending_hashes.clear()
+	_rates.clear()
+
+func _exit_tree() -> void:
+	if _enet != null:
+		_teardown()
+
+func _random(count: int) -> String:
+	return _crypto.generate_random_bytes(count).hex_encode()
+
+func _proof(key: PackedByteArray, message: String) -> String:
+	return _crypto.hmac_digest(HashingContext.HASH_SHA256, key, message.to_utf8_buffer()).hex_encode()
+
+func _secure_equal(expected: String, actual: Variant) -> bool:
+	return _hex(actual, 64) and _crypto.constant_time_compare(expected.to_utf8_buffer(), String(actual).to_utf8_buffer())
+
+func _hex(value: Variant, length: int) -> bool:
+	if not value is String or value.length() != length:
+		return false
+	for c in value:
+		if not c in "0123456789abcdef":
+			return false
+	return true
+
+func _fail(code: Error, reason: String) -> Error:
+	last_error = reason
+	error_occurred.emit(reason)
+	return code

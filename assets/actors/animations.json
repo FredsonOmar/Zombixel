@@ -1,0 +1,108 @@
+{
+  "size": [
+    40,
+    48
+  ],
+  "pivot": [
+    20,
+    44
+  ],
+  "animations": {
+    "idle_south": {
+      "row": 0,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "idle_east": {
+      "row": 1,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "idle_north": {
+      "row": 2,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "idle_west": {
+      "row": 3,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "walk_south": {
+      "row": 4,
+      "frames": 8,
+      "fps": 12,
+      "loop": true
+    },
+    "walk_east": {
+      "row": 5,
+      "frames": 8,
+      "fps": 12,
+      "loop": true
+    },
+    "walk_north": {
+      "row": 6,
+      "frames": 8,
+      "fps": 12,
+      "loop": true
+    },
+    "walk_west": {
+      "row": 7,
+      "frames": 8,
+      "fps": 12,
+      "loop": true
+    },
+    "attack_south": {
+      "row": 8,
+      "frames": 6,
+      "fps": 20,
+      "loop": false
+    },
+    "attack_east": {
+      "row": 9,
+      "frames": 6,
+      "fps": 20,
+      "loop": false
+    },
+    "attack_north": {
+      "row": 10,
+      "frames": 6,
+      "fps": 20,
+      "loop": false
+    },
+    "attack_west": {
+      "row": 11,
+      "frames": 6,
+      "fps": 20,
+      "loop": false
+    },
+    "hurt_south": {
+      "row": 12,
+      "frames": 3,
+      "fps": 14,
+      "loop": false
+    },
+    "hurt_east": {
+      "row": 13,
+      "frames": 3,
+      "fps": 14,
+      "loop": false
+    },
+    "hurt_north": {
+      "row": 14,
+      "frames": 3,
+      "fps": 14,
+      "loop": false
+    },
+    "hurt_west": {
+      "row": 15,
+      "frames": 3,
+      "fps": 14,
+      "loop": false
+    }
+  }
+}

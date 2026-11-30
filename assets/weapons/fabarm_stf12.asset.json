@@ -1,0 +1,53 @@
+{
+  "id": "fabarm-stf12",
+  "label": "Fabarm STF/12 Compact F.E. · estudo autoral",
+  "revision": 1,
+  "status": "awaiting_visual_approval",
+  "file": "assets/weapons/fabarm_stf12.glb",
+  "recipe": "tools/build_fabarm_stf12_reference.py",
+  "recipe_sha256": "d3b0b77c3be0fce18378a400d0adad9d090b0d3534ef2d35c54811614e9c8d31",
+  "helper": "tools/build_ak47_classic.py",
+  "helper_sha256": "fec1d778cbd1f16dbbb7fc6bea294a7afe42a7f248512e7dac898e7ab8be6a5a",
+  "source": "Local explicitly authored exterior geometry in Python; no generative AI service or imported mesh",
+  "reference_images": [
+    {
+      "path": "C:\\Users\\Freds\\Downloads\\Referencias-3D\\Armas\\Fabarm-STF-12-Compact-FE\\STF12-Compact-FE-oficial.png",
+      "sha256": "700d683b14e293938466a24bb6b1b35053bc7fe3a71adbf40946cdef7d4bc9db",
+      "view": "Official single side profile; inspected before authoring"
+    }
+  ],
+  "source_notes": {
+    "path": "C:\\Users\\Freds\\Downloads\\Referencias-3D\\Armas\\Fabarm-STF-12-Compact-FE\\FONTES.txt",
+    "sha256": "c7083831857c450c8a6f09f4a2048599855108f85a37e7f65eb75e4b46b51341"
+  },
+  "units": "Arbitrary art units; silhouette coordinates estimated from reference pixels; depth artist-estimated",
+  "branding": "No logos, serial numbers, trademarks, lettering or copied texture pixels",
+  "runtime_integrated": false,
+  "stock_pose": "Extended folding-type skeletal stock; unrigged",
+  "meshes": 233,
+  "triangles": 31848,
+  "modules": [
+    "Stock",
+    "Receiver",
+    "Grip",
+    "TriggerGuard",
+    "ForeEnd",
+    "BarrelExterior",
+    "RailAndSights",
+    "Controls"
+  ],
+  "sha256": "6d7dbec3ea9f181417b2beaa3d29f94cdefd3c5308b1e1ec29c13d381a751037",
+  "bytes": 2809108,
+  "validation": {
+    "asset_preview_server.validate_glb": 233,
+    "reference_unchanged": true
+  },
+  "limitations": [
+    "Nonfunctional exterior game prop, not a mechanically accurate replica",
+    "Single side reference; hidden side and depth are approximate",
+    "Exact catalog barrel-length variant is not identified by the source photo",
+    "Stock hinge is decorative and extended; no folding animation or rig",
+    "Muzzle and other recesses are shallow and closed; no functional internal geometry",
+    "No gameplay integration, physics, icon, collision, LODs or user visual approval"
+  ]
+}

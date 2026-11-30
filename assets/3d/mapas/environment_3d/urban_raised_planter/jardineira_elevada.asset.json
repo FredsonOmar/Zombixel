@@ -1,0 +1,50 @@
+{
+  "file": "jardineira_elevada.glb",
+  "sha256": "29c165ad1384c8c9e81bafb6b31f88479fc6246ecc677539a930526968450cf1",
+  "raw_sha256": "4d196e65c57c41ad350926768316a72ab8b9627a1f5e7e6b18596be3987dec1c",
+  "method": "original local Mixar/bpy script geometry; two analytical scalar materials, no maps",
+  "meshes": 9,
+  "triangles": 108,
+  "bounds_gltf_y_up": {
+    "min": [
+      -0.900000000372529,
+      0.0,
+      -0.4000000059604645
+    ],
+    "max": [
+      0.900000000372529,
+      0.8499999940395355,
+      0.4000000059604645
+    ],
+    "extent": [
+      1.800000000745058,
+      0.8499999940395355,
+      0.800000011920929
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "d7dbbb4a9026048f6e8d29c236a15d5b3643e1764fbb38701825f60a778402cb",
+    "build_all.py": "7495e851a8d6a89a27ef6f48526b77f6bdee1e74b8b42262d9136f65a467b0dd",
+    "audit_export.py": "fc07e4566ba841dcb86c1745bcf4229a1fba474997e2096a19db5c8df2dc7f9f",
+    "test_geometry.py": "91e7f8ef2204efc7ef19c89b19a3f3b06cc524158b80d9d19cf3a927e27c4b5d"
+  },
+  "dependency_hashes": {
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "supplementary_validation": {
+    "script": "tools/urban_raised_planter/validate_complete_slice.py",
+    "script_sha256": "8b34703c7c8b0e849e1aa6c113b0f9bba0a2018f1ad8786d8353ad447cc19ef0",
+    "report": "output/urban-raised-planter/publication-supplement.json",
+    "report_sha256": "e010b77f70e53f861cda8a3f4dae8a1cf37fe8a3337cd6625cd567ec2751f967",
+    "model_sha256": "29c165ad1384c8c9e81bafb6b31f88479fc6246ecc677539a930526968450cf1"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

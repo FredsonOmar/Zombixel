@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "asset_id": "workshop_service_batch",
+  "owner": "workshop-shed-approved-follow-on-continuous-service",
+  "created_at": 1793936024.6133604,
+  "scope": "original static workshop service props only; no gameplay or prior-asset edits",
+  "approval_waiver": "user: faça sem parar; continue sequentially without per-model approval; aesthetic acceptance remains pending"
+}

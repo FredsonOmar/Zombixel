@@ -1,0 +1,375 @@
+{
+  "double_closed": {
+    "sha256": "a6f7f32b2f9d53260301c58eb37f9412b3e77f18fb4afc6c731bb549764d8182",
+    "bounds_mixar_xyz_m": [
+      [
+        -0.95,
+        0.95
+      ],
+      [
+        -0.075,
+        0.075
+      ],
+      [
+        0.0,
+        2.2
+      ]
+    ],
+    "mesh_objects": 39,
+    "pivot_nodes": {
+      "HingePivot_0": {
+        "location": [
+          -0.874,
+          -0.035,
+          0.0
+        ],
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          -0.874,
+          0.0,
+          1.0,
+          0.0,
+          -0.035,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "HingePivot_1": {
+        "location": [
+          0.874,
+          -0.035,
+          0.0
+        ],
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          0.874,
+          0.0,
+          1.0,
+          0.0,
+          -0.035,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    }
+  },
+  "double_open": {
+    "sha256": "52f211e00bfa15ef9f614edc774f136da3b94cc9ff736af61da212943ddbd66a",
+    "bounds_mixar_xyz_m": [
+      [
+        -0.95,
+        0.95
+      ],
+      [
+        -0.9025,
+        0.075
+      ],
+      [
+        0.0,
+        2.2
+      ]
+    ],
+    "mesh_objects": 39,
+    "pivot_nodes": {
+      "HingePivot_0": {
+        "location": [
+          -0.874,
+          -0.035,
+          0.0
+        ],
+        "matrix_world": [
+          -0.0,
+          1.0,
+          0.0,
+          -0.874,
+          -1.0,
+          -0.0,
+          0.0,
+          -0.035,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      },
+      "HingePivot_1": {
+        "location": [
+          0.874,
+          -0.035,
+          0.0
+        ],
+        "matrix_world": [
+          -0.0,
+          -1.0,
+          0.0,
+          0.874,
+          1.0,
+          -0.0,
+          0.0,
+          -0.035,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    }
+  },
+  "fire_closed": {
+    "sha256": "adc174a3b73ef8fbe8eb39ac68c643cf45e5760499b5a47d4925103ba9a848d3",
+    "bounds_mixar_xyz_m": [
+      [
+        -0.54,
+        0.54
+      ],
+      [
+        -0.1075,
+        0.1075
+      ],
+      [
+        0.0,
+        2.2
+      ]
+    ],
+    "mesh_objects": 15,
+    "pivot_nodes": {
+      "HingePivot_0": {
+        "location": [
+          -0.464,
+          -0.035,
+          0.0
+        ],
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          -0.464,
+          0.0,
+          1.0,
+          0.0,
+          -0.035,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    }
+  },
+  "fire_open": {
+    "sha256": "8aec4cd3c6ede883619989d432538843611880cb42a9110945088fcef52accd8",
+    "bounds_mixar_xyz_m": [
+      [
+        -0.54,
+        0.54
+      ],
+      [
+        -0.95,
+        0.075
+      ],
+      [
+        0.0,
+        2.2
+      ]
+    ],
+    "mesh_objects": 15,
+    "pivot_nodes": {
+      "HingePivot_0": {
+        "location": [
+          -0.464,
+          -0.035,
+          0.0
+        ],
+        "matrix_world": [
+          -0.0,
+          1.0,
+          0.0,
+          -0.464,
+          -1.0,
+          -0.0,
+          0.0,
+          -0.035,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    }
+  },
+  "room_closed": {
+    "sha256": "833c2f0e0d48f8ecd637f4af15f2551c8e5bfe2f97f5546021799cc49b4759d9",
+    "bounds_mixar_xyz_m": [
+      [
+        -0.54,
+        0.54
+      ],
+      [
+        -0.075,
+        0.075
+      ],
+      [
+        0.0,
+        2.2
+      ]
+    ],
+    "mesh_objects": 21,
+    "pivot_nodes": {
+      "HingePivot_0": {
+        "location": [
+          -0.464,
+          -0.035,
+          0.0
+        ],
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          -0.464,
+          0.0,
+          1.0,
+          0.0,
+          -0.035,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    }
+  },
+  "room_damaged": {
+    "sha256": "e0d69d70947fc26615f029046c73200d9ffa6c2a34e18dcc04254bf183e14b95",
+    "bounds_mixar_xyz_m": [
+      [
+        -0.54,
+        0.54
+      ],
+      [
+        -0.075,
+        0.075
+      ],
+      [
+        0.0,
+        2.2
+      ]
+    ],
+    "mesh_objects": 21,
+    "pivot_nodes": {
+      "HingePivot_0": {
+        "location": [
+          -0.464,
+          -0.035,
+          0.0
+        ],
+        "matrix_world": [
+          1.0,
+          0.0,
+          0.0,
+          -0.464,
+          0.0,
+          1.0,
+          0.0,
+          -0.035,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    }
+  },
+  "room_open": {
+    "sha256": "8cecde0ac1a004e2c99075880eefa3f6d81f56c3d4ba167f0e0f82e6f3f1db3c",
+    "bounds_mixar_xyz_m": [
+      [
+        -0.54,
+        0.54
+      ],
+      [
+        -0.95,
+        0.075
+      ],
+      [
+        0.0,
+        2.2
+      ]
+    ],
+    "mesh_objects": 21,
+    "pivot_nodes": {
+      "HingePivot_0": {
+        "location": [
+          -0.464,
+          -0.035,
+          0.0
+        ],
+        "matrix_world": [
+          -0.0,
+          1.0,
+          0.0,
+          -0.464,
+          -1.0,
+          -0.0,
+          0.0,
+          -0.035,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    }
+  },
+  "checks": [
+    "PASS: seven actual GLBs imported into Mixar",
+    "PASS: frame world transforms match across closed/open for each structure",
+    "PASS: hinge pivot node transform differs between states"
+  ],
+  "limitations": [
+    "No collision or clearance assertions, hardware support tests, opening raycasts, visual inspection or Godot acceptance."
+  ]
+}

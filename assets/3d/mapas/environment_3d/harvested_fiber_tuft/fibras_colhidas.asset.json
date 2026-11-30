@@ -1,0 +1,35 @@
+{
+  "asset_id": "harvested_fiber_tuft",
+  "label": "Fibras colhidas",
+  "sha256": "9670c20337bb53d1bc29369b7bb3b832bc14b2420b166c4c90204f3f47e32230",
+  "meshes": 9,
+  "triangles": 1260,
+  "bytes": 198124,
+  "images": 0,
+  "dimensions_m_z_up": [
+    0.14999999850988388,
+    0.038438696414232254,
+    0.0012000000569969416
+  ],
+  "sources": [],
+  "method": "Original local scripted Mixar/bpy nine loose tapered wavy fiber strips; two analytical finishes, no images or source plant/species claim",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/harvested_fiber_tuft/publish.py": "122481203a97d7912db8c94c3df85a4807aa21e9c2b1b9c3a130b2c5bfa543bf",
+    "tools/harvested_fiber_tuft/check_geometry.py": "0f3f606b0c3b2a6757c609889c3b8f1611f5f9fc158eb19846f9f3580e92e0dc",
+    "tools/rural_fence_stile/planar_common.py": "e3286bec91b322f844f87be04a8d6b2c0552c216a64535bbefa65f30ebcd5cef",
+    "tools/transfer_hose_prop/check_geometry.py": "3679b88596083882140e1b411e1c215864724bf4a8c3ff04a9e8ee6b4eeef5c1",
+    "tools/rural_fence_stile/contact_common.py": "7eb9adfd3ad91b0bf6b6a700eee946aa66576f1a12a63d716179113f9ece4ab3",
+    "tools/bulk_material_storage_bays/test_joints.py": "9f68f0d9b2d0605ca691a6d2f8d83dcb5f5402bfd384c03016425342cd504742",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/harvested-fiber-tuft/delivery.json"
+}

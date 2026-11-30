@@ -1,0 +1,60 @@
+{
+  "asset_id": "timber_closed_door_insert",
+  "label": "Porta de madeira fechada",
+  "sha256": "0f9201d43bae6e28dfb1185a00d144fc384d06fd6795d1d4a61938371e69e7b8",
+  "meshes": 11,
+  "triangles": 132,
+  "bytes": 1939716,
+  "images": 3,
+  "dimensions_m_z_up": [
+    1.2000000476837158,
+    0.26999999210238457,
+    2.240000009536743
+  ],
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_diff_1k.jpg"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_nor_gl_1k.jpg"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_rough_1k.jpg"
+    }
+  ],
+  "method": "Original local scripted Mixar/bpy geometry; verified timber PBR maps plus analytical dark painted frame and metal grip",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/timber_closed_door_insert/publish.py": "d6039a682150fe2e23f920a07dfee51205f57cb437dcbfa01572aa3112efbf32",
+    "tools/timber_closed_door_insert/check_geometry.py": "c9baaf8f986aa275c64f77328e86cf4f3bbb8e926cd5196ea96af12c224fee6d",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d",
+    "tools/rural_fence_stile/contact_common.py": "7eb9adfd3ad91b0bf6b6a700eee946aa66576f1a12a63d716179113f9ece4ab3",
+    "tools/rural_fence_stile/planar_common.py": "e3286bec91b322f844f87be04a8d6b2c0552c216a64535bbefa65f30ebcd5cef",
+    "tools/bulk_material_storage_bays/test_joints.py": "9f68f0d9b2d0605ca691a6d2f8d83dcb5f5402bfd384c03016425342cd504742",
+    "tools/boarded_window_insert/check_geometry.py": "230eb746842d83eb769c1f072f2a1b917f17074aaeb67d7c0319488690ae4806"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/timber-closed-door-insert/delivery.json"
+}

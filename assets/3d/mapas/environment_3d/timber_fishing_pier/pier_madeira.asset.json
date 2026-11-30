@@ -1,0 +1,110 @@
+{
+  "id": "timber_fishing_pier",
+  "owner": "bus-guardhouse-dock-gantry-sequence",
+  "label": "Píer de madeira em T",
+  "sha256": "045ad386ba3db8ceca0b9da963fc888d0883833b82c249cb6dc2b5ec8a514240",
+  "meshes": 101,
+  "triangles": 1212,
+  "materials": 2,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "authors": {
+        "Amal Kumar": "All"
+      },
+      "asset_page": "https://polyhaven.com/a/wood_planks"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "authors": {
+        "Amal Kumar": "All"
+      },
+      "asset_page": "https://polyhaven.com/a/wood_planks"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "authors": {
+        "Amal Kumar": "All"
+      },
+      "asset_page": "https://polyhaven.com/a/wood_planks"
+    }
+  ],
+  "method": "geometria original por script local Mixar/bpy",
+  "scope": "píer estático; dimensões artísticas, não engenharia; sem água ou gameplay; PBR de madeira reaproveitado como aproximação",
+  "visual_approval": false,
+  "recipe_sha256": "c4803fdf1ddc97c6b38fcb4dac69d2f34c08ee8f3580dc0304570d1a0929cc5c",
+  "tangent_basis": {
+    "before": {
+      "checked_corner_samples": 3636,
+      "wrong_t_direction": 0,
+      "wrong_w_sign": 3636,
+      "degenerate_uv_triangles": 0,
+      "examples": [
+        {
+          "mesh": 0,
+          "node": [
+            "Barra cabeço"
+          ],
+          "triangle": 0
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Barra cabeço"
+          ],
+          "triangle": 0
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Barra cabeço"
+          ],
+          "triangle": 0
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Barra cabeço"
+          ],
+          "triangle": 1
+        },
+        {
+          "mesh": 0,
+          "node": [
+            "Barra cabeço"
+          ],
+          "triangle": 1
+        }
+      ]
+    },
+    "after": {
+      "checked_corner_samples": 3636,
+      "wrong_t_direction": 0,
+      "wrong_w_sign": 0,
+      "degenerate_uv_triangles": 0,
+      "examples": []
+    },
+    "corrected_accessors": 101
+  },
+  "measured_export_bounds_z_up": [
+    [
+      -3.0,
+      -0.0,
+      0.0
+    ],
+    [
+      3.0,
+      9.460000304505229,
+      1.3900000136345625
+    ]
+  ]
+}

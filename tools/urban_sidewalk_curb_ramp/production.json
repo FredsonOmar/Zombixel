@@ -1,0 +1,12 @@
+{
+  "asset_id": "urban_sidewalk_curb_ramp",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "claimed_production_pending",
+  "claim": "tools/urban_sidewalk_curb_ramp/ownership.json",
+  "scope": "One original static10x10m straight-street module with two opposed central sidewalk curb depressions, completing backlog Calçada e meio-fio ramps. Preserve actual existing urban_street_kit fourGLBs/materials/derivedmaps/sources; same artistic mouths X+-5, road6m,sidewalk1.8m,curb.2m,height.15m,base.08m. Depress curb at central X+-1m to roadwayZ.08,flare to intact shoulders byX+-1.5m,back transition to full pavement byabsY4.5; no crosswalk paint/tactile paving/people/traffic/drains/collision/world/gameplay. Reuse existing PBR maps without external downloads/credits. No accessibility/road/hydraulic/engineering/safety certification; human approval and engine integration pending. New independent namespace only; STOP/handoff/journal unchanged.",
+  "model": "assets/environment_3d/urban_sidewalk_curb_ramp/rua_com_rebaixos.glb",
+  "output": "output/urban-sidewalk-curb-ramp",
+  "human_approval": "pending",
+  "engine_gameplay_integration": "not_authorized",
+  "baseline_files": 981
+}

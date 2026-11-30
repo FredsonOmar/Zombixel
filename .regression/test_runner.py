@@ -1,0 +1,256 @@
+"""Testes do contrato do runner; fixtures não são resultados de gameplay."""
+import importlib.util
+from pathlib import Path
+import unittest
+import os
+
+MOTOR_GODOT = os.environ.get("GODOT_EXE") or "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe"
+
+PASTA_ESTADO = Path(__file__).parent / "state"
+PASTA_ESTADO.mkdir(exist_ok=True)
+
+
+class TesteValidacao(unittest.TestCase):
+    def test_importacao_fria_tem_orcamento_explicito(self):
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        calls = []
+        def execute(command, cwd, limit, log):
+            calls.append((list(command), limit))
+            text = "4.7.2.stable\n" if "--version" in command else "" if "--import" in command else "PASS fixture\nRESULT {\"passed\":[\"fixture\"],\"failed\":[]}\n"
+            return {"codigo": 0, "texto": text, "timeout": False, "segundos": 0.01}
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory)
+            (root/"tests").mkdir()
+            (root/"tests/fixture_checks.gd").write_text('extends SceneTree\n# RESULT ', encoding="utf-8")
+            with patch.object(runner, "executar_processo", side_effect=execute):
+                code, report = runner.executar_regressao(root, "fixture-godot.exe")
+                self.assertEqual(code, 0, report)
+                self.assertEqual([limit for command, limit in calls if "--import" in command], [900])
+                calls.clear()
+                code, report = runner.executar_regressao(root, "fixture-godot.exe", limite_importacao=1200)
+                self.assertEqual(code, 0, report)
+                self.assertEqual([limit for command, limit in calls if "--import" in command], [1200])
+                self.assertEqual([limit for command, limit in calls if "--script" in command], [240])
+
+    def test_marcador_e_contagem_reais_sao_obrigatorios(self):
+        caminho = Path(__file__).with_name("run.py")
+        self.assertTrue(caminho.is_file(), "Runner ainda não implementado")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        resultado = runner.validar_saida("PASS: cenário\nCHECKS: 1 | FAILURES: 0\n", 0, "checks")
+        self.assertEqual(resultado["status"], "aprovado")
+        self.assertEqual(resultado["verificacoes"], 1)
+        self.assertEqual(runner.validar_saida("", 0, "checks")["status"], "falhou")
+
+    def test_erro_godot_nao_passa_com_codigo_zero(self):
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        for erro in ("SCRIPT ERROR: Invalid call", "ERROR: Failed loading resource", "Parse Error: inválido"):
+            with self.subTest(erro=erro):
+                self.assertEqual(runner.validar_saida("PASS: cenário\nCHECKS: 1 | FAILURES: 0\n" + erro, 0, "checks")["status"], "falhou")
+
+    def test_protocolos_existentes_e_consistencia_das_contagens(self):
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        casos = [
+            ('PASS um\nRESULT {"passed":["um"],"failed":[]}\n', "json", 1),
+            ('PASS um\nANIMATION RESULT {"failed":[]}\n', "json", 1),
+            ('GODOT GLB READY: tijolo | meshes=1\nGODOT MASONRY IMPORT FAILURES: 0\n', "masonry", 1),
+            ('Ran 2 tests in 0.1s\n\nOK\n', "unittest", 2),
+        ]
+        for texto, protocolo, quantidade in casos:
+            with self.subTest(protocolo=protocolo):
+                resultado = runner.validar_saida(texto, 0, protocolo)
+                self.assertEqual(resultado["status"], "aprovado")
+                self.assertEqual(resultado["verificacoes"], quantidade)
+        for texto, protocolo in [
+            ('CHECKS: 0 | FAILURES: 0', "checks"),
+            ('PASS: um\nCHECKS: 2 | FAILURES: 0', "checks"),
+            ('PASS um\nRESULT {"passed":[],"failed":[]}', "json"),
+            ('PASS um\nRESULT inválido', "json"),
+            ('Ran 0 tests in 0s\nOK', "unittest"),
+        ]:
+            with self.subTest(texto=texto):
+                self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
+
+    def test_subprocesso_real_tem_limite_e_dependencia_ausente(self):
+        import sys
+        import tempfile
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        self.assertTrue(hasattr(runner, "executar_processo"), "Execução limitada ainda não implementada")
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as pasta:
+            log = Path(pasta) / "processo.log"
+            resultado = runner.executar_processo([sys.executable, "-c", "print('executado')"], pasta, 5, log)
+            self.assertEqual(resultado["codigo"], 0)
+            self.assertIn("executado", resultado["texto"])
+            self.assertIn("executado", log.read_text(encoding="utf-8"))
+            resultado = runner.executar_processo([sys.executable, "-c", "import time; time.sleep(10)"], pasta, 0.1, log)
+            self.assertTrue(resultado["timeout"])
+            self.assertEqual(resultado["codigo"], 1)
+            resultado = runner.executar_processo([str(Path(pasta) / "ausente.exe")], pasta, 5, log)
+            self.assertEqual(resultado["codigo"], 2)
+
+    def test_copia_isola_relatorios_sem_copiar_historico(self):
+        import tempfile
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        self.assertTrue(hasattr(runner, "preparar_copia"), "Isolamento ainda não implementado")
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as pasta:
+            origem, copia = Path(pasta)/"origem", Path(pasta)/"copia"
+            (origem/"tests").mkdir(parents=True)
+            (origem/"output/validation").mkdir(parents=True)
+            (origem/"assets").mkdir()
+            (origem/"project.godot").write_text("config_version=5\n", encoding="utf-8")
+            (origem/"tests/exemplo_checks.gd").write_text("extends SceneTree", encoding="utf-8")
+            (origem/"output/validation/checks.json").write_text("histórico", encoding="utf-8")
+            (origem/"assets/original.blend").write_bytes(b"fonte")
+            (origem/"assets/modelo.glb").write_bytes(b"modelo")
+            runner.preparar_copia(origem, copia)
+            self.assertTrue((copia/"assets/modelo.glb").is_file())
+            self.assertFalse((copia/"assets/original.blend").exists())
+            self.assertFalse((copia/"output/validation/checks.json").exists())
+            (copia/"output/validation/checks.json").write_text("novo", encoding="utf-8")
+            self.assertEqual((origem/"output/validation/checks.json").read_text(encoding="utf-8"), "histórico")
+            self.assertTrue((copia/"tests/exemplo_checks.gd").is_file())
+
+    def test_regressao_real_godot_preserva_origem_e_nao_mascara_erro(self):
+        import tempfile
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        self.assertTrue(hasattr(runner, "executar_regressao"), "Fluxo completo ainda não implementado")
+        motor = MOTOR_GODOT
+        self.assertTrue(Path(motor).is_file(), "Godot local necessário para o teste de integração do runner")
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as pasta:
+            origem = Path(pasta)
+            (origem/"tests").mkdir()
+            (origem/"project.godot").write_text('config_version=5\n[application]\nconfig/name="Fixture do runner"\n', encoding="utf-8")
+            (origem/"tests/bom_checks.gd").write_text('extends SceneTree\nfunc _initialize():\n\tprint("PASS: fixture")\n\tprint("CHECKS: 1 | FAILURES: 0")\n\tquit(0)\n', encoding="utf-8")
+            codigo, resumo = runner.executar_regressao(origem, motor)
+            self.assertEqual(codigo, 0, resumo)
+            self.assertEqual(resumo["verificacoes"], 1)
+            self.assertFalse((origem/".godot").exists())
+            (origem/"tests/erro_checks.gd").write_text('extends SceneTree\nfunc _initialize():\n\tpush_error("erro proposital da fixture")\n\tprint("PASS: fixture")\n\tprint("CHECKS: 1 | FAILURES: 0")\n\tquit(0)\n', encoding="utf-8")
+            codigo, resumo = runner.executar_regressao(origem, motor)
+            self.assertEqual(codigo, 1, resumo)
+            self.assertEqual(len(resumo["suites"]), 2)
+            self.assertEqual([s["status"] for s in resumo["suites"]], ["aprovado", "falhou"])
+            self.assertEqual((origem/"project.godot").read_text(encoding="utf-8"), 'config_version=5\n[application]\nconfig/name="Fixture do runner"\n')
+            codigo, resumo = runner.executar_regressao(origem, str(origem/"ausente.exe"))
+            self.assertEqual(codigo, 2)
+
+    def test_testes_blender_sao_descobertos_e_bloqueio_e_explicito(self):
+        import tempfile
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as pasta:
+            raiz = Path(pasta)
+            (raiz/"tests").mkdir()
+            (raiz/"tests/modelo_checks.py").write_text("import bpy", encoding="utf-8")
+            suites = runner.descobrir_testes(raiz)
+            self.assertEqual(len(suites), 1, "Teste Blender não pode ser ignorado silenciosamente")
+            self.assertEqual(suites[0]["tipo"], "recursos")
+            (raiz/"project.godot").write_text('config_version=5\n[application]\nconfig/name="Fixture Blender"\n', encoding="utf-8")
+            motor = MOTOR_GODOT
+            codigo, resumo = runner.executar_regressao(raiz, motor, blender=str(raiz/"ausente.exe"))
+            self.assertEqual(codigo, 2, resumo)
+            self.assertEqual(resumo["suites"][0]["status"], "bloqueado")
+            self.assertEqual(resumo["verificacoes_gameplay"], 0)
+
+    def test_cli_retorna_bloqueio_e_relatorio_com_motor_ausente(self):
+        import json
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as pasta:
+            raiz = Path(pasta)
+            (raiz/".regression").mkdir()
+            (raiz/"tests").mkdir()
+            (raiz/"tests/exemplo_checks.gd").write_text("extends SceneTree", encoding="utf-8")
+            shutil.copy2(Path(__file__).with_name("run.py"), raiz/".regression/run.py")
+            processo = subprocess.run([sys.executable, str(raiz/".regression/run.py"), "--godot", str(raiz/"ausente.exe")], capture_output=True, text=True, timeout=20)
+            self.assertEqual(processo.returncode, 2, processo.stdout + processo.stderr)
+            relatorios = list((raiz/".regression/results").glob("*/summary.json"))
+            self.assertEqual(len(relatorios), 1)
+            self.assertEqual(json.loads(relatorios[0].read_text(encoding="utf-8"))["codigo"], 2)
+
+    def test_metricas_de_erro_de_distancia_nao_sao_erros_do_motor(self):
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        for metrica in ["MAX PHYSICAL GRIP ERROR: 0.2", "GRIP ERROR: 0.00001 HAND SPAN: 1.4"]:
+            resultado = runner.validar_saida(metrica + "\nPASS: cenário\nCHECKS: 1 | FAILURES: 0\n", 0, "checks")
+            self.assertEqual(resultado["status"], "aprovado", resultado)
+
+    def test_protocolo_real_do_modelo_de_saco_e_classificacao_recursos(self):
+        import tempfile
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        self.assertEqual(runner.validar_saida("CEMENT SACK GODOT: meshes=3 | failures=0\n", 0, "cement")["status"], "aprovado")
+        for texto in ["CEMENT SACK GODOT: meshes=0 | failures=0", "CEMENT SACK GODOT: meshes=3 | failures=1", ""]:
+            self.assertEqual(runner.validar_saida(texto, 0, "cement")["status"], "falhou")
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as pasta:
+            raiz = Path(pasta)
+            (raiz/"tests").mkdir()
+            (raiz/"tests/cement_sack_godot_checks.gd").write_text('print("CEMENT SACK GODOT: meshes=")', encoding="utf-8")
+            suite = runner.descobrir_testes(raiz)[0]
+            self.assertEqual(suite["tipo"], "recursos")
+            self.assertEqual(suite["protocolo"], "cement")
+
+    def test_blender_isola_argv_antes_do_unittest(self):
+        import subprocess
+        import sys
+        import tempfile
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        self.assertTrue(hasattr(runner, "comando_blender"), "Bootstrap de unittest Blender ainda ausente")
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as pasta:
+            script = Path(pasta)/"modelo_checks.py"
+            script.write_text('import sys, unittest\nclass Exemplo(unittest.TestCase):\n def test_argv(self): self.assertEqual(sys.argv, [__file__])\nif __name__ == "__main__": unittest.main()\n', encoding="utf-8")
+            comando = runner.comando_blender("blender.exe", str(script))
+            self.assertIn("--factory-startup", comando)
+            self.assertIn("--python-exit-code", comando)
+            expressao = comando[comando.index("--python-expr") + 1]
+            processo = subprocess.run([sys.executable, "-c", expressao, "--background", "--factory-startup"], capture_output=True, text=True, timeout=10)
+            self.assertEqual(processo.returncode, 0, processo.stderr)
+            self.assertIn("Ran 1 test", processo.stderr)
+
+    def test_infraestrutura_retorna_dois_sem_motor(self):
+        import os
+        import subprocess
+        import sys
+        processo = subprocess.run([sys.executable, str(Path(__file__).resolve()), "TesteValidacao.test_marcador_e_contagem_reais_sao_obrigatorios"],
+                                  env={**os.environ, "GODOT_EXE": str(PASTA_ESTADO/"godot-ausente.exe")},
+                                  capture_output=True, text=True, timeout=30)
+        self.assertEqual(processo.returncode, 2, processo.stdout + processo.stderr)
+        self.assertIn("BLOQUEADO", processo.stdout)
+
+
+if __name__ == "__main__":
+    if not Path(MOTOR_GODOT).is_file():
+        print("BLOQUEADO: Godot necessário para integração do runner; configure GODOT_EXE.")
+        raise SystemExit(2)
+    unittest.main(verbosity=2)

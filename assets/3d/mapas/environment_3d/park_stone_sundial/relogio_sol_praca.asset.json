@@ -1,0 +1,34 @@
+{
+  "asset_id": "park_stone_sundial",
+  "label": "Relógio de sol ornamental",
+  "sha256": "3c900db8a0b1c360b4341dd27cce18ad6db4dab4ecc144c6c2a91fb1b0c9e12f",
+  "meshes": 16,
+  "triangles": 444,
+  "bytes": 55012,
+  "images": 0,
+  "dimensions_m_z_up": [
+    1.0499999523162842,
+    1.0499999523162842,
+    1.399999976158142
+  ],
+  "sources": [],
+  "method": "Original local scripted Mixar/bpy geometry; analytical mineral matte and bronze-like factors; zero image sources",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/park_stone_sundial/publish.py": "872ea185945e635821029d571a5ce5f102404654159272589a0a6bfa89081235",
+    "tools/park_stone_sundial/check_geometry.py": "55c731b8ce0b5c73fd8647cbe36e953e1a37ffbc7e949d9b23ccfc0d1b1737d1",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d",
+    "tools/rural_fence_stile/contact_common.py": "7eb9adfd3ad91b0bf6b6a700eee946aa66576f1a12a63d716179113f9ece4ab3",
+    "tools/rural_fence_stile/planar_common.py": "e3286bec91b322f844f87be04a8d6b2c0552c216a64535bbefa65f30ebcd5cef",
+    "tools/bulk_material_storage_bays/test_joints.py": "9f68f0d9b2d0605ca691a6d2f8d83dcb5f5402bfd384c03016425342cd504742"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/park-stone-sundial/delivery.json"
+}

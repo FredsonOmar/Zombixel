@@ -1,0 +1,18 @@
+{
+  "id": "dry_circular_settling_basin",
+  "owner": "fountain-follow-on-settling-basin",
+  "label": "Bacia circular de decantacao seca",
+  "created_utc": "2026-11-06T16:47:14.076450+00:00",
+  "model": "assets/environment_3d/dry_circular_settling_basin/bacia_decantacao_seca.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original static dry circular industrial settling basin: grounded solid regular 16-sided concrete floor disc, sixteen thick convex trapezoidal wall segments forming a continuous open-top polygonal ring, one small grounded-on-floor central support and one straight thick inspection-beam plate spanning the diameter with both ends seated on the actual wall tops and center seated on the central support. Approximate artistic envelope diameter 6.2 m and height 1.8 m revisable. Empty dry basin, open interior except central pier and narrow supported beam; no scraping mechanism, motor, water, sludge, pipe network, controls, railing required, ladder, pump, building, terrain, people, text, branding, animation, collision, physics or gameplay. One intact original local Mixar/bpy script-authored design using matte analytic concrete and muted dark metal PBR without external generation or credits. The beam is visual structural geometry, not a certified accessible walkway. No water treatment, hydraulic capacity, load/span, drainage, accessibility, engineering or safety certification. Distinct from swimming pool, square storm drain, hopper and tanks: exposed shallow polygonal treatment-basin composition with central support and overhead beam.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "ce23a4d328979545098fe2f382b17ab10b9788fa797d47e85db93ee8c24c9a9d",
+  "meshes": 19,
+  "triangles": 276,
+  "bytes": 26716,
+  "delivery": "output/dry-circular-settling-basin/parent-delivery.json",
+  "launcher": "Abrir modelo Bacia de decantacao seca.vbs",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

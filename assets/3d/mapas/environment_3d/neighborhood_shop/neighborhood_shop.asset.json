@@ -1,0 +1,9 @@
+{
+  "id": "neighborhood_shop",
+  "label": "Loja de bairro — exterior",
+  "sha256": "3d4f83a1b7cd74cb70d50ff62769ab9c56b49fc2842ca8951fc4fc3b9b27cbf6",
+  "meshes": 10,
+  "triangles": 2212,
+  "materials": 10,
+  "design": "original composition; not a reference reconstruction"
+}

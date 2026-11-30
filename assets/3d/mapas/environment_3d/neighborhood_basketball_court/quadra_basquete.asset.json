@@ -1,0 +1,56 @@
+{
+  "asset_id": "neighborhood_basketball_court",
+  "label": "Quadra de basquete de bairro",
+  "sha256": "499dded6222789bf81f8137e41bc1f95d81af911b917e535d2337262e9587363",
+  "meshes": 163,
+  "triangles": 4492,
+  "embedded_images": 3,
+  "size_bytes": 2365716,
+  "dimensions_y_up_m": [
+    28.0,
+    4.114999875426292,
+    16.0
+  ],
+  "sources": [
+    {
+      "source": "concrete_floor_worn_001",
+      "role": "normal_opengl",
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "license": "CC0-1.0"
+    },
+    {
+      "source": "concrete_floor_worn_001",
+      "role": "roughness",
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "license": "CC0-1.0"
+    },
+    {
+      "source": "concrete_floor_worn_001",
+      "role": "normal_opengl",
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "license": "CC0-1.0"
+    },
+    {
+      "source": "concrete_floor_worn_001",
+      "role": "roughness",
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "license": "CC0-1.0"
+    }
+  ],
+  "authored_texture": {
+    "path": "output/neighborhood-basketball-court/court_albedo.png",
+    "sha256": "49e3c12704d8056b7d6044266bbc8066c289d58629b372896ab36adb0af39824",
+    "method": "original script-drawn albedo including markings; no coplanar line meshes"
+  },
+  "method": "Original local script-authored Mixar/bpy geometry; reused verified PBR normal/roughness, analytic metal and authored painted albedo",
+  "source_recipe": "tools/neighborhood_basketball_court/build.py plus finish.py (staging only)",
+  "source_builder_sha256": "874d964a8e155d6cd829d6aaf3ba0f0c8df411678567d165c8a2078db7e21b65",
+  "scope": "One static environmental design; artistic dimensions not sports homologation; no nets, ball, people, gameplay, collision, LOD or Godot acceptance",
+  "aesthetic_approval": "pending",
+  "net": "omitted",
+  "render_manifest": "output/neighborhood-basketball-court/render-manifest.json"
+}

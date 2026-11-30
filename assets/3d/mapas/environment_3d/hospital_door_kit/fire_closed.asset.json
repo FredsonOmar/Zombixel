@@ -1,0 +1,49 @@
+{
+  "id": "fire_closed",
+  "sha256": "adc174a3b73ef8fbe8eb39ac68c643cf45e5760499b5a47d4925103ba9a848d3",
+  "bytes": 1474560,
+  "meshes": 15,
+  "vertices": 360,
+  "triangles": 180,
+  "embedded_images": 2,
+  "nodes": 16,
+  "label": "Corta-fogo — fechada",
+  "file": "fire_closed.glb",
+  "design": "fire",
+  "state": "closed",
+  "dimensions_y_up_m": [
+    1.08,
+    2.2,
+    0.215
+  ],
+  "pivots_mixar_z_up": {
+    "HingePivot_0": {
+      "location": [
+        -0.464,
+        -0.035,
+        0.0
+      ],
+      "matrix_world": [
+        1.0,
+        0.0,
+        0.0,
+        -0.464,
+        0.0,
+        1.0,
+        0.0,
+        -0.035,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "method": "Original local script geometry, Mixar/bpy; no external generation",
+  "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+  "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+}

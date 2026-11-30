@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "name": "Poeira e Abrigo — Godot 2",
+  "watch": {
+    "include": ["scripts", "scenes", "tests", "assets", "tools", "project.godot", ".regression/run.py", ".regression/test_runner.py", ".regression/project.json"],
+    "exclude": [".godot", "output", "dist", "cache", ".regression/results", ".regression/state", ".regression/__pycache__"]
+  },
+  "steps": [
+    {
+      "name": "contrato do runner (infraestrutura, não gameplay)",
+      "command": ["{python}", ".regression/test_runner.py"],
+      "cwd": ".",
+      "timeout_seconds": 120,
+      "kind": "test",
+      "required": true
+    },
+    {
+      "name": "catálogo on-open (tooling e extração isolada, não gameplay)",
+      "command": ["{python}", "-m", "unittest", "discover", "-s", "tools", "-p", "test*catalog*.py", "-v"],
+      "cwd": ".",
+      "timeout_seconds": 600,
+      "kind": "test",
+      "required": true
+    },
+    {
+      "name": "regressão de gameplay e animações Godot",
+      "command": ["{python}", ".regression/run.py", "--godot", "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe"],
+      "cwd": ".",
+      "timeout_seconds": 900,
+      "kind": "runtime",
+      "required": true
+    }
+  ]
+}

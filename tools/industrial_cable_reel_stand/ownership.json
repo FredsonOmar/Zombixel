@@ -1,0 +1,19 @@
+{
+  "asset_id": "industrial_cable_reel_stand",
+  "owner": "hospital-corridors-doors-court-continuous-sequence",
+  "claimed_utc": "2026-11-05T22:41:13.619257+00:00",
+  "claim_method": "atomic exclusive source directory creation",
+  "status": "delivered",
+  "label": "Carretel industrial em cavalete",
+  "filename": "carretel_cavalete.glb",
+  "scope": "One original static empty industrial cable reel on a grounded steel stand: two circular flanges each with solid annular rim, six radial spokes and central bored hub, hollow thick central drum, transverse cosmetic axle seated in two bearing rings, two braced side trestles on four footplates. Real open spoke windows; no wound cable, hanging cable, motor, crank/gears, load, animation/rotation/physics, factory/terrain, markings/logos/text, telecom or gameplay. Approximate3x2x2.4m envelope is artistic proposal, not user dimensional limit, mechanical RF or load certification. Distinct from water wheel, cable drum prop alone, gantry and pallet rack.",
+  "authorization": "Standing goal faça sem parar; no intermediate appearance approval questions. Original local script Mixar production; not aesthetic acceptance, integration or paid generation.",
+  "source_namespace": "tools/industrial_cable_reel_stand/",
+  "asset_namespace": "assets/environment_3d/industrial_cable_reel_stand/",
+  "output_namespace": "output/industrial-cable-reel-stand/",
+  "aesthetic_approval": "pending",
+  "integration": "not_authorized",
+  "printed_text_language": "English if any; none planned",
+  "delivery_model": "assets/environment_3d/industrial_cable_reel_stand/carretel_cavalete.glb",
+  "delivery_sha256": "963e0743ad195fc18937f17a29a7a606293f017096eda3164f806a9eec0cae82"
+}

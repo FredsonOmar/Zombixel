@@ -1,0 +1,10 @@
+{
+  "asset_id": "rural_wind_pump",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "label": "Catavento rural de bombeamento",
+  "scope": "static lattice wind pump with radial multiblade wheel and tail; no powered water function, water tank or tower platform",
+  "claim_method": "atomic exclusive mkdir of source namespace",
+  "claimed_utc": "2026-11-05T04:11:06.562933+00:00",
+  "authorization": "User faça sem parar; next distinct structures, no approval pauses; not aesthetic acceptance",
+  "status": "reserved"
+}

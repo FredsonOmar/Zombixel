@@ -1,0 +1,12 @@
+{
+  "claim": "tools/industrial_pipe_rack/ownership.json",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "e43bd34e892c740a8294b0ccb67a9c0927c13ccf8234b445a3b055d1f81de558",
+  "meshes": 66,
+  "triangles": 8736,
+  "delivery": "output/industrial-pipe-rack/parent-delivery.json",
+  "scope": "Three supported steel portal frames, concrete footings and three parallel static cosmetic pipelines of distinct diameters on seated saddles, volumetric flange bands and curved terminal elbows with closed ends. No crane, mast, tank, bridge, catwalk, cables, fluids, pressure or industrial gameplay. Artistic dimensions.",
+  "model": "assets/environment_3d/industrial_pipe_rack/portico_tubulacoes.glb",
+  "human_approval": false,
+  "engine_integration": false
+}

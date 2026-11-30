@@ -1,0 +1,39 @@
+{
+  "id": "dry_circular_settling_basin",
+  "label": "Bacia circular de decantacao seca",
+  "sha256": "ce23a4d328979545098fe2f382b17ab10b9788fa797d47e85db93ee8c24c9a9d",
+  "meshes": 19,
+  "triangles": 276,
+  "bytes": 26716,
+  "bounds_source_z_up": [
+    [
+      -3.0404343605041504,
+      -3.0404343605041504,
+      0.0
+    ],
+    [
+      3.0404343605041504,
+      3.0404343605041504,
+      1.7999999523162842
+    ]
+  ],
+  "scope": "One original static dry circular industrial settling basin: grounded solid regular 16-sided concrete floor disc, sixteen thick convex trapezoidal wall segments forming a continuous open-top polygonal ring, one small grounded-on-floor central support and one straight thick inspection-beam plate spanning the diameter with both ends seated on the actual wall tops and center seated on the central support. Approximate artistic envelope diameter 6.2 m and height 1.8 m revisable. Empty dry basin, open interior except central pier and narrow supported beam; no scraping mechanism, motor, water, sludge, pipe network, controls, railing required, ladder, pump, building, terrain, people, text, branding, animation, collision, physics or gameplay. One intact original local Mixar/bpy script-authored design using matte analytic concrete and muted dark metal PBR without external generation or credits. The beam is visual structural geometry, not a certified accessible walkway. No water treatment, hydraulic capacity, load/span, drainage, accessibility, engineering or safety certification. Distinct from swimming pool, square storm drain, hopper and tanks: exposed shallow polygonal treatment-basin composition with central support and overhead beam.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "sources": [],
+  "materials": "Two analytic matte concrete and muted dark metal PBR materials; no image maps",
+  "evidence": {
+    "completion": "output/dry-circular-settling-basin/parent-completion.json",
+    "completion_sha256": "7aece246f3220588bb3f8c42e9c9698c713300e3a4e52bc3f356a893be19327d",
+    "acceptance_sha256": "8ecca120d95fa2b9b715c5abcd0200605f5d8469e47cf7550144df4289626a78",
+    "publisher_sha256": "dc2bcb466a7c1607bad6d57782facbc5114370c466482779320af8354adaf8ae"
+  },
+  "limitations": [
+    "Quatro PNGs finais inspecionados pelo pai: silhueta poligonal completa, interior seco aberto, piso visível, poste central e longarina estreita com ponta assentada no topo da parede no detalhe.",
+    "Geometria facetada e materiais limpos uniformes, sem textura de concreto, desgaste, parafusos ou acabamento de engenharia; proposta artística simplificada, não realismo comprovado.",
+    "Sem água, lodo, motor, raspador, tubulações, corrimãos, escada, colisões ou gameplay. Longarina visual não é passarela acessível nem certificação de carga/hidráulica/sanitarismo.",
+    "Subvolumes conservadores e 100 raios amostrados não certificam toda a cavidade, colisões ou funcionamento físico. Godot e aprovação humana pendentes.",
+    "Recorded build-time snapshots cover builder, claim and Mixar executable; exporter modules were not snapshotted across the historical raw builds."
+  ]
+}

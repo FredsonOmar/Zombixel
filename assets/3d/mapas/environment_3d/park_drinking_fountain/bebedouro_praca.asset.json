@@ -1,0 +1,45 @@
+{
+  "file": "bebedouro_praca.glb",
+  "sha256": "308cff5bbbb5d35276c4b16785731922baa95ae348f09f514eb05a863c26ba53",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 5,
+  "triangles": 2480,
+  "bounds_gltf_y_up": {
+    "min": [
+      -0.3199999928474426,
+      0.0,
+      -0.3199999928474426
+    ],
+    "max": [
+      0.3199999928474426,
+      1.0050000045448542,
+      0.3199999928474426
+    ],
+    "extent": [
+      0.6399999856948853,
+      1.0050000045448542,
+      0.6399999856948853
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "ed1203667e8d70ece613da729d7dd4838d2f2e96cea3f67c862344888fb247de",
+    "build_all.py": "15708608729fa4ed0f0f55f210f8432f585399a752ad1b41cd5724060c4243b4",
+    "audit_export.py": "8d7e5718cba96f35aa08a1b0d85b94166e5b4863fc0e7a2da10580b6de094738",
+    "test_geometry.py": "0e0c84ba2ad403b3d58f695ba5722377318b4d61700c59643603edc4ee16fccd"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none",
+  "supplementary_validation": {
+    "script": "tools/park_drinking_fountain/validate_supports.py",
+    "sha256": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "report": "output/park-drinking-fountain/support-overlap-check.json",
+    "model_sha256": "308cff5bbbb5d35276c4b16785731922baa95ae348f09f514eb05a863c26ba53"
+  }
+}

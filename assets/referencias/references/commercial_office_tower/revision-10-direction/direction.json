@@ -1,0 +1,38 @@
+{
+  "asset_id": "commercial_office_tower",
+  "requested_floor_count": 10,
+  "floor_count_interpretation": "10 pavimentos totais = terreo + 9 superiores, explicitado na resposta",
+  "geometry_status": "decisao registrada; modelo anterior inalterado",
+  "references": [
+    {
+      "path": "C:\\Projects\\jogo godot 2\\references\\commercial_office_tower\\revision-10-direction\\8ff99f8c_Gemini_Generated_Image117.jpeg",
+      "source_path": "C:\\CommandDeck\\hermes\\image_cache\\uploads\\8ff99f8c_Gemini_Generated_Image117.jpeg",
+      "sha256": "348adce251de7172ea949d043d037a1b7ca9c05bddf896957d5ce5b8d2eb4350",
+      "role": "referencia principal de arquitetura externa e cobertura",
+      "dimensions": [
+        1200,
+        896
+      ]
+    },
+    {
+      "path": "C:\\Projects\\jogo godot 2\\references\\commercial_office_tower\\revision-10-direction\\a1284c8d_image.png",
+      "source_path": "C:\\CommandDeck\\hermes\\image_cache\\uploads\\a1284c8d_image.png",
+      "sha256": "4957133150d5fd4fb5abf5a383fc901602d43288071aaec910c1727edaca516d",
+      "role": "excluir marquise inteira e letreiro",
+      "dimensions": [
+        168,
+        106
+      ]
+    },
+    {
+      "path": "C:\\Projects\\jogo godot 2\\references\\commercial_office_tower\\revision-10-direction\\893c9181_image.png",
+      "source_path": "C:\\CommandDeck\\hermes\\image_cache\\uploads\\893c9181_image.png",
+      "sha256": "8478e7bfb9e9259e374314f38080853bfd3c771b6b7cefc53daaa2a406946d2f",
+      "role": "excluir faixa escura de grelhas/venezianas do recorte, manter vidros adjacentes",
+      "dimensions": [
+        246,
+        95
+      ]
+    }
+  ]
+}

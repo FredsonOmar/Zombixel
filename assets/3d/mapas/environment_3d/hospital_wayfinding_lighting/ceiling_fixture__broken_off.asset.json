@@ -1,0 +1,23 @@
+{
+  "id": "ceiling_fixture",
+  "state": "broken_off",
+  "label": "Luminária de teto",
+  "path": "assets/environment_3d/hospital_wayfinding_lighting/ceiling_fixture__broken_off.glb",
+  "dimensions": {
+    "x_m": 1.1799999475479126,
+    "y_m": 0.30000001192092896,
+    "z_m": 0.17999999597668648,
+    "coordinate_system": "autoria Z-up, frente -Y; GLB Y-up"
+  },
+  "sources": [
+    {
+      "path": "tools/hospital_wayfinding_lighting/build.py",
+      "sha256": "8a8bde30d3973f419fb5840eedecc23edc169ef0197340d05f9a9badce43018c",
+      "role": "local original scripted geometry"
+    }
+  ],
+  "usage": "adereço estático apagado, sem emissão ou Light3D",
+  "sha256": "51029b404c9c27c2b9d7fde17458c6877424f7c22907377b02083a6e81c27a9c",
+  "meshes": 10,
+  "triangles": 792
+}

@@ -1,0 +1,32 @@
+{
+  "asset_id": "street_double_parking_meter",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "2762fe64fc0448c192427c9469a6e79d",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T04:53:17.032133+00:00",
+  "label": "Parquimetro duplo generico",
+  "scope": "One original static generic double parking meter: one grounded mineral pad/central post/short crosshead supporting two distinct compact metal housings, each with blank dark inset display and one small cosmetic round control. Restrained grey/blue metal, no branding or tariff numerals. Approx.70x.45x1.6m artistic estimate, not userconstraint. Display recesses closed, nonfunctional devices. No text/numbers/currency/icons/slots/paymentservice/cars/road/terrain/people/wires/lights/anims/physics/UI/gameplay or electronic/safety certification.",
+  "authorization": "Standing goal faca sem parar and reauthorization faca em parar; original local script production without intermediate approval, not human acceptance/integration/paid services. STOP preserved blocks engine/regression only; offline Mixar/resource/render/browser authorized.",
+  "source_namespace": "tools/street_double_parking_meter/",
+  "asset_namespace": "assets/environment_3d/street_double_parking_meter/",
+  "output_namespace": "output/street-double-parking-meter/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "own focused tests/staging files"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

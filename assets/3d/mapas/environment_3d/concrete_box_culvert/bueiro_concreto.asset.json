@@ -1,0 +1,34 @@
+{
+  "asset_id": "concrete_box_culvert",
+  "status": "Published; visual approval and gameplay integration pending",
+  "method": "original script-authored Mixar geometry",
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    }
+  ],
+  "scope": "artistic approximation; no terrain, water, roads, gameplay or structural certification",
+  "sha256": "58009faed800d4cfb648753167668d95f24358663fa4ab10988daab1ce4db77d",
+  "raw_sha256": "7c2185947b7258e80f359198c697519713f135415b7622b06b256df57c1e8935",
+  "meshes": 26,
+  "triangles": 312,
+  "tangent_correction": "uniformly inverted exported W corrected after measured proof",
+  "render_manifest": "output/concrete-box-culvert/staging/render-manifest.json",
+  "geometry_report": "output/concrete-box-culvert/staging/geometry-b.json",
+  "board": "output/concrete-box-culvert/staging/board.png"
+}

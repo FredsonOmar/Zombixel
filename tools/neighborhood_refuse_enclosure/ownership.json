@@ -1,0 +1,9 @@
+{
+  "id": "neighborhood_refuse_enclosure",
+  "owner": "fountain-follow-on-refuse-enclosure",
+  "label": "Recinto de coleta de resíduos",
+  "created_utc": "2026-11-05T22:53:50.543245+00:00",
+  "model": "assets/environment_3d/neighborhood_refuse_enclosure/recinto_residuos.glb",
+  "authorization": "Standing goal vá fazendo sem parar; sequential original static structures without intermediate appearance gate; no gameplay integration or external credits",
+  "scope": "One original small roofless neighborhood waste collection enclosure: shallow paved pad, opaque back wall and two short side returns with thick coping, open front without gate, three distinct freestanding rectangular closed lidded waste bins with visible supported handles and small base feet. Restrained mineral wall and muted neutral metal/plastic-like finishes; no trash contents, recycling symbols, text, logos, numbers, brand or real product reconstruction. Approximate artistic footprint 3.0 x 1.6 m, low walls about 1.3 m, not user fit dimensions or sanitation/engineering certification. Not the hospital clinical-bin item or industrial raw-material storage bays; the enclosure and three closed outdoor bins are one composition. No terrain, people, trucks, functional waste collection, opening/physics/animation, rainwater/utility networks or gameplay. Local Mixar/bpy script geometry with existing appropriate PBR maps or analytic finishes, no external generation service."
+}

@@ -1,0 +1,31 @@
+{
+  "asset_id": "playground_balance_beam",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "7a3a650b630147b9b08ac2650565eb21",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/playground_balance_beam/trave_equilibrio.glb",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance or gameplay/engine integration or paid service. Preserve central STOP: engine/regression paused, local offline authoring/resource/render/viewer allowed.",
+  "scope": "One original static low park balance beam: one continuous rectangular walking beam, two discrete metal legs and two grounded mineral footpads. Five meaningful closed box parts; no ornamental filler. Approximate3.2x.5x.45metres artistic estimate revisable not child-safety/engineering/ergonomics. Muted timber-colour analytical walking beam, sober dark legs, mineral pads. Not five stepping pods, seesaw or monkey bars; no motion/people/terrain/text/symbols/logos/rails/climbingladder/physics/sport/function/UI/gameplay. No service/generator/credits.",
+  "method": "Original local Mixar/bpy script-authored mesh, declared analytical materials, no generator/credits",
+  "non_duplication": "Docs and tools JSON manifest/claim/production searches plus history found no balance beam target; only a stepping pods production exclusion. Physical namespaces absent. Five stepping pods remain separate produced asset.",
+  "protected_baseline": "output/playground-balance-beam/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "4b23e9aa3cbfb1162928df9b9b5fb663b30b28a20c776ccef45b7d9e94b3d879",
+  "meshes": 5,
+  "triangles": 60,
+  "dimensions_length_depth_height_m": [3.200000047683716, 0.5, 0.44999998807907104],
+  "technical_evidence": "Final resource zero errors/warnings; two fresh pipelines byte-identical, W correction measured/hash-bound/idempotence/mixed/hash controls. Five independently proved closed oriented boxes, ten SAT/coplanar pairs, four fixed leg-footprint contacts with twenty support/removal/gap/penetration/partial-coverage controls plus sixteen effective contact-triangle removals. Fifteen shape and fourteen consumed-material mutations, thirty-nine first-hit walking-surface rays including end overhangs and twenty-one full-depth free segments with blockers. Five parts connected to two grounded pads; pad-specific removed/lifted/buried and whole-assembly datum controls passed; original attribute magnitudes and180normal-winding corners checked. Six real builder/pipeline guard tests, seven publication tests and seven viewer tests plus seven process-identity controls passed.",
+  "protected_previous_models_unchanged": 34,
+  "launcher": "Abrir modelo Trave baixa de equilibrio.vbs",
+  "browser_evidence": "output/playground-balance-beam/viewer/browser-validation.json; four final screenshots inspected, hash/load/five meshes/presets/framing/orbit/zoom/close/crash/unchanged-reopen and exact owned process/listener cleanup passed",
+  "visual_limitations": "Simple five rectangular solids, no hardware, no rounded edges, no image textures. Uniform wood-coloured factor is not timber grain. Render detail shows a small dark diagonal shading patch on the leg side, cause not diagnosed as geometry. Fine grain/alias and whole model relatively small in viewer due conservative fit. Top view intentionally occludes legs.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

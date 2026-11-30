@@ -1,0 +1,31 @@
+{
+  "asset_id": "modular_speed_hump",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "f70f5c3fbaa04dbcb579c92fe4bfadbc",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/modular_speed_hump/lombada_modular.glb",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no aesthetic acceptance/engine/gameplay integration/paid services. Preserve STOP engine/regression pause; local authoring/resource/render/viewer allowed.",
+  "scope": "One original static modular low speed hump: six adjacent closed convex trapezoidal prism modules across width, alternating matte dark rubber-colour and muted yellow analytical factors. Cross section along travel is sloped rise/flat crest/sloped descent, flat grounded underside. Six meaningful parts, no extra road base. Artistic3.6x.6x.08metres revised freely not road law/load/traction/safety/certification. No road/terrain/car/people/bolts/recesses/logos/text/arrows/lights/animation/physics/traffic/gameplay/paidservices. Different from skatehalfpipe/jerseybarrier/parkingmeter.",
+  "method": "Original local Mixar/bpy script-authored geometry, two analytical material factors, no generator/credits",
+  "non_duplication": "Current docs, tool JSON manifests/claims/production and history searched for modular_speed_hump/lombada/speed hump/speed bump with no equivalent target, physical namespaces absent.",
+  "protected_baseline": "output/modular-speed-hump/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "b268c7051f2260a8267973a0b2079e72ef9ed03e65f1915aa06222ef7a2717f6",
+  "meshes": 6,
+  "triangles": 72,
+  "dimensions_width_travel_height_m": [3.5999999046325684, 0.6000000238418579, 0.07999999821186066],
+  "technical_evidence": "Final resource zero errors/warnings; two new full pipelines byte-identical; measured uniform tangent-W correction/hash proof/idempotence/mixed/hash controls. Six exact fixed-vertex convex closed oriented prisms, 15 SAT/coplanar pairs, five complete nominal side contacts with25 removal/gap/penetration/partial-footprint controls plus20 effective contact-triangle removals. Six full grounded bottom footprints with32 removed/raised/buried/bottom-triangle/whole-assembly controls,24 shape controls,12 consumed-material controls,162 first-hit profile rays with removed/raised controls across rise/crest/descent and12 finite clearance segments with blockers;216normal-winding corners/original attribute magnitudes checked. Alternation and actual material slots verified. Seven required helpers include firepit planar observer and transitive dependencies.",
+  "protected_previous_models_unchanged": 36,
+  "launcher": "Abrir modelo Lombada modular baixa.vbs",
+  "browser_evidence": "output/modular-speed-hump/viewer/browser-validation.json; final four screenshots parent-inspected, hash/load/six meshes/presets/framing/orbit/zoom/close/crash/unchanged-reopen and exact owned browser/supervisor/listener cleanup passed",
+  "visual_limitations": "Straight unrounded prism profiles, no bolts/end caps/interlocks or rubber-grain maps. Uniform scalar dark/yellow factors, fine grain/alias and long low object small vertically in square renders/viewer. No speed control, traction/load or road-law certification.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

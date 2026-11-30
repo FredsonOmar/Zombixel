@@ -1,0 +1,49 @@
+{
+  "id": "room_open",
+  "sha256": "8cecde0ac1a004e2c99075880eefa3f6d81f56c3d4ba167f0e0f82e6f3f1db3c",
+  "bytes": 1487208,
+  "meshes": 21,
+  "vertices": 504,
+  "triangles": 252,
+  "embedded_images": 2,
+  "nodes": 22,
+  "label": "Sala — aberta",
+  "file": "room_open.glb",
+  "design": "room",
+  "state": "open",
+  "dimensions_y_up_m": [
+    1.08,
+    2.2,
+    1.025
+  ],
+  "pivots_mixar_z_up": {
+    "HingePivot_0": {
+      "location": [
+        -0.464,
+        -0.035,
+        0.0
+      ],
+      "matrix_world": [
+        -0.0,
+        1.0,
+        0.0,
+        -0.464,
+        -1.0,
+        -0.0,
+        0.0,
+        -0.035,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "method": "Original local script geometry, Mixar/bpy; no external generation",
+  "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+  "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+}

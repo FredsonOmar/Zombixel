@@ -1,0 +1,32 @@
+{
+  "asset_id": "industrial_bulk_hopper",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "8563a0557a364af394adde8fc6615aa8",
+  "claimed_utc": "2026-11-05T17:04:27.629807+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "authorization": "Standing goal faça sem parar: continue original structure production sequentially without intermediate visual approval. Not aesthetic acceptance, gameplay integration or paid generation.",
+  "scope": "One original elevated rectangular industrial bulk hopper: open rectangular top, four thick tapered funnel walls with real open lower outlet and short hollow discharge throat, supporting upper frame/four grounded steel legs on concrete pads, restrained diagonal bracing and thick top lip. Empty static cosmetic outdoor structure; no contents, screw conveyor, motor, vehicle, ladder, walkway, building, silo cylinder, pressure/storage mechanics or gameplay. Artistic dimensions, not engineered or manufacturer reconstruction. Additional environmental composition, not a confirmed gameplay requirement.",
+  "method": "Original locally script-authored Mixar/bpy geometry; analytical coated/worn steel PBR and verified existing concrete PBR only where appropriate. No paid/external generation.",
+  "worker_files": [
+    "build.py",
+    "build_all.py",
+    "audit_export.py",
+    "geometry_common.py",
+    "test_geometry.py",
+    "test_joints.py",
+    "render.py"
+  ],
+  "parent_files": [
+    "ownership.json",
+    "production.json",
+    "review.py",
+    "publish.py",
+    "verify_browser.cjs",
+    "verify_delivery.py",
+    "test_viewer_infrastructure.py",
+    "build_delivery_board.py",
+    "build_browser_board.py"
+  ],
+  "human_approval": "pending",
+  "engine_integration": "not_authorized"
+}

@@ -1,0 +1,31 @@
+{
+  "asset_id": "campground_fire_pit",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "de89a908e96145a08743dadfbbcfc5d2",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/campground_fire_pit/anel_fogueira.glb",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human acceptance, engine/gameplay integration or paid service. Preserve STOP central engine/regression pause; local offline authoring/resource/render/viewer allowed.",
+  "scope": "One original static dry empty outdoor fire-pit ring: grounded low octagonal mineral slab plus eight thick trapezoidal stone wall segments forming a closed octagonal ring with open top and visible recessed slab floor. Nine closed convex pieces, exterior only. Approximate1.6x1.6x.45metres artistic proposal revisable, not safety/load/engineering/heat certification. Each segment bottom whole footprint supported on slab, adjacent radial side faces opposite/contact no volume overlap or same-facing exterior overlay. No fire/embers/ash/wood/grill/food/roof/seats/people/terrain/text/marks/animation/physics/thermal/functional cooking/gameplay/paidservices. Different from rural oven and pedestal grill.",
+  "method": "Original local Mixar/bpy script-authored geometry, declared analytical mineral materials, no generator/credits",
+  "non_duplication": "Docs, tool JSON manifests/claims/production and history searched for fire pit/fogueira/campground_fire_pit with no target; physical namespace absent. Distinct from selected rural oven and grill already produced.",
+  "protected_baseline": "output/campground-fire-pit/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "e286e0ad825490ffdcc60ecf905b98b81403b4be56110c2374f6cf13e47d93c7",
+  "meshes": 9,
+  "triangles": 124,
+  "dimensions_width_depth_height_m": [1.6399999856948853, 1.6399999856948853, 0.4300000071525574],
+  "technical_evidence": "Final resource zero errors/warnings; two fresh current full pipelines byte-identical and uniform W repair measured/hash-proof/idempotence/mixed/hash controls. Nine fixed-vertex closed oriented convex prisms, 36 SAT/coplanar pairs, sixteen nominal interfaces (eight complete wall bottoms on slab, eight radial opposite wall seams), eighty removal/normal gap/penetration/nominal partial-footprint controls and sixty-four effective contact-triangle removals. Twenty-seven shape and fifteen consumed-material controls, 49 cavity first-floor rays with floor-removal/lid controls, 16 rim rays/eight inner wall rays with segment-removal controls. Original attribute magnitudes/normal winding checked, ground datum/base removed/whole raised and buried; connected parts. Initial partial control displaced wall beyond entire nominal region, RED preserved under validated-01; corrected observer uses bounded shift retaining positive nominal coverage; geometry unchanged and fresh recipe/repeatability completed.",
+  "protected_previous_models_unchanged": 35,
+  "launcher": "Abrir modelo Anel de fogueira vazio.vbs",
+  "browser_evidence": "output/campground-fire-pit/viewer/browser-validation.json; four final screenshots parent-inspected, hash/load/nine meshes/presets/framing/orbit/zoom/close/crash/unchanged-reopen and exact owned browser/supervisor/listener cleanup passed",
+  "visual_limitations": "Very simple continuous octagonal mass, no mortar gaps/natural stone irregularity or texture maps; uniform analytical colors, visible facets, fine render grain/alias and sharp WebGL self-shadow. Lower front/opposite hides floor by perspective; elevated/top prove visible recessed floor. No heat/fire resistance, cooking or safety certification.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

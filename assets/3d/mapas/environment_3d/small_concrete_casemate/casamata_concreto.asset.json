@@ -1,0 +1,37 @@
+{
+  "id": "small_concrete_casemate",
+  "label": "Casamata compacta de concreto",
+  "sha256": "3f804aa77ae547c1e7e3425364410c880aed086dff52b120f2ad04afbe9f01c9",
+  "meshes": 11,
+  "triangles": 132,
+  "bytes": 16864,
+  "bounds_source_z_up": [
+    [
+      -2.0999999046325684,
+      -1.600000023841858,
+      0.0
+    ],
+    [
+      2.0999999046325684,
+      1.600000023841858,
+      2.5
+    ]
+  ],
+  "scope": "One original compact static rectangular concrete casemate shell, thick grounded floor slab, two solid side walls, front wall divided around one actual horizontal observation slit and rear wall divided around one open centered doorway, thick supported slightly overhanging flat roof. Approximate artistic envelope 4.2 x 3.2 x 2.5 m revisable. All rectangular parts closed convex solids with planar area-contact support, true open doorway and slit verified, hollow unpopulated shell only, not a furnished/inhabitable interior composition. Original local Mixar/bpy script-authored mesh with matte analytic concrete PBR, no external generation or credits. One design intact static state only; no door leaf, weapons, firing systems, embrasure mechanics, people, props, terrain, earth mound, landscape, textures required, logos, inscriptions, physics, collisions, damage simulation or gameplay. Not a real bunker design; no ballistic, blast, shelter, accessibility, weather, structural or safety certification. Distinct from existing guardhouse, electrical cabin, tomb, culvert and tent.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "materials": "One analytic matte PBR concrete material; no image maps",
+  "evidence": {
+    "completion": "output/small-concrete-casemate/parent-completion.json",
+    "completion_sha256": "eb3af61321c32031cfa27833d8f71dbfe00943464edbd882284ba47032761ec2",
+    "acceptance_sha256": "20f730bed20101a54a70e706dd8ec791b94efb1458a3f55198ae383085e534bc",
+    "publisher_sha256": "f57162bbd24683092d3a11b63ae39804be9ef9ba19ef412b35b04d6f3a246d3e"
+  },
+  "limitations": [
+    "New whole/opposite/top/detail exact reimported renders inspected after local lighting/camera correction; original flat low-contrast images retained. GLB/material unchanged.",
+    "Slit dark interior and thickness visible in hero/detail, rear doorway visible in opposite; complete roof/floor framed.",
+    "Uniform untextured concrete, sharp rectangular corners, simple flat roof without service detail and EEVEE shadow grain remain limitations.",
+    "Openings are static empty shell only, no doors, props, terrain, physics/gameplay or ballistic/shelter/weather/engineering/safety certification. Human appearance/Godot/collisions/LOD/integration pending."
+  ]
+}

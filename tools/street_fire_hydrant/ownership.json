@@ -1,0 +1,26 @@
+{
+  "asset_id": "street_fire_hydrant",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "cdf777a448bb43219f1f6c11b60717cd",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T05:16:41.853779+00:00",
+  "label": "Hidrante urbano generico seco",
+  "scope": "One original static generic dry street fire hydrant prop: grounded mineral pad, metal foot/stem, six-sided central barrel, supported closed top cap and three short outlet necks with closed end plugs. Muted dark red painted metal/neutral base. Prefer 10-12 closed convex parts and flat polygonal body faces for positive-area nozzle contacts, no hidden pipes, open ports or water. Approximate .9x.6x1.1m artistic proposal revisable, not safety/engineering/function. No real product clone, logos, text/numbers/symbols/chains/hoses/valves/functional internals/water/road/terrain/people/animation/physics/emergency service/UI/gameplay.",
+  "authorization": "Standing continuous original local structure production without intermediate approval; no aesthetic approval or engine/gameplay integration or paid services. Preserve central STOP, engine/regression remain paused; offline local authoring/render/viewer allowed.",
+  "source_namespace": "tools/street_fire_hydrant/",
+  "asset_namespace": "assets/environment_3d/street_fire_hydrant/",
+  "output_namespace": "output/street-fire-hydrant/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "staging/authoring-01 raw/inventory/source receipts/logs"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "QA/pipeline/render/publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

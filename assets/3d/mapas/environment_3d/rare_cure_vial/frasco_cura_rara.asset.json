@@ -1,0 +1,35 @@
+{
+  "asset_id": "rare_cure_vial",
+  "label": "Frasco ficticio de cura rara",
+  "sha256": "b74038a2769aee9038077adb55f296347bbe5ce3a094499c6d1be21ced91c5db",
+  "meshes": 3,
+  "triangles": 324,
+  "bytes": 52304,
+  "images": 0,
+  "dimensions_m_z_up": [
+    0.04399999976158142,
+    0.04399999976158142,
+    0.09099999815225601
+  ],
+  "sources": [],
+  "method": "Original local scripted Mixar/bpy fictional sealed opaque vial; three analytical finishes, no images, medical content or efficacy claimed",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "qa_dependencies": {
+    "tools/rare_cure_vial/publish.py": "a070452390c5ff5e99d0549b274ef331077b5d4856221d002373881fa029915a",
+    "tools/rare_cure_vial/check_geometry.py": "7490dc775e3b2a9fed8ca777c110348045359cf83976cd0c9313b809ce353caf",
+    "tools/rural_fence_stile/planar_common.py": "e3286bec91b322f844f87be04a8d6b2c0552c216a64535bbefa65f30ebcd5cef",
+    "tools/transfer_hose_prop/check_geometry.py": "3679b88596083882140e1b411e1c215864724bf4a8c3ff04a9e8ee6b4eeef5c1",
+    "tools/rural_fence_stile/contact_common.py": "7eb9adfd3ad91b0bf6b6a700eee946aa66576f1a12a63d716179113f9ece4ab3",
+    "tools/bulk_material_storage_bays/test_joints.py": "9f68f0d9b2d0605ca691a6d2f8d83dcb5f5402bfd384c03016425342cd504742",
+    "tools/rural_fence_stile/geometry_common.py": "41a43ce77157621a8d06bf5d69a40b41c6dc02ce5e564bb0f1a587acd655c83d"
+  },
+  "publication_negative_controls": [
+    "empty_dependencies",
+    "missing_builder",
+    "empty_exporter"
+  ],
+  "delivery": "output/rare-cure-vial/delivery.json"
+}

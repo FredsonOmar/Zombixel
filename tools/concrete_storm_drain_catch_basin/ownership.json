@@ -1,0 +1,9 @@
+{
+  "id": "concrete_storm_drain_catch_basin",
+  "owner": "fountain-follow-on-storm-drain",
+  "label": "Caixa pluvial de concreto com grelha",
+  "created_utc": "2026-11-06T04:31:26.696155+00:00",
+  "model": "assets/environment_3d/concrete_storm_drain_catch_basin/caixa_pluvial_grelhada.glb",
+  "authorization": "Standing continuous original local static environmental structure production, no intermediate appearance gate, no external credits or gameplay integration",
+  "scope": "One original small grated concrete drainage inspection box as an isolated environmental structure. Rectangular bottom slab, four thick walls forming a visible dry recess, inset rectangular metal frame seated on a concrete inner ledge, and parallel metal grille bars supported at both ends with real open slots. Artistic envelope about 1.8 x 1.2 x 0.8 m revisable. Whole box shown without terrain, no plumbing outlet or functional water flow claimed. Floor sealed, top visibly grated, no hidden drain or underground network, no lid motion. No street/curb/terrain/water/debris/pipes/signs/text/logos/person/animation/collisions/gameplay. Original local script Mixar/bpy geometry, analytic matte mineral and dark coated metal materials. Not hydraulic capacity, accessibility, load/roadworthiness, engineering, sealing or safety certified. Distinct from existing open culvert, canal sluice, swimming pool and refuse enclosure; no copies of their geometry."
+}

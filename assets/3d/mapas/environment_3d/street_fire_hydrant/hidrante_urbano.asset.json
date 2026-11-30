@@ -1,0 +1,44 @@
+{
+  "file": "hidrante_urbano.glb",
+  "sha256": "0f6d1cc65d13235c0b4ba99ff41730f0463435ccbd49ba96eb9e27df2467c506",
+  "raw_sha256": "a22bac8569bc6674595254eafb6a034e5642ffc82daa62063e3150c5d8d72b29",
+  "method": "original local Mixar/bpy script geometry; three analytical scalar materials, no maps",
+  "meshes": 10,
+  "triangles": 512,
+  "bounds_gltf_y_up": {
+    "min": [
+      -0.44999998807907104,
+      0.0,
+      -0.30000001192092896
+    ],
+    "max": [
+      0.44999998807907104,
+      1.0299999713897705,
+      0.3208845853805542
+    ],
+    "extent": [
+      0.8999999761581421,
+      1.0299999713897705,
+      0.6208845973014832
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "f69af0cbfa32f00aa434ceb57c612d697a49237debf1840b43635b7a2dcc178b",
+    "build_all.py": "eaa126171d0e168b557f1ed863d64ee27b3087afe2260cf3880a5f3d0985320d",
+    "audit_export.py": "1051194e3a28ca73ae81aa6801af3997cc3500ab52f63e374924535e518af45d",
+    "test_geometry.py": "1b8ef68222c28d438bfd702cc9557058b6193bacb94b6e15c2a5079823124257"
+  },
+  "dependency_hashes": {
+    "tools/street_fire_hydrant/geometry_acceptance.py": "59b033f6dd8ca308ec66b33fc0ff1e06214cd4bcbaa24b20de3ccd443a00c21e",
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

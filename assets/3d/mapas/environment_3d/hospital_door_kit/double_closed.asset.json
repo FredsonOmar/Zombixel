@@ -1,0 +1,74 @@
+{
+  "id": "double_closed",
+  "sha256": "a6f7f32b2f9d53260301c58eb37f9412b3e77f18fb4afc6c731bb549764d8182",
+  "bytes": 1524400,
+  "meshes": 39,
+  "vertices": 936,
+  "triangles": 468,
+  "embedded_images": 2,
+  "nodes": 41,
+  "label": "Dupla — fechada",
+  "file": "double_closed.glb",
+  "design": "double",
+  "state": "closed",
+  "dimensions_y_up_m": [
+    1.9,
+    2.2,
+    0.15
+  ],
+  "pivots_mixar_z_up": {
+    "HingePivot_0": {
+      "location": [
+        -0.874,
+        -0.035,
+        0.0
+      ],
+      "matrix_world": [
+        1.0,
+        0.0,
+        0.0,
+        -0.874,
+        0.0,
+        1.0,
+        0.0,
+        -0.035,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "HingePivot_1": {
+      "location": [
+        0.874,
+        -0.035,
+        0.0
+      ],
+      "matrix_world": [
+        1.0,
+        0.0,
+        0.0,
+        0.874,
+        0.0,
+        1.0,
+        0.0,
+        -0.035,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  },
+  "method": "Original local script geometry, Mixar/bpy; no external generation",
+  "materials": "Calibrated plaster albedo and restrained OpenGL normal map reused as painted-sheet study; scalar roughness. Not measured commercial door material.",
+  "scope": "Static visual state; artistic dimensions, no fire rating or accessibility certification; no collision, animation, Godot integration or human aesthetic approval"
+}

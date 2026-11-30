@@ -1,0 +1,307 @@
+{
+  "source": "Poly Haven",
+  "license": "CC0-1.0",
+  "license_url": "https://polyhaven.com/license",
+  "asset_pages": {
+    "shrub_01": "https://polyhaven.com/a/shrub_01",
+    "shrub_02": "https://polyhaven.com/a/shrub_02",
+    "fern_02": "https://polyhaven.com/a/fern_02",
+    "periwinkle_plant": "https://polyhaven.com/a/periwinkle_plant",
+    "grass_medium_02": "https://polyhaven.com/a/grass_medium_02",
+    "searsia_lucida": "https://polyhaven.com/a/searsia_lucida"
+  },
+  "files": [
+    {
+      "path": "assets/residential_quality/plants/shrub_01/shrub_01_1k.gltf",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/shrub_01/shrub_01_1k.gltf",
+      "bytes": 2895,
+      "md5": "4ac1312e5ea687b321b78382f5f209c8",
+      "sha256": "c3bb3340687d46c684b9dab82f5b2f92b7b0fe761842423d3c9e19f59a839393"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_01/textures/shrub_01_nor_gl_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/shrub_01/shrub_01_nor_gl_1k.jpg",
+      "bytes": 746497,
+      "md5": "985fa065ed411dc49e07d564330555ac",
+      "sha256": "076870a39a4e21a364cf94566e6dd1852a29045fdf1f23393637235b19d1c2e8"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_01/shrub_01.bin",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/shrub_01/shrub_01.bin",
+      "bytes": 5239664,
+      "md5": "baf77d162f397f43fa4737b545d73e1a",
+      "sha256": "a8646f51386c84b12a6be8324dd0c2357c393c9108aac911847a203cf490b426"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_01/textures/shrub_01_arm_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/shrub_01/shrub_01_arm_1k.jpg",
+      "bytes": 386309,
+      "md5": "1682705926a9fc60ab34d079564f1a9e",
+      "sha256": "8faecdc28d8f03ba0ac139be16e617e8bfd0778780ec1d7850812230378b89be"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_01/textures/shrub_01_diff_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/shrub_01/shrub_01_diff_1k.jpg",
+      "bytes": 502162,
+      "md5": "c5ac2665a0e2b4f11fd20b3296d62fe2",
+      "sha256": "fe60e639d694e1807c0a3ae97dd1d5a7e7b3f84e5fc32d0610b868ce48f36331"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_02/shrub_02_1k.gltf",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/shrub_02/shrub_02_1k.gltf",
+      "bytes": 8083,
+      "md5": "8f7254d279c0c49c0b3edfe260aa5c86",
+      "sha256": "99de0a70fe88ad414615cc8d8e020617c8512e2abfe08b911b153a6fcc40d93e"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_02/textures/shrub_02_arm_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/shrub_02/shrub_02_arm_1k.jpg",
+      "bytes": 313715,
+      "md5": "28c218aeb7cab930d99ee16578984241",
+      "sha256": "7186bf604d5c02f873aef6de2346cc06b6fa48f47d054edbef36d2c3772c0890"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_02/textures/shrub_02_nor_gl_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/shrub_02/shrub_02_nor_gl_1k.jpg",
+      "bytes": 490815,
+      "md5": "51a7f2db7e06a207171fd725585241d5",
+      "sha256": "54c24e433365d5410223b7ebd2b33042b80831f80976e10768114db5ef6911d7"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_02/shrub_02.bin",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/shrub_02/shrub_02.bin",
+      "bytes": 758692,
+      "md5": "683b5475238310899eac1458520903e6",
+      "sha256": "5c1b79da1cfdbac90599542ccd1f75ba433a3a4d356b1ea03655adb39b0e2c96"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_02/textures/shrub_02_diff_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/shrub_02/shrub_02_diff_1k.jpg",
+      "bytes": 395120,
+      "md5": "3f4ae281928de030c7d4e41ad5b88a8b",
+      "sha256": "9956eff294034d70516d867e9668428a23d782feb3d4c34061dce5e44bacd5a8"
+    },
+    {
+      "path": "assets/residential_quality/plants/fern_02/fern_02_1k.gltf",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/fern_02/fern_02_1k.gltf",
+      "bytes": 6899,
+      "md5": "cf276874d37bfb73c299504a6b355b77",
+      "sha256": "33974295ee19670af4877705fc7d91f33f42d6302f0d44a625e072271223031f"
+    },
+    {
+      "path": "assets/residential_quality/plants/fern_02/textures/fern_02_arm_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fern_02/fern_02_arm_1k.jpg",
+      "bytes": 280359,
+      "md5": "1bbb2b22951f450720d28e17d93a2987",
+      "sha256": "ebfb5d76ce9cbdaec20bcd22dce9b755f0b1b8650ef29ca13555e3e6961025d7"
+    },
+    {
+      "path": "assets/residential_quality/plants/fern_02/textures/fern_02_diff_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fern_02/fern_02_diff_1k.jpg",
+      "bytes": 315705,
+      "md5": "82c18a6cfd5ae91c37c0e078f591181c",
+      "sha256": "a828a6e7b4c01c826911e2eac4b3afc7457dab7b3b392a31c681ed88b7d50029"
+    },
+    {
+      "path": "assets/residential_quality/plants/fern_02/textures/fern_02_nor_gl_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/fern_02/fern_02_nor_gl_1k.jpg",
+      "bytes": 367222,
+      "md5": "43aed63dff79554f6064627515afd9d7",
+      "sha256": "45bce132c6e96a0864bc89ab5da51361ab3f4afa83a6669ae499ab5ca811f621"
+    },
+    {
+      "path": "assets/residential_quality/plants/fern_02/fern_02.bin",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/fern_02/fern_02.bin",
+      "bytes": 176176,
+      "md5": "c061e9255f7d36ae9ce0e92ef3e100b2",
+      "sha256": "fe1abb762bcbbc7ad9e86925c8080437a62add257d9280e9142fdc85c226e64c"
+    },
+    {
+      "path": "assets/residential_quality/plants/periwinkle_plant/periwinkle_plant_1k.gltf",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/periwinkle_plant/periwinkle_plant_1k.gltf",
+      "bytes": 15189,
+      "md5": "7a736c4dc3906ea9dbed2baacf6c0b7d",
+      "sha256": "df781eea76123fc6eee97e6e8d466743e3a5fb08e1a2c3f5025a57e090d2cc55"
+    },
+    {
+      "path": "assets/residential_quality/plants/periwinkle_plant/textures/periwinkle_plant_nor_gl_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/periwinkle_plant/periwinkle_plant_nor_gl_1k.jpg",
+      "bytes": 418428,
+      "md5": "10e7ee6a4ccf292564237c2b31a5a4be",
+      "sha256": "36d2464e7500f741500228b955c1fb0f26d954e869bd26f93dd25c0fafc5087d"
+    },
+    {
+      "path": "assets/residential_quality/plants/periwinkle_plant/textures/periwinkle_plant_diff_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/periwinkle_plant/periwinkle_plant_diff_1k.jpg",
+      "bytes": 349879,
+      "md5": "32b2cba340cf12c976f0fb4c26cc5721",
+      "sha256": "32d61084e6c07fa3ca8e03b35b347a12717f971efc90e8fe1185931ee2298c56"
+    },
+    {
+      "path": "assets/residential_quality/plants/periwinkle_plant/textures/periwinkle_plant_arm_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/periwinkle_plant/periwinkle_plant_arm_1k.jpg",
+      "bytes": 281673,
+      "md5": "3c9e09319e49893167ea0ab009b09526",
+      "sha256": "d964e2e1118c2ca88c137b45590f48d83d3471fef48e913cbd57bf7122bbe4a3"
+    },
+    {
+      "path": "assets/residential_quality/plants/periwinkle_plant/periwinkle_plant.bin",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/periwinkle_plant/periwinkle_plant.bin",
+      "bytes": 1859752,
+      "md5": "dd2ff3280b0d69c3b03fed2753a6ee84",
+      "sha256": "f039855d84d59f764838285c2b041a5cf255d103afc856e219a62482826d9655"
+    },
+    {
+      "path": "assets/residential_quality/plants/grass_medium_02/grass_medium_02_1k.gltf",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/grass_medium_02/grass_medium_02_1k.gltf",
+      "bytes": 8864,
+      "md5": "dd8f166a6399238553bc3b2931677b68",
+      "sha256": "7037f8d2dfc6aeec0bf72f4eeb96cfa3f6b3a5e6c6f0bc5de537c055b2fd5d04"
+    },
+    {
+      "path": "assets/residential_quality/plants/grass_medium_02/textures/grass_medium_02_nor_gl_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_02/grass_medium_02_nor_gl_1k.jpg",
+      "bytes": 118146,
+      "md5": "90b4c27b0c0ff058bd37b88bb70784c1",
+      "sha256": "0b464550366ed72a6cad9c357e19ac4c83fc9adc87272771479138129853b300"
+    },
+    {
+      "path": "assets/residential_quality/plants/grass_medium_02/textures/grass_medium_02_diff_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_02/grass_medium_02_diff_1k.jpg",
+      "bytes": 161235,
+      "md5": "4bb5230e09358d60dd767331685b2d36",
+      "sha256": "91ae99005b449011aceb207a68a937258fd9bfd66ff367d344c50398b1df389c"
+    },
+    {
+      "path": "assets/residential_quality/plants/grass_medium_02/textures/grass_medium_02_arm_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/grass_medium_02/grass_medium_02_arm_1k.jpg",
+      "bytes": 241181,
+      "md5": "2b7a7e6f8b71fd2da62cf172d4784bbb",
+      "sha256": "f0d57bfd95bff7710526b49d47cf2326ee3796e425639d53b983d1472480b57d"
+    },
+    {
+      "path": "assets/residential_quality/plants/grass_medium_02/grass_medium_02.bin",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/4k/grass_medium_02/grass_medium_02.bin",
+      "bytes": 272048,
+      "md5": "145041ae03fe02783a0adbd1cdcb4988",
+      "sha256": "aa8493bc1544a89e08bf440c7ba361042bfe6ea48b1fefc7e4af2dfff42fdf4a"
+    },
+    {
+      "path": "assets/residential_quality/plants/fern_02/textures/fern_02_opacity_1k.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/fern_02/fern_02_alpha_1k.png",
+      "bytes": 114589,
+      "md5": "1421e5e36946c23a7ddcc907de89025c",
+      "sha256": "ea3c64284c7ebdeedf484d2d816eae92825ec526140c3bb83859ddc7a64001f9"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_02/textures/shrub_02_opacity_1k.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/shrub_02/shrub_02_alpha_1k.png",
+      "bytes": 91741,
+      "md5": "64a1f609d80ea076b43412498a3d2db5",
+      "sha256": "5c2c31bac311051db77443e1780078403c2df0a832c40fe6ed7bcd982695cdf0"
+    },
+    {
+      "path": "assets/residential_quality/plants/periwinkle_plant/textures/periwinkle_plant_opacity_1k.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/periwinkle_plant/periwinkle_plant_opacity_1k.png",
+      "bytes": 86094,
+      "md5": "4386b4cf7a9cc7d79ad1db812b1d8e50",
+      "sha256": "e1dc2746b641606ae2772667c719e2b593b548759a51d86ce093322c22e903de"
+    },
+    {
+      "path": "assets/residential_quality/plants/grass_medium_02/textures/grass_medium_02_opacity_1k.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/grass_medium_02/grass_medium_02_alpha_1k.png",
+      "bytes": 110617,
+      "md5": "b231cd6a1b5eb7ae21e7c2e626f8318c",
+      "sha256": "15976877b3dbd22cd496a9549f1eb7d86710846a3631fb87eedbf046519e339f"
+    },
+    {
+      "path": "assets/residential_quality/plants/searsia_lucida/searsia_lucida_1k.gltf",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/searsia_lucida/searsia_lucida_1k.gltf",
+      "bytes": 31443,
+      "md5": "befd961f4f139131eda7dfca952e8d78",
+      "sha256": "ebdc8d776c058b9a6f9a04c57ca0540368531febd3bfa007d2e2d8af8d368f67"
+    },
+    {
+      "path": "assets/residential_quality/plants/searsia_lucida/searsia_lucida.bin",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/searsia_lucida/searsia_lucida.bin",
+      "bytes": 17913396,
+      "md5": "aa4c42ee903a3ac22d53386d82480e6d",
+      "sha256": "e0be13cac215725de1f8438d96e1010049d655512a0608c36eabe2ba5abff851"
+    },
+    {
+      "path": "assets/residential_quality/plants/searsia_lucida/textures/searsia_lucida_nor_gl_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/searsia_lucida/searsia_lucida_nor_gl_1k.jpg",
+      "bytes": 793264,
+      "md5": "a1e95f7d4cb702b8c6ddfedaafbadcc5",
+      "sha256": "d28556973d1cbf96c5327341be7a71da66ac63ed97b31f22162376a9f95b0041"
+    },
+    {
+      "path": "assets/residential_quality/plants/searsia_lucida/textures/searsia_lucida_diff_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/searsia_lucida/searsia_lucida_diff_1k.jpg",
+      "bytes": 498655,
+      "md5": "d41a7089a41122ddc4edc96288105ecd",
+      "sha256": "5d99ed106c6629d91cf5d29f067c1fd10ff4894df40634abb6c4694c59d3c764"
+    },
+    {
+      "path": "assets/residential_quality/plants/searsia_lucida/textures/searsia_lucida_arm_1k.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/jpg/1k/searsia_lucida/searsia_lucida_arm_1k.jpg",
+      "bytes": 580075,
+      "md5": "979fb34427cc5b5580ce89feaff65ef9",
+      "sha256": "f7bf2359e932d3633ac99a5f9e6a507eda439b64937eb6774585da3d0fb6d3d7"
+    },
+    {
+      "path": "assets/residential_quality/plants/searsia_lucida/textures/searsia_lucida_opacity_1k.png",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Models/png/1k/searsia_lucida/searsia_lucida_alpha_1k.png",
+      "bytes": 54408,
+      "md5": "dd64ebe2b0c5cabf6b8eb2e11df1c4a0",
+      "sha256": "2306c054f7188aa34fdbfd1be725899159c82730c1a5c14fcc56ef7353107006"
+    }
+  ],
+  "derivations": [
+    {
+      "path": "assets/residential_quality/plants/fern_02/textures/fern_02_albedo_alpha_1k.png",
+      "operation": "Pillow RGB from original diffuse JPEG, alpha from original opacity PNG; same resolution; no synthetic pixels",
+      "inputs": [
+        "fern_02_diff_1k.jpg",
+        "fern_02_opacity_1k.png"
+      ],
+      "sha256": "d90d68bd281a1708ddfe9d264f6b67ea8b136cdf1a02661eb7f784d229893733"
+    },
+    {
+      "path": "assets/residential_quality/plants/shrub_02/textures/shrub_02_albedo_alpha_1k.png",
+      "operation": "Pillow RGB from original diffuse JPEG, alpha from original opacity PNG; same resolution; no synthetic pixels",
+      "inputs": [
+        "shrub_02_diff_1k.jpg",
+        "shrub_02_opacity_1k.png"
+      ],
+      "sha256": "ceed318de2682b14de27337de848e634b1f78ff4b2433d3f118898fd9e274ec3"
+    },
+    {
+      "path": "assets/residential_quality/plants/periwinkle_plant/textures/periwinkle_plant_albedo_alpha_1k.png",
+      "operation": "Pillow RGB from original diffuse JPEG, alpha from original opacity PNG; same resolution; no synthetic pixels",
+      "inputs": [
+        "periwinkle_plant_diff_1k.jpg",
+        "periwinkle_plant_opacity_1k.png"
+      ],
+      "sha256": "3d6b4758fcbb316b608053a5c1c036c435dc4bcb059f88d00508e93465e9034c"
+    },
+    {
+      "path": "assets/residential_quality/plants/grass_medium_02/textures/grass_medium_02_albedo_alpha_1k.png",
+      "operation": "Pillow RGB from original diffuse JPEG, alpha from original opacity PNG; same resolution; no synthetic pixels",
+      "inputs": [
+        "grass_medium_02_diff_1k.jpg",
+        "grass_medium_02_opacity_1k.png"
+      ],
+      "sha256": "bc229e7e456dd8ab0bb02c51f871aa1278249cd7c04c2c440784c7e55b21493d"
+    },
+    {
+      "path": "assets/residential_quality/plants/searsia_lucida/textures/searsia_lucida_albedo_alpha_1k.png",
+      "operation": "Pillow RGB from original diffuse JPEG, alpha from original opacity PNG; same resolution; no synthetic pixels",
+      "inputs": [
+        "searsia_lucida_diff_1k.jpg",
+        "searsia_lucida_opacity_1k.png"
+      ],
+      "sha256": "acbfa5c86d0b0d12c7a948459bb6d44924e3adc48454a7dfc73b6017eb0f317c"
+    }
+  ]
+}

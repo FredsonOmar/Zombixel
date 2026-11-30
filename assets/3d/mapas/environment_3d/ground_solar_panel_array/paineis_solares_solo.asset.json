@@ -1,0 +1,38 @@
+{
+  "id": "ground_solar_panel_array",
+  "label": "Conjunto solar em cavalete de solo",
+  "sha256": "7adc193c694cd821a54ed8a6ef3e86921af82cc919798a2f563da82ded6cb376",
+  "meshes": 133,
+  "triangles": 1596,
+  "bounds_gltf": [
+    [
+      -2.440000057220459,
+      0.0,
+      -0.9888276997005154
+    ],
+    [
+      2.440000057220459,
+      1.5247781102007154,
+      0.9888276997005154
+    ]
+  ],
+  "dimensions_gltf": [
+    4.880000114440918,
+    1.5247781102007154,
+    1.9776553994010309
+  ],
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry, not GUI or external generation",
+    "materials": "Four analytic PBR finishes; no image or normal maps, zero tangent corners checked"
+  },
+  "scope": "One original ground-mounted solar-panel rack composition, four adjacent tilted rectangular framed panels in one row, dark blue/graphite segmented cell pattern, visible metal support rails and unequal-height legs with baseplates/foundations and supported bracing. One static design, not four independent designs. Proposed artistic envelope roughly 5 x 2.2 x 1.8 m, revisable and not physical solar output, load, installation or electrical certification. Open underside, no roof/building/fence/terrain, batteries/inverter/electrical boxes/cables/working energy system, people/text/numbers/logos/branding/animation/physics/gameplay. Original local Mixar/bpy script-authored geometry, analytic PBR or existing verified maps, not a commercial product reconstruction or external generation.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "limitations": [
+    "Uniform square-section metallic supports and simplified blue cell segmentation, not photorealistic.",
+    "No inverter, wiring, energy simulation, physics, collision, LOD, animation or gameplay.",
+    "Finite clearance samples; coverage of panel/rail strip is not complete panel-bottom support or engineering certification.",
+    "Historical 10mm proximity audit remains RED; superseded by fixed-target face-clipping audit, not relabeled as passing.",
+    "Same-environment repeated builds; not all operating system/runtime libraries inventoried."
+  ]
+}

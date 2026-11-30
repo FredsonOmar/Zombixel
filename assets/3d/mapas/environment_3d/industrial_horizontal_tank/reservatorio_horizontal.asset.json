@@ -1,0 +1,37 @@
+{
+  "asset_id": "industrial_horizontal_tank",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "method": "original script-authored Mixar geometry",
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "license": "CC0-1.0",
+      "source": "https://polyhaven.com/a/concrete_floor_worn_001"
+    }
+  ],
+  "scope": "static cosmetic artistic approximation; no pressure/fluid functionality, gameplay or engineering certification",
+  "label": "Reservatório horizontal industrial",
+  "sha256": "b865df4fa61cded896c3a4a324673856c1f6d49113a8e8b25aa7d99301b12b12",
+  "meshes": 42,
+  "triangles": 2808,
+  "dimensions_m_z_up": [
+    5.300000190734863,
+    2.0999999046325684,
+    3.0650000851601362
+  ],
+  "render_manifest": "output/industrial-horizontal-tank/staging/render-manifest.json",
+  "geometry_report": "output/industrial-horizontal-tank/staging/final-b.geometry.json"
+}

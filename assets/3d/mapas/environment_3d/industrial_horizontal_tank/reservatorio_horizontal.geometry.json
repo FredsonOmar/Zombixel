@@ -1,0 +1,8 @@
+{
+  "model": "C:\\Projects\\jogo godot 2\\assets\\environment_3d\\industrial_horizontal_tank\\reservatorio_horizontal.glb",
+  "closed_positive_winding_solids": 42,
+  "saddle_shell_samples": 32,
+  "max_gap_m": 0.0,
+  "neck_shell_samples": 3,
+  "scope": "finite samples on exported triangles; not engineering or physics"
+}

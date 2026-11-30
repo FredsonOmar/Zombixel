@@ -1,0 +1,31 @@
+{
+  "asset_id": "railway_buffer_stop",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "d9d7d607ef7f422db126ddbe835683bd",
+  "claimed_utc": "2026-11-05T21:27:36.150281+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "scope": "One original static railway end-stop structure: two short grounded longitudinal base shoes, two mirrored braced steel A-frame side supports with deliberately open triangular centres, transverse bumper beam with two thick dark buffer pads and supporting backplates, cross-ties and restrained bolt plates. Small concrete footing pads, no continuous track or rail network, wheels/train, station/building, terrain, hydraulic internals, springs, impact simulation, animation or gameplay. Generic artistic environmental composition, not manufacturer reconstruction, certified stopping device or implementation of railway mechanics.",
+  "authorization": "Standing goal faça sem parar, original local structures sequentially without intermediate appearance gate; no retrospective approval, integration or paid generation.",
+  "method": "Original local script-authored Mixar/bpy; analytical steel/rubber PBR and suitable verified existing concrete maps on pads only.",
+  "human_approval": "pending",
+  "engine_integration": "not_authorized",
+  "worker_files": [
+    "build.py",
+    "build_all.py",
+    "audit_export.py",
+    "geometry_common.py",
+    "test_geometry.py",
+    "test_joints.py",
+    "render.py"
+  ],
+  "parent_files": [
+    "ownership.json",
+    "production.json",
+    "review.py",
+    "publish.py",
+    "verify_browser.cjs",
+    "verify_delivery.py",
+    "build_delivery_board.py",
+    "test_viewer_infrastructure.py"
+  ]
+}

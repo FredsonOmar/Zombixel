@@ -1,0 +1,42 @@
+{
+  "id": "rural_slatted_granary",
+  "label": "Armazém rural ripado elevado",
+  "sha256": "22204f1eda9768af76c6ae573e7fac9c2600f014d3c62327119db9d79b89a280",
+  "meshes": 87,
+  "triangles": 1048,
+  "bounds_gltf": [
+    [
+      -1.600000023841858,
+      0.0,
+      -1.1200000047683716
+    ],
+    [
+      1.600000023841858,
+      3.309999942779541,
+      1.1200000047683716
+    ]
+  ],
+  "dimensions_gltf": [
+    3.200000047683716,
+    3.309999942779541,
+    2.240000009536743
+  ],
+  "scope": "One original small elevated rural slatted storage building, artistic envelope about 3.2 x 2.3 x 3.2 m revisable. Four grounded mineral footings, four short timber piers and two load beams, raised solid floor, full-height corner posts, visibly spaced vertical timber slats on four walls, one closed slatted front door panel, paired solid pitched-roof slopes with a supported ridge and eave beams. One static exterior composition with empty internal space, no authored interior props. Closed door not operable. No stairs, crops/grain contents, sacks, tools, animals, persons, landscape, signs/text/logos, plumbing, mechanical systems, animation, physics or gameplay. Original script-authored local Mixar/bpy geometry with appropriate existing verified wood maps or analytic matte timber/mineral/roof materials. No historical subtype, storage/ventilation/weatherproofing, load, engineering or safety certification. Distinct from existing solid-walled barn, silo, greenhouse and open firewood shelter.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "Four analytic matte PBR materials; no image maps or tangent basis corners checked"
+  },
+  "evidence": {
+    "completion_sha256": "b4cac85b7f58429b9d5f4c8db2e17758efff289abec2316c209a8ba8c5dc8e35",
+    "geometry_sha256": "91d452218b25e8313fddf91962de3a87e5877162e654812ca604c229e900e4ed",
+    "publisher_sha256": "88abf601cd9e3016a54745d545dea04b5e16c42f5d75f7f747ee71852245a157"
+  },
+  "limitations": [
+    "Uniform analytic timber/mineral/roof materials, sharp edges and repeated rectangular slats; no detailed fixings.",
+    "Static exterior with closed non-operable door and no interior props. No certified ventilation, grain storage, weatherproofing, structural load, safety or historical type.",
+    "Finite triangle/contact/ray checks do not certify physics, Godot, collision, LOD, gameplay or aesthetic approval.",
+    "Repeatability in same environment; bundled exporter/runtime not independently inventoried."
+  ]
+}

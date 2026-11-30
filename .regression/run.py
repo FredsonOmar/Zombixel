@@ -1,0 +1,205 @@
+"""Regressão local Godot: códigos 0 aprovado, 1 falhou, 2 bloqueado."""
+import json
+import re
+import os
+from pathlib import Path
+import subprocess
+import time
+import shutil
+import tempfile
+from datetime import datetime, timezone
+
+
+def comando_blender(executavel, script):
+    """Evita que unittest interprete as opções do Blender como suas."""
+    expressao = f"import runpy,sys; sys.argv=[{script!r}]; runpy.run_path({script!r}, run_name='__main__')"
+    return [str(executavel), "--background", "--factory-startup", "--python-exit-code", "1", "--python-expr", expressao]
+
+
+def descobrir_testes(raiz):
+    """Descobre somente testes executáveis; capturas não são verificações."""
+    suites = []
+    for caminho in sorted((raiz / "tests").rglob("*.gd")):
+        if not (caminho.stem.endswith("_checks") or caminho.stem.endswith("_test")):
+            continue
+        relativo = caminho.relative_to(raiz).as_posix()
+        fonte = caminho.read_text(encoding="utf-8")
+        protocolo = "cement" if "CEMENT SACK GODOT:" in fonte else "masonry" if "GODOT MASONRY IMPORT FAILURES:" in fonte else "json" if "RESULT " in fonte else "checks"
+        suites.append({"nome": caminho.stem, "script": relativo, "protocolo": protocolo,
+                       "grafico": caminho.stem == "prototype_checks", "argumentos": [],
+                       "tipo": "recursos" if caminho.stem in ("cement_sack_godot_checks", "masonry_godot_checks", "realistic_site_checks", "site_dressing_checks") else "gameplay", "motor": "godot"})
+        if caminho.stem == "cart_physics_checks":
+            suites.append({**suites[-1], "nome": "cart_physics_checks_loaded", "argumentos": ["--loaded"]})
+    for caminho in sorted((raiz / "tests").rglob("*_checks.py")):
+        suites.append({"nome": caminho.stem, "script": caminho.relative_to(raiz).as_posix(),
+                       "protocolo": "unittest", "grafico": False, "argumentos": [],
+                       "tipo": "recursos", "motor": "blender"})
+    return suites
+
+
+def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
+    """Importa cópia isolada e executa todas as suítes, mesmo após falhas."""
+    raiz = Path(raiz).resolve()
+    identificador = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    resultados = raiz / ".regression/results" / identificador
+    resultados.mkdir(parents=True)
+    estado = raiz / ".regression/state"
+    estado.mkdir(parents=True, exist_ok=True)
+    resumo = {"versao": 1, "execucao": identificador, "projeto": str(raiz), "godot": str(godot),
+              "suites": [], "problemas": [], "verificacoes": 0, "relatorio": str(resultados / "summary.json")}
+    suites = descobrir_testes(raiz)
+    if not suites:
+        resumo["problemas"].append({"status": "falhou", "motivo": "Nenhum teste executável encontrado"})
+    versao = executar_processo([str(godot), "--version"], raiz, 15, resultados / "godot-version.log")
+    disponivel = versao["codigo"] == 0 and bool(re.search(r"^4\.\d+", versao["texto"]))
+    resumo["motor_versao"] = versao["texto"].strip()
+    if not disponivel:
+        resumo["problemas"].append({"status": "bloqueado", "motivo": "Executável Godot 4 indisponível ou inválido"})
+        resumo["suites"] = [{**suite, "status": "bloqueado", "verificacoes": 0} for suite in suites]
+    else:
+        with tempfile.TemporaryDirectory(prefix="copia-", dir=estado) as temporario:
+            copia = preparar_copia(raiz, Path(temporario) / "projeto")
+            importacao = executar_processo([str(godot), "--headless", "--path", str(copia), "--editor", "--import",
+                                          "--log-file", str(resultados / "import-engine.log")], copia, limite_importacao, resultados / "import.log")
+            erros_importacao = re.findall(r"(?mi)^\s*(?:SCRIPT ERROR:|ERROR:|Parse Error:).*$", importacao["texto"])
+            if importacao["codigo"] != 0 or erros_importacao:
+                resumo["problemas"].append({"status": "falhou", "motivo": "Importação Godot falhou", "erros": erros_importacao})
+            for suite in suites:
+                if suite["motor"] == "blender":
+                    executavel = blender or os.environ.get("BLENDER_EXE") or shutil.which("blender")
+                    if not executavel or not Path(executavel).is_file():
+                        resumo["suites"].append({**suite, "status": "bloqueado", "verificacoes": 0,
+                                                 "motivo": "Blender/bpy indisponível; configure BLENDER_EXE"})
+                        print(suite["nome"] + ": bloqueado; Blender/bpy indisponível", flush=True)
+                        continue
+                    comando = comando_blender(executavel, suite["script"])
+                else:
+                    comando = [str(godot), "--path", str(copia), "--fixed-fps", "60", "--audio-driver", "Dummy"]
+                    if not suite["grafico"]:
+                        comando.append("--headless")
+                    comando += ["--script", "res://" + suite["script"], "--log-file", str(resultados / (suite["nome"] + "-engine.log"))]
+                    if suite["argumentos"]:
+                        comando += ["--", *suite["argumentos"]]
+                log = resultados / (suite["nome"] + ".log")
+                execucao = executar_processo(comando, copia, 240, log)
+                validacao = validar_saida(execucao["texto"], execucao["codigo"], suite["protocolo"])
+                if execucao["codigo"] == 2 and "DEPENDÊNCIA INDISPONÍVEL" in execucao["texto"]:
+                    validacao["status"] = "bloqueado"
+                item = {**suite, **validacao, "comando": comando, "log": str(log),
+                        "timeout": execucao["timeout"], "segundos": execucao["segundos"]}
+                resumo["suites"].append(item)
+                print(f'{suite["nome"]}: {item["status"]}; {item["verificacoes"]} verificações; {item["falhas"]} falhas', flush=True)
+            artefatos = copia / "output/validation"
+            if any(artefatos.iterdir()):
+                shutil.copytree(artefatos, resultados / "artefatos")
+    resumo["verificacoes"] = sum(item["verificacoes"] for item in resumo["suites"])
+    resumo["verificacoes_gameplay"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "gameplay")
+    resumo["verificacoes_recursos"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "recursos")
+    estados = [item["status"] for item in resumo["suites"] + resumo["problemas"]]
+    codigo = 1 if "falhou" in estados or not suites else 2 if "bloqueado" in estados else 0
+    resumo["codigo"] = codigo
+    resumo["status"] = {0: "aprovado", 1: "falhou", 2: "bloqueado"}[codigo]
+    (resultados / "summary.json").write_text(json.dumps(resumo, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f'REGRESSÃO: {resumo["status"]}; relatório: {resumo["relatorio"]}', flush=True)
+    return codigo, resumo
+
+
+def preparar_copia(origem, destino):
+    """Copia recursos de execução; nunca reaproveita relatórios antigos."""
+    destino.mkdir(parents=True, exist_ok=True)
+    for nome in ("assets", "scenes", "scripts", "tests"):
+        if (origem / nome).is_dir():
+            shutil.copytree(origem / nome, destino / nome,
+                            ignore=shutil.ignore_patterns("*.blend", "*.blend1", "__pycache__"))
+    for nome in ("project.godot", "icon.svg", "icon.svg.import"):
+        if (origem / nome).is_file():
+            shutil.copy2(origem / nome, destino / nome)
+    (destino / "output/validation").mkdir(parents=True)
+    return destino
+
+
+def executar_processo(comando, cwd, limite, log):
+    """Captura stdout/stderr juntos; mata somente a árvore filha no timeout."""
+    inicio = time.monotonic()
+    resultado = {"codigo": 1, "timeout": False, "comando": list(comando)}
+    with Path(log).open("w", encoding="utf-8") as arquivo:
+        try:
+            processo = subprocess.Popen(comando, cwd=cwd, stdout=arquivo, stderr=subprocess.STDOUT,
+                                        env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+            try:
+                resultado["codigo"] = processo.wait(timeout=limite)
+            except subprocess.TimeoutExpired:
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/PID", str(processo.pid), "/T", "/F"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                processo.kill()
+                processo.wait(timeout=10)
+                resultado["timeout"] = True
+                arquivo.write("\nTEMPO ESGOTADO: processo encerrado pelo runner.\n")
+        except OSError as erro:
+            resultado["codigo"] = 2
+            arquivo.write(f"DEPENDÊNCIA INDISPONÍVEL: {erro}\n")
+    resultado["texto"] = Path(log).read_text(encoding="utf-8", errors="replace")
+    resultado["segundos"] = round(time.monotonic() - inicio, 3)
+    return resultado
+
+
+def validar_saida(texto, codigo, protocolo):
+    """Exige conclusão explícita, contagem consistente e ausência de erros."""
+    aprovadas = re.findall(r"(?m)^PASS(?::| )\s*(.*)$", texto)
+    reprovadas = re.findall(r"(?m)^(?:ERROR: )?FAIL(?::| )\s*(.*)$", texto)
+    erros = re.findall(r"(?mi)^\s*(?:SCRIPT ERROR:|ERROR:|Parse Error:|Traceback \(most recent call last\)).*$", texto)
+    quantidade = len(aprovadas) + len(reprovadas)
+    falhas = len(reprovadas)
+    concluido = False
+    if protocolo == "checks":
+        marcadores = re.findall(r"(?m)^[A-Z ]*CHECKS: (\d+) \| FAILURES: (\d+)\s*$", texto)
+        if len(marcadores) == 1:
+            declarado, falhas_declaradas = map(int, marcadores[0])
+            concluido = declarado == quantidade and falhas_declaradas == falhas
+    elif protocolo == "json":
+        marcadores = re.findall(r"(?m)^(?:ANIMATION )?RESULT (\{[^\n]*\})\s*$", texto)
+        if len(marcadores) == 1:
+            try:
+                dados = json.loads(marcadores[0])
+                falhas = len(dados["failed"])
+                concluido = isinstance(dados["failed"], list)
+                if "passed" in dados:
+                    concluido = concluido and dados["passed"] == aprovadas
+                reprovadas = dados["failed"]
+            except (ValueError, KeyError, TypeError):
+                concluido = False
+    elif protocolo == "masonry":
+        quantidade = len(re.findall(r"(?m)^GODOT GLB READY: .+ \| meshes=[1-9]\d*\s*$", texto))
+        marcadores = re.findall(r"(?m)^GODOT MASONRY IMPORT FAILURES: (\d+)\s*$", texto)
+        if len(marcadores) == 1:
+            falhas = int(marcadores[0])
+            concluido = True
+    elif protocolo == "cement":
+        marcadores = re.findall(r"(?m)^CEMENT SACK GODOT: meshes=(\d+) \| failures=(\d+)\s*$", texto)
+        if len(marcadores) == 1:
+            malhas, falhas = map(int, marcadores[0])
+            quantidade = 1 if malhas >= 3 else 0
+            concluido = True
+    elif protocolo == "unittest":
+        marcadores = re.findall(r"Ran (\d+) tests? in", texto)
+        quantidade = int(marcadores[-1]) if marcadores else 0
+        concluido = bool(marcadores) and bool(re.search(r"(?m)^OK\s*$", texto))
+    valido = concluido and quantidade > 0 and falhas == 0 and codigo == 0 and not erros
+    return {"status": "aprovado" if valido else "falhou", "verificacoes": quantidade,
+            "falhas": falhas, "reprovadas": reprovadas, "erros": erros,
+            "conclusao_validada": concluido, "codigo_processo": codigo}
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Executa regressões reais sem alterar o projeto original.")
+    parser.add_argument("--godot", default=os.environ.get("GODOT_EXE") or "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe")
+    parser.add_argument("--blender", default=os.environ.get("BLENDER_EXE"))
+    parser.add_argument("--import-timeout", type=int, default=900, help="Limite finito da importação fria em segundos (padrão: 900).")
+    argumentos = parser.parse_args()
+    if argumentos.import_timeout <= 0:
+        parser.error("--import-timeout deve ser positivo")
+    codigo, _ = executar_regressao(Path(__file__).resolve().parents[1], argumentos.godot, argumentos.blender, argumentos.import_timeout)
+    raise SystemExit(codigo)
+

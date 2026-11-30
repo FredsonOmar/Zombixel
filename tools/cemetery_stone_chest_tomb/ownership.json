@@ -1,0 +1,9 @@
+{
+  "id": "cemetery_stone_chest_tomb",
+  "owner": "fountain-follow-on-stone-tomb",
+  "label": "Túmulo elevado de pedra",
+  "created_utc": "2026-11-06T05:18:17.176506+00:00",
+  "model": "assets/environment_3d/cemetery_stone_chest_tomb/tumulo_pedra_elevado.glb",
+  "authorization": "Standing continuous original local static environmental structures, no intermediate aesthetic gate, no credits or gameplay integration",
+  "scope": "One original raised chest-shaped stone tomb environmental structure. Grounded broad low plinth, smaller stepped base, rectangular masonry chest with shallow exterior panel recesses on both long sides and one end, thick closed stone cover with beveled perimeter, and a separate plain upright head slab rigidly seated at rear on the shared plinth. One static exterior, no human remains, coffin, interior chamber or opening promised: recesses decorative and closed, body may be solid. Artistic envelope about 2.5 x 1.35 x 1.55 m revisable. Muted warm-gray mineral analytic material or suitable verified existing stone maps. No carved names, dates, writing, numerals, religious symbols, logos, ornaments, candles, flowers, fence, landscape, person, bones, animation, physics, collisions or gameplay. Original local script Mixar/bpy geometry, no specific historic monument or commercial product replica. Distinct from existing cemetery columbarium, chapel, obelisk and fountain. Not funerary construction, structural/load, watertightness, safety, historical or engineering certification."
+}

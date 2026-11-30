@@ -1,0 +1,210 @@
+extends SceneTree
+## Production HUD + explicit dependency fixtures; never reads saves or opens a microphone.
+const HudChecks = preload("res://testes/full_campaign_hud_checks.gd")
+var passed: Array[String] = []
+var failed: Array[String] = []
+
+class MapWorld extends HudChecks.FixtureWorld:
+	var authorize_craft := false
+	func craft_map() -> void:
+		# Deliberately does not craft: HUD must request authority, never grant an item.
+		calls.append(["craft_map"])
+		if authorize_craft:
+			session.craft_map()
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func check(ok: bool, message: String) -> void:
+	(passed if ok else failed).append(message)
+	print(("PASS " if ok else "FAIL ") + message)
+
+func finish() -> void:
+	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
+	quit(0 if failed.is_empty() else 1)
+
+func click_control(control: Control) -> void:
+	var at := control.get_global_rect().get_center()
+	var motion := InputEventMouseMotion.new()
+	motion.position = at
+	motion.global_position = at
+	root.push_input(motion, true)
+	await process_frame
+	for down in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = at
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = down
+		root.push_input(event, true)
+		await process_frame
+	await process_frame
+
+func run() -> void:
+	create_timer(30).timeout.connect(func(): check(false, "physical map HUD watchdog"); finish())
+	root.content_scale_size = Vector2i(640, 360)
+	root.size = Vector2i(640, 360)
+	var world := MapWorld.new()
+	world.session = load("res://codigo/sistema/full_session.gd").new()
+	world.campaign = HudChecks.FixtureCampaign.new()
+	world.campaign.layout = load("res://codigo/mundo/world_layout.gd").new()
+	world.campaign.layout.generate(20261024)
+	world.map_model = load("res://codigo/mundo/campaign_map.gd").new()
+	world.map_model.configure(world.campaign.layout)
+	world.player = HudChecks.FixturePlayer.new()
+	world.add_child(world.player)
+	root.add_child(world)
+	var hud = load("res://codigo/interface/full_campaign_hud.gd").new()
+	hud.world = world
+	root.add_child(hud)
+	hud.set_details_visible(true)
+	await process_frame
+	check(hud.nav_buttons.has("craft"), "existing survivor modal exposes Criação tab")
+	if not hud.nav_buttons.has("craft"):
+		hud.queue_free()
+		world.queue_free()
+		await process_frame
+		finish()
+		return
+	var changes: Array = []
+	hud.panels_changed.connect(func(tab): changes.append(tab))
+	hud.show_tab("inventory")
+	await click_control(hud.nav_buttons.craft)
+	check(hud.active_tab == "craft" and changes.back() == "craft" and not world.paused, "real Criação click emits non-pausing root policy")
+	var bounds_ok: bool = hud.nav_buttons.size() == 6
+	var previous_end := 0.0
+	for button: Button in hud.nav_buttons.values():
+		bounds_ok = bounds_ok and button.position.x >= previous_end and button.get_rect().end.x <= 604.0 and button.size.x >= button.get_minimum_size().x
+		previous_end = button.get_rect().end.x
+	check(bounds_ok, "six complete navigation tabs fit within existing 604px modal")
+	check(hud.get("craft_map_button") is Button, "map recipe has explicit craft control")
+	check(hud.craft_map_button.disabled and world.calls.is_empty(), "missing recipe disables action and opening creates no free map")
+	world.session.inventory.paper = 1
+	world.session.inventory.pencil = 1
+	hud.refresh()
+	check(not hud.craft_map_button.disabled and not world.session.in_shelter, "paper and pencil allow crafting anywhere without workshop")
+	var before: Dictionary = world.session.inventory.duplicate(true)
+	await click_control(hud.craft_map_button)
+	check(world.calls == [["craft_map"]] and world.session.inventory == before and not world.session.has_map(), "real craft click forwards authority exactly once without HUD consumption or free craft")
+	world.session.inventory.pencil = 0
+	world.session.inventory.pen = 1
+	hud.refresh()
+	check(not hud.craft_map_button.disabled, "pen is a valid alternative writing tool")
+	await capture(hud, "craft-ready")
+	world.authorize_craft = true
+	await click_control(hud.craft_map_button)
+	check(world.calls == [["craft_map"], ["craft_map"]] and world.session.inventory.paper == 0 and world.session.inventory.pen == 0 and world.session.has_map(), "authorized actual button action consumes pen recipe instantly and carries one map")
+	check(hud.craft_map_button.disabled and hud.craft_materials.text.contains("Mapa ×1"), "completed recipe refreshes carried map feedback and disables unavailable repeat")
+	await click_control(hud.craft_map_button)
+	check(world.calls.size() == 2, "disabled exhausted recipe never submits duplicate craft")
+	for kind in ["paper", "pencil", "pen", "map"]:
+		check(hud.inventory_counts.has(kind) and hud.stock_counts.has(kind) and hud.quantity_inputs.has(kind) and hud.withdraw_buttons.has(kind), "new item has localized inventory and scrollable stock controls: " + kind)
+	await _test_new_item_scrolls(hud)
+	world.session.permadead = true
+	hud.refresh()
+	check(hud.craft_map_button.disabled, "dead survivor cannot craft")
+	world.session.permadead = false
+	_test_carried_map(hud, world, changes)
+	await _test_compass(hud, world)
+	hud.queue_free()
+	world.queue_free()
+	await process_frame
+	finish()
+
+func _test_carried_map(hud, world, changes: Array) -> void:
+	world.session.inventory.map = 0
+	hud.close_panels()
+	check(hud.minimap.visible and not hud.minimap.has_physical_map and not hud.map_panel.visible and hud.minimap.get_display_data().pois.is_empty(), "no carried map keeps empty minimap shell visible but denies both cartographic consultations")
+	hud.show_tab("craft")
+	var count := changes.size()
+	hud.show_tab("map")
+	check(hud.active_tab == "craft" and changes.size() == count and not hud.map_panel.visible, "map access without carried item preserves current tab and root policy")
+	check(hud.notice_label.text.begins_with("Fabrique e carregue"), "map denial explains the required craft and carry action")
+	world.session.inventory.map = 1
+	hud.close_panels()
+	check(hud.minimap.visible, "carried map enables existing minimap")
+	check(not hud.notice_label.text.begins_with("Fabrique e carregue"), "regaining carried map clears obsolete access-denial guidance")
+	hud.show_tab("map")
+	check(hud.active_tab == "map" and hud.map_panel.visible, "carried map unlocks full map")
+	world.session.inventory.map = 0
+	hud.refresh()
+	check(hud.active_tab.is_empty() and hud.minimap.visible and not hud.minimap.has_physical_map and not hud.map_panel.visible and changes.back() == "", "losing carried map closes consultation but preserves empty minimap shell and notifies root immediately")
+	world.session.stash.map = 1
+	hud.show_tab("map")
+	check(hud.active_tab.is_empty() and not hud.map_panel.visible, "stored map does not authorize consultation")
+	check(world.map_model.visited.is_empty() and world.map_model.discovered.is_empty() and world.map_model.observations.is_empty(), "HUD map transitions never reveal unknown world details")
+
+func _test_new_item_scrolls(hud) -> void:
+	hud.show_tab("inventory")
+	await process_frame
+	var bag_scroll: ScrollContainer = hud.inventory_counts.map.get_parent().get_parent().get_parent()
+	bag_scroll.ensure_control_visible(hud.inventory_counts.map.get_parent())
+	await process_frame
+	check(bag_scroll.scroll_vertical > 0 and bag_scroll.get_global_rect().encloses(hud.inventory_counts.map.get_global_rect()), "inventory scroll reaches newly added final map row")
+	hud.show_tab("stock")
+	await process_frame
+	var stock_scroll: ScrollContainer = hud.stock_counts.map.get_parent().get_parent().get_parent()
+	stock_scroll.ensure_control_visible(hud.stock_counts.map.get_parent())
+	await process_frame
+	check(stock_scroll.scroll_vertical > 0 and stock_scroll.get_global_rect().encloses(hud.stock_counts.map.get_global_rect()), "stock scroll reaches newly added final map row")
+	for pair: Array in [["paper", "Papel"], ["pencil", "Lápis"], ["pen", "Caneta"], ["map", "Mapa"]]:
+		check(hud.inventory_counts[pair[0]].text.begins_with(pair[1]) and hud.stock_counts[pair[0]].text.begins_with(pair[1]), "new resource displays localized name in both lists: " + pair[0])
+	hud.show_tab("craft")
+
+func _test_compass(hud, world) -> void:
+	check(hud.get("compass") is Control, "HUD exposes a real directional compass Control")
+	if not hud.get("compass") is Control:
+		return
+	var camera := Camera3D.new()
+	world.add_child(camera)
+	camera.position = Vector3(15, 25, 18)
+	camera.look_at(world.player.global_position)
+	camera.make_current()
+	world.session.inventory.map = 1
+	hud.close_panels()
+	check(not hud.compass.visible, "unset destination hides entire compass rather than showing idle north")
+	for point: Vector2 in [Vector2(100, 0), Vector2(0, -100), Vector2(-100, 0), Vector2(100, 100)]:
+		world.map_model.add_waypoint(point)
+		hud.refresh()
+		var origin: Vector3 = world.player.global_position
+		var direction: Vector2 = world.map_model.destination_direction(origin)
+		var expected: Vector2 = (camera.unproject_position(origin + Vector3(direction.x, 0, direction.y)) - camera.unproject_position(origin)).normalized()
+		check(hud.compass.visible and hud.compass.direction.is_equal_approx(expected), "compass arrow follows actual camera-projected unknown destination " + str(point))
+	camera.position = Vector3(-18, 25, 15)
+	camera.look_at(world.player.global_position)
+	world.player.position = Vector3(25, 0, 30)
+	hud.refresh()
+	var travel: Vector2 = world.map_model.destination_direction(world.player.global_position)
+	var projected: Vector2 = (camera.unproject_position(world.player.global_position + Vector3(travel.x, 0, travel.y)) - camera.unproject_position(world.player.global_position)).normalized()
+	check(hud.compass.direction.is_equal_approx(projected), "compass follows moved player and rotated camera instead of fixed world north")
+	check(hud.compass.get_children().is_empty() and hud.compass.tooltip_text.is_empty(), "compass is arrow-only without bearings distance routes or world labels")
+	await capture(hud, "destination")
+	for tab in ["inventory", "craft", "skills", "map"]:
+		hud.show_tab(tab)
+		check(not hud.compass.visible, "open panel hides directional indicator: " + tab)
+	hud.close_panels()
+	world.session.inventory.map = 0
+	hud.refresh()
+	check(not hud.compass.visible and hud.minimap.visible and not hud.minimap.has_physical_map, "destination never bypasses carried map consultation gate")
+	await capture(hud, "no-map")
+	world.session.inventory.map = 1
+	world.map_model.set_active_destination(-1)
+	hud.refresh()
+	check(not hud.compass.visible, "explicitly clearing destination immediately removes whole indicator")
+	await capture(hud, "unset")
+	hud.show_tab("craft")
+	await capture(hud, "craft")
+	check(world.map_model.visited.is_empty() and world.map_model.discovered.is_empty() and world.map_model.rooms.is_empty() and world.map_model.observations.is_empty(), "navigation to unknown destinations does not reveal any geography or world state")
+	hud.close_panels()
+	world.session = load("res://codigo/sistema/full_session.gd").new()
+	world.map_model.configure(world.campaign.layout)
+	hud.refresh()
+	check(not hud.compass.visible and hud.minimap.visible and not hud.minimap.has_physical_map and hud.active_tab.is_empty(), "new campaign state restores map and compass gates without stale destination")
+
+func capture(hud, suffix: String) -> void:
+	if not OS.get_cmdline_user_args().has("--capture") or DisplayServer.get_name() == "headless":
+		return
+	await process_frame
+	RenderingServer.force_draw()
+	var path := "res://output/validation/physical-hud-" + suffix + ".png"
+	check(root.get_texture().get_image().save_png(path) == OK, "graphical HUD capture saved: " + suffix)
+	print("CAPTURE ", path)

@@ -1,0 +1,11 @@
+{
+  "asset_id": "nature_tree_stump",
+  "owner": "nature-assets-conversation-2026-11-06",
+  "scope": "One original standalone realistic weathered tree-stump prop with visible cut/broken crown and bark; distinct from the existing procedural living tree; no gameplay integration or edits to existing assets.",
+  "status": "delivered_pending_visual_review",
+  "method": "Local procedural mesh authoring; no external or paid generation.",
+  "canonical_model": "assets/environment_3d/nature_tree_stump/tree_stump.glb",
+  "sha256": "f21ad3827d1773ede184417dcf7ea8408d0475c7838332efc0ba57caa6236e21",
+  "integration": "not_authorized",
+  "evidence": "output/nature-props-02/delivery_manifest.json"
+}

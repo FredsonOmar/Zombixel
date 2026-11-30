@@ -1,0 +1,30 @@
+{
+  "asset_id": "concrete_canal_sluice",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "e9278cde83a548b2945709cbbf611c44",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/concrete_canal_sluice/comporta_canal.glb",
+  "method": "Original local script-authored Mixar/bpy geometry with verified existing concrete PBR; no external generation",
+  "authorization": "Standing goal faça sem parar; sequential resource/render review without intermediate approval, not human aesthetic acceptance or engine integration",
+  "scope": "Optional additional short open-top concrete canal, raised static gate/frame on supported walls, cosmetic screw/handwheel. No water, terrain, bridge/deck, operation, animation, simulation or gameplay; does not select/activate a river biome.",
+  "protected_baseline": "output/concrete-canal-sluice/protected-baseline.json",
+  "non_duplication": "Live claims and asset/backlog records reviewed before exclusive claim; distinct from culvert, masonry arch bridge and current other-chat reservations",
+  "sha256": "7ec236e59fb51e7659a4f569a848e07a516b2fbcb6346137ea6f21f04bb2ba90",
+  "launcher": "Abrir modelo Comporta de canal.vbs",
+  "measured": {"meshes": 19, "triangles": 984, "extent_gltf_xyz_y_up": [5.0, 3.349999785423279, 2.459999918937683]},
+  "verified": {
+    "resources": "Current canonical GLB/metadata hash matches; independent audit PASS with zero errors/warnings, three decoded material images and normal/UV/tangent bases",
+    "geometry": "19 closed positive-volume shells; 24 joint bounds and sampled triangle-ray contact checks; 12 open-top and 12 under-gate clearance rays across complete assembly; synthetic cover/blocker and lifted-cap controls rejected",
+    "repeatability": "Two fresh complete builds same final hash; raw/final tangent adapter, idempotence and mixed/report-hash rejection controls passed",
+    "renders": "Four reimported Mixar EEVEE 1000px PNGs fully decoded/hash-bound and inspected, plus actual browser hero inspected",
+    "viewer": "Real VBS canonical hash and 19 render meshes; four view buttons/full framing after real drag/wheel, normal close/crash/unchanged reopen passed with no render errors and own processes/listeners closed",
+    "infrastructure": "Seven viewer claim/template/atomic retry guard tests passed",
+    "preservation": "All twelve previous baseline GLBs byte-identical"
+  },
+  "evidence_root": "output/concrete-canal-sluice/",
+  "visual_limits": ["Uniform concrete/green-metal material and square edges", "Faceted wheel and plain cosmetic spindle without screw thread", "Finite contacts/clearances, not exhaustive self-intersection or hydraulic/structural certification"],
+  "pending": ["human aesthetic review", "Godot/runtime", "collisions and LODs", "world integration"],
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

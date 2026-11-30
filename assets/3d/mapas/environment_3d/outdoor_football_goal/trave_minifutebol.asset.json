@@ -1,0 +1,40 @@
+{
+  "file": "trave_minifutebol.glb",
+  "sha256": "61e93a80296092739f060b06d93d1fc4a031ce18f63b25c9608533e8736c93cc",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 8,
+  "triangles": 96,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.500000037252903,
+      0.0,
+      -0.9600000157952309
+    ],
+    "max": [
+      1.500000037252903,
+      2.000000037252903,
+      0.03999999910593033
+    ],
+    "extent": [
+      3.000000074505806,
+      2.000000037252903,
+      1.0000000149011612
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "514cb100bed6224e8ac77ffe16223415f0ada99ce0a6e70fe410feeb074bcbe1",
+    "build_all.py": "0c283f0824bc3c3c84f1c72135dfb061ae9e57c3335407ad58b05c845c4aab27",
+    "audit_export.py": "3ce586cac2c1273ce63d033fcaad283c9da4b075795db8d5f2148a73fa6123aa",
+    "test_geometry.py": "82d679e6cc1098f7d18870da937c47702f7ae8543710ad8d985091cba9ecc0a8"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

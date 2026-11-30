@@ -1,0 +1,39 @@
+{
+  "id": "small_two_bay_fire_station",
+  "label": "Quartel pequeno de bombeiros com duas baias",
+  "sha256": "feb4583d6e492969f32fa33c97e97a68c56a3616ce72b07a31a8867c91517066",
+  "meshes": 10,
+  "triangles": 120,
+  "bytes": 12332,
+  "bounds_source_z_up": [
+    [
+      -4.300000190734863,
+      -2.9000000953674316,
+      0.0
+    ],
+    [
+      6.699999809265137,
+      2.9000000953674316,
+      7.400000095367432
+    ]
+  ],
+  "scope": "One original static small fire-station exterior composition: grounded low foundation, broad low vehicle-hall body with two visibly separate large closed muted-red bay doors, lower flat authored roof with restrained parapet or edge thickness, attached taller narrow solid drying/service tower with authored top cap and a few closed dark vent/window panels, plus one small closed personnel door. Approximate artistic envelope11x6x7.5m revisable. Distinct from straight neighborhood garage row and isolated lookout towers: two-bay hall joined to asymmetric narrow service tower. Exterior may be fully solid with cosmetic opaque doors/windows; no operable bays, actual interior, vehicles, hoses, firefighting equipment, ladders, occupied facilities, text, flags, logos, symbols, people, terrain, lighting system, movement, collision, gameplay or engine integration. No service-readiness, evacuation, occupancy, accessibility, fire-protection or structural/safety certification. Original local Mixar/bpy script-authored geometry with analytical matte masonry/painted-door/roof/glazing factors, no external assets, generation or credits. Additional environmental composition, not approved gameplay requirement; English only if printed text is separately added, none required now.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "sources": [],
+  "materials": "Six analytic matte masonry/foundation/roof/bay-door/dark-panel/personnel-door PBR roles; no image maps",
+  "evidence": {
+    "completion": "output/small-two-bay-fire-station/parent-completion.json",
+    "completion_sha256": "945ef3c0f5f0cfeb29faa714797d234c31d77189c024695016cdc5e8208e9313",
+    "acceptance_sha256": "1a952b118aead4b379d0ed1c0a134e77407cdab2f35c9d7692a5efa7e48fa2b2",
+    "publisher_sha256": "bcc153bc5df642478429701cc8c5be5613e9cbd78dd83d0615a3e1f9e87617c4"
+  },
+  "limitations": [
+    "Quatro renders equilibrados inspecionados: hall baixo com duas baias vermelhas fechadas, torre lateral alta com dois painéis escuros e porta pequena, todos em fundação ampla.",
+    "Coberturas são lajes espessas fechadas sem parapeito/equipamento/calhas; detalhe expõe união lateral do hall/torre. Vistas gerais completas, detalhe intencionalmente recortado.",
+    "Superfícies lisas, quinas retas, portas e painéis sem divisão de lâminas/ferragens/caixilho; fundo e laterais cegos. Modelo visual simplificado, não prédio realista certificado.",
+    "Todas portas/painéis são placas opacas cosméticas sobre corpos sólidos; não há abertura de baias, interior, secagem de mangueiras ou funcionamento de quartel.",
+    "Sem veículos/mangueiras/ladder/pessoas/texto/símbolos/colisões/LODs/gameplay/validação Godot; estética humana, integração e certificação de serviço/acessibilidade/incêndio/carga pendentes."
+  ]
+}

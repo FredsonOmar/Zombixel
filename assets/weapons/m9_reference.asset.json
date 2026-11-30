@@ -1,0 +1,36 @@
+{
+  "id": "m9-reference",
+  "label": "Pistola · estudo da referência M9",
+  "revision": 2,
+  "surface_reference": "Supplementary external top/rear/front photographs: International Sportsman, Beretta M9 Review, Nathan Thornton; no photo pixels used as textures",
+  "status": "awaiting_geometry_visual_approval",
+  "runtime_integrated": false,
+  "pixel_treatment": "deferred_until_geometry_approval",
+  "reference": "User supplied image_f64bdc.png; silhouette and material reference only",
+  "source": "Original authored surface geometry and procedural checkering; no photo textures or external mesh",
+  "branding": "No copied logos, serial numbers, manufacturer lettering or medallion artwork",
+  "purpose": "Cosmetic game prop in arbitrary units; no functional internals or manufacturing specification",
+  "recipe": "tools/build_m9_reference.py",
+  "geometry_helpers": "tools/build_ak47_classic.py (read-only import)",
+  "file": "assets/weapons/m9_reference.glb",
+  "meshes": 112,
+  "triangles": 10634,
+  "modules": [
+    "FrameModule",
+    "SlideModule",
+    "BarrelModule",
+    "GripModule",
+    "MagazineModule",
+    "ControlsModule",
+    "SightsModule"
+  ],
+  "sha256": "05d364bc43611fc36854dafb07c5d0eee9d8d5a56d8bd163c1713394e090ee87",
+  "not_in_scope": [
+    "Gameplay",
+    "Functional mechanisms",
+    "Character poses",
+    "Reload animation",
+    "Inventory icon",
+    "Approved pixel-art style"
+  ]
+}

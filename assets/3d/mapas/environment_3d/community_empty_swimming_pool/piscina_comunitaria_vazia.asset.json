@@ -1,0 +1,38 @@
+{
+  "id": "community_empty_swimming_pool",
+  "label": "Piscina comunitária vazia",
+  "sha256": "5899a966830e428bfa36f22d00e67cdb6ef181dc85f4a8f2f246419ec9511dd3",
+  "meshes": 12,
+  "triangles": 144,
+  "bounds_gltf": [
+    [
+      -4.5,
+      0.0,
+      -2.5
+    ],
+    [
+      4.5,
+      1.399999976158142,
+      2.5
+    ]
+  ],
+  "dimensions_gltf": [
+    9.0,
+    1.399999976158142,
+    5.0
+  ],
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "Two analytic PBR finishes, no image maps, no tangent basis checked"
+  },
+  "scope": "One original empty rectangular community swimming-pool shell as a standalone section/assembly: thick closed floor and four supported walls, continuous wide coping border with nonoverlapping corners, visibly lowered light mineral/blue-grey interior and three broad internal entry steps at one short end. Proposed artistic outer envelope roughly 9 x 5 x 1.4 m, revisable, not a swimming/federation/safety/accessibility/engineering certification. One design/empty state, not variants. Exterior side walls visible because terrain is deliberately absent; no invented excavation/landscape integration. Not an animal water trough, fountain, sandbox, washhouse or basin accessory. No water/simulation, ladders/handrails, drains/plumbing/pump, fence/building/changing room, terrain/people/toys/furniture/lights/text/digits/logos/animation/physics/collision/gameplay. Original local script-authored Mixar/bpy geometry, suitable existing verified mineral maps or analytic finishes, no real-product reconstruction or paid external service.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "limitations": [
+    "Uniform pale mineral finishes, sharp rectangular edges, no detailed tile maps or wear.",
+    "No terrain; external walls visible. Three internal steps are artistic, not safety/accessibility certification.",
+    "Empty static shell, no water, plumbing, watertightness, physics, collisions or gameplay.",
+    "Planar box and finite ray tests are not engineering or engine acceptance.",
+    "Repeatability measured in same environment; bundled exporter not independently hashed."
+  ]
+}

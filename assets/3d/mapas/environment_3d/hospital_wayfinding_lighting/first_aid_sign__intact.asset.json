@@ -1,0 +1,28 @@
+{
+  "id": "first_aid_sign",
+  "state": "intact",
+  "label": "Sinal de primeiros socorros",
+  "path": "assets/environment_3d/hospital_wayfinding_lighting/first_aid_sign__intact.glb",
+  "dimensions": {
+    "x_m": 0.47999998927116394,
+    "y_m": 0.04700000025331974,
+    "z_m": 0.30000001192092896,
+    "coordinate_system": "autoria Z-up, frente -Y; GLB Y-up"
+  },
+  "sources": [
+    {
+      "path": "tools/hospital_wayfinding_lighting/build.py",
+      "sha256": "8a8bde30d3973f419fb5840eedecc23edc169ef0197340d05f9a9badce43018c",
+      "role": "local original scripted geometry"
+    },
+    {
+      "path": "assets/environment_3d/hospital_wayfinding_lighting/prints/first_aid_sign_intact.png",
+      "sha256": "9c8439ad0b5969f8c631675f95b05ae2c23ada66f0b980f41817af26816a34d8",
+      "role": "original printed front texture"
+    }
+  ],
+  "usage": "placa ilustrativa não normativa",
+  "sha256": "8368206c090d43ad9386e7c489e353a263af69e1a93282941c33d74345c528cc",
+  "meshes": 8,
+  "triangles": 566
+}

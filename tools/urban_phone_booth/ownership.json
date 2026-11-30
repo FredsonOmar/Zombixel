@@ -1,0 +1,9 @@
+{
+  "id": "urban_phone_booth",
+  "owner": "fountain-follow-on-phone-booth",
+  "label": "Cabine telefônica urbana",
+  "created_utc": "2026-11-05T22:36:56.294723+00:00",
+  "model": "assets/environment_3d/urban_phone_booth/cabine_telefonica.glb",
+  "authorization": "Standing user goal vá fazendo sem parar; original static structures one at a time, no intermediate visual approval; no engine integration or external credits",
+  "scope": "One original compact walk-in telephone booth with open front (no moving door): narrow supported base, four slim metal corner posts, thick closed flat canopy/fascia, two side glazing panels in actual frames, rear lower opaque panel and framed upper glazing, one cosmetic public phone attached to rear panel with handset, small neutral unmarked buttons and short supported coiled/draped cord. No lettering/logos/numbers/symbols, no real brand/model, no damaged/open-state variants beyond the single open-front composition. Approximate artistic envelope 1.05 x 1.05 x 2.35 m, not user fit limit or accessibility/engineering claim. No people, street/terrain, power/network, phone interaction, animation or gameplay. Glass explicitly alpha-blended if used, not claimed physically refractive. Local Mixar/bpy script geometry, analytic finishes or existing verified maps, no paid external generation. Distinct from bus shelter, guardhouse and newsstand."
+}

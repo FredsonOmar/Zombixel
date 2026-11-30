@@ -1,0 +1,9 @@
+{
+  "id": "gabion_retaining_wall",
+  "owner": "fountain-follow-on-gabion-wall",
+  "label": "Muro de gabião de pedra",
+  "created_utc": "2026-11-05T22:20:47.234470+00:00",
+  "model": "assets/environment_3d/gabion_retaining_wall/muro_gabiao.glb",
+  "authorization": "Standing user goal vá fazendo sem parar: one original static environmental structure at a time, no intermediate appearance gate; no engine integration or external generation credits",
+  "scope": "One original low straight gabion-wall module: three contiguous wire-cage cells over a narrow supported base, actual open metal lattice on front/back/ends/top with corner/frame members and separators, filled with distinct original closed faceted stones contained inside the cage. Approximate artistic envelope 3.2 x 0.7 x 1.1 m, not a user dimension limit or retaining/engineering specification. No terrain/slope, road, vegetation, water, signage, brand, gameplay, demolition variants or physics. Not a concrete wall, fence gate, storage bay or fountain. Local Mixar/bpy script geometry; existing appropriate mineral PBR or honest restrained analytic materials; no external service."
+}

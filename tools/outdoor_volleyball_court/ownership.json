@@ -1,0 +1,9 @@
+{
+  "id": "outdoor_volleyball_court",
+  "owner": "fountain-follow-on-volleyball-court",
+  "label": "Quadra externa de vôlei",
+  "created_utc": "2026-11-05T23:19:11.332142+00:00",
+  "model": "assets/environment_3d/outdoor_volleyball_court/quadra_volei.glb",
+  "authorization": "Standing goal vá fazendo sem parar; sequential original static structures, no intermediate aesthetic gate, no engine integration or external credits",
+  "scope": "One original outdoor volleyball court composition: shallow rectangular mineral sports slab with muted surface and geometric boundary, center and two attack lines, two freestanding net posts on supported footplates and a clearly perforated static rectangular net with thicker top/bottom tapes and short end attachments. Artistic proposed playing rectangle 18 x 9 m within roughly 22 x 13 m slab; dimensions and net height are artistic, not federation or safety certification. No basketball hoops, spectator seating, fencing, shelter, people, ball, scoreboard, numbers, text, logos, terrain, lighting, referee stand, physics, cloth simulation, animation, gameplay or functional sport. Local original Mixar/bpy script geometry, analytic or existing verified materials, no generators or service credits."
+}

@@ -1,0 +1,44 @@
+{
+  "file": "podio_tres_niveis.glb",
+  "sha256": "0d0b60ea769976f0d985994f4d2051f114e3762fa5d237dd760c86a1f8d16125",
+  "raw_sha256": "bf512f5fb871b341423d07ebc6adb53e6f48b4b1fdfb037c67edbfafd1316b2d",
+  "method": "original local Mixar/bpy script geometry; two analytical scalar materials, no maps",
+  "meshes": 4,
+  "triangles": 48,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.649999976158142,
+      0.0,
+      -0.699999988079071
+    ],
+    "max": [
+      1.649999976158142,
+      0.8500000238418579,
+      0.699999988079071
+    ],
+    "extent": [
+      3.299999952316284,
+      0.8500000238418579,
+      1.399999976158142
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "a516f5918d77b4cdd4cc6d528e521976f1cc20d4500ab93b5ed0ac018273818a",
+    "build_all.py": "cd498fcd6363f1bfbcf773236ca7c8da73c13dfadcc69312ed104ebef7ebf3a0",
+    "audit_export.py": "f0978b63abd9ba84ab2641770dc726cb26a59e819138b12b7dfc196d2f5d161e",
+    "test_geometry.py": "d8f30b0f216a6830e1331807434d63206163db87ee36cbbd93a1f9182febbcbb"
+  },
+  "dependency_hashes": {
+    "tools/campground_fire_pit/test_geometry.py": "4d050b92f8f0ebfbd77600bb5b4368504a0dc83a8fa59c3438520840200ecce4",
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

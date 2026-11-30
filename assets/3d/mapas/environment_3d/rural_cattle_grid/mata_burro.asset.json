@@ -1,0 +1,26 @@
+{
+  "asset_id": "rural_cattle_grid",
+  "label": "Mata-burro rural",
+  "sha256": "8217c66185bcea609c35bbafc5ef29934d48e466abbe862dc54df4ed66e9199d",
+  "meshes": 25,
+  "triangles": 300,
+  "dimensions_y_up_m": [
+    5.0,
+    1.0000000037252903,
+    5.199999809265137
+  ],
+  "embedded_images": 0,
+  "method": "Original locally scripted Mixar/bpy geometry; analytical PBR basecolor/roughness/metalness, no source texture images or external generation",
+  "sources": [],
+  "builder_sha256": "6b56068e3ce167b0f4a2af1cb97595dad1166801c2a4cdbc52aadc63b0ad42cf",
+  "scope": "One original static rural road cattle grid: short rectangular open-topped shallow concrete pit with supported side/end ledges and real recessed bottom, regularly spaced steel transverse bars over longitudinal bearing beams seated on ledges, two short solid approaches at bar height. Gaps between bars visibly open into pit, short side corner markers only if needed, no gate/fence/animal/vehicle/terrain/road-network, animation or gameplay. Artistic dimensions, not certified load bearing or livestock control. Distinct from livestock loading ramp, culvert and weighbridge.",
+  "aesthetic_approval": "pending",
+  "engine_integration": "pending; central STOP preserved",
+  "limitations": [
+    "Static artistic environment, not engineered/certified equipment",
+    "Analytical uniform materials, faceted tubes/curves; not approved photorealism",
+    "No collision, LOD, animation, operating systems or gameplay integration"
+  ],
+  "geometry_report": "output/rural-cattle-grid/geometry-final.json",
+  "render_manifest": "output/rural-cattle-grid/final-renders/render-manifest.json"
+}

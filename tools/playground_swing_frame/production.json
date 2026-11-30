@@ -1,0 +1,30 @@
+{
+  "asset_id": "playground_swing_frame",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "a57d53c2466c45d68ec998568e33e5b5",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/playground_swing_frame/balanco_praca.glb",
+  "authorization": "Standing goal faça sem parar, sequential local art resources no intermediate approval pause, not aesthetic acceptance or integration",
+  "method": "Original local Mixar/bpy script authoring with scalar analytic metal/rubber/concrete materials, no texture maps or external generation",
+  "scope": "Optional static two-seat generic swing frame on four pads, two A-shaped ends, top beam/side ties, four cosmetic cables and supported mounts. No people/children, chains, movement/physics, safety certification, terrain, logos or gameplay.",
+  "protected_baseline": "output/playground-swing-frame/protected-baseline.json",
+  "non_duplication": "No swing/playground frame found in current claims/docs/JSON manifests at exclusive claim; not other chats' structures",
+  "sha256": "8eb24754caa429d8a0fd36329f8f607e9446ecb337029d4a5ffe27a0fb072290",
+  "launcher": "Abrir modelo Balanco de praca.vbs",
+  "measured": {"meshes": 25, "triangles": 828, "extent_gltf_xyz_y_up": [4.479999989271164, 2.694999895989895, 2.119999974966049]},
+  "verified": {
+    "resources": "Explicit candidate resource CLI exit 0/JSON passed true with final hash, no errors/warnings; no embedded texture images by design",
+    "geometry": "25 closed outward positive-volume solids, 28 finite joint contact rays, 2 seats spaced 1.66m; lifted-foot/disconnected-cable controls rejected; 39 low-band clear rays and 20 additional static corridors above/between seats, both with synthetic blocker rejection",
+    "repeatability": "Two fresh complete builds identical; measured tangent correction idempotence/mixed/report-hash controls and current recipe/helper dependency hashes verified",
+    "renders": "Four GLB-reimported EEVEE 1000px PNGs decoded/hash-bound/inspected plus actual browser hero",
+    "viewer": "Real VBS canonical hash/25 meshes, visible view buttons/full framing before and after drag/wheel, normal close/crash/unchanged reopen and own process/listener cleanup passed with no render errors",
+    "infrastructure": "Seven viewer guard/template/atomic retry tests passed",
+    "preservation": "15/15 explicitly protected prior GLBs byte-identical, not a blanket assertion about concurrent other-chat namespaces"
+  },
+  "evidence_root": "output/playground-swing-frame/",
+  "visual_limits": ["Flat clean analytic finish and visible tube faceting", "Straight cosmetic cable rods, no chains or flexible suspension", "Finite static clearance samples, not a complete moving swing envelope or safety certification"],
+  "pending": ["human aesthetic review", "Godot/runtime", "collisions and LODs", "world integration"],
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

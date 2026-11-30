@@ -1,0 +1,363 @@
+{
+  "schema": 1,
+  "id": "industrial_cantilever_rack",
+  "owner": "workshop-shed-continuous-cantilever-rack",
+  "sha256": "72e609316ba6223ddf17fa025ed25a49ff814304de383415df93ab3b57b211fb",
+  "meshes": 12,
+  "triangles": 144,
+  "pieces": {
+    "Pe_0": {
+      "shape": "prism_x",
+      "left": -0.95,
+      "right": -0.75,
+      "profile": [
+        [
+          0,
+          -0.3
+        ],
+        [
+          0.12,
+          -0.3
+        ],
+        [
+          0.12,
+          1.1
+        ],
+        [
+          0,
+          1.1
+        ]
+      ]
+    },
+    "Coluna_0": {
+      "shape": "prism_x",
+      "left": -0.95,
+      "right": -0.75,
+      "profile": [
+        [
+          0.12,
+          -0.2
+        ],
+        [
+          2.5,
+          -0.2
+        ],
+        [
+          2.5,
+          0
+        ],
+        [
+          0.12,
+          0
+        ]
+      ]
+    },
+    "Braco_0_0": {
+      "shape": "prism_x",
+      "left": -0.95,
+      "right": -0.75,
+      "profile": [
+        [
+          0.65,
+          0
+        ],
+        [
+          0.77,
+          0
+        ],
+        [
+          0.77,
+          1
+        ],
+        [
+          0.65,
+          1
+        ]
+      ]
+    },
+    "Braco_0_1": {
+      "shape": "prism_x",
+      "left": -0.95,
+      "right": -0.75,
+      "profile": [
+        [
+          1.35,
+          0
+        ],
+        [
+          1.47,
+          0
+        ],
+        [
+          1.47,
+          1
+        ],
+        [
+          1.35,
+          1
+        ]
+      ]
+    },
+    "Braco_0_2": {
+      "shape": "prism_x",
+      "left": -0.95,
+      "right": -0.75,
+      "profile": [
+        [
+          2.05,
+          0
+        ],
+        [
+          2.17,
+          0
+        ],
+        [
+          2.17,
+          1
+        ],
+        [
+          2.05,
+          1
+        ]
+      ]
+    },
+    "Pe_1": {
+      "shape": "prism_x",
+      "left": 0.75,
+      "right": 0.95,
+      "profile": [
+        [
+          0,
+          -0.3
+        ],
+        [
+          0.12,
+          -0.3
+        ],
+        [
+          0.12,
+          1.1
+        ],
+        [
+          0,
+          1.1
+        ]
+      ]
+    },
+    "Coluna_1": {
+      "shape": "prism_x",
+      "left": 0.75,
+      "right": 0.95,
+      "profile": [
+        [
+          0.12,
+          -0.2
+        ],
+        [
+          2.5,
+          -0.2
+        ],
+        [
+          2.5,
+          0
+        ],
+        [
+          0.12,
+          0
+        ]
+      ]
+    },
+    "Braco_1_0": {
+      "shape": "prism_x",
+      "left": 0.75,
+      "right": 0.95,
+      "profile": [
+        [
+          0.65,
+          0
+        ],
+        [
+          0.77,
+          0
+        ],
+        [
+          0.77,
+          1
+        ],
+        [
+          0.65,
+          1
+        ]
+      ]
+    },
+    "Braco_1_1": {
+      "shape": "prism_x",
+      "left": 0.75,
+      "right": 0.95,
+      "profile": [
+        [
+          1.35,
+          0
+        ],
+        [
+          1.47,
+          0
+        ],
+        [
+          1.47,
+          1
+        ],
+        [
+          1.35,
+          1
+        ]
+      ]
+    },
+    "Braco_1_2": {
+      "shape": "prism_x",
+      "left": 0.75,
+      "right": 0.95,
+      "profile": [
+        [
+          2.05,
+          0
+        ],
+        [
+          2.17,
+          0
+        ],
+        [
+          2.17,
+          1
+        ],
+        [
+          2.05,
+          1
+        ]
+      ]
+    },
+    "Travessa_0": {
+      "shape": "prism_x",
+      "left": -0.75,
+      "right": 0.75,
+      "profile": [
+        [
+          0.35,
+          -0.2
+        ],
+        [
+          0.47,
+          -0.2
+        ],
+        [
+          0.47,
+          0
+        ],
+        [
+          0.35,
+          0
+        ]
+      ]
+    },
+    "Travessa_1": {
+      "shape": "prism_x",
+      "left": -0.75,
+      "right": 0.75,
+      "profile": [
+        [
+          2.3,
+          -0.2
+        ],
+        [
+          2.42,
+          -0.2
+        ],
+        [
+          2.42,
+          0
+        ],
+        [
+          2.3,
+          0
+        ]
+      ]
+    }
+  },
+  "contacts": [
+    {
+      "child": "Coluna_0",
+      "support": "Pe_0",
+      "axis": 1
+    },
+    {
+      "child": "Braco_0_0",
+      "support": "Coluna_0",
+      "axis": 2
+    },
+    {
+      "child": "Braco_0_1",
+      "support": "Coluna_0",
+      "axis": 2
+    },
+    {
+      "child": "Braco_0_2",
+      "support": "Coluna_0",
+      "axis": 2
+    },
+    {
+      "child": "Coluna_1",
+      "support": "Pe_1",
+      "axis": 1
+    },
+    {
+      "child": "Braco_1_0",
+      "support": "Coluna_1",
+      "axis": 2
+    },
+    {
+      "child": "Braco_1_1",
+      "support": "Coluna_1",
+      "axis": 2
+    },
+    {
+      "child": "Braco_1_2",
+      "support": "Coluna_1",
+      "axis": 2
+    },
+    {
+      "child": "Travessa_0",
+      "support": "Coluna_0",
+      "axis": 0
+    },
+    {
+      "child": "Travessa_0",
+      "support": "Coluna_1",
+      "axis": 0
+    },
+    {
+      "child": "Travessa_1",
+      "support": "Coluna_0",
+      "axis": 0
+    },
+    {
+      "child": "Travessa_1",
+      "support": "Coluna_1",
+      "axis": 0
+    }
+  ],
+  "dependencies": {
+    "tools/industrial_cantilever_rack/build.py": "9e804e36a50f0a854b09d7bfae93bdf4a6ece85fc22e2a582e1ce7c71338f85c",
+    "tools/industrial_cantilever_rack/ownership.json": "e179aa35ea5fae81c25a2830130b3b08f0ba03b7d9180c83997c83fa66d80c97",
+    "tools/workshop_service_batch/build.py": "2c14ab4e54e62553300bac138ff65b0ed6ea76d4b395a73c0bfdab7ff6ab8943",
+    "tools/build_ak47_classic.py": "fec1d778cbd1f16dbbb7fc6bea294a7afe42a7f248512e7dac898e7ab8be6a5a"
+  },
+  "limitations": [
+    "Analytic PBR; no texture maps",
+    "Artistic static representation; no structural certification",
+    "No engine, collision or human aesthetic acceptance"
+  ],
+  "visual_review": "Worker inspected final offline render pixels; independent parent and human aesthetic approval pending.",
+  "materials_provenance": "Original analytic scalar PBR; no image maps.",
+  "audit_sha256": "c5658d26cca1b5de10e0f980a02e5e80dc5d7c06f71d2d7278cf2b2868fdc618",
+  "render_manifest_sha256": "34c9365301e7ed6f963e0ba77902a0ad5026e8c5e0edbfaadddfd432175176e0"
+}

@@ -1,0 +1,15 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v9_functional_entrance_glass",
+  "baseline": "output/soviet-grocery-store/v8-entrance/candidate-c/soviet_grocery_store_v8.glb",
+  "baseline_sha256": "e1191622f9ef3a339999cce22bb60d1e4542fd12b24678da18613f6e5557de02",
+  "glass_material": "V8 Entrance authored opaque olive brown glazing approximation",
+  "glass_users": 6,
+  "remove_node": "V8 Entrance dark cosmetic backing",
+  "scope": "User explicitly says to disregard interior content and make functional glass. Replace only the dedicated six entrance panes' opaque cosmetic material with thin transparent reflective dielectric glass; remove only the artificial opaque entrance backing that prevents transmission.",
+  "glass": {"baseColorFactor": [0.94,0.98,1.0,1.0], "metallicFactor": 0.0, "roughnessFactor": 0.08, "transmissionFactor": 1.0, "ior": 1.5, "alphaMode": "OPAQUE"},
+  "preserve": "Door frame, pull, applied notices, lower metal infills, all other active geometry/materials/image bytes and the approved Cyrillic sign. Preserve v8 in place.",
+  "exclude": "No authored interior, furniture, room content, animations, breakage, collision or gameplay integration; no changes to other storefront panes.",
+  "delivery": "Actual GLB with optical transmission, real imported close-up, isolated interactive viewer and a clearly labelled temporary transparency-control diagnostic, not a fictional interior.",
+  "human_visual_acceptance": "pending"
+}

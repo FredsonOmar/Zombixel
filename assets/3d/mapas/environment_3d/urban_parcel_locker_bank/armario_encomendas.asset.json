@@ -1,0 +1,37 @@
+{
+  "id": "urban_parcel_locker_bank",
+  "label": "Armário urbano de encomendas",
+  "sha256": "0d9aee9feee18ba6cf32ad1268d0421336f9283ce061635b35807dac1339a72c",
+  "meshes": 33,
+  "triangles": 396,
+  "bounds_gltf": [
+    [
+      -1.2000000476837158,
+      0.0,
+      -0.32499998807907104
+    ],
+    [
+      1.2000000476837158,
+      2.100000023841858,
+      0.3250000001862645
+    ]
+  ],
+  "dimensions_gltf": [
+    2.4000000953674316,
+    2.100000023841858,
+    0.6499999882653356
+  ],
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "Three analytic PBR finishes, no image maps, no tangent basis checked"
+  },
+  "scope": "One original freestanding outdoor parcel-locker bank: shallow raised plinth with supported cabinet outer frame/back/top, 3 columns of closed compartment doors in clearly different height divisions, visible narrow door gaps, small attached pulls and subtle empty cosmetic lock pads. Approximately 2.4 x 0.65 x 2.1 m artistic proposal, not user fit/ergonomic/safety/certified electrical dimensions. Three columns are one composition/design. No labels, digits, logos, letters, brand, screen/interface, QR codes, mail slot, open doors/interiors/parcels, roof/building/terrain, people, lighting, electrical system, delivery function, animation, physics or gameplay. Original script-authored local Mixar/bpy geometry with muted analytic materials or appropriate existing maps; not a branded product reconstruction.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "limitations": [
+    "Flat rectangular hardware blocks, not U handles; plain rear/roof and uniform surfaces.",
+    "Backing is solid; no interiors, opening, delivery function, physics, animation or gameplay.",
+    "Planar box and finite ray tests are not engineering or engine acceptance.",
+    "Repeatability measured in same environment; bundled exporter not independently hashed."
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "id": "scar-reference-animated",
+  "label": "Fuzil areia · referência SCAR",
+  "status": "awaiting_visual_approval",
+  "runtime_integrated": false,
+  "revision": 3,
+  "revision_note": "Magazine fitted inside open receiving shell; upper flutes recessed below mouth. Reload follows one axis without inserted rotation. Previous front correction preserved.",
+  "file": "assets/weapons/scar_reference_animated.glb",
+  "recipe": "tools/build_scar_reference.py",
+  "source": "Original authored exterior geometry and procedural PBR micro-surfaces; no downloaded mesh/photo textures",
+  "reference_image": "image_3bfd30.png",
+  "reference_video": "Screen Recording 2026-10-25 035244.mp4",
+  "observed": "Approximate 0-5s magazine handling/insertion; 5-7s shouldering; 7-16s repeated small recoil. Sampled frames, not recovered continuous motion.",
+  "authored_additions": [
+    "Full removal/reinsertion reload loop",
+    "Inspect",
+    "Stock folding",
+    "Cosmetic casing trajectory"
+  ],
+  "clips": [
+    {
+      "name": "idle",
+      "duration": 3.0
+    },
+    {
+      "name": "fire",
+      "duration": 1.2
+    },
+    {
+      "name": "reload",
+      "duration": 3.6
+    },
+    {
+      "name": "rack",
+      "duration": 1.4
+    },
+    {
+      "name": "inspect",
+      "duration": 4.0
+    },
+    {
+      "name": "equip",
+      "duration": 1.8
+    },
+    {
+      "name": "fold_stock",
+      "duration": 3.6
+    }
+  ],
+  "meshes": 324,
+  "triangles": 25304,
+  "materials": 12,
+  "sha256": "610248cec123b2b208251241fcd06fd4bc3c65493e9e4f2c64c11f3291026cfd",
+  "glb_bytes": 2509880,
+  "preview_html_bytes": 666816,
+  "preview_inline_compatible": false,
+  "preview_note": "Same geometry and animation; preview-only microtexture reduction and float quantization. Full asset retains original precision/material textures.",
+  "not_in_scope": [
+    "Hands/character rig",
+    "Gameplay",
+    "Audio",
+    "Internal functional mechanisms",
+    "Manufacturing dimensions"
+  ],
+  "units": "Arbitrary cosmetic game units; not CAD/manufacturing geometry"
+}

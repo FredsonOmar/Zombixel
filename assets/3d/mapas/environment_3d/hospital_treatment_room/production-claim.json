@@ -1,0 +1,7 @@
+{
+  "id": "hospital_treatment_room",
+  "owner": "hospital-entrance-and-nursing-sequence",
+  "scope": "Sala de tratamento: carrinho medico, mesa auxiliar, suporte de soro e biombo movel; sem cama/maca",
+  "claimed_utc": "2026-11-04T17:17:26.734673+00:00",
+  "namespace": "assets/environment_3d/hospital_treatment_room"
+}

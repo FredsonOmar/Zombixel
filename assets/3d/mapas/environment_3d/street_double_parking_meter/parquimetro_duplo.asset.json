@@ -1,0 +1,44 @@
+{
+  "file": "parquimetro_duplo.glb",
+  "sha256": "c756e94041738e793b7b2bc170762b8a9e0de84fc7f0dfb62e20b01782c10aba",
+  "raw_sha256": "ec4d0efa2a962f3628021930c936321712e19ae0b189a79dcedf48995b790a18",
+  "method": "original local Mixar/bpy script geometry; four analytical scalar materials, no maps",
+  "meshes": 17,
+  "triangles": 300,
+  "bounds_gltf_y_up": {
+    "min": [
+      -0.3499999940395355,
+      0.0,
+      -0.22499999403953552
+    ],
+    "max": [
+      0.3499999940395355,
+      1.630000039935112,
+      0.22499999403953552
+    ],
+    "extent": [
+      0.699999988079071,
+      1.630000039935112,
+      0.44999998807907104
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "c61ee01a9836719bbc64332ed871443354fe3e14c286686e8356d117273d953e",
+    "build_all.py": "deb6aac34691b665912a76084c17db7fc34d8567c4c47fc9cb55c4a50df6ec99",
+    "audit_export.py": "548550a7628bd341ae030747b8bf3b316fa23e902994f48b6c59d1f08e198c96",
+    "test_geometry.py": "2e0cda63be3c475c31eef6393fba9feffd3a42beb87f1aece8d86f7865e98e29"
+  },
+  "dependency_hashes": {
+    "tools/street_double_parking_meter/geometry_acceptance.py": "f37b511a4acc955b1245854ea570c6ad305ebc11d39bfb304e5cd3d85af5ee17",
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

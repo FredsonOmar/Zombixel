@@ -1,0 +1,26 @@
+{
+  "id": "roadside_billboard",
+  "owner": "bus-guardhouse-dock-gantry-continuous",
+  "label": "Painel publicitário de estrada",
+  "sha256": "fb93266c703fa7fb48a21bc181f6ee2577e2cb6b5c3381a74d31806ff2f562b3",
+  "meshes": 15,
+  "triangles": 264,
+  "materials": 4,
+  "sources": [],
+  "recipe_sha256": "aecbb649a7b4def3a2d18d7f3ad06e81bc9449ac832b141ddda339fcab614aa9",
+  "visual_approval": false,
+  "method": "geometria original local Mixar/bpy; materiais PBR analíticos sem texturas nem normal maps; tangentes não exportadas",
+  "scope": "face vazia, estrutura e reforços, dois postes e fundações; sem publicidade, terreno ou gameplay",
+  "measured_export_bounds_z_up": [
+    [
+      -3.000000037252903,
+      -0.050000011920928955,
+      0.0
+    ],
+    [
+      3.000000037252903,
+      0.75,
+      4.929999902844429
+    ]
+  ]
+}

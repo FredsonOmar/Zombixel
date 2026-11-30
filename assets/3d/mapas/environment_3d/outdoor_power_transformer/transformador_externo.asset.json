@@ -1,0 +1,59 @@
+{
+  "file": "transformador_externo.glb",
+  "sha256": "a13086d54ff7fb25beb65e20878c5c50097b0d27379b50aec2745cb781e28516",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 38,
+  "triangles": 2648,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.5,
+      0.0,
+      -1.225000023841858
+    ],
+    "max": [
+      1.5,
+      2.680000066757202,
+      1.225000023841858
+    ],
+    "extent": [
+      3.0,
+      2.680000066757202,
+      2.450000047683716
+    ]
+  },
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "role": "diffuse",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0",
+      "note": "worn concrete approximation"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "role": "normal_opengl",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0",
+      "note": "worn concrete approximation"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "role": "roughness",
+      "provider": "Poly Haven",
+      "license": "CC0-1.0",
+      "note": "worn concrete approximation"
+    }
+  ],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "13d229c090776f8cb7b29058ac625da588c289b3a1df53cf221039a85856ecc7",
+    "build_all.py": "282e8872e8b1fe809ba310694edc086aa334a35c9afb5266920c63729caa0c22",
+    "audit_export.py": "87b951029eb77400cf5e2adb83cdc8ccbf8eae2e6c9da8c239440c3c68e33fb7",
+    "test_geometry.py": "e75208dc99f884b1abcbb3902774c38cfda10ea902f4569acc58b090a0781f2e"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

@@ -1,0 +1,28 @@
+{
+  "id": "direction_board",
+  "state": "escadas",
+  "label": "Placa direcional hospitalar",
+  "path": "assets/environment_3d/hospital_wayfinding_lighting/direction_board__escadas.glb",
+  "dimensions": {
+    "x_m": 1.2000000476837158,
+    "y_m": 0.04700000025331974,
+    "z_m": 0.30000001192092896,
+    "coordinate_system": "autoria Z-up, frente -Y; GLB Y-up"
+  },
+  "sources": [
+    {
+      "path": "tools/hospital_wayfinding_lighting/build.py",
+      "sha256": "8a8bde30d3973f419fb5840eedecc23edc169ef0197340d05f9a9badce43018c",
+      "role": "local original scripted geometry"
+    },
+    {
+      "path": "assets/environment_3d/hospital_wayfinding_lighting/prints/direction_board_escadas.png",
+      "sha256": "b39c0f865c0fe47b8af5faaff239a9c7cbc170ca0a73da1ba03265fe65c7230d",
+      "role": "original printed front texture"
+    }
+  ],
+  "usage": "placa ilustrativa não normativa",
+  "sha256": "3ca2b4f481e893cc7d5aa41e586d9108a4de5966f4292eef7904fbcb8b5d4c1b",
+  "meshes": 8,
+  "triangles": 566
+}

@@ -1,0 +1,16 @@
+[
+  {
+    "source": "assets/residential_quality/textures/asphalt_03/asphalt_03_diff_1k.jpg",
+    "source_sha256": "95ad02e2631c41cf9fdd6a37596cf75adb4fb8a8b6880567cc78ed1c41dc5681",
+    "derivative": "assets/environment_3d/urban_street_kit/derived/asphalt_gray.png",
+    "sha256": "211dc4728dd2b22a7b866e107fc301cefe1e902e6d93a2f6470da129b94865db",
+    "operation": "grayscale, contrast 0.85; originals preserved"
+  },
+  {
+    "source": "assets/residential_quality/textures/dirty_concrete/dirty_concrete_diff_1k.jpg",
+    "source_sha256": "322c588a5e883c27743c9555833ca3c4e95fbb20796a81559bb082a94569ce2c",
+    "derivative": "assets/environment_3d/urban_street_kit/derived/concrete_soft.png",
+    "sha256": "2d5db38d55df611f9c2d3121378c1508432d639d967d7a3f5839150bcbb3eef0",
+    "operation": "grayscale, contrast 0.38; originals preserved"
+  }
+]

@@ -1,0 +1,26 @@
+{
+  "id": "rural_washhouse",
+  "owner": "bus-guardhouse-dock-gantry-continuous",
+  "label": "Lavadouro comunitário",
+  "sha256": "ec663339e42d67bcd2074a0292bd0580d7783b12b93d1fc8bf2fb00e948fad0a",
+  "meshes": 91,
+  "triangles": 1860,
+  "materials": 5,
+  "sources": [],
+  "recipe_sha256": "3e97dc96f21cf74a01bb9f70ea6a083a2058ff378106258b91e48bcc37cd45f3",
+  "visual_approval": false,
+  "method": "geometria original local Mixar/bpy; materiais analíticos",
+  "scope": "estrutura aberta, quatro tanques secos e torneiras cosméticas; sem teto, água ou gameplay",
+  "measured_export_bounds_z_up": [
+    [
+      -2.25,
+      -0.875,
+      0.0
+    ],
+    [
+      2.25,
+      0.875,
+      1.4509999640285969
+    ]
+  ]
+}

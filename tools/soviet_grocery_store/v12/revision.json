@@ -1,0 +1,23 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v12_uniform_white_interior",
+  "owner": "grocery-v12-white-interior-local-session",
+  "baseline": "output/soviet-grocery-store/v11-all-glass/candidate/soviet_grocery_store_v11.glb",
+  "baseline_sha256": "742056b3331adf0e1c73988acd445c35b82901462b5d1210907f6e151bb20ae1",
+  "target_material": "Textured weathered mineral plaster",
+  "user_scope": "por dentro deixe tudo na mesma textura, a branca",
+  "scope": "Apply existing white plaster material consistently to the inside-facing architectural shell only: front red inner wall/returns, rear borders of front window backing frames, inside-facing concrete lintel/sill/ceiling and existing foundation top as floor. Existing white side/back walls remain unchanged. No new room geometry or new texture artwork.",
+  "interior_clip_Zup": {"min":[-6.27,-3.40,0.34],"max":[6.28,3.21,4.26]},
+  "front_window_reveal_inner_start_y": -3.28,
+  "rules": {
+    "terracotta": "Only architectural red fragments intersecting interior clip. Exterior front red planes and left outer red coating are outside this volume and must remain exact.",
+    "concrete": "Inside volume only for z>=1.20, plus foundation top at z=0.34 and inward landing-back face at y=-3.28. Do not recolor stair/landing top or external canopy/roof surfaces.",
+    "closed_backing": "Only front-window backing rear faces facing +Y; their inner reveal fragments at y>=-3.28. Other black objects/material users unchanged.",
+    "already_white": "Retain existing white surfaces, material fields, image bytes, UVs and normal response exactly."
+  },
+  "preserve": "All ten transparent sheets/optics, window openings, metal frames/grilles, fixed pull, notices, approved Cyrillic sign, exterior red broad faces and all unrelated geometry/materials/images. Preserve baseline in place.",
+  "technical_change": "Material reassignment with exact uncut face data. Split triangles only where crossing the declared inside/outside paint boundary, interpolate existing corner channels, preserve the same planar surface and add no shell volume.",
+  "limits": "Same authored white plaster texture, not a new clean-white material or recovered historic interior. No layout, furniture, model light nodes, animation, collision, native Godot integration or canonical replacement.",
+  "inspection_presentation": "Inside-only viewer ground-bounce color neutralized from inherited green to gray; intensity/other lights unchanged and exterior views retain original green ground bounce. Preserve original-light candidate captures, show before/after using the same neutral inspection presentation. This is not a model material or light-node edit.",
+  "human_visual_acceptance": "pending"
+}

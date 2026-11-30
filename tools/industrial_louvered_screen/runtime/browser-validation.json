@@ -1,0 +1,68 @@
+{
+  "artifacts": {
+    "browser-hero.png": "6fdabd95357b9077fe28ee0087d7e30386dccb4be419236cdf2386d27f8eb305",
+    "browser-front.png": "a338edf04f50da56206565b2733d35e8a737f8c48eed89c09d24983739cc549f",
+    "browser-reverse.png": "135c73251f2a772407f2a1b8b96c71ba929a7c321a30b1aa0d123e6f55e994bd",
+    "browser-top.png": "e9b7cb87046107069ff2a54655d65959f1a97e053e021c13427dd7410a1d71fc"
+  },
+  "adapter_sha256": "4e12acd177bdce0a63bc8209df3c329a2dcebeb8f525e7a07769399fd55ccd17",
+  "id": "industrial_louvered_screen",
+  "sha256": "ded94c7cc519e57561c135a657d5646b5914c627571cee66564665a394596292",
+  "meshes": 13,
+  "triangles": 156,
+  "orbit": true,
+  "zoom": true,
+  "reset_framing": true,
+  "errors": [],
+  "results": [
+    {
+      "mode": "close",
+      "sha256": "ded94c7cc519e57561c135a657d5646b5914c627571cee66564665a394596292",
+      "views": [
+        {
+          "view": "three-quarter",
+          "corners": 104,
+          "inside": true
+        },
+        {
+          "view": "front",
+          "corners": 104,
+          "inside": true
+        },
+        {
+          "view": "reverse",
+          "corners": 104,
+          "inside": true
+        },
+        {
+          "view": "top",
+          "corners": 104,
+          "inside": true
+        }
+      ],
+      "listener_closed": true,
+      "supervisor_closed": true,
+      "browser_closed": true,
+      "launcher_exit": 0
+    },
+    {
+      "mode": "crash",
+      "sha256": "ded94c7cc519e57561c135a657d5646b5914c627571cee66564665a394596292",
+      "views": [],
+      "listener_closed": true,
+      "supervisor_closed": true,
+      "browser_closed": true,
+      "launcher_exit": 0
+    },
+    {
+      "mode": "unchanged-reopen",
+      "sha256": "ded94c7cc519e57561c135a657d5646b5914c627571cee66564665a394596292",
+      "views": [],
+      "listener_closed": true,
+      "supervisor_closed": true,
+      "browser_closed": true,
+      "launcher_exit": 0
+    }
+  ],
+  "scope": "resource viewer only, not Godot/gameplay"
+}

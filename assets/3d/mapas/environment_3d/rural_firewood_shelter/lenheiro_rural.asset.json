@@ -1,0 +1,56 @@
+{
+  "asset_id": "rural_firewood_shelter",
+  "sha256": "3b95576828d619132ff3a12d0889e73c412e4497dc76d97f365143197c3174b3",
+  "meshes": 47,
+  "triangles": 564,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "role": "wood diffuse",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "license": "CC0-1.0 Poly Haven"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "role": "wood roughness",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "license": "CC0-1.0 Poly Haven"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "role": "wood normal_opengl",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "license": "CC0-1.0 Poly Haven"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "role": "concrete diffuse",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "license": "CC0-1.0 Poly Haven"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "role": "concrete roughness",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "license": "CC0-1.0 Poly Haven"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "role": "concrete normal_opengl",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "license": "CC0-1.0 Poly Haven"
+    }
+  ],
+  "dimensions_m_z_up": [
+    2.200000047683716,
+    1.7950000036507845,
+    2.3867273330688477
+  ],
+  "method": "Original local Mixar/bpy scripted geometry",
+  "label": "Lenheiro rural ventilado",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "render_manifest": "output/rural-firewood-shelter/staging/render-manifest.json",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized"
+}

@@ -1,0 +1,21 @@
+{
+  "asset_id": "rural_log_sawing_trestle",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "tools/rural_log_sawing_trestle/ownership.json",
+  "scope": "One original static empty rural log-sawing trestle/sawbuck: TWO separate X-shaped timber end frames, four angled legs with actual flat grounded lower ends, open upper V cradles, longitudinal tie rails joining the end frames and restrained rigid cosmetic metal connector plates at the crossed-leg contacts if needed. Original fixed non-folding environmental prop approximately1.5x0.85x1.05m artistic envelope revisable. Distinct from hay feeder, firewood shelter, table, livestock ramp, stile and gate. No log/firewood/saw/blade/tool/rope/people/animal/terrain/text/mark/logo/folding/animation/navigation/collision/gameplay. No load, cutting safety, ergonomics, machinery or engineering certification. Original local scripted Mixar/bpy with verified existing timber PBR and honest analytical dark metal where used, no external services/credits.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/rural_log_sawing_trestle/cavalete_serrar_lenha.glb",
+  "output": "output/rural-log-sawing-trestle",
+  "protected_baseline": "output/rural-log-sawing-trestle/protected-baseline.json",
+  "baseline_files": 836,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "6136d00fe5ab3845542219f2dce6c16d26d987be13f270a57c9f44d3b5b7df37",
+  "meshes": 6,
+  "triangles": 72,
+  "delivery": "output/rural-log-sawing-trestle/delivery.json",
+  "record": "docs/main/RURAL_LOG_SAWING_TRESTLE_PRODUCTION.md"
+}

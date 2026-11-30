@@ -1,0 +1,79 @@
+"""Closed convex pieces and explicit supports on the transformed picnic table."""
+import collections
+import sys
+import types
+import numpy as np
+import geometry_common as c
+
+COUNTS={'table_board_':5,'seat_front_':2,'seat_rear_':2,'foot_':4,'diagonal_':4,'seat_crossbeam_':2,'top_crossbeam_':2}
+
+def helper():
+    old=sys.modules.get('test_geometry');sys.modules['test_geometry']=types.ModuleType('test_geometry')
+    try:return c.load('picnic_convex_observer',c.BAYS/'test_joints.py')
+    finally:
+        if old is None:del sys.modules['test_geometry']
+        else:sys.modules['test_geometry']=old
+
+def shell(faces):
+    edges=collections.Counter()
+    for face in faces:
+        pts=[tuple(p) for p in np.round(face,5)]
+        for a,b in zip(pts,pts[1:]+pts[:1]):edges[(a,b)]+=1
+    bad=sum(n!=1 or edges[(b,a)]!=1 for (a,b),n in edges.items())
+    volume=float(np.einsum('ij,ij->i',faces[:,0],np.cross(faces[:,1],faces[:,2])).sum()/6)
+    return bad,volume
+
+def contact(a,b,sat):
+    _,na,_=sat.data(a);_,nb,_=sat.data(b)
+    for i,ta in enumerate(a):
+        for k,tb in enumerate(b):
+            if float(na[i]@nb[k])>-1+1e-6 or np.max(np.abs((tb-ta[0])@na[i]))>sat.EPS:continue
+            drop=int(np.argmax(np.abs(na[i])));axes=[v for v in range(3) if v!=drop]
+            if sat.intersection_area(ta[:,axes],tb[:,axes])/abs(na[i,drop])>sat.AREA_EPS:return True
+    return False
+
+def inspect(nodes,sat):
+    errors=[];shells=[];contacts=[];ground=[]
+    if len(nodes)!=sum(COUNTS.values()) or len({n for n,f in nodes})!=len(nodes):errors.append('unexpected or duplicate component inventory')
+    for prefix,count in COUNTS.items():
+        if sum(n.startswith(prefix) for n,f in nodes)!=count:errors.append('wrong component count '+prefix)
+    for name,f in nodes:
+        bad,volume=shell(f);shells.append({'node':name,'bad_edges':bad,'volume':volume})
+        if bad or volume<=1e-9:errors.append('invalid shell '+name)
+        if name.startswith('foot_'):
+            lo=f.min(axis=(0,1));hi=f.max(axis=(0,1))
+            for x in (lo[0]+.03,hi[0]-.03):
+                for y in (lo[1]+.03,hi[1]-.03):
+                    heights=c.heights(f,x,y);z=float(min(heights)) if len(heights) else None
+                    ground.append({'foot':name,'xy':[float(x),float(y)],'z':z})
+                    if z is None or abs(z)>sat.EPS:errors.append('ungrounded foot '+name)
+    relations=[]
+    for end in ('left','right'):
+        for side in ('front','rear'):
+            leg='diagonal_'+end+'_'+side
+            relations.extend([(leg,'foot_'+end+'_'+side),(leg,'top_crossbeam_'+end),(leg,'seat_crossbeam_'+end)])
+        for i in range(5):relations.append(('table_board_%02d'%i,'top_crossbeam_'+end))
+        for side in ('front','rear'):
+            for i in range(2):relations.append(('seat_'+side+'_%02d'%i,'seat_crossbeam_'+end))
+    by_name=dict(nodes)
+    for name,other in relations:
+        touching=name in by_name and other in by_name and contact(by_name[name],by_name[other],sat)
+        contacts.append({'node':name,'support':other,'touching':bool(touching)})
+        if not touching:errors.append('disconnected '+name+' -> '+other)
+    return {'passed':not errors,'errors':errors,'shells':shells,'contacts':contacts,'ground_samples':ground}
+
+def run(nodes):
+    sat=helper();result=inspect(nodes,sat);pair=sat.inspect(nodes)
+    if not pair['passed']:result['errors'].append('interpenetration or same-facing exterior overlap')
+    negatives={}
+    for key,name,delta,remove in [('missing_foot','foot_left_front',None,True),('raised_leg','diagonal_left_front',[0,0,.03],False),('missing_seat_beam','seat_crossbeam_left',None,True),('raised_table_board','table_board_02',[0,0,.03],False),('detached_seat_beam','seat_crossbeam_right',[.03,0,0],False)]:
+        modified=[(n,f+np.array(delta) if n==name and delta else f) for n,f in nodes if not(remove and n==name)]
+        negatives[key]=not inspect(modified,sat)['passed']
+    duplicate=sat.inspect(nodes+[('synthetic_duplicate',nodes[0][1].copy())])
+    negatives['duplicate_piece']=not duplicate['passed'] and bool(duplicate['positive_volume_pairs'])
+    if not all(negatives.values()):result['errors'].append('negative observer failed')
+    result.update(pairwise=pair,negative_controls=negatives,synthetic_controls=sat.controls(),tolerance_m=sat.EPS,
+                  limitations=['Convex closed exported pieces, full pairwise SAT and same-facing coplanar area check within 1e-5 m. Opposed contact is allowed.','Finite ground/contact checks; no ergonomic, structural, stress, load, collision or human-use certification.'])
+    result['passed']=not result['errors'];return result
+
+if __name__=='__main__':sys.exit(c.cli(run))

@@ -1,0 +1,38 @@
+{
+  "asset_id": "railway_buffer_stop",
+  "sha256": "d64b7a77757f3f2a8dd5f9de9d0dc3e992a969525c42734be777c6a2f338441a",
+  "meshes": 25,
+  "triangles": 300,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+      "role": "diffuse",
+      "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_rough_1k.jpg",
+      "role": "roughness",
+      "sha256": "069efe4ca018e0ef61fd8cc9964395ba8272284ae239da68d7f87988e2e9f488",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    },
+    {
+      "path": "assets/residential_quality/textures/concrete_floor_worn_001/concrete_floor_worn_001_nor_gl_1k.jpg",
+      "role": "normal_opengl",
+      "sha256": "523bd94a1be5dd2f11c2ae2b7d7c77445cf5bd9e41604db515a7c8364dcba067",
+      "license": "CC0-1.0; existing Poly Haven provenance"
+    }
+  ],
+  "dimensions_m_z_up": [
+    2.25,
+    2.1800000071525574,
+    1.8000000417232513
+  ],
+  "method": "Original local Mixar/bpy scripted geometry",
+  "label": "Batente ferroviário de fim de via",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "render_manifest": "output/railway-buffer-stop/staging/render-manifest.json",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized"
+}

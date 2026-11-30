@@ -1,0 +1,26 @@
+{
+  "asset_id": "playground_balance_beam",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "7a3a650b630147b9b08ac2650565eb21",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T05:35:11.104167+00:00",
+  "label": "Trave baixa de equilibrio",
+  "scope": "One original static low park balance beam: one continuous rectangular walking beam, two discrete metal legs and two grounded mineral footpads. Five meaningful closed box parts; no ornamental filler. Approximate3.2x.5x.45metres artistic estimate revisable not child-safety/engineering/ergonomics. Muted timber-colour analytical walking beam, sober dark legs, mineral pads. Not five stepping pods, seesaw or monkey bars; no motion/people/terrain/text/symbols/logos/rails/climbingladder/physics/sport/function/UI/gameplay. No service/generator/credits.",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance or gameplay/engine integration or paid service. Preserve central STOP: engine/regression paused, local offline authoring/resource/render/viewer allowed.",
+  "source_namespace": "tools/playground_balance_beam/",
+  "asset_namespace": "assets/environment_3d/playground_balance_beam/",
+  "output_namespace": "output/playground-balance-beam/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "staging/authoring-01 raw/inventory/recipe/log"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "QA/pipeline/render/publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

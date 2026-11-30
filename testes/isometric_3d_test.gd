@@ -1,0 +1,87 @@
+extends SceneTree
+
+var passed: Array[String] = []
+var failed: Array[String] = []
+var game
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func check(value: bool, description: String) -> void:
+	print(("PASS " if value else "FAIL ") + description)
+	if value:
+		passed.append(description)
+	else:
+		failed.append(description)
+
+func frames(count: int) -> void:
+	for _i in range(count):
+		await physics_frame
+
+func key(code: Key, pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = code
+	event.keycode = code
+	event.pressed = pressed
+	Input.parse_input_event(event)
+
+func tap(code: Key) -> void:
+	key(code, true)
+	await frames(2)
+	key(code, false)
+	await frames(2)
+
+func _run() -> void:
+	create_timer(30).timeout.connect(func(): push_error("ISOMETRIC TEST TIMEOUT"); quit(2))
+	var packed := load("res://cenas/isometric_3d.tscn") as PackedScene
+	game = packed.instantiate()
+	root.add_child(game)
+	current_scene = game
+	await frames(5)
+	check(game.player is CharacterBody3D, "new scene runs player as a 3D physics actor")
+	check(game.enemies.size() == 3, "new scene spawns the infected group")
+	check(game.camera.projection == Camera3D.PROJECTION_ORTHOGONAL, "game camera uses orthographic isometric projection")
+	check(game.player.sprite is AnimatedSprite3D, "pixel-art survivor is animated inside the 3D world")
+	check(game.find_child("AbandonedStore", true, false) != null, "scene builds a layered 3D environment")
+	for enemy in game.enemies:
+		enemy.set_physics_process(false)
+	var sprite: AnimatedSprite3D = game.player.sprite
+	var start: Vector3 = game.player.global_position
+	key(KEY_D, true)
+	await frames(24)
+	check(game.player.global_position.distance_to(start) > 0.8, "WASD moves the 3D survivor with collision physics")
+	check(sprite.animation == "walk_east", "pixel sprite selects directional walking animation while moving")
+	key(KEY_D, false)
+	await frames(2)
+	Input.action_press("move_right")
+	await frames(12)
+	Input.action_release("move_right")
+	await frames(2)
+	check(String(sprite.animation).begins_with("idle"), "releasing movement returns sprite to idle")
+	for _i in range(3):
+		var item: Node3D = game.pickups[0]
+		game.player.global_position = item.global_position + Vector3(0.0, 0.0, 0.55)
+		await frames(2)
+		await tap(KEY_F)
+	check(game.player.supplies == 3 and game.pickups.size() == 1, "F collects three supplies exactly once")
+	var enemy: CharacterBody3D = game.enemies[0]
+	game.player.facing = Vector2.DOWN
+	enemy.global_position = game.player.global_position + Vector3(0.7778,0,0.7778)
+	await frames(2)
+	await tap(KEY_SPACE)
+	await frames(14)
+	check(enemy.health == 25, "melee impact damages the infected in facing direction")
+	await frames(20)
+	await tap(KEY_SPACE)
+	await frames(15)
+	check(game.enemies.size() == 2, "second melee hit removes infected")
+	game.player.global_position = game.BASE
+	await frames(2)
+	await tap(KEY_F)
+	check(game.finished and game.won, "delivering three supplies completes the expedition")
+	await tap(KEY_R)
+	await frames(5)
+	var fresh = current_scene
+	check(fresh != game and fresh.player.health == 100 and fresh.player.supplies == 0 and fresh.enemies.size() == 3, "R restarts a clean 3D expedition")
+	print("RESULT ", JSON.stringify({"passed":passed,"failed":failed}))
+	quit(0 if failed.is_empty() else 1)

@@ -1,0 +1,74 @@
+{
+  "status": "PASS",
+  "models": [
+    {
+      "id": "room_closed",
+      "sha256": "833c2f0e0d48f8ecd637f4af15f2551c8e5bfe2f97f5546021799cc49b4759d9",
+      "frame_leaf_intersections": 0,
+      "hardware_support": "PASS",
+      "visor_rays": "PASS",
+      "open_passage_samples": 0
+    },
+    {
+      "id": "room_open",
+      "sha256": "8cecde0ac1a004e2c99075880eefa3f6d81f56c3d4ba167f0e0f82e6f3f1db3c",
+      "frame_leaf_intersections": 0,
+      "hardware_support": "PASS",
+      "visor_rays": "covered by state geometry comparison",
+      "open_passage_samples": 81
+    },
+    {
+      "id": "room_damaged",
+      "sha256": "e0d69d70947fc26615f029046c73200d9ffa6c2a34e18dcc04254bf183e14b95",
+      "frame_leaf_intersections": 0,
+      "hardware_support": "PASS",
+      "visor_rays": "PASS",
+      "open_passage_samples": 0
+    },
+    {
+      "id": "double_closed",
+      "sha256": "a6f7f32b2f9d53260301c58eb37f9412b3e77f18fb4afc6c731bb549764d8182",
+      "frame_leaf_intersections": 0,
+      "hardware_support": "PASS",
+      "visor_rays": "PASS",
+      "open_passage_samples": 0
+    },
+    {
+      "id": "double_open",
+      "sha256": "52f211e00bfa15ef9f614edc774f136da3b94cc9ff736af61da212943ddbd66a",
+      "frame_leaf_intersections": 0,
+      "hardware_support": "PASS",
+      "visor_rays": "covered by state geometry comparison",
+      "open_passage_samples": 81
+    },
+    {
+      "id": "fire_closed",
+      "sha256": "adc174a3b73ef8fbe8eb39ac68c643cf45e5760499b5a47d4925103ba9a848d3",
+      "frame_leaf_intersections": 0,
+      "hardware_support": "PASS",
+      "visor_rays": "not applicable",
+      "open_passage_samples": 0
+    },
+    {
+      "id": "fire_open",
+      "sha256": "8aec4cd3c6ede883619989d432538843611880cb42a9110945088fcef52accd8",
+      "frame_leaf_intersections": 0,
+      "hardware_support": "PASS",
+      "visor_rays": "not applicable",
+      "open_passage_samples": 81
+    }
+  ],
+  "checks": [
+    "No positive-volume frame/frame, leaf/frame or opposite-leaf AABB overlap at delivered orthogonal states",
+    "Physical contact of mounts/kickplates/bar supports with panels and handles/bars with supports",
+    "3x3 glass and opaque-panel ray samples per closed visor",
+    "9x9 unobstructed passage ray samples per open state",
+    "All leaf vertices rotate around recorded hinge; fixed geometry unchanged",
+    "Damaged lower sheet deformed inward, not attached mark geometry"
+  ],
+  "limits": [
+    "Tests inspect delivered static states, not a continuous opening sweep",
+    "Passage and visor tests use explicit finite samples, not gameplay navigation or certification",
+    "Godot, collision, runtime integration and human aesthetic approval not established"
+  ]
+}

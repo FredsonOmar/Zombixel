@@ -1,0 +1,10 @@
+{
+  "asset_id": "public_square_bandstand",
+  "owner": "fuel-reception-signage-garages-bandstand-sequence",
+  "token": "3bc4ea987a1a44deae94238a6fcf104e",
+  "scope": "Original octagonal public-square bandstand with solid raised base, entrance steps, eight columns, open perimeter rails, eight-sided pitched roof and ring beams; no square landscaping or gameplay",
+  "claimed_utc": "2026-11-05T02:15:21.137478+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "model": "assets/environment_3d/public_square_bandstand/coreto_praca.glb",
+  "sha256": "87423060f00e382790c2374d7c2b261cef50becc5a1ff464af2deb6236ef5c21"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "industrial_cooling_tower",
+  "owner": "fountain-follow-on-cooling-tower",
+  "created_utc": "2026-11-05T11:58:49.080667+00:00",
+  "label": "Torre industrial de resfriamento",
+  "model": "assets/environment_3d/industrial_cooling_tower/torre_resfriamento.glb",
+  "authorization": "Standing user goal vá fazendo sem parar; sequential technical verification, no approval pauses or retrospective appearance acceptance. No gameplay integration.",
+  "scope": "One original static industrial cooling-tower exterior, waist-shaped curved concrete shell with volumetric inner/outer surfaces, open upper mouth and lower air-inlet arcade on visibly seated supports, supported low collection-base ring and exposed internal floor. No steam, water, fans, plant/buildings, fences, ladders, nuclear symbols or functional systems. Not water-storage tower, grain silo, chimney or generator. Artistic dimensions only, no engineered/civil/thermal claim."
+}

@@ -1,0 +1,37 @@
+{
+  "id": "urban_underpass_stair_entrance",
+  "label": "Acesso rebaixado com escada urbana",
+  "sha256": "4ece45fc725d8e36fa490e750f716469ee6d9ee2e649182f44bddd63dc963d9f",
+  "meshes": 18,
+  "triangles": 216,
+  "bytes": 27400,
+  "bounds_source_z_up": [
+    [
+      -3.0,
+      -1.4000000059604645,
+      0.0
+    ],
+    [
+      3.0000000596046448,
+      1.4000000059604645,
+      3.2999999076128006
+    ]
+  ],
+  "scope": "One original static cutaway entrance assembly for an urban pedestrian underpass: grounded foundation slab, lower landing, twelve equal visible stair rises with supported solid treads, upper landing exactly level with the twelfth tread, two substantial parallel retaining side walls with supported coping, open top and unobstructed upper/lower ends. Artistic approximate 6 x 2.8 x 3.3 m revisable. Datum zero is bottom of standalone foundation, not installed street/terrain level; the higher landing would align with street later. One intact static design only; no full tunnel, underground rooms, terrain excavation, road, canopy, railings required, doors, lights, text, symbols, people, props, physics, collisions or gameplay. Original local Mixar/bpy script-authored convex solids, matte analytic concrete and restrained darker coping without external generation or credits. A closed side wall is not an accessible route; only the central treads/landings are intended visually open. No accessibility, stair-code, retaining strength, drainage, load, civil engineering or safety certification. Distinct from modular free-standing staircase, vehicle inspection pit, culvert and mine portal; not installed or walkable in gameplay.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "materials": "Two analytic matte concrete/coping PBR materials; no image maps",
+  "evidence": {
+    "completion": "output/urban-underpass-stair-entrance/parent-completion.json",
+    "completion_sha256": "efb06bc6a60e1ce0dcd6c2ca592f61e22d96b508804224312a95f6fb25229d13",
+    "acceptance_sha256": "9db22b317ab5c2ad693c490953e0d653d7894312a2ad4a89b0c4d4572ebc92a2",
+    "publisher_sha256": "39be67233f0138ace260174451440fd74cec054b8443a8fd184bb2d2442f09f8"
+  },
+  "limitations": [
+    "Four reimported captures inspected. Upper-looking-down overview has naturally low contrast on treads because risers face away; reverse and intentional central detail clearly show steps, all general views fully framed.",
+    "Two continuous side walls with darker coping, open top and ends; grounded standalone cutaway, not an installed street or terrain excavation.",
+    "Uniform analytic concrete/coping, sharp edges, no nosings, tactile paving, railings, drainage or texture maps; shadow grain persists.",
+    "Finite per-tread clearance subvolumes are only 0.10 m above each surface, not full human headroom. Not accessibility/stair-code/retaining/drainage/engineering/safety certification, engine or gameplay acceptance."
+  ]
+}

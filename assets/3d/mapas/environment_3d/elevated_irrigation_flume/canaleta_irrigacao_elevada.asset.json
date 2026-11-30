@@ -1,0 +1,42 @@
+{
+  "id": "elevated_irrigation_flume",
+  "label": "Canaleta elevada de irrigação seca",
+  "sha256": "079660d809705fd9e9fd00d376140bea3ba5e3a6ae3f6d5010b41e351d7b87a6",
+  "meshes": 15,
+  "triangles": 180,
+  "bounds_gltf": [
+    [
+      -2.5,
+      0.0,
+      -0.75
+    ],
+    [
+      2.5,
+      2.200000047683716,
+      0.75
+    ]
+  ],
+  "dimensions_gltf": [
+    5.0,
+    2.200000047683716,
+    1.5
+  ],
+  "scope": "One original short elevated open-top irrigation flume environmental structure: three grounded transverse mineral footings, paired square piers and supported crossheads at three stations, continuous narrow thick channel floor spanning supports, two raised side walls forming an open U trough, open longitudinal ends without dam/pipe/sluice. Optional clearly expressed construction seams only where geometry actually divided and connected, not extra variants. Artistic envelope about 5.0 x 1.5 x 2.2 m revisable. Matte warm-gray concrete analytic materials, no water, sediment or textures required. Distinct from existing ground culvert, canal sluice, stepped spillway, pipe rack and pedestrian bridge; no walkway or access stairs. No terrain, landscape, water, hydraulic simulation, hidden pipe network, pump, gate, text, markings, logos, people, animation, collisions or gameplay. Original local Mixar/bpy script-authored geometry; not an actual engineering design or replica. No hydraulic capacity, slope/flow, structural span/load, watertightness, accessibility, safety or engineering certification.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "One analytic matte mineral PBR material; no image maps or tangent basis corners checked"
+  },
+  "evidence": {
+    "completion_sha256": "ea410a3f075911868c03b3169ab37ada6c36ed587362f44ac61b369b79199452",
+    "geometry_sha256": "1d914177ccb235e59542afabc8972aeca503b8ad731607f411a86e3a78a4eb90",
+    "publisher_sha256": "be6de9021a6cf055ba678deab4089297e314858a0df3f6a6dccd22ef1965e1f2"
+  },
+  "limitations": [
+    "Uniform analytic matte concrete, sharp rectangular edges and long unsegmented channel; no texture maps or weathering.",
+    "Static dry elevated open U channel, no walkway, water, slope/flow or hydraulic simulation. No span/load, watertightness, accessibility, engineering or safety certification.",
+    "Finite triangle/contact/ray checks do not certify physics, Godot, collision, LOD, gameplay or aesthetic approval.",
+    "Repeatability in same environment; bundled exporter/runtime not independently inventoried."
+  ]
+}

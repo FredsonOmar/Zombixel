@@ -1,0 +1,10 @@
+{
+  "asset_id": "covered_market_pavilion",
+  "owner": "fuel-reception-garages-bandstand-market-sequence",
+  "token": "df2f164c14a94e6f9e8c65ccaac36b71",
+  "scope": "Original open rectangular market pavilion, three empty stall counters, clear aisle, pitched roof timber/metal structure, no shop shell or logistics platform or gameplay",
+  "claimed_utc": "2026-11-05T03:03:05.471820+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "model": "assets/environment_3d/covered_market_pavilion/pavilhao_feira.glb",
+  "sha256": "9d28dbf4a3ce6f3b6e83148dfc3d1c244399d6ff55b767295d4efbeec4106cb0"
+}

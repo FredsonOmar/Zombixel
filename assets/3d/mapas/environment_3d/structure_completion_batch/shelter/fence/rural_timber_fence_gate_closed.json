@@ -1,0 +1,67 @@
+{
+  "id": "rural_timber_fence",
+  "state": "gate_closed",
+  "glb": "assets\\environment_3d\\structure_completion_batch\\shelter\\fence\\rural_timber_fence_gate_closed.glb",
+  "sha256": "a414364b5db7ee8bdb9cc05fe2d338d3cb239ee01753f20b804b98a3777d1f16",
+  "production": "original Mixar bpy script, not third-party mesh",
+  "render": {
+    "id": "rural_timber_fence",
+    "state": "gate_closed",
+    "glb": "assets\\environment_3d\\structure_completion_batch\\shelter\\fence\\rural_timber_fence_gate_closed.glb",
+    "glb_sha256": "a414364b5db7ee8bdb9cc05fe2d338d3cb239ee01753f20b804b98a3777d1f16",
+    "authoring": "original scripted geometry, Mixar bpy",
+    "images": [
+      {
+        "view": "front",
+        "file": "output\\structure-completion-batch\\shelter\\fence\\gate_closed_front.png",
+        "sha256": "627535808b666272d33eb54cab12712ad426a5328663ef0006173720aa260aa1"
+      },
+      {
+        "view": "back",
+        "file": "output\\structure-completion-batch\\shelter\\fence\\gate_closed_back.png",
+        "sha256": "b2f125eba97a099b8aae0ae29caa84f1e28bbb7dd88795c4f4c891a92b914f52"
+      }
+    ],
+    "source_maps": [
+      {
+        "path": "assets\\residential_quality\\textures\\wood_planks\\wood_planks_diff_1k.jpg",
+        "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec"
+      },
+      {
+        "path": "assets\\residential_quality\\textures\\wood_planks\\wood_planks_nor_gl_1k.jpg",
+        "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25"
+      },
+      {
+        "path": "assets\\residential_quality\\textures\\wood_planks\\wood_planks_rough_1k.jpg",
+        "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829"
+      }
+    ],
+    "imported_bounds_mixar_z_up": {
+      "min": [
+        -1.4450000524520874,
+        -0.13500015437602997,
+        0.0
+      ],
+      "max": [
+        1.4450000524520874,
+        0.0949999988079071,
+        1.402500033378601
+      ]
+    },
+    "aesthetic_approval": "pending",
+    "godot_import": "not run",
+    "collision_lod": "not implemented"
+  },
+  "audit_report": "output\\structure-completion-batch\\shelter\\fence\\gate_closed_audit.json",
+  "supports_report": "output\\structure-completion-batch\\shelter\\fence\\gate_closed_supports.json",
+  "materials": "Poly Haven wood_planks diffuse, OpenGL normal and roughness embedded; recorded source hashes matched existing project provenance CC0-1.0",
+  "visual_inspection": "inspection light follows viewpoint; damaged rail ends are straight-cut, and fallen fragment is partially occluded from rear; simple clean timber, not splintered photoreal damage",
+  "aesthetic_approval": "pending",
+  "godot_import_and_gameplay": "not tested",
+  "limitations": [
+    "AABB rail contacts are broad-phase, not exact intersection or structural validation",
+    "UV overlap/texel density and lightmap UV not assessed",
+    "No collision or LOD assets",
+    "No animation or gate sweep tested"
+  ]
+}

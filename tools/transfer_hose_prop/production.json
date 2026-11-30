@@ -1,0 +1,21 @@
+{
+  "asset_id": "transfer_hose_prop",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "tools/transfer_hose_prop/ownership.json",
+  "scope": "Selected Transferência de combustível entre carros model visualonly: ONE original generic fictional loose flexible tube/hose in static U pose on datum. No pump/bulb/nozzle/connector/clamp/liquid/vehicle/mouth/useinstructions/simulation. Onecontinuousannularhollowtube shell, twoopenends with annularendrings, notsolidcord/notcappedlumen. ArtistZup centerline XY:initialpoint(.20,-.40,.012),then arcpoints(.20*cos(theta),.20*sin(theta),.012) theta0..pi48equalintervals49points,thenfinal(-.20,-.40,.012);total51rings50intervals. Tangentsinitial(0,1,0),arc(-sin(theta),cos(theta),0),final(0,-1,0). Ringframe b=(0,0,1),n=cross(tangent,b);position center+radius*(cos(phi)*b+sin(phi)*n),phi0..2pi16equalangles. Outer radius.012/inner.008. Bothsurfacescontinuousbetweenrings andannularcapsatends, innernormalsinwardtowardlumen, outeroutward. Crosssectionpolygon16sides/bend48segments; expected1mesh3264triangles actualexportcountauthoritative. Totalapproxartistbbox .424x.624x.024m, bottomz0 topz.024,notphysicallength/capacity/compatibilityspecification. TrueopenlumenandclearbetweenUarms. Analyticaldarkrubber(.035,.043,.040,1),metallic0roughness.78zeroimages. OriginalscriptgeometrylocalMixar/bpy,no realbrandproductreference/no paidservicecredits. Noletters/numbers/symbols/logo. Noopeningclosingmechanic/animation/nav/collision/physics/gameplay/engine. Do notcertifyfuelcompatibility/pressure/flow/storage/fire/load/engineering/safety, noadvicefortransferprocedures. Iconandtransfermechanicpending. ExistingmodelsimmutableSTOPpreserved,noGodot/regression. Staticvisualpropnotfunctionaldevice.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/transfer_hose_prop/mangueira_transferencia.glb",
+  "output": "output/transfer-hose-prop",
+  "protected_baseline": "output/transfer-hose-prop/protected-baseline.json",
+  "baseline_files": 933,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "8cf43cafd61019ade98fd2679dbc61c3906a05a0448100e9d3773bc04a9ac02b",
+  "meshes": 1,
+  "triangles": 3264,
+  "delivery": "output/transfer-hose-prop/delivery.json",
+  "record": "docs/main/TRANSFER_HOSE_PROP_PRODUCTION.md"
+}

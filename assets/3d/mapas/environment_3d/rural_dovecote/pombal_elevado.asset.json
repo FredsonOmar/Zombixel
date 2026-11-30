@@ -1,0 +1,49 @@
+{
+  "asset_id": "rural_dovecote",
+  "sha256": "2e7e02ed2f68a966d2a172e1ce41d10aa0ed60315adc33e44d0e74823ad2080a",
+  "meshes": 24,
+  "triangles": 280,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_diff_1k.jpg",
+      "method": "Unmodified Poly Haven source, face-local UV crop"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "method": "Unmodified Poly Haven source, face-local UV crop"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_rough_1k.jpg",
+      "method": "Unmodified Poly Haven source, face-local UV crop"
+    }
+  ],
+  "dimensions_m_z_up": [
+    1.2000000476837158,
+    1.0,
+    2.6600000858306885
+  ],
+  "method": "Original local Mixar/bpy scripted geometry",
+  "label": "Pombal rural elevado",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "render_manifest": "output/rural-dovecote/staging/render-manifest.json",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "delivery": "output/rural-dovecote/delivery.json",
+  "record": "docs/main/RURAL_DOVECOTE_PRODUCTION.md"
+}

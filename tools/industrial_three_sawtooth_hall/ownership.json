@@ -1,0 +1,9 @@
+{
+  "id": "industrial_three_sawtooth_hall",
+  "owner": "fountain-follow-on-sawtooth-hall",
+  "label": "Pavilhao industrial com tres sheds",
+  "created_utc": "2026-11-06T18:25:08.394822+00:00",
+  "model": "assets/environment_3d/industrial_three_sawtooth_hall/pavilhao_tres_sheds.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original static small industrial production-hall exterior with exactly three geometric sawtooth roof modules in a longitudinal series, clear sloping mineral/metal faces and vertical opaque clerestory-like faces, grounded low foundation, solid rectangular building body, one closed loading door and one small closed personnel door if useful. Approximate artistic envelope8.6x7x4.3m revisable. Distinct from gabled workshop shed, vaulted masonry storehouse and flat fire-station hall: the three repeated tooth profiles and vertical clerestory rhythm are the main authored silhouette. Roof modules are closed convex triangular prisms or equivalent true finite-thickness geometry on the body; no hollow interiors, actual roof lights or ventilation channels promised. Opaque panels only, no transparency masking a nonexistent interior. No machinery, factory process, stacks, pipe network, goods, people, signs, logos, text, vehicles, terrain, animation, collision, gameplay or integration. Original local Mixar/bpy script-authored geometry with analytical matte plaster/roof/door/dark-panel PBR, no external assets, services or credits; no drainage, daylight, thermal, structural, occupancy or safety certification. Additional artistic composition, not approved gameplay requirement."
+}

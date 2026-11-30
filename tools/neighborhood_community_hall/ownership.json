@@ -1,0 +1,9 @@
+{
+  "id": "neighborhood_community_hall",
+  "owner": "fountain-follow-on-community-hall",
+  "label": "Centro comunitario de bairro",
+  "created_utc": "2026-11-06T11:35:51.927538+00:00",
+  "model": "assets/environment_3d/neighborhood_community_hall/centro_comunitario_bairro.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original compact neighborhood community-hall exterior: grounded low rectangular foundation, solid warm off-white rendered-masonry body, supported volumetric hipped terracotta roof with eaves and real ridge geometry, centered closed double-door cosmetic panels on the front face, two simple dark opaque front window panels and two side panels, restrained flush face-supported casing if needed. Approximate artistic envelope 6.6 x 4.6 x 4.6 m revisable. One intact static design only; body solid, all doors/windows closed opaque cosmetic overlays, no accessible or furnished interior, glazed transparency or actual openings. Original local Mixar/bpy script-authored convex geometry with analytic matte PBR, no external generation or credits. No annex, portico, steps, landscape, people, signage, text, logos, symbols, lights, rooftop machinery, physics, collision or gameplay. Not a real public-occupancy or structural design, no code/accessibility/weather/engineering/safety certification. Distinct from shop, chapel, barn, hospital, guardhouse and open market pavilion: small closed civic hall, low broad body and four-sloped roof without religious/commercial markings."
+}

@@ -1,0 +1,20 @@
+{
+  "asset_id": "rural_cattle_grid",
+  "label": "Mata-burro rural",
+  "filename": "mata_burro.glb",
+  "scope": "One original static rural road cattle grid: short rectangular open-topped shallow concrete pit with supported side/end ledges and real recessed bottom, regularly spaced steel transverse bars over longitudinal bearing beams seated on ledges, two short solid approaches at bar height. Gaps between bars visibly open into pit, short side corner markers only if needed, no gate/fence/animal/vehicle/terrain/road-network, animation or gameplay. Artistic dimensions, not certified load bearing or livestock control. Distinct from livestock loading ramp, culvert and weighbridge.",
+  "owner": "hospital-corridors-doors-court-continuous-sequence",
+  "claimed_utc": "2026-11-05T21:30:37.633868+00:00",
+  "claim_method": "atomic exclusive source directory creation",
+  "status": "delivered",
+  "authorization": "User: faça sem parar; continuous sequential local original visual production without intermediate approval; not aesthetic acceptance, paid services or engine/gameplay integration",
+  "source_namespace": "tools/rural_cattle_grid/",
+  "asset_namespace": "assets/environment_3d/rural_cattle_grid/",
+  "output_namespace": "output/rural-cattle-grid/",
+  "aesthetic_approval": "pending",
+  "integration": "not_authorized",
+  "printed_text_language": "English if any; prefer none",
+  "worker_ownership": "all per-item sources/render/audit/viewer/launcher and per-item records; no shared backlog/catalog writes",
+  "delivery_model": "assets/environment_3d/rural_cattle_grid/mata_burro.glb",
+  "delivery_sha256": "8217c66185bcea609c35bbafc5ef29934d48e466abbe862dc54df4ed66e9199d"
+}

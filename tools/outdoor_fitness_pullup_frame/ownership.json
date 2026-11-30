@@ -1,0 +1,15 @@
+{
+  "asset_id": "outdoor_fitness_pullup_frame",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "a1c9e28beb0dc74124ff9c44e5feafb3",
+  "claimed_utc": "2026-11-05T22:06:45.871028+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "scope": "One original static outdoor calisthenics pull-up structure: four square steel posts on four grounded concrete plinths/footplates, three horizontal cylindrical bars at distinct artistic heights in three adjacent bays, restrained post caps. Bars terminate with flat end faces against post side planes rather than penetrating cylinders. Real open bays below each bar. No seats, cables, swings, playground slides, roof, paving/terrain, persons, animation, sports mechanics, branding or printed text. Optional environmental composition, approximate artistic dimensions, not safety/ergonomics/load/engineering certification; distinct from playground swing, picnic table and basketball court.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "method": "Original local scripted Mixar/bpy, suitable verified existing concrete PBR on plinths and analytical steel; no new services.",
+  "source_namespace": "tools/outdoor_fitness_pullup_frame/",
+  "asset_namespace": "assets/environment_3d/outdoor_fitness_pullup_frame/",
+  "output_namespace": "output/outdoor-fitness-pullup-frame/",
+  "human_approval": "pending",
+  "printed_language": "en_if_any_no_text_planned"
+}

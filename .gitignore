@@ -1,0 +1,30 @@
+﻿# Cache do motor e artefatos de build
+.godot/
+Library/
+Temp/
+Obj/
+Build/
+Builds/
+Logs/
+UserSettings/
+MemoryCaptures/
+Recordings/
+node_modules/
+dist/
+.playwright-cli/
+.catalog-data/
+*.tmp
+*.log
+
+# Regressão: o runner é versionado; só relatórios e estado temporário ficam de fora.
+# Ignorar .regression/ inteiro foi o que permitiu o runner quebrar sem ninguém notar.
+.regression/results/
+.regression/state/
+.regression/__pycache__/
+__pycache__/
+
+# output/ guarda renders e staging pesados, mas os recibos de aprovação são prova
+# documental e precisam sobreviver — por isso são re-incluídos explicitamente.
+output/**
+!output/**/
+!output/**/user-approval.json

@@ -1,0 +1,552 @@
+extends SceneTree
+
+var passed: Array[String] = []
+var failed: Array[String] = []
+var game
+
+class SessionFixture extends RefCounted:
+	var stamina: float = 100.0
+	var health: float = 100.0
+	var skills: Dictionary = {}
+	var inventory: Dictionary = {"ammo": 12}
+	var weapons: Dictionary = {"melee": {"durability": 100.0, "handling": 0}, "firearm": {"durability": 100.0, "handling": 0}}
+	func has_skill(id: String) -> bool: return bool(skills.get(id, false))
+	func has_weapon(kind: String) -> bool: return not weapons[kind].is_empty()
+	func weapon_durability(kind: String) -> float: return float(weapons[kind].get("durability", 0.0))
+	func damage_weapon(kind: String, amount: float) -> bool:
+		if not has_weapon(kind): return false
+		weapons[kind]["durability"] = maxf(0.0, weapon_durability(kind) - amount)
+		if weapon_durability(kind) <= 0.0:
+			weapons[kind] = {}
+			return true
+		return false
+	func effort_cost(action: String) -> float:
+		return float({"attack": 10.0, "heavy": 24.0, "push": 15.0, "dodge": 18.0, "sprint": 18.0}.get(action, 10.0)) * (0.6 if action == "push" and has_skill("combat_push") else 1.0)
+	func stamina_limit() -> float: return 100.0
+	func recovery_rate(moving: bool) -> float: return 7.0 if moving else 18.0
+	func mobility_scale() -> float: return 1.0
+	func reload_duration() -> float: return 2.2
+	func award_xp(_source: String, _amount: int = 1) -> void: pass
+	func execution_duration() -> float: return 0.65 if has_skill("combat_special") else 1.0
+	func stealth_execution_duration() -> float: return 0.7 if has_skill("stealth_special") else 1.1
+	func weapon_wear_scale(action: String = "normal") -> float:
+		return (0.8 if has_skill("workshop_1") else 1.0) * (0.5 if action == "normal" and has_skill("combat_wear") else 1.0)
+
+class WorldFixture extends Node3D:
+	var session = SessionFixture.new()
+	var player
+	var enemies: Array = []
+	var combat
+	var camera: Camera3D
+	var finished: bool = false
+	var map_open: bool = false
+	var skills_open: bool = false
+	var paused: bool = false
+	var authoritative: bool = true
+	var last_noise_radius: float = 0.0
+	var notice: String = ""
+	var damages: int = 0
+	var deaths: int = 0
+	func controls_blocked() -> bool: return finished or skills_open or paused
+	func simulation_paused() -> bool: return paused or skills_open
+	func emit_noise(origin: Vector3, radius: float) -> void:
+		last_noise_radius = radius
+		for enemy in enemies: enemy.hear_noise(origin, radius)
+	func _show_notice(text: String) -> void: notice = text
+	func damage_enemy(enemy, amount: int) -> void:
+		enemy.take_damage(amount)
+		if not enemy.active: enemies.erase(enemy)
+	func on_player_damaged(amount: int) -> void:
+		damages += 1
+		session.health = maxf(0.0, session.health - amount)
+		combat.interrupt()
+	func player_action_locked() -> bool: return controls_blocked()
+	func enemy_attack(attacker) -> void:
+		if not combat.receive_attack(attacker, 12): player.take_damage(12)
+	func player_died() -> void: deaths += 1
+
+func _initialize() -> void: call_deferred("_run")
+func check(ok: bool, message: String) -> void:
+	print(("PASS " if ok else "FAIL ") + message)
+	if ok: passed.append(message)
+	else: failed.append(message)
+func frames(count: int) -> void:
+	for _i in range(count): await physics_frame
+func done() -> void:
+	if is_instance_valid(game): game.queue_free()
+	await process_frame
+	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
+	quit(0 if failed.is_empty() else 1)
+func enemy(at: Vector3, kind: String = "walker"):
+	var actor = load("res://codigo/jogador/campaign_actor.gd").new()
+	actor.is_player = false
+	actor.actor_kind = "infected"
+	actor.infected_type = kind
+	actor.position = at
+	game.get_node("Actors").add_child(actor)
+	actor.set_physics_process(false)
+	game.enemies.append(actor)
+	return actor
+func _run() -> void:
+	create_timer(45).timeout.connect(func(): print("FAIL watchdog campaign combat"); quit(1))
+	check(ResourceLoader.exists("res://codigo/combate/campaign_combat.gd") and ResourceLoader.exists("res://codigo/jogador/campaign_actor.gd"), "campaign combat and actor implementation exist")
+	if not failed.is_empty():
+		await done()
+		return
+	game = WorldFixture.new()
+	root.add_child(game)
+	var actors := Node3D.new()
+	actors.name = "Actors"
+	game.add_child(actors)
+	game.player = load("res://codigo/jogador/campaign_actor.gd").new()
+	actors.add_child(game.player)
+	game.player.set_physics_process(false)
+	game.combat = load("res://codigo/combate/campaign_combat.gd").new()
+	game.combat.world = game
+	game.add_child(game.combat)
+	var target = enemy(Vector3(1, 0, 0))
+	game.player.aim_at(target.position)
+	game.combat.attack_pressed()
+	check(target.health == target.max_health and game.combat.provisions_blocked(), "normal attack exposes a real windup and blocks provisions")
+	game.combat.tick(0.20)
+	check(target.health == target.max_health - 25, "normal swing applies one timed impact")
+	game.combat.tick(1.0)
+	check(target.health == target.max_health - 25 and game.session.weapon_durability("melee") < 100, "one normal attack wears weapon and cannot repeat damage")
+	game.combat.reset()
+	target.position = Vector3(10, 0, 0)
+	var wear: float = game.session.weapon_durability("melee")
+	game.combat.attack_pressed()
+	game.combat.tick(1.0)
+	check(game.session.weapon_durability("melee") < wear, "missed normal swing still wears weapon after reset")
+	check(game.combat.has_method("shoot") and game.combat.has_method("reload"), "firearm exposes shoot and vulnerable reload")
+	if not failed.is_empty():
+		await done()
+		return
+	game.combat.reset()
+	target.position = Vector3(3, 0, 0)
+	target.health = 100
+	target.active = true
+	game.player.aim_at(target.position)
+	await frames(2)
+	game.combat.shoot()
+	check(target.health == 65 and game.combat.magazine == 3 and game.last_noise_radius >= 25, "raycast shot hits once with fixed damage ammo and loud noise")
+	game.combat.shoot()
+	check(target.health == 65 and game.combat.magazine == 3, "shot cooldown prevents duplicate damage and ammo use")
+	game.combat.tick(1.0)
+	game.combat.reload()
+	check(game.combat.reload_remaining > 0 and game.combat.provisions_blocked(), "reload takes time and blocks provisions")
+	var ammo: int = game.session.inventory.ammo
+	game.player.take_damage(1)
+	game.combat.tick(3.0)
+	check(game.combat.magazine == 3 and game.session.inventory.ammo == ammo and game.combat.reload_remaining == 0, "damage cancels reload without consuming ammunition")
+	game.player.stun_time = 0
+	game.combat.reload()
+	game.combat.tick(3.0)
+	check(game.combat.magazine == 4 and game.session.inventory.ammo == ammo - 1, "completed reload transfers only missing rounds")
+	game.combat.reset()
+	game.player.velocity = Vector3.ZERO
+	game.combat.tick(1.0)
+	var still: float = game.combat.spread
+	game.player.velocity = Vector3(2, 0, 0)
+	game.combat.tick(1.0)
+	var moving: float = game.combat.spread
+	game.player.sprinting = true
+	game.combat.tick(1.0)
+	check(still > 0 and moving > still and game.combat.spread > moving * 2, "dispersion distinguishes standing walking and running")
+	game.player.sprinting = false
+	game.session.skills.combat_move = true
+	game.combat.tick(1.0)
+	check(game.combat.spread < moving, "moving precision skill improves walking dispersion")
+	game.player.velocity = Vector3.ZERO
+	game.session.skills.combat_still = true
+	game.combat.tick(1.0)
+	check(game.combat.spread < still, "standing stability skill improves only standing dispersion")
+	game.combat.reset()
+	game.combat.shoot()
+	var recoil: float = game.combat.spread
+	game.combat.tick(0.1)
+	var recovered: float = game.combat.spread
+	game.combat.reset()
+	game.session.skills.combat_recover = true
+	game.combat.shoot()
+	game.combat.tick(0.1)
+	check(recoil > recovered and game.combat.spread < recovered and game.last_noise_radius == 32 and game.combat.magazine == 2, "recovery skill reduces recoil recovery time without quieter shots or extra ammo")
+	check(game.combat.has_method("dodge") and game.combat.has_method("push") and game.combat.has_method("receive_attack"), "combat provides dodge counter and push entrypoints")
+	if not failed.is_empty():
+		await done()
+		return
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {"combat_counter": true}
+	target.health = 100
+	target.active = true
+	if not target in game.enemies: game.enemies.append(target)
+	target.position = Vector3(1, 0, 0)
+	target.attack_pending = true
+	target.attack_time = 0.3
+	game.combat.dodge()
+	check(game.combat.receive_attack(target, 12) and game.combat.counter_remaining > 0, "perfect dodge avoids impact and opens counter window")
+	game.combat.tick(0.3)
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(target.health == 75 and target.knockdown_time > 0 and not target.attack_pending and game.combat.counter_remaining == 0, "normal attack consumes perfect counter interrupts and downs walker")
+	game.combat.reset()
+	game.session.stamina = 100
+	var special = enemy(Vector3(1, 0, 0), "special")
+	target.position = Vector3(10, 0, 0)
+	special.attack_pending = true
+	special.attack_time = 0.4
+	game.combat.dodge()
+	game.combat.receive_attack(special, 20)
+	game.combat.tick(0.3)
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(special.health == 115 and not special.attack_pending and special.knockdown_time <= 0.4, "counter only briefly interrupts special")
+	game.combat.reset()
+	game.session.stamina = 100
+	special.knockdown_time = 0
+	special.attack_pending = false
+	special.stun_time = 0
+	game.combat.push()
+	check(special.knockdown_time == 0 and special.stun_time == 0, "push outside special telegraph does not interrupt")
+	game.combat.tick(1.0)
+	special.attack_pending = true
+	special.attack_time = 0.4
+	game.combat.push()
+	check(not special.attack_pending and special.knockdown_time > 0 and special.knockdown_time <= 0.4, "timed push interrupts special charge briefly")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills.combat_heavy = true
+	special.health = 140
+	special.knockdown_time = 0
+	var stamina_before: float = game.session.stamina
+	wear = game.session.weapon_durability("melee")
+	game.combat.attack_pressed()
+	check(game.combat.mode == "charge" and game.session.stamina < stamina_before - 10 and special.health == 140, "heavy hold pays extra vigor before any damage")
+	game.combat.tick(0.6)
+	game.player.take_damage(1)
+	game.combat.attack_released()
+	game.combat.tick(1.0)
+	check(special.health == 140 and game.session.weapon_durability("melee") == wear and game.session.stamina < stamina_before, "damage cancels heavy without refund damage or wear")
+	game.player.stun_time = 0
+	game.combat.reset()
+	game.session.stamina = 100
+	game.combat.attack_pressed()
+	game.combat.tick(0.5)
+	game.combat.attack_released()
+	check(special.health == 140, "heavy release still has visible impact windup")
+	special.attack_pending = true
+	special.attack_time = 0.4
+	game.combat.tick(0.2)
+	check(special.health < 115 and game.session.weapon_durability("melee") < wear - 4 and not special.attack_pending, "released heavy hits wears extra and interrupts telegraphed charge")
+	game.combat.reset()
+	game.session.stamina = 100
+	special.position = Vector3(10, 0, 0)
+	wear = game.session.weapon_durability("melee")
+	game.combat.attack_pressed()
+	game.combat.tick(0.5)
+	game.combat.attack_released()
+	game.combat.tick(1.0)
+	check(game.session.weapon_durability("melee") == wear, "missed heavy does not wear weapon")
+	check(game.combat.has_method("contextual"), "contextual execution and struggle entrypoint exists")
+	if not failed.is_empty():
+		await done()
+		return
+	game.combat.reset()
+	game.session.stamina = 100
+	target.position = Vector3(1, 0, 0)
+	target.knock_down(3.5)
+	game.combat.attack_pressed()
+	check(game.combat.mode == "finish" and target.active, "normal attack contextualizes a downed walker instead of preparing heavy")
+	wear = game.session.weapon_durability("melee")
+	game.combat.tick(0.5)
+	check(target.active and game.combat.mode == "finish", "ground execution requires uninterrupted progress")
+	game.combat.tick(1.0)
+	check(not target.active and game.session.weapon_durability("melee") < wear - 4 and game.last_noise_radius < 4, "completed ground execution kills quietly and wears extra")
+	game.combat.reset()
+	game.session.stamina = 100
+	special.position = Vector3(1, 0, 0)
+	special.knock_down(0.3)
+	var special_health: int = special.health
+	game.combat.contextual()
+	check(game.combat.mode == "idle" and special.health == special_health, "downed special can never be contextually executed")
+	special.position = Vector3(10, 0, 0)
+	var quiet = enemy(Vector3(1, 0, 0))
+	quiet.aim_direction = Vector3.RIGHT
+	game.player.controlled_locally = false
+	game.player.network_input = {"crouch": true}
+	game.combat.contextual()
+	check(game.combat.mode == "stealth" and quiet.active, "crouched approach from behind begins timed stealth")
+	game.combat.tick(2.0)
+	check(not quiet.active and game.last_noise_radius < 4, "completed stealth execution is quiet")
+	game.combat.reset()
+	game.session.stamina = 100
+	quiet = enemy(Vector3(1, 0, 0))
+	quiet.aim_direction = Vector3.RIGHT
+	game.combat.contextual()
+	game.combat.interrupt()
+	check(game.combat.mode == "struggle" and game.last_noise_radius >= 10 and quiet.active, "interrupted stealth is noisy and creates struggle rather than instant kill")
+	game.map_open = true
+	game.combat.interrupt()
+	check(game.combat.mode == "struggle", "opening map cannot escape a struggle")
+	game.map_open = false
+	for _i in range(5): game.combat.contextual()
+	check(game.combat.mode == "idle" and quiet.active and quiet.knockdown_time > 0, "repeated context presses win struggle by downing without execution")
+	game.combat.reset()
+	game.session.stamina = 100
+	quiet.knockdown_time = 0
+	quiet.alert_state = "idle"
+	game.combat.contextual()
+	game.combat.interrupt()
+	game.combat.tick(4.0)
+	check(game.combat.mode == "idle" and game.combat.melee_cooldown > 0 and quiet.active, "struggle timeout releases actor with attack penalty")
+	game.combat.reset()
+	check(game.combat.mode == "idle" and not game.combat.swing_pending and game.combat.counter_remaining == 0 and game.combat.reload_remaining == 0, "reset clears interrupted actions without executing pending work")
+	await actor_checks()
+	await done()
+
+func box(at: Vector3, size_value: Vector3) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.position = at
+	var shape := CollisionShape3D.new()
+	var volume := BoxShape3D.new()
+	volume.size = size_value
+	shape.shape = volume
+	body.add_child(shape)
+	game.add_child(body)
+	return body
+
+func actor_checks() -> void:
+	for old in game.enemies.duplicate(): old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	box(Vector3(0, -0.5, 0), Vector3(120, 1, 120))
+	game.player.position = Vector3.ZERO
+	game.player.velocity = Vector3.ZERO
+	game.player.network_input = {}
+	game.session.health = 83.4
+	game.player.health = 84
+	game.player.active = true
+	game.player.take_damage(7)
+	check(is_equal_approx(game.session.health, 76.4) and game.player.health == 77, "actor delegates health subtraction once to session owner and uses ceil")
+	game.player.stun_time = 0
+	var walker = enemy(Vector3(0.8, 0, 0))
+	game.player.network_input = {"crouch": false}
+	walker._physics_process(0.05)
+	check(walker.attack_pending and walker.attack_time > 0.2 and game.session.health == 76.4, "walker starts visible windup with no immediate damage")
+	for _i in range(12): walker._physics_process(0.06)
+	check(game.session.health < 76.4 and not walker.attack_pending, "walker commits one attack only after windup")
+	walker.active = false
+	walker.position = Vector3(30, 0, 0)
+	var runner = enemy(Vector3(3, 0, 0), "runner")
+	runner._physics_process(0.1)
+	check(runner.alert_state == "confirm" and runner.confirm_time > 0 and runner.velocity.length() < 0.1, "runner first confirms visual target before sprinting")
+	for _i in range(6): runner._physics_process(0.1)
+	check(runner.alert_state == "chase" and Vector2(runner.velocity.x, runner.velocity.z).length() > 3.0, "runner chases quickly after confirmation")
+	runner.active = false
+	runner.position = Vector3(30, 0, 0)
+	var crawler = enemy(Vector3(0.7, 0, 0), "crawler")
+	crawler._physics_process(0.05)
+	check(crawler.attack_pending and crawler.sprite.scale.y < 0.6, "crawler has low pixel silhouette and timed close attack")
+	crawler.active = false
+	crawler.position = Vector3(30, 0, 0)
+	var creature = enemy(Vector3(1.5, 0, 0), "special")
+	creature._physics_process(0.05)
+	check(creature.attack_pending and creature.attack_time > 0.3 and not creature.status.visible and creature.status.text.is_empty(), "special telegraphs with pose not a label or sound")
+	creature.knock_down(5.0)
+	check(creature.knockdown_time <= 0.4, "special knockdown is capped to brief interruption")
+	for old in game.enemies.duplicate(): old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.player.stun_time = 0
+	game.player.position = Vector3(40, 2, 0)
+	game.player.velocity = Vector3.ZERO
+	game.player.controlled_locally = false
+	game.player.network_input = {"move": Vector2.ZERO, "sprint": false, "crouch": false, "aim": Vector3.RIGHT}
+	game.player.set_physics_process(true)
+	await frames(90)
+	check(game.player.is_on_floor() and absf(game.player.position.y) < 0.05, "gravity lands actor on real physical floor")
+	game.session.stamina = 100
+	game.player.network_input = {"move": Vector2(0.7071, 0.7071), "sprint": true, "crouch": false, "aim": Vector3.RIGHT}
+	await frames(20)
+	check(game.player.sprinting and game.session.stamina < 100 and game.player.aim_direction.dot(Vector3.RIGHT) > 0.99, "host remote dictionary drives sprint aim and session vigor")
+	game.map_open = true
+	var map_origin: Vector3 = game.player.position
+	await frames(20)
+	check(game.player.position.distance_to(map_origin) < 0.1 and not game.player.sprinting, "map locks local motion without pausing simulation")
+	game.map_open = false
+	game.player.network_input = {}
+	game.player.position = Vector3(40, 0.02, 10)
+	game.player.velocity = Vector3.ZERO
+	for i in range(6): box(Vector3(41 + i * 0.5, (i + 1) * 0.1 - 0.5, 10), Vector3(0.5, 1.0, 2.0))
+	await frames(10)
+	game.player.network_input = {"move": Vector2(0.7071, 0.7071), "sprint": false, "crouch": false, "aim": Vector3.RIGHT}
+	var highest: float = 0.0
+	for _i in range(90):
+		await physics_frame
+		highest = maxf(highest, game.player.position.y)
+	check(game.player.position.x > 43 and highest > 0.5, "physical stair traversal climbs successive low risers")
+	game.player.network_input = {}
+	game.player.set_physics_process(false)
+	await boundary_checks()
+
+func boundary_checks() -> void:
+	game.combat.reset()
+	game.session.stamina = 100
+	game.player.stun_time = 0
+	game.map_open = true
+	game.combat.attack_pressed()
+	game.combat.shoot()
+	game.combat.reload()
+	game.combat.dodge()
+	game.combat.push()
+	check(game.combat.mode == "idle" and game.combat.swing_remaining == 0 and game.combat.reload_remaining == 0 and game.combat.dodge_remaining == 0 and game.session.stamina == 100, "map blocks all combat commands while remaining vulnerable")
+	game.map_open = false
+	game.combat.reset()
+	game.player.position = Vector3(0, 0, 20)
+	game.player.network_input = {}
+	game.player.velocity = Vector3.ZERO
+	game.player.stun_time = 0
+	game.player.controlled_locally = true
+	var press := InputEventAction.new()
+	press.action = "attack"
+	press.pressed = true
+	Input.parse_input_event(press)
+	await frames(2)
+	game.player._physics_process(0.016)
+	check(not game.combat.swing_pending and not game.player.attack_pending, "actor never duplicates world combat input")
+	press.pressed = false
+	Input.parse_input_event(press)
+	game.player.controlled_locally = false
+	game.player.aim_at(game.player.position + Vector3.RIGHT)
+	var wall := box(Vector3(1.5, 0.5, 20), Vector3(0.3, 1, 3))
+	var blocked = enemy(Vector3(3, 0, 20))
+	await frames(2)
+	game.combat.magazine = 4
+	game.combat.shoot()
+	check(blocked.health == blocked.max_health and game.combat.magazine == 3, "static wall safely blocks shots without typed collider errors")
+	wall.queue_free()
+	blocked.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.combat.reset()
+	var exhausted_magazine: int = game.combat.magazine
+	game.authoritative = false
+	game.player.network_input = {"move": Vector2.ONE, "sprint": true}
+	var frozen: Vector3 = game.player.position
+	game.player._physics_process(1.0)
+	game.combat.shoot()
+	game.combat.attack_pressed()
+	check(game.player.position == frozen and game.combat.magazine == exhausted_magazine and not game.combat.swing_pending, "non-authoritative replicas cannot move damage or spend ammunition")
+	game.authoritative = true
+	await full_session_checks()
+
+func full_session_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.player.health = 100
+	game.player.stun_time = 0
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	game.combat.reset()
+	var victim = enemy(Vector3(1, 0, 0))
+	var basic_push_cost: float = game.session.effort_cost("push")
+	game.combat.push()
+	check(victim.knockdown_time > 0 and is_equal_approx(game.session.stamina, 100 - basic_push_cost), "real session pays push cost and walker falls")
+	game.session.skills.combat_push = true
+	game.session.stamina = 100
+	game.combat.reset()
+	victim.position = Vector3(8, 0, 0)
+	for kind: String in ["runner", "crawler"]:
+		var other = enemy(Vector3(1, 0, 0), kind)
+		game.combat.reset()
+		game.combat.push()
+		check(other.knockdown_time > 0 and game.session.effort_cost("push") < basic_push_cost, "real skilled push handles " + kind + " with reduced vigor")
+		other.position = Vector3(8, 0, 0)
+	game.session.stamina = 100
+	game.combat.reset()
+	victim.position = Vector3(1, 0, 0)
+	victim.knock_down(3.5)
+	game.session.skills.combat_special = true
+	game.combat.contextual()
+	check(is_equal_approx(game.combat.action_remaining, game.session.execution_duration()), "combat manual uses real session execution duration")
+	game.combat.tick(game.session.execution_duration() + 0.01)
+	check(not victim.active, "combat manual execution really completes at advertised duration")
+	game.combat.reset()
+	victim = enemy(Vector3(1, 0, 0))
+	victim.aim_direction = Vector3.RIGHT
+	game.player.network_input = {"crouch": true}
+	game.session.skills.stealth_special = true
+	game.combat.contextual()
+	check(is_equal_approx(game.combat.action_remaining, game.session.stealth_execution_duration()), "stealth manual uses real session stealth duration")
+	game.combat.tick(game.session.stealth_execution_duration() + 0.01)
+	check(not victim.active, "stealth manual execution really completes at advertised duration")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {"workshop_1": true}
+	var before_wear: float = game.session.weapon_durability("melee")
+	game.player.network_input = {}
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(is_equal_approx(before_wear - game.session.weapon_durability("melee"), 4.0 * game.session.weapon_wear_scale("normal")), "real workshop conservation scales actual melee wear")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.player.sprinting = true
+	game.player.velocity = Vector3.RIGHT * 5.0
+	game.combat.shoot()
+	check(game.combat.spread >= 0.5, "shoot immediately uses running dispersion even before another combat tick")
+	game.player.sprinting = false
+	game.player.velocity = Vector3.ZERO
+	game.combat.reset()
+	game.session.skills = {"combat_heavy": true}
+	game.combat.attack_pressed()
+	check(game.combat.prompt().contains("Solte") and game.combat.provisions_blocked(), "heavy preparation exposes release cue and blocks provisions")
+	game.combat.interrupt()
+	game.session.skills = {}
+	game.session.stamina = 100
+	victim = enemy(Vector3(1, 0, 0))
+	victim.knock_down(3.5)
+	game.combat.contextual()
+	check(game.combat.prompt().contains("Finalizando"), "execution prompt reports ongoing vulnerable action")
+	game.combat.interrupt()
+	check(victim.active and game.last_noise_radius >= 10, "interrupted ground execution is noisy and cannot kill")
+	game.combat.reset()
+	victim.position = Vector3(8, 0, 0)
+	var late = enemy(Vector3(1, 0, 0), "special")
+	late.attack_pending = true
+	late.attack_time = 0.2
+	game.session.stamina = 100
+	game.combat.push()
+	check(late.attack_pending and late.knockdown_time == 0, "late push cannot cancel an already released special lunge")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {"combat_heavy": true}
+	game.combat.attack_pressed()
+	game.combat.tick(0.5)
+	game.combat.attack_released()
+	late.attack_pending = true
+	late.attack_time = 0.2
+	game.combat.tick(0.2)
+	check(late.health < late.max_health and late.attack_pending and late.knockdown_time == 0, "heavy outside special visual preparation damages without guaranteed interruption")
+	late.position = Vector3(8, 0, 0)
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {}
+	game.player.network_input = {"crouch": true, "move": Vector2.RIGHT}
+	var sneaking_speed: float = game.player._player_motion().length()
+	game.session.skills.stealth_1 = true
+	check(is_equal_approx(game.player._player_motion().length(), sneaking_speed), "stealth skill does not increase crouched movement speed")
+	game.combat.attack_pressed()
+	check(game.last_noise_radius < 3.5, "stealth noise reduction applies to crouched non-firearm combat")
+	game.combat.reset()
+	game.player.network_input = {"crouch": false}
+	game.combat.attack_pressed()
+	check(game.last_noise_radius == 3.5, "standing combat cannot use crouched stealth noise reduction")
+	game.combat.reset()
+	game.player.network_input = {"crouch": true}
+	game.combat.magazine = 4
+	game.combat.shoot()
+	check(game.last_noise_radius == 32, "crouched stealth skill never suppresses firearm noise")
+	var home_health: float = game.session.health
+	game.session.in_shelter = true
+	game.player.take_damage(5)
+	check(is_equal_approx(game.session.health, home_health - 5), "shelter or return point never grants actor invulnerability")

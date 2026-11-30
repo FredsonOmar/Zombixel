@@ -1,0 +1,31 @@
+{
+  "asset_id": "industrial_inclined_conveyor",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "8c5d7c33ab95478282714444fb0bf61c",
+  "claimed_utc": "2026-11-05T17:25:28.416351+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "authorization": "Standing goal faça sem parar; sequential local original structures, no intermediate approval pause; not human aesthetic acceptance, gameplay integration or paid generation.",
+  "scope": "One original static inclined industrial belt-conveyor structure: two longitudinal inclined side frames with cross members, upper and lower return belt surfaces forming a visually continuous thick closed belt loop over two end drums, several cosmetic transverse rollers, two grounded trestles of different heights on concrete pads with footplates and braces. Preserve real open return gap and space beneath frame; no material, functioning motor, animation, particles, vehicles, hopper or silo, adjoining factory, terrain, access ladder or walkway. Artistic dimensions, no engineering or physical conveyor claim. Independent optional environmental composition; not gameplay or a connected installation.",
+  "method": "Original locally script-authored Mixar/bpy geometry; analytical steel/rubber PBR with suitable verified existing concrete maps on pads only. No external services.",
+  "worker_files": [
+    "build.py",
+    "build_all.py",
+    "audit_export.py",
+    "geometry_common.py",
+    "test_geometry.py",
+    "test_joints.py",
+    "render.py"
+  ],
+  "parent_files": [
+    "ownership.json",
+    "production.json",
+    "review.py",
+    "publish.py",
+    "verify_browser.cjs",
+    "verify_delivery.py",
+    "test_viewer_infrastructure.py",
+    "build_delivery_board.py"
+  ],
+  "human_approval": "pending",
+  "engine_integration": "not_authorized"
+}

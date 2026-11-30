@@ -1,0 +1,33 @@
+{
+  "asset_id": "concrete_skate_halfpipe",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "8bdde118a1464bb3b02ada1a2160a060",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-05T17:28:19.954890+00:00",
+  "label": "Rampa dupla curva de skate",
+  "scope": "One original static ground-supported concrete halfpipe: continuous concave riding surface joining flat center and two opposed curved transitions, solid side/perimeter/underside closure, two short raised end decks and seated metal coping tubes, simple rear deck guards only. No roof, people, skateboard, graffiti, texts, landscape, sport physics/animation or gameplay. Additional optional environmental composition distinct from basketball court, bleachers, livestock ramp, weighbridge and conveyor. Artistic dimensions, not certified sports equipment.",
+  "authorization": "Standing goal faça sem parar; original local script Mixar visual production with technical/render checks, no intermediate approval pauses, not aesthetic acceptance, paid generation or integration.",
+  "source_namespace": "tools/concrete_skate_halfpipe/",
+  "asset_namespace": "assets/environment_3d/concrete_skate_halfpipe/",
+  "output_namespace": "output/concrete-skate-halfpipe/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "staging model/report/render outputs"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publish.py",
+      "viewer_adapter.py",
+      "verify_browser.cjs",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

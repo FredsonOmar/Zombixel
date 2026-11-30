@@ -1,0 +1,31 @@
+{
+  "asset_id": "playground_slide",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "ffd81f2196ef44768a291cfacfc4ca17",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/playground_slide/escorregador_praca.glb",
+  "method": "Original local Mixar/bpy script authoring; no paid/external generation",
+  "authorization": "Standing goal faça sem parar; sequential technical/render review no intermediate pause, not human aesthetics or integration",
+  "scope": "Optional static generic slide, supported deck/ladder/handrails, real open U-section chute and flattened lower runout on feet/pads; no people/children/physics/animation/text/terrain/extra toys/gameplay/safety certification.",
+  "protected_baseline": "output/playground-slide/protected-baseline.json",
+  "non_duplication": "No slide found in current project claims/docs/manifests before exclusive claim; separate from swing/halfpipe and other-chat assets",
+  "sha256": "5d4b25d76fda9949973c350065575cc798db483180ea90a8a1384eb5578a9d84",
+  "launcher": "Abrir modelo Escorregador de praca.vbs",
+  "measured": {"meshes": 37, "triangles": 1276, "extent_gltf_xyz_y_up": [5.0649998635053635, 2.490000046789646, 1.3199999630451202]},
+  "dimension_disposition": "5.065m measured total length retained; approximate 4m was an assistant design estimate, not a user-specified limit. Do not describe this asset as 4m long.",
+  "verified": {
+    "resources": "Explicit candidate CLI exit 0/JSON passed true/current hash; no errors/warnings, analytic materials without embedded texture maps",
+    "geometry": "37 closed positive-volume solids; 47 contact samples and lifted-post/disconnected-rung/chute controls; 135 original chute rays with blocker and lower runout slope 0.12; supplement covers 385 central deck-to-runout rays including full guards as possible blockers, rejects separate deck and chute caps and hits boundary guards/lips",
+    "repeatability": "Two fresh full builds byte-identical; correction idempotence/mixed/report-hash controls and current recipe/helper dependency hashes verified",
+    "renders": "Four current GLB-reimported EEVEE 1000px PNGs decoded/hash-bound and inspected, plus actual browser hero",
+    "viewer": "Real VBS canonical hash/37 meshes; four view buttons/full framing after drag/wheel, normal close/crash/unchanged reopen/own processes and listeners cleanup passed without render errors",
+    "infrastructure": "Seven viewer guard/template/atomic retry tests passed",
+    "preservation": "16/16 explicitly protected prior GLBs byte-identical; not a blanket claim about concurrent other-chat files"
+  },
+  "evidence_root": "output/playground-slide/",
+  "visual_limits": ["Flat analytic materials, square corners and visible chute/rod faceting", "Sampled 0.6m-wide static central corridor, not full human swept volume or certified playground safety"],
+  "pending": ["human aesthetic review", "Godot/runtime", "collisions and LODs", "world integration"],
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

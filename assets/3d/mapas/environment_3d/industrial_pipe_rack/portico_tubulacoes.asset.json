@@ -1,0 +1,17 @@
+{
+  "label": "Pórtico industrial de tubulações",
+  "sha256": "e43bd34e892c740a8294b0ccb67a9c0927c13ccf8234b445a3b055d1f81de558",
+  "meshes": 66,
+  "triangles": 8736,
+  "provenance": {
+    "method": "Original locally script-authored geometry using Mixar/bpy",
+    "sources": [],
+    "materials": "Analytic PBR color/metallic/roughness factors; no external textures"
+  },
+  "status": {
+    "human_appearance_approval": false,
+    "godot_import": false,
+    "runtime_integration": false
+  },
+  "dimensions_note": "Artistic proportions; not engineered or certified"
+}

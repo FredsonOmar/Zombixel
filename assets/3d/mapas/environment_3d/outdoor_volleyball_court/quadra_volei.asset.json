@@ -1,0 +1,38 @@
+{
+  "id": "outdoor_volleyball_court",
+  "label": "Quadra externa de vôlei",
+  "sha256": "bb21a9b89f15c875c544f6750ec46f7e7b9571b786f00e9bbaf1fc5730ccf881",
+  "meshes": 487,
+  "triangles": 5844,
+  "bounds_gltf": [
+    [
+      -11.0,
+      0.0,
+      -6.5
+    ],
+    [
+      11.0,
+      2.549999952316284,
+      6.5
+    ]
+  ],
+  "dimensions_gltf": [
+    22.0,
+    2.549999952316284,
+    13.0
+  ],
+  "provenance": {
+    "method": "Original local script-authored Mixar/bpy geometry, not GUI modeling or external generation",
+    "materials": "Five analytic PBR finishes, no texture or normal maps; tangent basis not checked"
+  },
+  "scope": "One original outdoor volleyball court composition: shallow rectangular mineral sports slab with muted surface and geometric boundary, center and two attack lines, two freestanding net posts on supported footplates and a clearly perforated static rectangular net with thicker top/bottom tapes and short end attachments. Artistic proposed playing rectangle 18 x 9 m within roughly 22 x 13 m slab; dimensions and net height are artistic, not federation or safety certification. No basketball hoops, spectator seating, fencing, shelter, people, ball, scoreboard, numbers, text, logos, terrain, lighting, referee stand, physics, cloth simulation, animation, gameplay or functional sport. Local original Mixar/bpy script geometry, analytic or existing verified materials, no generators or service credits.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "limitations": [
+    "Plain uniform slab, straight square-section posts and rigid rectangular net, not photorealistic cloth.",
+    "487 separate component meshes are not engine-optimized draw calls; merging/LODs remain pending.",
+    "No ball, sport simulation, net physics, collisions, animation, Godot import or gameplay.",
+    "Finite grid rays and planar-box support are not structural, safety or sport certification.",
+    "Two identical local builds; bundled exporter not independently hashed and cross-version determinism not tested."
+  ]
+}

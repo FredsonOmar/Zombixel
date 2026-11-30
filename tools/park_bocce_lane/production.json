@@ -1,0 +1,32 @@
+{
+  "asset_id": "park_bocce_lane",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "3ac7463f11bf40a4b2ce8514487f20e1",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/park_bocce_lane/pista_bocha_praca.glb",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance/engine/gameplay integration/paid services. Preserve STOP engine/regression pause; local offline authoring/resource/render/viewer allowed.",
+  "scope": "One original static empty ornamental park bocce lane: low grounded rectangular slab, one recessed ochre solid surface region and four thick mineral perimeter boards. Six closed boxes; horizontal surface interior bounded on all four sides, not a deep empty pool or halfpipe. SourceZup slab x±1.6 y±6 z0...08; surface x±1.4 y±5.7 z.08...16; long side boards x[-1.6,-1.4] or[1.4,1.6], y±6 z.08...35; end boards x±1.4 y[-6,-5.7] or[5.7,6] z.08...35. Artistic3.2x12x.35m revisable, not official sporting dimensions/safety/engineering. Two scalar analytical mineral materials (neutral slab/boards, muted ochre surface), no maps. No balls/equipment/lines/text/logo/net/fence/people/terrain/lighting/roof/gameplay/physics/credits.",
+  "method": "Original local Mixar/bpy script-authored geometry, analytical mineral material factors, no generator/credits",
+  "non_duplication": "Current docs/tool JSON claims/manifest/production/physical directories and session search for bocce/bocha/boule/petanca/petanque no equivalent. Distinct from deep empty pool/sandbox and skate halfpipe/funbox; no previous namespace modified.",
+  "protected_baseline": "output/park-bocce-lane/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "5ca0ed544ae1cea10dbf7b78bf872e04eb68a49c40e397defe824bd22a8ce44f",
+  "meshes": 6,
+  "triangles": 72,
+  "dimensions_width_depth_height_m": [3.200000047683716, 12.0, 0.3499999940395355],
+  "technical_evidence": "Final resource zero errors/warnings, two fresh full pipelines byte-identical; measured uniform W repair/hash proof/idempotence/mixed/hash controls. Six proven closed oriented convex boxes,15 SAT/coplanar pairs plus18 pair controls;13 fixed-footprint contacts (five bottom/slab, four corner joints and four surface/board patches),65 removal/gap/penetration/positive-partial-nominal-coverage controls and50 effective contact-triangle removals. Full slab grounding plus7 datum/removal/bottom controls,24 nominal-shape mutations,12 consumed-material mutations. 349 first-hit surface/board rays and35 underside rays with removed/raised controls,120 inner-face rays with removed controls,12 finite above-surface clear segments with blockers; synthetic false raised floor rejected. Original unit attributes and normal-winding corners checked. Builder/pipeline guards/publication/viewer/process-identity passed. Nominal assembly-footprint loss distinguished from physical support remaining on larger slab; no sports function/structural certification.",
+  "protected_previous_models_unchanged": 39,
+  "launcher": "Abrir modelo Pista de bocha de praca.vbs",
+  "browser_evidence": "output/park-bocce-lane/viewer/browser-validation.json; four screenshots parent-inspected against canonical hash;6meshes/presets/framing/orbit/zoom/close/crash/unchanged-reopen and exact owned browser/supervisor/listener cleanup passed",
+  "presentation": "Offline close-up changed from outside to inside the south-east corner, showing both internal board faces and recessed field. Prior outward close-up preserved under renders-before-inward-detail; first rerender rejected nonempty output, fresh capture directory succeeded. Geometry/material unchanged. Local browser shadow volume fitted to12m lane instead of inherited prop-sized frustum; self-shadow retained and shared renderer untouched.",
+  "visual_limitations": "Long empty unmarked ochre field, shallow rectangular mineral border, uniform scalar materials without aggregate/soil grain/wear/hardware. Small grainy inner corner/contact shadows and squared corners in offline detail. Browser uses brighter/warmer light and conservative sphere fit; frontal view occupies a small part of viewport and foreshortens lane, top and orbit show whole footprint. No open gap or repeated ripple apparent in inspected captures; no user appearance or engine acceptance claimed.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

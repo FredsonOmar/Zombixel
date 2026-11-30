@@ -1,0 +1,37 @@
+{
+  "id": "coastal_octagonal_lighthouse",
+  "label": "Farol costeiro octogonal",
+  "sha256": "bf41890ebd8d0a5d26520b92a066ae0649ffc287a923e9090d580956192b8428",
+  "meshes": 16,
+  "triangles": 290,
+  "bytes": 24512,
+  "bounds_source_z_up": [
+    [
+      -1.2934314012527466,
+      -1.2934314012527466,
+      0.0
+    ],
+    [
+      1.2934314012527466,
+      1.2934314012527466,
+      8.0
+    ]
+  ],
+  "scope": "One original compact static coastal lighthouse exterior, grounded mineral octagonal plinth, gently tapered octagonal off-white tower with one broad muted terracotta horizontal band, supported upper cornice, opaque dark blue-gray octagonal lantern housing with restrained exterior mullions and a real volumetric low pyramidal roof in terracotta. One modest closed cosmetic door panel seated on an actual tower face; solid tower and opaque lantern, no accessible interior, transparent glazing, lens or functioning light. Approximate artistic envelope 2.8 x 2.8 x 8.0 m revisable. Original local Mixar/bpy script-authored convex solids with analytic matte mineral/paint/metal PBR, no external generation or credits. One design and intact static condition only; no separate keepers house, balcony/walkway, ladder, stairs, fence, cliff/coast/water/terrain/scenery, people, text, symbols, logos, animation, emissions, light beam, collisions, physics or gameplay. Not a replica or functioning navigation aid; no optical, marine, load, wind, weather, structural or safety certification. Distinct from existing forest lookouts, utility/telecom masts, clock tower and industrial chimney.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "materials": "Six analytic matte PBR mineral/paint/opaque housing materials; no image maps",
+  "evidence": {
+    "completion": "output/coastal-octagonal-lighthouse/parent-completion.json",
+    "completion_sha256": "706640fc19d865a34698eee4ac7954b1a19226b3d32e1b4a5cd985df15859e37",
+    "acceptance_sha256": "224c842eb0fa45469e8bbfc216d2aabfab87bbfc5de6d5ec4dcd53da00c12c9f",
+    "publisher_sha256": "1f9ffafb7ca5ceaaec85453c6bf92a80f44ef0a9926d354eb0a33e771787fc63"
+  },
+  "limitations": [
+    "Four final reimported images inspected: whole/opposite/elevated overview fully framed; upper detail intentionally crops lower tower but contains cornice/lantern/entire pyramidal roof.",
+    "Eight-sided tapered silhouette, broad terracotta band, closed cosmetic door and upper solid opaque lantern with surface-mounted trim; no transparent glazing/lens/functional beam.",
+    "Uniform analytic paint/mineral finishes, faceted silhouettes, plain door without hardware, low-contrast trim and grain under cornice are simplifications; no maps, weathering or navigation realism claimed.",
+    "Actual hidden mating planes proven by geometry, not pixels. No human aesthetic acceptance, marine/optical/engineering/safety, Godot/collision/LOD/gameplay or primary catalog integration."
+  ]
+}

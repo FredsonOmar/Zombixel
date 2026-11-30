@@ -1,0 +1,16 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v10_pull_on_metal_and_both_glass_views",
+  "baseline": "output/soviet-grocery-store/v9-glass/candidate/soviet_grocery_store_v9.glb",
+  "baseline_sha256": "7a0ac68897687e9b4cf044ef55ba8d4f06a1b383a0196bd3ceceecdc1f1c363f",
+  "target_nodes": ["V8 Entrance left vertical pull", "V8 Entrance pull mounting 0", "V8 Entrance pull mounting 1"],
+  "support_node": "V8 Entrance leaf raised vertical 0",
+  "old_pull_center_x": -3.25,
+  "new_pull_center_x": -3.335,
+  "scope": "Translate only the outside pull and its two mounts along X so the mounting axis sits on the existing metal leaf stile, not over glazing. Preserve height, depth, shape, materials and all other resources.",
+  "glass_complaint": "User also cannot see the other side through glass. Diagnose actual occlusion and provide both outside and inside viewing controls of the same existing shell; do not remove unrelated structural walls or invent rooms.",
+  "glass_diagnosis": "A traced free sample passes through the entrance glass and next hits the existing rear plaster wall. The opaque-looking surface is the far wall, not an additional backing at the pane. Keep optical transmission unchanged and demonstrate both directions in the real viewer.",
+  "preserve": "Six optical glass panes and material, door frame, notices, lower infills, approved sign and other building geometry/materials/images; preserve baseline bytes.",
+  "exclude": "No interior authoring, structural wall removal, new handles on inside face, animations, collision or gameplay integration.",
+  "human_visual_acceptance": "pending"
+}

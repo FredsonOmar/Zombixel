@@ -1,0 +1,39 @@
+{
+  "file": "gangorra_praca.glb",
+  "sha256": "44a0d355eff0c0d53cc6532b32e7b5f39c57609d78f3721dd7899f6531c74b46",
+  "method": "original geometry authored by local Mixar/bpy script",
+  "meshes": 20,
+  "triangles": 320,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.7999999523162842,
+      0.0,
+      -0.4000000059604645
+    ],
+    "max": [
+      1.7999999523162842,
+      1.1950000189244747,
+      0.4000000059604645
+    ],
+    "extent": [
+      3.5999999046325684,
+      1.1950000189244747,
+      0.800000011920929
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "3b75487183d7721264d4a3b269889da0bf9ad7a0f2b805d716a7317eb94b5d96",
+    "build_all.py": "3f5a2bfded6ac05a16d5d3b573059bba98984ddc28f2d886f62ba4d31a6f359d",
+    "audit_export.py": "3ca435103421e47cb08fe8074a7a7a507698acb72f23a1bd97ec9c7c39e0f179",
+    "test_geometry.py": "8253f1a19bde6a1cd1f0412c4e742e6a204882c5a2068193734137205b3fd1c9"
+  },
+  "dependency_hashes": {
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

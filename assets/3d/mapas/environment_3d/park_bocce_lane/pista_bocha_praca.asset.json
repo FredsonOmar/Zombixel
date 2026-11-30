@@ -1,0 +1,44 @@
+{
+  "file": "pista_bocha_praca.glb",
+  "sha256": "5ca0ed544ae1cea10dbf7b78bf872e04eb68a49c40e397defe824bd22a8ce44f",
+  "raw_sha256": "2a43d658067f5374453098c6db78273e4314747cc24ab2d65e5864f3573c075f",
+  "method": "original local Mixar/bpy script geometry; two analytical scalar materials, no maps",
+  "meshes": 6,
+  "triangles": 72,
+  "bounds_gltf_y_up": {
+    "min": [
+      -1.600000023841858,
+      0.0,
+      -6.0
+    ],
+    "max": [
+      1.600000023841858,
+      0.3499999940395355,
+      6.0
+    ],
+    "extent": [
+      3.200000047683716,
+      0.3499999940395355,
+      12.0
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "2fe67549d8e1e09a6323f0e06595969a369c5cc9baac1f3583b3878fba7b16ff",
+    "build_all.py": "8064d0cca84dd8b7d724484930862a25b376d567ce2ff52a29844b583a04f7e8",
+    "audit_export.py": "206f222faea8e0eb88f089c9c94cb4ccfeb0157a737977593c65a72f24b2f64b",
+    "test_geometry.py": "172df3969d5987e107ff379e344107bb33c22d48e0df7356ff4bd01ca8f42f20"
+  },
+  "dependency_hashes": {
+    "tools/campground_fire_pit/test_geometry.py": "4d050b92f8f0ebfbd77600bb5b4368504a0dc83a8fa59c3438520840200ecce4",
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

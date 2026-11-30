@@ -1,0 +1,49 @@
+{
+  "asset_id": "rural_fence_stile",
+  "sha256": "cc966c4dcd19bfe5881ed8dfd7add74c068c8b8c011c760d9919c24c4dfbbb7e",
+  "meshes": 26,
+  "triangles": 312,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "role": "diffuse",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_diff_1k.jpg",
+      "method": "Unmodified Poly Haven source, face-local UV crop"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "role": "normal_opengl",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "method": "Unmodified Poly Haven source, face-local UV crop"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "role": "roughness",
+      "license": "CC0-1.0",
+      "license_url": "https://polyhaven.com/license",
+      "source_url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/wood_planks/wood_planks_rough_1k.jpg",
+      "method": "Unmodified Poly Haven source, face-local UV crop"
+    }
+  ],
+  "dimensions_m_z_up": [
+    2.299999952316284,
+    0.9799999594688416,
+    1.600000023841858
+  ],
+  "method": "Original local Mixar/bpy scripted geometry",
+  "label": "Passa-cerca rural",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "render_manifest": "output/rural-fence-stile/staging/render-manifest.json",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "delivery": "output/rural-fence-stile/delivery.json",
+  "record": "docs/main/RURAL_FENCE_STILE_PRODUCTION.md"
+}

@@ -1,0 +1,43 @@
+{
+  "asset_id": "truck_weighbridge",
+  "sha256": "97270b858ec6792ba7fb2b2b80ad2eeb48068584229bde9a77eff0b7665b4783",
+  "meshes": 15,
+  "triangles": 172,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/dirty_concrete/dirty_concrete_diff_1k.jpg",
+      "sha256": "322c588a5e883c27743c9555833ca3c4e95fbb20796a81559bb082a94569ce2c",
+      "source": "https://polyhaven.com/a/dirty_concrete",
+      "license": "CC0-1.0",
+      "role": "Diffuse"
+    },
+    {
+      "path": "assets/residential_quality/textures/dirty_concrete/dirty_concrete_nor_gl_1k.jpg",
+      "sha256": "9a22ecfaa7e84544790bb908e1b9cba7da69a4aebb62d992465a2f67348a865a",
+      "source": "https://polyhaven.com/a/dirty_concrete",
+      "license": "CC0-1.0",
+      "role": "nor_gl"
+    },
+    {
+      "path": "assets/residential_quality/textures/dirty_concrete/dirty_concrete_rough_1k.jpg",
+      "sha256": "abda4fa5656cc36bc4ee492ca3a27cbdc5b01bbd90e2081134f885b44857eafe",
+      "source": "https://polyhaven.com/a/dirty_concrete",
+      "license": "CC0-1.0",
+      "role": "Rough"
+    }
+  ],
+  "license": "original locally scripted geometry; concrete PBR CC0-1.0; analytic painted steel",
+  "method": "Mixar/bpy scripted geometry",
+  "dimensions_m_z_up": [
+    16.0,
+    4.670000001788139,
+    1.3700000196695328
+  ],
+  "scope": "Low segmented deck, two solid ramps, longitudinal support, outside-lane guides and blank pedestal; artistic dimensions; no engineering certification.",
+  "label": "Balança rodoviária",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "render_manifest": "output/truck-weighbridge/staging/render-manifest.json",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized"
+}

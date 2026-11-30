@@ -1,0 +1,33 @@
+{
+  "asset_id": "outdoor_power_transformer",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "2be688745e8845c4be9445e1646ac282",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-05T17:19:27.239870+00:00",
+  "label": "Transformador elétrico externo",
+  "scope": "One original generic ground-mounted power-transformer environmental structure: closed rectangular metal tank seated on two steel runners and a concrete plinth, grouped radiator fins on two sides, three ribbed ceramic-like top bushings with grounded bases, small supported conservator silhouette and cosmetic service hatch. No wires/electrical circuit, energized effects, building/cabin, fence, logos/text, controls or gameplay. Optional static art composition with artistic dimensions; not an electrical design or engineering claim. Distinct from enclosed service cabin and storage tank/silo.",
+  "authorization": "Standing goal faça sem parar, original local Mixar script art production with technical/render checks, no intermediate approval pauses; not aesthetic acceptance, paid generation or integration.",
+  "source_namespace": "tools/outdoor_power_transformer/",
+  "asset_namespace": "assets/environment_3d/outdoor_power_transformer/",
+  "output_namespace": "output/outdoor-power-transformer/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "staging model/report/render outputs"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publish.py",
+      "viewer_adapter.py",
+      "verify_browser.cjs",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

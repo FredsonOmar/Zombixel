@@ -1,0 +1,32 @@
+{
+  "asset_id": "urban_raised_planter",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "72eb5b7b345545fe93af25699727af91",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T04:00:03.703545+00:00",
+  "label": "Jardineira urbana elevada vazia",
+  "scope": "One original static empty raised urban planter: four grounded legs supporting closed bottom and four thick rectangular sides with real open upper cavity. Prefer nine closed convex solids, muted green painted metal basin and darker legs, restrained analytical finish. Approx1.8x.8x.85m artistic proposal, not user constraint. No plants/soil/water/drain/irrigation/terrain/people/text/logos/animation/physics/gameplay or engineering/accessibility certification. Not a rural animal trough or food preparation station.",
+  "authorization": "Standing goal faca sem parar; original local script production without intermediate approval, not aesthetic acceptance or engine integration. STOP preserved: no Godot/regression; offline Mixar/resource/render/browser authorized.",
+  "source_namespace": "tools/urban_raised_planter/",
+  "asset_namespace": "assets/environment_3d/urban_raised_planter/",
+  "output_namespace": "output/urban-raised-planter/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "staging files models reports renders"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

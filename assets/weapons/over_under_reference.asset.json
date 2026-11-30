@@ -1,0 +1,57 @@
+{
+  "id": "over-under-reference",
+  "label": "Espingarda de canos sobrepostos · referência",
+  "file": "assets/weapons/over_under_reference.glb",
+  "recipe": "tools/build_over_under_reference.py",
+  "reference": "User-supplied image_93fc54.png, image_b983b9.png, image_9dd8ad.png, painted image_ed0424.png, image_d7ecfc.png, image_6ec300.png, image_f86ff5.png, image_f1ce28.png and Screen Recording 2026-10-25 034728.mp4; cosmetic exterior only",
+  "purpose": "Cosmetic game prop in arbitrary units, not a mechanical/manufacturing model",
+  "source": "Original authored geometry and procedural walnut; no copied photo pixels or external mesh",
+  "status": "awaiting_visual_approval",
+  "runtime_integrated": false,
+  "modules": [
+    "StockModule",
+    "ReceiverModule",
+    "ForeendModule",
+    "BarrelsModule",
+    "DetailsModule"
+  ],
+  "revision": 7,
+  "animations": [
+    {
+      "name": "Open",
+      "duration": 0.65
+    },
+    {
+      "name": "Eject",
+      "duration": 0.65
+    },
+    {
+      "name": "Load_Two",
+      "duration": 2.0
+    },
+    {
+      "name": "Close",
+      "duration": 0.65
+    },
+    {
+      "name": "Reload_Full",
+      "duration": 4.15
+    },
+    {
+      "name": "Reset",
+      "duration": 0.1
+    }
+  ],
+  "animation_scope": "Prop and cosmetic cartridges only; no character hands or gameplay",
+  "meshes": 120,
+  "triangles": 28726,
+  "bytes": 4545396,
+  "sha256": "027ce2648d7e21d87f855089db049beb797660017e39279a4001540ba780909e",
+  "not_in_scope": [
+    "Gameplay",
+    "Functional internals",
+    "Character fitting",
+    "Hand animations",
+    "Copied branding"
+  ]
+}

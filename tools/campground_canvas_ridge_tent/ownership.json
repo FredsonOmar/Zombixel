@@ -1,0 +1,9 @@
+{
+  "id": "campground_canvas_ridge_tent",
+  "owner": "fountain-follow-on-canvas-ridge-tent",
+  "label": "Barraca de lona com cumeeira",
+  "created_utc": "2026-11-06T09:58:33.054345+00:00",
+  "model": "assets/environment_3d/campground_canvas_ridge_tent/barraca_lona_cumeeira.glb",
+  "authorization": "Standing user goal vá fazendo sem parar, original static structures, no intermediate aesthetic approval gate; no credits or engine integration",
+  "scope": "One original static canvas ridge tent on a thin supported groundsheet: two clearly pitched thick canvas slopes, short side skirts, closed triangular rear, frontal canvas panels framing a real open doorway without central pole blocking the passage, grounded end supports and a ridge member, restrained visible ties/pegs if geometrically supported and within scope. One design and intact open-entry state only; artistic approximate envelope 4.0 x 3.0 x 2.5 m revisable. Muted warm canvas, dark timber/metal and dark groundsheet using analytic matte PBR, no image textures required. Hollow unpopulated shell only, no interior furniture, occupants, weapons, ropes across doorway, camping scene, trees, terrain, logos, inscriptions, animation, cloth physics, collision or gameplay. Local Mixar/bpy script-authored mesh, not GUI sculpting or external generation. No weather/watertightness/fire/structural/safety certification. Distinct from existing arched metal shelter, pergola, pavilion and greenhouse."
+}

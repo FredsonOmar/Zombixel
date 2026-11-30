@@ -1,0 +1,396 @@
+{
+  "schema": 1,
+  "id": "industrial_wall_ladder",
+  "owner": "workshop-shed-continuous-wall-ladder",
+  "sha256": "93f35f185d97b3a903c06c43c558701b6032234e8e7e4afec7bd1aa1d21db525",
+  "meshes": 16,
+  "triangles": 192,
+  "pieces": {
+    "Base": {
+      "shape": "prism_x",
+      "left": -0.75,
+      "right": 0.75,
+      "profile": [
+        [
+          0,
+          -0.3
+        ],
+        [
+          0.12,
+          -0.3
+        ],
+        [
+          0.12,
+          0.5
+        ],
+        [
+          0,
+          0.5
+        ]
+      ]
+    },
+    "Painel": {
+      "shape": "prism_x",
+      "left": -0.6,
+      "right": 0.6,
+      "profile": [
+        [
+          0.12,
+          -0.18
+        ],
+        [
+          3.1,
+          -0.18
+        ],
+        [
+          3.1,
+          0
+        ],
+        [
+          0.12,
+          0
+        ]
+      ]
+    },
+    "Montante_0": {
+      "shape": "prism_x",
+      "left": -0.28,
+      "right": -0.22,
+      "profile": [
+        [
+          0.2,
+          0.22
+        ],
+        [
+          2.95,
+          0.22
+        ],
+        [
+          2.95,
+          0.28
+        ],
+        [
+          0.2,
+          0.28
+        ]
+      ]
+    },
+    "Afastador_0_0": {
+      "shape": "prism_x",
+      "left": -0.28,
+      "right": -0.22,
+      "profile": [
+        [
+          0.55,
+          0
+        ],
+        [
+          0.6100000000000001,
+          0
+        ],
+        [
+          0.6100000000000001,
+          0.22
+        ],
+        [
+          0.55,
+          0.22
+        ]
+      ]
+    },
+    "Afastador_0_1": {
+      "shape": "prism_x",
+      "left": -0.28,
+      "right": -0.22,
+      "profile": [
+        [
+          2.65,
+          0
+        ],
+        [
+          2.71,
+          0
+        ],
+        [
+          2.71,
+          0.22
+        ],
+        [
+          2.65,
+          0.22
+        ]
+      ]
+    },
+    "Montante_1": {
+      "shape": "prism_x",
+      "left": 0.22,
+      "right": 0.28,
+      "profile": [
+        [
+          0.2,
+          0.22
+        ],
+        [
+          2.95,
+          0.22
+        ],
+        [
+          2.95,
+          0.28
+        ],
+        [
+          0.2,
+          0.28
+        ]
+      ]
+    },
+    "Afastador_1_0": {
+      "shape": "prism_x",
+      "left": 0.22,
+      "right": 0.28,
+      "profile": [
+        [
+          0.55,
+          0
+        ],
+        [
+          0.6100000000000001,
+          0
+        ],
+        [
+          0.6100000000000001,
+          0.22
+        ],
+        [
+          0.55,
+          0.22
+        ]
+      ]
+    },
+    "Afastador_1_1": {
+      "shape": "prism_x",
+      "left": 0.22,
+      "right": 0.28,
+      "profile": [
+        [
+          2.65,
+          0
+        ],
+        [
+          2.71,
+          0
+        ],
+        [
+          2.71,
+          0.22
+        ],
+        [
+          2.65,
+          0.22
+        ]
+      ]
+    },
+    "Degrau_0": {
+      "shape": "prism_x",
+      "left": -0.22,
+      "right": 0.22,
+      "profile": [
+        [
+          0.4,
+          0.22
+        ],
+        [
+          0.44,
+          0.22
+        ],
+        [
+          0.44,
+          0.28
+        ],
+        [
+          0.4,
+          0.28
+        ]
+      ]
+    },
+    "Degrau_1": {
+      "shape": "prism_x",
+      "left": -0.22,
+      "right": 0.22,
+      "profile": [
+        [
+          0.7,
+          0.22
+        ],
+        [
+          0.74,
+          0.22
+        ],
+        [
+          0.74,
+          0.28
+        ],
+        [
+          0.7,
+          0.28
+        ]
+      ]
+    },
+    "Degrau_2": {
+      "shape": "prism_x",
+      "left": -0.22,
+      "right": 0.22,
+      "profile": [
+        [
+          1.0,
+          0.22
+        ],
+        [
+          1.04,
+          0.22
+        ],
+        [
+          1.04,
+          0.28
+        ],
+        [
+          1.0,
+          0.28
+        ]
+      ]
+    },
+    "Degrau_3": {
+      "shape": "prism_x",
+      "left": -0.22,
+      "right": 0.22,
+      "profile": [
+        [
+          1.2999999999999998,
+          0.22
+        ],
+        [
+          1.3399999999999999,
+          0.22
+        ],
+        [
+          1.3399999999999999,
+          0.28
+        ],
+        [
+          1.2999999999999998,
+          0.28
+        ]
+      ]
+    },
+    "Degrau_4": {
+      "shape": "prism_x",
+      "left": -0.22,
+      "right": 0.22,
+      "profile": [
+        [
+          1.6,
+          0.22
+        ],
+        [
+          1.6400000000000001,
+          0.22
+        ],
+        [
+          1.6400000000000001,
+          0.28
+        ],
+        [
+          1.6,
+          0.28
+        ]
+      ]
+    },
+    "Degrau_5": {
+      "shape": "prism_x",
+      "left": -0.22,
+      "right": 0.22,
+      "profile": [
+        [
+          1.9,
+          0.22
+        ],
+        [
+          1.94,
+          0.22
+        ],
+        [
+          1.94,
+          0.28
+        ],
+        [
+          1.9,
+          0.28
+        ]
+      ]
+    },
+    "Degrau_6": {
+      "shape": "prism_x",
+      "left": -0.22,
+      "right": 0.22,
+      "profile": [
+        [
+          2.1999999999999997,
+          0.22
+        ],
+        [
+          2.2399999999999998,
+          0.22
+        ],
+        [
+          2.2399999999999998,
+          0.28
+        ],
+        [
+          2.1999999999999997,
+          0.28
+        ]
+      ]
+    },
+    "Degrau_7": {
+      "shape": "prism_x",
+      "left": -0.22,
+      "right": 0.22,
+      "profile": [
+        [
+          2.5,
+          0.22
+        ],
+        [
+          2.54,
+          0.22
+        ],
+        [
+          2.54,
+          0.28
+        ],
+        [
+          2.5,
+          0.28
+        ]
+      ]
+    }
+  },
+  "dependencies": {
+    "tools/industrial_wall_ladder/build.py": "39c9affd1ef65fc8e9f4afcf093879c00bc0bcd69e7cbd562e05feaafd772bf5",
+    "tools/industrial_wall_ladder/ownership.json": "fe95cc9b5ae207c170af7ece0509dd80e9935c73c7c1a4583d4e29a1eea49cdc",
+    "tools/workshop_service_batch/build.py": "2c14ab4e54e62553300bac138ff65b0ed6ea76d4b395a73c0bfdab7ff6ab8943",
+    "tools/build_ak47_classic.py": "fec1d778cbd1f16dbbb7fc6bea294a7afe42a7f248512e7dac898e7ab8be6a5a"
+  },
+  "limitations": [
+    "Analytic PBR",
+    "No structural or safety certification",
+    "No engine or human aesthetic approval"
+  ],
+  "clearance_supplement_sha256": "18c42f4ebc51ec570979c0cb50e5151e3dc5a04610dffa32d4573c80913e3b95",
+  "audit_report_sha256": "692deb4f0b4a25c56054ae80a3d15457363460ccb5ef5decc1808baae5ed5a80",
+  "render_manifest_sha256": "a5d6f25f0d6b793bf788efedc1ec8984c2c893faf995679eeb318555af64e35c",
+  "visual_review_receipt_sha256": "4d357c8254c89729e83678bddcbe0faca7aa74539554af30f72c131594276269",
+  "human_approval": "pending",
+  "independent_parent_review": "pending",
+  "engine_integration": "pending"
+}

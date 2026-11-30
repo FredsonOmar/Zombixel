@@ -1,0 +1,44 @@
+{
+  "file": "parede_rebote.glb",
+  "sha256": "f25f0e86167e5d63cd40e8329c53b425d56d34ec2ff479027a72582f1bf0432b",
+  "raw_sha256": "cfcb5219eb689bc868a9fce92d65b63744166ef9346b767ddb5ea4251c245211",
+  "method": "original local Mixar/bpy script geometry; three analytical scalar materials, no maps",
+  "meshes": 6,
+  "triangles": 64,
+  "bounds_gltf_y_up": {
+    "min": [
+      -2.200000047683716,
+      0.0,
+      -0.949999988079071
+    ],
+    "max": [
+      2.200000047683716,
+      2.700000047683716,
+      0.44999998807907104
+    ],
+    "extent": [
+      4.400000095367432,
+      2.700000047683716,
+      1.399999976158142
+    ]
+  },
+  "sources": [],
+  "status": "published_for_visual_review_not_engine_integrated",
+  "recipe_hashes": {
+    "build.py": "507a4fb0be78374686d83f4b16a14937c9b258464a3ef82131b38ac9de609e77",
+    "build_all.py": "2e890c53e5ec61a2376ccb33719f7a93c6b02addef3da3ad348e8d0451b3d6cf",
+    "audit_export.py": "382d9c87949a2c7e408ae933c854a6c02df108c195b16adfc2dc0e95af7bdbcf",
+    "test_geometry.py": "6590fc132599688e711c16e1f90356f2330f9ba88056a3efb047713ebc155429"
+  },
+  "dependency_hashes": {
+    "tools/campground_fire_pit/test_geometry.py": "4d050b92f8f0ebfbd77600bb5b4368504a0dc83a8fa59c3438520840200ecce4",
+    "tools/public_outdoor_shower/test_geometry.py": "9c5ee86877a73a1db7f22f4be18e250ed8f421d6a4220c80691f27b6debbbf03",
+    "tools/playground_stepping_pods/test_geometry.py": "acf3a9174e1e39ffb2f49a62865a3cb0676a9e5a82424720818d6fc471fc376a",
+    "tools/roadside_return_point/audit.py": "14192b602b5b09dad5857b5c52f174f874640bf225220d52c1509ddc03ec4376",
+    "tools/plaza_clock_tower/roof_check.py": "d9ddc83fadef7591e104e9c7aa6c549f094f91faf2ccd9e1f5a13ce221caf23d",
+    "tools/park_drinking_fountain/validate_supports.py": "f2746eea9c4bad78295fbdef02a75595affbdb1ae55ab5110bef8c9ea34505d5",
+    "tools/hospital_laboratory/audit.py": "0ece6014f1a880ea4fe21f00413ac06a8d92f0866a6e08d4399cf28a72594abb"
+  },
+  "aesthetic_acceptance": "pending_user_review",
+  "printed_text": "none"
+}

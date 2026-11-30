@@ -1,0 +1,61 @@
+"""Validate CLI routing and ownership before bpy import or model generation."""
+from pathlib import Path
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+import build
+
+class BeforeGeneration(RuntimeError):pass
+
+class Routing(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(prefix='sawbuck-routing-',dir=os.environ['TMPDIR'])
+        self.addCleanup(self.temp.cleanup);self.stage=Path(self.temp.name)
+    def call(self,path):
+        with patch.object(build,'STAGING',self.stage),patch.object(build.sys,'argv',['build.py','--','--output',str(path)]):build.main()
+    def test_missing_output_has_no_default(self):
+        with patch.object(build.sys,'argv',['build.py']),contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as e:build.main()
+        self.assertEqual(e.exception.code,2);self.assertEqual(list(self.stage.iterdir()),[])
+    def test_explicit_fresh_output_ignores_historical_checkpoint(self):
+        old=self.stage/'checkpoint.json';old.write_text('historical checkpoint')
+        caught=None
+        with patch.object(build,'guard',side_effect=BeforeGeneration):
+            try:self.call(self.stage/'fresh.glb')
+            except Exception as error:caught=error
+        self.assertIsInstance(caught,BeforeGeneration,'A historical checkpoint must not block a fresh own target before the guard')
+        self.assertEqual(old.read_text(),'historical checkpoint');self.assertEqual([p.name for p in self.stage.iterdir()],['checkpoint.json'])
+    def test_outside_and_wrong_extension_rejected_before_guard(self):
+        for p in (self.stage.parent/'foreign.glb',self.stage/'foreign.txt',self.stage/'nested'/'foreign.glb'):
+            with patch.object(build,'guard') as guard:
+                with self.assertRaises(ValueError):self.call(p)
+                guard.assert_not_called()
+    def test_existing_target_rejected_before_guard(self):
+        p=self.stage/'existing.glb';p.write_bytes(b'protected')
+        with patch.object(build,'guard') as guard:
+            with self.assertRaises(FileExistsError):self.call(p)
+            guard.assert_not_called()
+        self.assertEqual(p.read_bytes(),b'protected')
+    def test_foreign_owner_rejected(self):
+        synthetic={'asset_id':build.ASSET,'owner':'foreign','status':'reserved','token':'synthetic'}
+        with patch.object(build.json,'loads',return_value=synthetic),patch.object(Path,'read_text',return_value='{}'):
+            with self.assertRaises(RuntimeError):build.guard()
+    def test_claim_identity_change_rejected(self):
+        synthetic={'asset_id':build.ASSET,'owner':build.OWNER,'status':'reserved','token':'synthetic'}
+        prod={'asset_id':build.ASSET,'owner':build.OWNER,'status':'claimed_production_pending'}
+        with patch.object(build.json,'loads',side_effect=[synthetic,prod]),patch.object(Path,'read_text',return_value='{}'):
+            with self.assertRaises(RuntimeError):build.guard((build.ASSET,build.OWNER,'different-synthetic','reserved','claimed_production_pending'))
+    def test_own_delivered_production_can_rebuild_staging(self):
+        status='visual_resource_delivered_human_engine_integration_pending'
+        claim={'asset_id':build.ASSET,'owner':build.OWNER,'status':status,'token':'synthetic'}
+        prod={'asset_id':build.ASSET,'owner':build.OWNER,'status':status}
+        result=None
+        with patch.object(build.json,'loads',side_effect=[claim,prod]),patch.object(Path,'read_text',return_value='{}'):
+            try:result=build.guard()
+            except RuntimeError:pass
+        self.assertEqual(result,(build.ASSET,build.OWNER,'synthetic',status,status))
+
+if __name__=='__main__':unittest.main(verbosity=2)

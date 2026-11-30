@@ -1,0 +1,20 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v13_exterior_finish",
+  "owner": "grocery-exterior-v13-parent",
+  "baseline": "output/soviet-grocery-store/v12-white-interior/candidate-a/soviet_grocery_store_v12.glb",
+  "baseline_sha256": "8bed7ced3767fd22004318d6d37ad4edc07540f81d28b44c44aeb88d8ed1daf3",
+  "reference": "references/soviet-grocery-store/user-reference.png",
+  "reference_sha256": "a56e44d5d17f36480d45bd9fb062a3768fb8529b4f11252e2cc78c95de4c0416",
+  "scope": "Local-only exterior material refinement after user questioned arbitrary gray wear. Reduce scattered all-over paint flakes. Use restrained clustered paint loss and bounded dirt at ground/roof/actual sill anchors; generic hidden sides get conservative aging, not invented reference detail. Geometry frozen.",
+  "preserve": "All original corner channels/indices/nodes and images/material definitions, white interior (including its existing plaster bitmap), ten transparent sheets, approved sign and corrected pull, grilles/frames/notices. No displaced geometry, no blue graffiti, no lighting or camera changes inside a comparison pair. No canonical replacement or Godot integration.",
+  "selection": {
+    "red": "Remaining terracotta role only; v12 inward faces are already assigned white and remain protected.",
+    "white": "Original plaster node only, complete outward triangles whose vertices all lie on the exterior side: front Y<=-3.40 with normal Y<0; left X<=-6.49 with normal X<0; right X>=6.49 with normal X>0; rear Y>=3.35 with normal Y>0. Leave crossing returns and every v12 reassigned white triangle untouched.",
+    "concrete": "Remaining original concrete role; v12 inward white faces remain protected. Select horizontal versus vertical base-color projection by geometric normal, never by triangle index."
+  },
+  "implementation": "Append dedicated exterior material copies and generated base-color images only. Keep original UV0/normal/roughness and every old resource exact. Add UV1 only for new baseColorTexture with explicit texCoord=1; normalized in tests solely on selected users. Projection domain X or Y [-7,7], vertical height [0,6]; horizontal X/Y [-7,7]. UV1 must not replace an already-consumed channel.",
+  "artistic_limits": "Physical causes are controlled artistic placement, not simulation or proof of the photographed material. No claim of whole-building similarity; geometry/layout differences remain. Exterior finish review pending.",
+  "trial_a": "Preserved candidate-a and boards: reduced confetti but upper plaster too clean. Candidate-b adds bounded roof runoff/corner dirt and interrupted top-fascia edge wear; no new random draws or geometry/light changes.",
+  "visual_acceptance": "pending"
+}

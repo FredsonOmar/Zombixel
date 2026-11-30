@@ -1,0 +1,31 @@
+{
+  "asset_id": "pool_lifeguard_chair",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "claim_token": "f0981350e2ce488aa428091b00993dda",
+  "status": "resource_delivery_verified_human_engine_integration_pending",
+  "model": "assets/environment_3d/pool_lifeguard_chair/cadeira_salva_vidas.glb",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance/engine/gameplay integration/paid services. Preserve STOP engine/regression pause; local offline authoring/resource/render/viewer allowed.",
+  "scope": "One original static raised observation/lifeguard chair, four footings/four vertical legs, raised seat slab/back panel/two front arm supports/two armrests/five horizontal front ladder rungs;19 closed boxes, open underside and front ladder intervals. SourceZup: footing centers x±.56,y±.45, size.32x.32,z0...10; legs xcenter±.56 plus/minus.06,ycenter±.45 plus/minus.06,z.10..1.70; Seat x±.70 y±.60 z1.70..1.82;Back x±.70 y.50...60 z1.82..2.50; ArmPosts x[-.70,-.58] or[.58,.70],y[-.60,-.48],z1.82..2.15;Armrests same x,y[-.60,.50],z2.15..2.25;Rungs x[-.50,.50],y[-.51,-.39],bottom z .30/.60/.90/1.20/1.50,thickness.08. Four leg-footing contacts/four seat-leg top contacts,back-seat,two ArmPosts-seat,two Armrests-ArmPosts,two armrest rear-end/Back joints,ten rung ends/front-leg contacts. Artistic1.44x1.22x2.50m revisable not safety/load/ergonomics/accessibility/climbing/engineering. Three analytical materials mineral footings/off-white painted metal legs-rungs/muted blue-green seat-back-arm-parts,no maps. No people/pool/water/rescuegear/umbrella/text/logo/medals/terrain/roof/lights/animation/physics/function/gameplay/servicescredits.",
+  "method": "Original local Mixar/bpy script-authored geometry, three analytical scalar materials, no generator/credits",
+  "non_duplication": "Docs/tool JSON claims/manifest/production/physical directories/history searched for lifeguard/salva-vidas/raised chair/referee. Referee stand occurs only in exclusions of the volleyball court; no equivalent reserved/produced chair found. Distinct from watchtower and ordinary low benches; no previous namespace modified.",
+  "protected_baseline": "output/pool-lifeguard-chair/protected-baseline.json",
+  "pending": [
+    "human aesthetic acceptance",
+    "Godot/runtime",
+    "collisions/LODs/optimization if needed",
+    "gameplay integration",
+    "main catalog publication"
+  ],
+  "sha256": "28ed84b2e80c3e539efa22cb1498f9d5584ec8e766551a23d8a0a71c78756757",
+  "meshes": 19,
+  "triangles": 228,
+  "dimensions_width_depth_height_m": [1.440000057220459, 1.2200000286102295, 2.5],
+  "technical_evidence": "Final resource zero errors/warnings, two fresh full pipelines byte-identical; measured uniform W repair/hash proof/idempotence/mixed/hash controls.19 proven closed oriented convex boxes,171 SAT/coplanar pairs and57 pair controls,25 fixed nominal assembly interfaces: four leg bases/four leg-top seat patches/back-seat/two arm-post bases/two armrests-post tops/two armrest-back ends/ten rung endpoints.125 removal/gap/penetration/positive-partial-nominal-coverage controls and95 effective contact-triangle removals. Four full grounded footprints/22 datum-removal-bottom controls,76 nominal-shape mutations,28 consumed-material mutations.99 first-hit seat/back/arms/rungs/footings rays with removed/offset controls;72 finite clear segments (54 ladder-gap,12 underside,6 above seat) with triangle blockers,12 required terminal interfaces retained in report. Original unit attributes and684 normal-winding corners verified. Whole assembly connected, but seat supported on four leg-top patches only, not its full underside; nominal patch loss is not structural support certification. Actual builder/pipeline guards/publication/viewer/process-identity passed.",
+  "protected_previous_models_unchanged": 41,
+  "launcher": "Abrir modelo Cadeira elevada de salva-vidas.vbs",
+  "browser_evidence": "output/pool-lifeguard-chair/viewer/browser-validation.json; four screenshots parent-inspected against canonical hash;19meshes/presets/framing/orbit/zoom/close/crash/unchanged-reopen and exact owned browser/supervisor/listener cleanup passed",
+  "visual_limitations": "Plain solid blue-green seat/back/armrests, off-white square legs/rungs and square mineral footings; uniform analytical factors without grain/bevels/wear/fixings or diagonal bracing. Fine offline contact-shadow grain, brighter flatter warm browser presentation and angular simple self-shadows; overhead hides ladder/supports under seat, reverse hides seating surface behind back. No visible repeated ripple or open disconnected joint in inspected captures; no human appearance, structural, climbing, ergonomics, rescue or engine acceptance claimed.",
+  "aesthetic_acceptance": "pending_user_review",
+  "engine_import": "not_executed_STOP_preserved",
+  "integration": "not_authorized"
+}

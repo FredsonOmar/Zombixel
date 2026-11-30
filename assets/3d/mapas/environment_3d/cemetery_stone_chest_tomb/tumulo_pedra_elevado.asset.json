@@ -1,0 +1,42 @@
+{
+  "id": "cemetery_stone_chest_tomb",
+  "label": "Túmulo elevado de pedra",
+  "sha256": "fa9b5a6f6c68c77ab01c1d55f5ac93560365e5a22acedab02510dee1133be184",
+  "meshes": 17,
+  "triangles": 220,
+  "bounds_gltf": [
+    [
+      -0.675000011920929,
+      0.0,
+      -1.25
+    ],
+    [
+      0.675000011920929,
+      1.5499999523162842,
+      1.25
+    ]
+  ],
+  "dimensions_gltf": [
+    1.350000023841858,
+    1.5499999523162842,
+    2.5
+  ],
+  "scope": "One original raised chest-shaped stone tomb environmental structure. Grounded broad low plinth, smaller stepped base, rectangular masonry chest with shallow exterior panel recesses on both long sides and one end, thick closed stone cover with beveled perimeter, and a separate plain upright head slab rigidly seated at rear on the shared plinth. One static exterior, no human remains, coffin, interior chamber or opening promised: recesses decorative and closed, body may be solid. Artistic envelope about 2.5 x 1.35 x 1.55 m revisable. Muted warm-gray mineral analytic material or suitable verified existing stone maps. No carved names, dates, writing, numerals, religious symbols, logos, ornaments, candles, flowers, fence, landscape, person, bones, animation, physics, collisions or gameplay. Original local script Mixar/bpy geometry, no specific historic monument or commercial product replica. Distinct from existing cemetery columbarium, chapel, obelisk and fountain. Not funerary construction, structural/load, watertightness, safety, historical or engineering certification.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "One analytic matte mineral PBR material; no image maps or tangent basis corners checked"
+  },
+  "evidence": {
+    "completion_sha256": "375742c719b0e093ccc4a522dfd2c215358e1e508c620ebef67714b09b99e67d",
+    "geometry_sha256": "01f1c98fcc91e1c113ac5b82eb51c33e963a1799b2d413fcbbb642ace07fab9b",
+    "publisher_sha256": "a4408d91ac260fbe74732cac7a71e560ae819301b51df21b13cf02e26c6041d3"
+  },
+  "limitations": [
+    "Uniform analytic warm-gray mineral material, clean edges and shallow decorative recesses; no texture maps, inscriptions or weathering.",
+    "Static solid chest tomb exterior, three closed recesses and closed beveled lid; no interior chamber, opening, human remains or coffin. No funerary construction, load, engineering or safety certification.",
+    "Finite triangle/contact/ray checks do not certify physics, Godot, collision, LOD, gameplay or aesthetic approval.",
+    "Repeatability in same environment; bundled exporter/runtime not independently inventoried."
+  ]
+}

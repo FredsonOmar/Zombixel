@@ -1,0 +1,76 @@
+{
+  "name": "alley",
+  "label": "Beco de servi\u00e7o com afunilamento",
+  "units": "metres (artistic proposal)",
+  "coordinate_note": "glTF Y up; source Mixar Z up; base 0, roadway 0.08",
+  "footprint_m": [
+    10,
+    10
+  ],
+  "road_width_m": 6,
+  "alley_center_width_m": 3,
+  "sidewalk_width_m": 1.8,
+  "curb_width_m": 0.2,
+  "curb_height_m": 0.15,
+  "sha256": "2b8110bc77d3a0a337b94687dd6526efddc39a935bdfee8c5e08840cacdff089",
+  "meshes": 1,
+  "triangles": 1508,
+  "method": "Local script-authored Mixar geometry, not GUI modeling",
+  "closed_volume": true,
+  "scored_joints": true,
+  "source_maps": [
+    {
+      "path": "assets/residential_quality/textures/asphalt_03/asphalt_03_diff_1k.jpg",
+      "sha256": "95ad02e2631c41cf9fdd6a37596cf75adb4fb8a8b6880567cc78ed1c41dc5681"
+    },
+    {
+      "path": "assets/residential_quality/textures/asphalt_03/asphalt_03_nor_gl_1k.jpg",
+      "sha256": "978de8349ce2e9989325099a6fd1f5ea6b2826528e1264606a5c51296b1e2888"
+    },
+    {
+      "path": "assets/residential_quality/textures/asphalt_03/asphalt_03_rough_1k.jpg",
+      "sha256": "069b6ea342aaad04fd1582f59c16fbbe5c7a6f0f3a87bc9d57648ed53336fb3a"
+    },
+    {
+      "path": "assets/residential_quality/textures/dirty_concrete/dirty_concrete_diff_1k.jpg",
+      "sha256": "322c588a5e883c27743c9555833ca3c4e95fbb20796a81559bb082a94569ce2c"
+    },
+    {
+      "path": "assets/residential_quality/textures/dirty_concrete/dirty_concrete_nor_gl_1k.jpg",
+      "sha256": "9a22ecfaa7e84544790bb908e1b9cba7da69a4aebb62d992465a2f67348a865a"
+    },
+    {
+      "path": "assets/residential_quality/textures/dirty_concrete/dirty_concrete_rough_1k.jpg",
+      "sha256": "abda4fa5656cc36bc4ee492ca3a27cbdc5b01bbd90e2081134f885b44857eafe"
+    }
+  ],
+  "license": "CC0-1.0 Poly Haven",
+  "limitations": [
+    "No collision, LOD or UV2 lightmap",
+    "Ramps only at crossroads; artistic dimensions, not certified accessibility",
+    "Alley is a narrowed through passage, not a dead end",
+    "Artistic acceptance and engine import pending"
+  ],
+  "measured": {
+    "sha256": "2b8110bc77d3a0a337b94687dd6526efddc39a935bdfee8c5e08840cacdff089",
+    "vertices_exported": 1928,
+    "triangles": 1508,
+    "primitives": 3,
+    "images": 6,
+    "gltf_bounds": [
+      [
+        -5.0,
+        5.0
+      ],
+      [
+        0.0,
+        0.23000000417232513
+      ],
+      [
+        -5.0,
+        5.0
+      ]
+    ],
+    "closed_manifold": true
+  }
+}

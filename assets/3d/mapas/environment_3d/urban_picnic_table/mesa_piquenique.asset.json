@@ -1,0 +1,40 @@
+{
+  "asset_id": "urban_picnic_table",
+  "sha256": "8a088b4fbdc60cd73e931634fc2e3bc21d9aeb13c02279b46cca43d3ad4333c0",
+  "meshes": 21,
+  "triangles": 252,
+  "sources": [
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_diff_1k.jpg",
+      "sha256": "3b0669f683e4bf10f5a55a381cfa9669a7b8dfd921901829daa3b35acc2bbdec",
+      "role": "diffuse",
+      "license": "CC0-1.0 Poly Haven"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_rough_1k.jpg",
+      "sha256": "1b7f115bfa25619b0a2db554eb1ab88a6fc5ef0b74ba4890611eae04d00b9829",
+      "role": "roughness",
+      "license": "CC0-1.0 Poly Haven"
+    },
+    {
+      "path": "assets/residential_quality/textures/wood_planks/wood_planks_nor_gl_1k.jpg",
+      "sha256": "d02abf113e17a8abe97e1be3e9d6d88add242e8c2291e2200d37aa8c68909f25",
+      "role": "normal_opengl",
+      "license": "CC0-1.0 Poly Haven"
+    }
+  ],
+  "dimensions_m_z_up": [
+    1.7999999523162842,
+    1.656000018119812,
+    0.7799999956041574
+  ],
+  "method": "Original local Mixar/bpy scripted geometry",
+  "label": "Mesa de piquenique com bancos",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "delivery": "output/urban-picnic-table/delivery.json",
+  "record": "docs/main/URBAN_PICNIC_TABLE_PRODUCTION.md",
+  "render_manifest": "output/urban-picnic-table/staging/render-manifest.json",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized"
+}

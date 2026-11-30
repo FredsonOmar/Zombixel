@@ -1,0 +1,13 @@
+{
+  "asset_id": "rural_masonry_oven",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "label": "Forno rural de alvenaria",
+  "scope": "single outdoor domed masonry oven with arched open mouth, chimney and base; cosmetic unlit",
+  "claim_method": "atomic exclusive mkdir of source namespace",
+  "claimed_utc": "2026-11-05T03:43:52.142587+00:00",
+  "authorization": "User: faça sem parar; continuous visual structure production, no intermediate approval; not aesthetic acceptance",
+  "source_namespace": "tools/rural_masonry_oven/",
+  "asset_namespace": "assets/environment_3d/rural_masonry_oven/",
+  "output_namespace": "output/rural-masonry-oven/",
+  "status": "reserved"
+}

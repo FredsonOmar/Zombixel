@@ -1,0 +1,16 @@
+{
+  "asset_id": "soviet_grocery_store",
+  "revision": "v7_door_metal_finish",
+  "baseline": "output/soviet-grocery-store/v6-reference-sign/candidate-b/soviet_grocery_store_v6.glb",
+  "baseline_sha256": "3b8a168ae5217433b012f579e131f322450a9be37ace6c3cd41208462f78c9e7",
+  "approved_component": "ПРОДУКТЫ sign; freeze actual mesh, material and attributes exactly",
+  "target": "Only the existing entrance lower metal panels and metal frame. Subtle matte grey-green paint, local scratches/edge wear and lower grime, based on visible original entrance.",
+  "preserve": "All geometry positions, normals, tangent frames, UV0 and oriented triangle corner data. All old materials/images byte-exact. No changes to glazing/shelf impression, blank notices, pull handle, canopy, staircase, rails, signage or wall finishes. Add selected-face material roles and a local UV1 only where needed.",
+  "selection_Zup": {
+    "lower_panels": {"x": [-3.86, -1.59], "y": [-3.341, -3.279], "z": [0.709, 1.701], "original_material": "Worn steel rails and grille"},
+    "door_frame": {"x": [-3.88, -1.57], "y": [-3.481, -3.219], "z": [0.67, 3.611], "original_material": "Dull charcoal painted metal"}
+  },
+  "limits": "Cosmetic original local texture treatment, not recovered physical albedo or exact paint identity. No semantic notice text, interior, operating mechanism or gameplay integration.",
+  "human_visual_acceptance": "pending",
+  "engine_integration": false
+}

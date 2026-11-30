@@ -1,0 +1,34 @@
+{
+  "asset_id": "playground_monkey_bars",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "80f9442f2f4f4abdbe474fd9486ff61e",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-05T23:32:18.998508+00:00",
+  "label": "Trepa-trepa de escada horizontal",
+  "scope": "One original static playground horizontal ladder: four grounded footplates/pads/posts, two supported long top rails with eight spaced transverse rungs, one short vertical access ladder between two end posts. Entire open underside and real rung spacing, no platform/deck/roof/slide/rope/people/terrain/text/logos, animation/sports simulation/gameplay or equipment certification. Approx3x0.8x2.1m artistic estimate. Distinct from three-height fitness pullup bars and existing swing.",
+  "authorization": "Standing goal faça sem parar; original local script production without intermediate approval, not human acceptance/integration/external generation. STOP preserved only blocks Godot/regression; offline Mixar/model/render/resource/browser authorized.",
+  "source_namespace": "tools/playground_monkey_bars/",
+  "asset_namespace": "assets/environment_3d/playground_monkey_bars/",
+  "output_namespace": "output/playground-monkey-bars/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "staging reports models renders"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publish.py",
+      "viewer_adapter.py",
+      "verify_browser.cjs",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

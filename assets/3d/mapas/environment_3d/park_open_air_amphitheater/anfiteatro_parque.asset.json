@@ -1,0 +1,39 @@
+{
+  "id": "park_open_air_amphitheater",
+  "label": "Anfiteatro aberto de parque",
+  "sha256": "5820ea60bda0bd8e42e8b2f4ea0643fb4a2aee03bdaa9d3fb6b068f16f42f713",
+  "meshes": 25,
+  "triangles": 300,
+  "bytes": 29592,
+  "bounds_source_z_up": [
+    [
+      -5.099999904632568,
+      -0.800000011920929,
+      0.0
+    ],
+    [
+      5.099999904632568,
+      5.099999904632568,
+      0.8399999737739563
+    ]
+  ],
+  "scope": "One original static open-air park amphitheater environmental composition: three low broad concentric semicircular terraced seating rows formed by finite convex polygonal wedges, all lower faces resting on ground or a genuine declared foundation, plus a separate low solid stage within the open central area and a generous open forecourt. Approximate artistic envelope11x7x0.9m revisable. Distinct from straight sports bleachers and raised roofed bandstand: low semicircular open-air bowl facing a stage, no roof or tower. Preserve visibly different tier heights and connected continuous arc rows with finite-area side joints; complete top and riser geometry, no floating slabs, external coplanar overlap or positive-volume interpenetration. Original local Mixar/bpy script-authored geometry, analytical matte concrete/stone PBR, no external assets, services or credits. No people, chairs, lights, speakers, signs, rails, roof, backstage, underground space, terrain, animation, collision, gameplay, acoustic/occupancy/accessibility/structural/safety certification. Static scenery additional composition, not approved gameplay requirement.",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "method": "Original local Mixar/bpy script-authored geometry, no external generation",
+  "sources": [],
+  "materials": "Two analytic matte concrete/stone PBR roles; no image maps",
+  "evidence": {
+    "completion": "output/park-open-air-amphitheater/parent-completion.json",
+    "completion_sha256": "964912181706ca84d7562d03118a3e6fb3beddf46d7b7b2cc549ac7399b5c136",
+    "acceptance_sha256": "d13a534a953f9f31f9c5e4df6704ca4ec2c363c7d439c1c8f2079a638969a540",
+    "publisher_sha256": "ebf70682be039dd77ffdfd767837a939150ac22520cbb145a6a4ed9dd2b6634c"
+  },
+  "limitations": [
+    "Quatro renders reimportados inspecionados: três níveis de terraços semicirculares facetados e palco retangular separado; vistas gerais completas e detalhe de desníveis intencionalmente recortado.",
+    "Alturas e faces verticais legíveis na oblíqua/detalhe, topo verifica footprint sem demonstrar cotas por si só; verso oculta parte dos níveis por geometria.",
+    "Iluminação clara reduz contraste concreto/pedra; materiais lisos sem juntas/desgaste/microtextura são acabamento simplificado, não realismo aprovado.",
+    "Sem terreno e sem preenchimento artificial dos vazios entre palco/terraços; não há teto, cadeiras, pessoas, rails, luzes, acústica ou acessibilidade certificada.",
+    "Modelo estático sem colisões, gameplay ou teste no Godot; estética humana e integração pendentes."
+  ]
+}

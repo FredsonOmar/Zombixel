@@ -1,0 +1,1160 @@
+extends CanvasLayer
+## Root owns simulation/input policy. This layer only presents state and requests actions.
+## panels_changed("") closes modal/map; only "skills" should pause campaign time.
+signal panels_changed(tab: String)
+
+const INK := Color("e5e4cf")
+const MUTED := Color("a6b6a7")
+const GOLD := Color("ecc684")
+const NOTICE_DURATION_MSEC := 4000
+const ITEM_NAMES := {"food": "Comida", "water": "Água", "medicine": "Kit médico", "scrap": "Sucata", "ammo": "Munição", "cure": "Tratamento", "manual_combat": "Manual • combate", "manual_stealth": "Manual • furtividade", "manual_survival": "Manual • sobrevivência", "manual_workshop": "Manual • oficina", "radio": "Rádio portátil", "paper": "Papel", "pencil": "Lápis", "pen": "Caneta", "map": "Mapa", "bed": "Cama"}
+const TABS := {"inventory": "Mochila [I]", "stock": "Depósito", "craft": "Criação", "workshop": "Oficina", "network": "Equipe", "skills": "Habilidades [K]"}
+const TREES := {"combat": "Combate", "stealth": "Furtividade", "survival": "Sobrevivência", "workshop": "Oficina"}
+
+class DestinationCompass extends Control:
+	var direction := Vector2.ZERO
+	func _draw() -> void:
+		var center := size * 0.5
+		draw_circle(center, 19.0, Color("111f1af5"))
+		draw_arc(center, 19.0, 0, TAU, 48, Color("465e50"), 1.0, true)
+		var side := direction.orthogonal()
+		var arrow := PackedVector2Array([center + direction * 13.0, center - direction * 9.0 + side * 7.0, center - direction * 4.0, center - direction * 9.0 - side * 7.0])
+		draw_colored_polygon(arrow, Color("ecc684"))
+
+var world
+var seed_label: Label
+var notice_label: Label
+var minimap
+var map_panel
+var compass: DestinationCompass
+var confirm_button: Button
+var active_tab := ""
+var status_panel: Panel
+var help_panel: Panel
+var modal: Panel
+var body: Control
+var footer: Label
+var status_label: Label
+var conditions_label: Label
+var help_label: Label
+var warning_label: Label
+var weapon_labels: Dictionary = {}
+var inventory_counts: Dictionary = {}
+var consume_buttons: Dictionary = {}
+var transfer_buttons: Dictionary = {}
+var status_fields: Dictionary = {}
+var nav_buttons: Dictionary = {}
+var pages: Dictionary = {}
+var health_bar: ProgressBar
+var food_bar: ProgressBar
+var water_bar: ProgressBar
+var stamina_bar: ProgressBar
+
+var shelter_open_button: Button
+var shelter_scroll: ScrollContainer
+var shelter_list: VBoxContainer
+var shelter_buttons: Dictionary = {}
+var shelter_title_label: Label
+var shelter_shared_label: Label
+var shelter_progress_label: Label
+var shelter_bed_label: Label
+var shelter_reason_label: Label
+var shelter_entry_label: Label
+var shelter_recipe_label: Label
+var shelter_abandon_label: Label
+var _shelter_abandon_confirmation: Dictionary = {}
+
+var _built := false
+var quantity_inputs: Dictionary = {}
+var stock_counts: Dictionary = {}
+var withdraw_buttons: Dictionary = {}
+var deposit_preview: Dictionary = {"accepted": {}, "excess": {}}
+var review_label: Label
+var stock_title: Label
+var _transfer_prepared := false
+var _sync_quantities := false
+var repair_buttons: Dictionary = {}
+var upgrade_buttons: Dictionary = {}
+var workshop_labels: Dictionary = {}
+var expand_button: Button
+var workshop_stock: Label
+var address_input: LineEdit
+var code_input: LineEdit
+var port_input: SpinBox
+var host_button: Button
+var join_button: Button
+var invite_button: Button
+var disconnect_button: Button
+var microphone_button: Button
+var radio_button: Button
+var voice_label: Label
+var network_status: Label
+var network_feedback := ""
+var skill_buttons: Dictionary = {}
+var skill_requirements: Dictionary = {}
+var skill_lists: Dictionary = {}
+var skill_tree_buttons: Dictionary = {}
+var active_skill_tree := "combat"
+var _skill_definitions: Dictionary = {}
+var modal_title: Label
+var craft_map_button: Button
+var craft_materials: Label
+var craft_recipe_thumbnail: TextureRect
+var item_icons: Dictionary = {}
+var map_settings_button: Button
+var minimap_orientation: OptionButton
+var _map_access_denied := false
+var details_visible := false
+var details_button: Button
+var state_label: Label
+var ammo_label: Label
+var _last_notice_text := ""
+var _notice_until: int = 0
+
+var ally_open_button: Button
+var ally_scroll: ScrollContainer
+var ally_list: VBoxContainer
+var ally_provisional_label: Label
+var ally_summary_label: Label
+var ally_empty_label: Label
+var ally_buttons: Dictionary = {}
+var ally_rows: Dictionary = {}
+var _ally_ids: Array[String] = []
+
+func _process(_delta: float) -> void:
+	if _built and world != null:
+		_refresh_notice()
+
+func _show_notice(text: String) -> void:
+	notice_label.text = text
+	_notice_until = Time.get_ticks_msec() + NOTICE_DURATION_MSEC
+	notice_label.visible = not text.is_empty()
+
+func _refresh_notice() -> void:
+	var source := str(world.notice_text)
+	if source != _last_notice_text:
+		_last_notice_text = source
+		_map_access_denied = false
+		_show_notice(source)
+	if _map_access_denied and _has_carried_map():
+		_map_access_denied = false
+		notice_label.text = source
+		_notice_until = 0
+	# Never erase root information or restart a timer for an unchanged notice.
+	notice_label.visible = not notice_label.text.is_empty() and Time.get_ticks_msec() < _notice_until
+
+func _is_developer_mode() -> bool:
+	return world != null and world.has_method("is_developer_mode") and world.is_developer_mode()
+
+## Root routes F1; this presentation layer deliberately owns no key handler.
+func set_details_visible(enabled: bool) -> void:
+	details_visible = enabled
+	refresh()
+
+func toggle_details() -> void:
+	set_details_visible(not details_visible)
+
+func _refresh_details() -> void:
+	status_panel.size.y = 64 if details_visible else 32
+	conditions_label.visible = details_visible
+	seed_label.visible = details_visible
+	help_panel.visible = details_visible
+	details_button.text = "DEV · F1 detalhes" if _is_developer_mode() else "F1 detalhes"
+	details_button.tooltip_text = "Ocultar detalhes [F1]" if details_visible else "Mostrar detalhes [F1]"
+	state_label.position.y = 68 if details_visible else 36
+	warning_label.position.y = 90 if details_visible else 58
+
+func _refresh_critical_state() -> void:
+	var record: Dictionary = world.local_record()
+	var status: String = record.get("status", "active")
+	if world.finished:
+		state_label.text = "CAMPANHA ENCERRADA · [N] reiniciar"
+	elif status == "dead" or world.session.permadead:
+		state_label.text = "FATAL · morte definitiva"
+	elif status == "downed":
+		state_label.text = "CAÍDO · aliado: segure [F]"
+	elif status == "waiting":
+		state_label.text = "AGUARDANDO RETORNO · [Enter]"
+	elif world.paused:
+		state_label.text = "PAUSA · [Esc] continuar"
+	elif record.get("sleeping", false):
+		state_label.text = "DORMINDO · [T] acordar"
+	else:
+		state_label.text = ""
+	state_label.visible = not state_label.text.is_empty() and active_tab.is_empty()
+	ammo_label.text = "%d/4" % world.combat.magazine if world.combat != null else ""
+	ammo_label.visible = not details_visible and world.combat != null and world.session.has_weapon("firearm") and active_tab.is_empty() and not world.finished and not world.session.permadead and status == "active"
+
+func _style(color: Color, border: Color = Color("465e50")) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	return style
+
+func _panel(parent: Node, at: Vector2, dimensions: Vector2) -> Panel:
+	var panel := Panel.new()
+	parent.add_child(panel)
+	panel.position = at
+	panel.size = dimensions
+	panel.add_theme_stylebox_override("panel", _style(Color("111f1af5")))
+	return panel
+
+func _label(parent: Node, at: Vector2, dimensions: Vector2, text: String = "", font_size: int = 11) -> Label:
+	var label := Label.new()
+	parent.add_child(label)
+	label.position = at
+	label.size = dimensions
+	label.text = text
+	label.clip_text = true
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", INK)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return label
+
+func _button(parent: Node, at: Vector2, dimensions: Vector2, text: String, action: Callable) -> Button:
+	var button := Button.new()
+	parent.add_child(button)
+	button.position = at
+	button.size = dimensions
+	button.text = text
+	button.clip_text = true
+	button.tooltip_text = text
+	button.add_theme_font_size_override("font_size", 11)
+	button.add_theme_color_override("font_color", INK)
+	button.add_theme_stylebox_override("normal", _style(Color("283e32")))
+	button.add_theme_stylebox_override("hover", _style(Color("3b5744"), GOLD))
+	button.add_theme_stylebox_override("pressed", _style(Color("10281d"), GOLD))
+	button.add_theme_stylebox_override("focus", _style(Color("283e32"), GOLD))
+	button.pressed.connect(action)
+	return button
+
+func _bar(at: Vector2, color: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.add_theme_stylebox_override("background", _style(Color("253b30")))
+	bar.add_theme_stylebox_override("fill", _style(color, color))
+	status_panel.add_child(bar)
+	bar.position = at
+	bar.size = Vector2(116, 4)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return bar
+
+func _ready() -> void:
+	layer = 4
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	status_panel = _panel(self, Vector2.ZERO, Vector2(640, 32))
+	status_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for i in range(4):
+		var key: String = ["health", "hunger", "thirst", "stamina"][i]
+		status_fields[key] = _label(status_panel, Vector2(12 + i * 126, 3), Vector2(116, 18))
+	status_label = status_fields.health
+	health_bar = _bar(Vector2(12, 24), Color("bd785f"))
+	food_bar = _bar(Vector2(138, 24), Color("b8a362"))
+	water_bar = _bar(Vector2(264, 24), Color("739da3"))
+	stamina_bar = _bar(Vector2(390, 24), Color("91aa74"))
+	conditions_label = _label(status_panel, Vector2(12, 32), Vector2(496, 28), "", 10)
+	# Two 14px rows; default line spacing would silently hide the second row.
+	conditions_label.add_theme_constant_override("line_spacing", 0)
+	conditions_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	conditions_label.visible = false
+	seed_label = _label(status_panel, Vector2(515, 29), Vector2(113, 31), "Seed —", 10)
+	seed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	seed_label.visible = false
+	details_button = _button(status_panel, Vector2(514, 3), Vector2(116, 25), "F1 detalhes", toggle_details)
+	details_button.add_theme_font_size_override("font_size", 10)
+	help_panel = _panel(self, Vector2(0, 320), Vector2(640, 40))
+	help_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	help_panel.visible = false
+	help_label = _label(help_panel, Vector2(12, 3), Vector2(616, 35), "WASD mover • Shift correr • Ctrl agachar • Mouse mirar/tiro • Espaço golpe • R recarga\nF interagir • Q esquiva • E contexto • I mochila • M mapa • K habilidades • Esc pausa", 10)
+	notice_label = _label(self, Vector2(18, 294), Vector2(604, 22))
+	notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	notice_label.add_theme_color_override("font_color", GOLD)
+	notice_label.add_theme_constant_override("outline_size", 3)
+	notice_label.add_theme_color_override("font_outline_color", Color("0c1711"))
+	warning_label = _label(self, Vector2(18, 76), Vector2(485, 20), "", 10)
+	warning_label.add_theme_color_override("font_color", GOLD)
+	state_label = _label(self, Vector2(18, 36), Vector2(604, 20), "", 11)
+	state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	state_label.add_theme_color_override("font_color", GOLD)
+	state_label.add_theme_constant_override("outline_size", 3)
+	state_label.add_theme_color_override("font_outline_color", Color("0c1711"))
+	ammo_label = _label(self, Vector2(570, 330), Vector2(54, 22), "", 12)
+	ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ammo_label.add_theme_constant_override("outline_size", 3)
+	ammo_label.add_theme_color_override("font_outline_color", Color("0c1711"))
+	compass = DestinationCompass.new()
+	add_child(compass)
+	compass.position = Vector2(559, 186)
+	compass.size = Vector2(40, 40)
+	compass.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	compass.visible = false
+	modal = _panel(self, Vector2(18, 80), Vector2(604, 234))
+	modal_title = _label(modal, Vector2(12, 3), Vector2(520, 20), "SOBREVIVENTE  /  O mundo continua ativo", 12)
+	_button(modal, Vector2(552, 3), Vector2(40, 23), "×", close_panels)
+	var index := 0
+	for tab in TABS:
+		nav_buttons[tab] = _button(modal, Vector2(12 + index * 97, 29), Vector2(93, 25), TABS[tab], show_tab.bind(tab))
+		nav_buttons[tab].add_theme_font_size_override("font_size", 10)
+		index += 1
+	body = Control.new()
+	modal.add_child(body)
+	body.position = Vector2(12, 61)
+	body.size = Vector2(580, 144)
+	footer = _label(modal, Vector2(12, 211), Vector2(580, 19), "", 10)
+	footer.add_theme_color_override("font_color", GOLD)
+	for tab in TABS:
+		var page := Control.new()
+		body.add_child(page)
+		page.size = body.size
+		page.visible = false
+		pages[tab] = page
+	_build_inventory()
+	_build_stock()
+	_build_craft()
+	_build_workshop()
+	_build_shelter()
+	_build_allies()
+	_build_network()
+	_build_skills()
+	_build_map_settings()
+	modal.visible = false
+	_built = true
+	refresh()
+
+func _scroll(parent: Node, at: Vector2, dimensions: Vector2) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	parent.add_child(scroll)
+	scroll.position = at
+	scroll.size = dimensions
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 4)
+	scroll.add_child(list)
+	return list
+
+func _row(list: VBoxContainer, height: float = 27.0) -> Control:
+	var row := Control.new()
+	row.custom_minimum_size = Vector2(0, height)
+	list.add_child(row)
+	return row
+
+func _build_inventory() -> void:
+	var page: Control = pages.inventory
+	_label(page, Vector2.ZERO, Vector2(282, 18), "RECURSOS  /  equipadas não ocupam slots", 10)
+	var items := _scroll(page, Vector2(0, 23), Vector2(290, 121))
+	for kind in ITEM_NAMES:
+		var row := _row(items)
+		var inset: float = 0
+		if kind in ["paper", "pencil", "pen", "map"]:
+			item_icons[kind] = _item_icon(row, Vector2(0, 1), Vector2(24, 24), "res://assets/cartography/" + str(kind) + ".svg")
+			inset = 28
+		inventory_counts[kind] = _label(row, Vector2(inset, 3), Vector2(150 - inset, 21))
+		if kind in ["food", "water", "medicine", "cure"]:
+			consume_buttons[kind] = _button(row, Vector2(154, 0), Vector2(48, 25), "Usar", _invoke.bind("consume", [kind]))
+		transfer_buttons[kind] = _button(row, Vector2(207, 0), Vector2(64, 25), "Passar 1", _invoke.bind("transfer_nearest", [kind]))
+	_label(page, Vector2(306, 0), Vector2(274, 18), "ARMAS EQUIPADAS", 10)
+	weapon_labels.melee = _label(page, Vector2(306, 23), Vector2(274, 48))
+	weapon_labels.firearm = _label(page, Vector2(306, 75), Vector2(274, 48))
+	_label(page, Vector2(306, 126), Vector2(274, 18), "Passar: aliado próximo • 1 unidade por ação", 10)
+
+func _invoke(method: String, arguments: Array = []) -> void:
+	if world == null or not world.has_method(method):
+		push_error("Campaign HUD: root callback missing: " + method)
+		if notice_label != null:
+			_refresh_notice()
+			_show_notice("Ação indisponível: callback " + method)
+		return
+	world.callv(method, arguments)
+	refresh()
+
+func _build_craft() -> void:
+	var page: Control = pages.craft
+	var card := _panel(page, Vector2.ZERO, Vector2(580, 140))
+	craft_recipe_thumbnail = _item_icon(card, Vector2(8, 7), Vector2(98, 72), "res://assets/cartography/recipe.svg")
+	_label(card, Vector2(118, 7), Vector2(450, 23), "MAPA  /  cartografia pessoal", 13)
+	_label(card, Vector2(118, 32), Vector2(450, 20), "Papel + lápis OU caneta · criação instantânea", 11)
+	_label(card, Vector2(118, 52), Vector2(450, 18), "Quantidades finais em aberto; receita existente preservada.", 10)
+	craft_materials = _label(card, Vector2(12, 75), Vector2(550, 18), "", 10)
+	_label(card, Vector2(12, 89), Vector2(355, 40), "Fabrique em qualquer lugar. Carregue o mapa\npara consultar e registrar suas anotações.", 10)
+	craft_map_button = _button(card, Vector2(387, 98), Vector2(180, 28), "Fabricar mapa", _invoke.bind("craft_map", []))
+	craft_map_button.tooltip_text = "O protótipo preserva a receita existente (1 papel + 1 lápis ou caneta). Quantidades finais ainda não definidas."
+
+func _item_icon(parent: Node, at: Vector2, dimensions: Vector2, path: String) -> TextureRect:
+	var icon := TextureRect.new()
+	parent.add_child(icon)
+	icon.position = at
+	icon.size = dimensions
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists(path): icon.texture = load(path)
+	return icon
+
+func _build_map_settings() -> void:
+	var page := Control.new()
+	body.add_child(page)
+	page.size = body.size
+	page.visible = false
+	pages.settings = page
+	_label(page, Vector2(12, 10), Vector2(550, 23), "CONFIGURAÇÕES  /  minimapa", 13)
+	_label(page, Vector2(12, 43), Vector2(550, 20), "Orientação pessoal · salva com o personagem", 11)
+	minimap_orientation = OptionButton.new()
+	page.add_child(minimap_orientation)
+	minimap_orientation.position = Vector2(12, 75)
+	minimap_orientation.size = Vector2(300, 30)
+	minimap_orientation.add_theme_font_size_override("font_size", 12)
+	minimap_orientation.add_item("Girar com o personagem")
+	minimap_orientation.add_item("Norte para cima")
+	minimap_orientation.item_selected.connect(func(index: int): _invoke("set_minimap_orientation", [index == 0]))
+	_label(page, Vector2(12, 113), Vector2(550, 22), "O mapa-múndi permanece sempre com o norte para cima.", 11)
+
+func _refresh_craft() -> void:
+	var s = world.session
+	craft_materials.text = "NA MOCHILA  /  Papel ×%d • Lápis ×%d • Caneta ×%d • Mapa ×%d" % [s.inventory.get("paper", 0), s.inventory.get("pencil", 0), s.inventory.get("pen", 0), s.inventory.get("map", 0)]
+	# Legacy fixtures are denied, never given an implicit map or free recipe.
+	craft_map_button.disabled = not s.has_method("can_craft_map") or not s.can_craft_map()
+	if _is_developer_mode():
+		craft_map_button.disabled = s.permadead or s.health <= 0 or s.bag_count() >= s.capacity or _has_carried_map()
+		craft_map_button.text = "Mapa disponível ✓" if _has_carried_map() else "Fabricar mapa · DEV"
+	else:
+		craft_map_button.text = "Fabricar mapa"
+
+func _build_workshop() -> void:
+	var page: Control = pages.workshop
+	workshop_stock = _label(page, Vector2.ZERO, Vector2(580, 20))
+	workshop_stock.size.x = 426
+	shelter_open_button = _button(page, Vector2(434, 0), Vector2(146, 23), "Abrigo [H] →", show_tab.bind("shelter"))
+	for i in range(2):
+		var kind: String = ["melee", "firearm"][i]
+		var x: float = i * 296
+		workshop_labels[kind] = _label(page, Vector2(x, 26), Vector2(280, 40))
+		repair_buttons[kind] = _button(page, Vector2(x, 70), Vector2(280, 25), "", _invoke.bind("repair", [kind]))
+		upgrade_buttons[kind] = _button(page, Vector2(x, 100), Vector2(280, 25), "", _invoke.bind("upgrade", [kind]))
+	expand_button = _button(modal, Vector2(342, 209), Vector2(250, 24), "", _invoke.bind("expand_storage", []))
+	expand_button.visible = false
+
+func _build_shelter() -> void:
+	var page := Control.new()
+	body.add_child(page)
+	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	page.visible = false
+	pages.shelter = page
+	shelter_list = _scroll(page, Vector2.ZERO, body.size)
+	shelter_scroll = shelter_list.get_parent()
+	shelter_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shelter_list.add_theme_constant_override("separation", 7)
+	shelter_title_label = _shelter_label(13)
+	shelter_shared_label = _shelter_label()
+	shelter_progress_label = _shelter_label()
+	shelter_bed_label = _shelter_label()
+	shelter_reason_label = _shelter_label()
+	shelter_reason_label.add_theme_color_override("font_color", GOLD)
+	shelter_recipe_label = _shelter_label()
+	_shelter_button_row({"craft_bed": "Fabricar cama", "place_bed": "Colocar cama", "pickup_bed": "Recolher cama"})
+	_shelter_button_row({"activate_shelter": "Ativar abrigo"})
+	# Reuse the existing action row; legacy fixtures retain exactly its old layout.
+	ally_open_button = _button(shelter_buttons.activate_shelter.get_parent(), Vector2.ZERO, Vector2.ZERO, "Aliados NPC [J] →", show_tab.bind("allies"))
+	ally_open_button.custom_minimum_size.y = 27
+	ally_open_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ally_open_button.visible = _has_ally_api()
+	shelter_entry_label = _shelter_label()
+	_shelter_button_row({"reinforce_entry": "Reforçar entrada • 1 sucata", "repair_barricade": "Reparar barricada"})
+	shelter_abandon_label = _shelter_label()
+	# Reserve the confirmation copy height so its button never jumps off the pointer.
+	shelter_abandon_label.custom_minimum_size.y = 58
+	_shelter_button_row({"abandon_shelter": "Abandonar abrigo"})
+
+
+func _has_ally_api() -> bool:
+	return world != null and world.has_method("ally_context") and world.has_method("ally_action")
+
+func _build_allies() -> void:
+	var page := Control.new()
+	body.add_child(page)
+	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	page.visible = false
+	pages.allies = page
+	ally_provisional_label = _label(page, Vector2.ZERO, Vector2(580, 18), "VISUAL E PRAZOS PROVISÓRIOS · sem recrutamento/especialidades", 10)
+	ally_provisional_label.add_theme_color_override("font_color", GOLD)
+	ally_summary_label = _label(page, Vector2(0, 18), Vector2(580, 18), "", 10)
+	ally_list = _scroll(page, Vector2(0, 38), Vector2(580, 106))
+	ally_scroll = ally_list.get_parent()
+	ally_empty_label = _label(ally_list, Vector2.ZERO, Vector2.ZERO, "Nenhum aliado NPC registrado; recrutamento ainda não implementado", 11)
+	ally_empty_label.clip_text = false
+	ally_empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ally_empty_label.custom_minimum_size.y = 34
+
+func _refresh_allies() -> void:
+	var c: Dictionary = world.ally_context()
+	ally_summary_label.text = "%s · Eventos de viagem %s" % ["Abrigo ativo" if c.get("has_shelter", false) else "Sem abrigo ativo", "habilitados" if c.get("events_enabled", false) else "desabilitados"]
+	var ids: Array[String] = []
+	for record: Dictionary in c.get("rows", []):
+		var id := str(record.get("id", ""))
+		if not id.is_empty() and not ids.has(id):
+			ids.append(id)
+	# Keep existing controls alive across ordinary refreshes and permission changes.
+	if ids != _ally_ids:
+		for row: Dictionary in ally_rows.values():
+			ally_list.remove_child(row.card)
+			row.card.queue_free()
+		ally_rows.clear()
+		ally_buttons.clear()
+		_ally_ids = ids
+		for id in ids:
+			_build_ally_row(id)
+	ally_empty_label.visible = ids.is_empty()
+	for record: Dictionary in c.get("rows", []):
+		var id := str(record.get("id", ""))
+		if not ally_rows.has(id):
+			continue
+		var row: Dictionary = ally_rows[id]
+		var state := str(record.get("state", ""))
+		var state_text: String = {"travelling": "Em viagem", "traveling": "Em viagem", "at_shelter": "No abrigo", "following": "Acompanhando", "to_shelter": "Rumo ao abrigo", "waiting": "No abrigo", "returning": "Voltando ao grupo", "trapped": "Encurralado", "kidnapped": "Sequestrado", "dead": "Morto", "stranded": "Aguarda resgate", "idle": "Parado"}.get(state, state.replace("_", " "))
+		row.title.text = str(record.get("name", id)) + " · " + state_text
+		var remaining := float(record.get("remaining", 0.0))
+		row.status.text = "%s · %s%s" % [str(record.get("status", "")), "Próximo" if record.get("nearby", false) else "Distante", " · %.0f s restantes" % remaining if remaining > 0.0 else ""]
+		var approx := str(record.get("approx", ""))
+		var sos: bool = record.get("can_rescue", false) or state in ["trapped", "kidnapped", "stranded", "sos", "distress", "needs_rescue", "awaiting_rescue"]
+		row.location.text = ("SOS · " if sos else "") + ("Local aproximado: " + approx if not approx.is_empty() else "Localização aproximada não informada.")
+		row.location.add_theme_color_override("font_color", GOLD if sos else MUTED)
+		for label: Label in [row.title, row.status, row.location]:
+			label.tooltip_text = label.text
+		for action in ally_buttons[id]:
+			ally_buttons[id][action].disabled = not _ally_allowed(action, id, c)
+	var message := str(c.get("message", ""))
+	footer.text = message if not message.is_empty() else "Mundo ativo · rádio por texto, sem microfone · role a lista."
+	footer.tooltip_text = footer.text
+
+func _build_ally_row(id: String) -> void:
+	var card := _row(ally_list, 94)
+	var title := _label(card, Vector2.ZERO, Vector2(560, 18), "", 12)
+	var status := _label(card, Vector2(0, 18), Vector2(560, 18), "", 10)
+	var location := _label(card, Vector2(0, 36), Vector2(560, 28), "", 10)
+	location.add_theme_constant_override("line_spacing", 0)
+	location.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	for label: Label in [title, status, location]:
+		label.anchor_right = 1.0
+		label.offset_right = 0
+	var actions := HBoxContainer.new()
+	card.add_child(actions)
+	actions.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	actions.offset_top = 66
+	actions.offset_bottom = 92
+	actions.add_theme_constant_override("separation", 6)
+	ally_buttons[id] = {}
+	var captions := {"send": "Enviar ao abrigo", "call_local": "Chamar perto", "call_radio": "Chamar rádio", "rescue": "Resgatar"}
+	for action in captions:
+		var button := _button(actions, Vector2.ZERO, Vector2.ZERO, captions[action], _ally_request.bind(action, id))
+		button.custom_minimum_size = Vector2(0, 26)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.disabled = true
+		if action == "call_radio":
+			button.tooltip_text = "Chamada de texto pelo rádio; não ativa o microfone."
+		ally_buttons[id][action] = button
+	ally_rows[id] = {"card": card, "title": title, "status": status, "location": location}
+
+func _ally_allowed(action: String, id: String, c: Dictionary) -> bool:
+	if not _has_ally_api() or id.is_empty():
+		return false
+	var flag: String = {"send": "can_send", "call_local": "can_call_local", "call_radio": "can_call_radio", "rescue": "can_rescue"}.get(action, "")
+	if flag.is_empty():
+		return false
+	for record: Dictionary in c.get("rows", []):
+		if str(record.get("id", "")) == id:
+			return bool(record.get(flag, false))
+	return false
+
+func _ally_request(action: String, id: String) -> void:
+	# Displayed permission is never a reservation; reconsult this exact identity.
+	if not _has_ally_api() or not _ally_allowed(action, id, world.ally_context()):
+		refresh()
+		return
+	_invoke("ally_action", [action, id])
+
+func _shelter_label(font_size: int = 11) -> Label:
+	var label := _label(shelter_list, Vector2.ZERO, Vector2.ZERO, "", font_size)
+	label.clip_text = false
+	label.custom_minimum_size.y = 18
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return label
+
+func _shelter_button_row(actions: Dictionary) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	shelter_list.add_child(row)
+	for op in actions:
+		var button := _button(row, Vector2.ZERO, Vector2.ZERO, actions[op], _shelter_request.bind(op))
+		button.custom_minimum_size = Vector2(0, 27)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.disabled = true
+		shelter_buttons[op] = button
+
+func _shelter_context() -> Dictionary:
+	# Old HUD fixtures intentionally omit the new root protocol.
+	if world == null or not world.has_method("shelter_context"):
+		return {}
+	return world.shelter_context()
+
+func _shelter_actor_ready() -> bool:
+	return world != null and not world.finished and not world.session.permadead and world.session.health > 0 and world.local_record().get("status", "active") == "active"
+
+func _shelter_allowed(op: String, c: Dictionary) -> bool:
+	if not _shelter_actor_ready() or not world.has_method("shelter_action"):
+		return false
+	match op:
+		"craft_bed": return bool(c.get("can_craft_bed", false)) and not c.get("bed_recipe", {}).is_empty()
+		"place_bed": return bool(c.get("can_place", false))
+		"pickup_bed": return bool(c.get("can_pickup", false))
+		"activate_shelter": return bool(c.get("can_activate", false))
+		"abandon_shelter": return bool(c.get("can_abandon", false)) and int(c.get("stash_count", -1)) == 0
+		"reinforce_entry": return bool(c.get("can_reinforce", false)) and not str(c.get("entry_id", "")).is_empty()
+		"repair_barricade": return bool(c.get("can_repair", false)) and not c.get("entry_attacked", false) and not str(c.get("entry_id", "")).is_empty() and not c.get("repair_recipe", {}).is_empty()
+	return false
+
+func _shelter_request(op: String) -> void:
+	# Query authority again at the click, not just at presentation time.
+	var c := _shelter_context()
+	if not _shelter_allowed(op, c):
+		_shelter_abandon_confirmation.clear()
+		refresh()
+		return
+	if op == "abandon_shelter" and _shelter_abandon_confirmation != _shelter_abandon_key(c):
+		_shelter_abandon_confirmation = _shelter_abandon_key(c)
+		refresh()
+		return
+	_shelter_abandon_confirmation.clear()
+	_invoke("shelter_action", [op])
+
+func _shelter_abandon_key(c: Dictionary) -> Dictionary:
+	return {"building": c.get("building"), "shared_active_title": c.get("shared_active_title"), "active": c.get("active"), "bed": c.get("bed"), "stash_count": c.get("stash_count")}
+
+func _shelter_recipe_text(title: String, recipe: Dictionary) -> String:
+	if recipe.is_empty():
+		return title + ": receita pendente de configuração; ação bloqueada."
+	var costs: Array[String] = []
+	for kind in recipe:
+		costs.append("%s ×%s" % [ITEM_NAMES.get(kind, kind), str(recipe[kind])])
+	return title + ": " + " + ".join(costs)
+
+func _refresh_shelter() -> void:
+	var c := _shelter_context()
+	if not _shelter_allowed("abandon_shelter", c) or _shelter_abandon_confirmation != _shelter_abandon_key(c):
+		_shelter_abandon_confirmation.clear()
+	shelter_title_label.text = "PRÉDIO  /  " + str(c.get("title", "Entre em um prédio para inspecionar"))
+	var shared := str(c.get("shared_active_title", ""))
+	shelter_shared_label.text = "ABRIGO DA EQUIPE  /  " + (shared if not shared.is_empty() else "Nenhum ativo")
+	var infected: Variant = c.get("infected", false)
+	var threat_text: String = "Há infectados presentes" if infected is bool and infected else "%d infectados presentes" % int(infected) if not infected is bool and int(infected) > 0 else "Sem infectados presentes"
+	shelter_progress_label.text = "Cômodos verificados %d/%d • %s" % [int(c.get("checked", 0)), int(c.get("total", 0)), threat_text]
+	shelter_bed_label.text = "%s • Na mochila ×%d • %s" % ["Cama colocada" if c.get("bed", false) else "Cama ausente", int(c.get("bed_count", 0)), "ABRIGO ATIVO" if c.get("active", false) else "Prédio não ativado"]
+	shelter_reason_label.text = str(c.get("reason", "Aproxime-se de um prédio; ações indisponíveis."))
+	shelter_recipe_label.text = _shelter_recipe_text("Cama", c.get("bed_recipe", {})) + "\n" + _shelter_recipe_text("Reparo", c.get("repair_recipe", {}))
+	shelter_entry_label.text = "ENTRADAS  /  Reforçar é opcional e não impede ativar o abrigo.\nAproxime-se da entrada que deseja reforçar ou reparar."
+	var entry := str(c.get("entry_id", ""))
+	if not entry.is_empty():
+		shelter_entry_label.text = "ENTRADA MAIS PRÓXIMA  /  %s • HP %.0f/100 • %s\nReforço opcional; entradas sem reforço continuam vulneráveis.%s" % [entry, float(c.get("entry_health", 0)), "Reforçada" if c.get("entry_reinforced", false) else "Vulnerável", "\nSob ataque: reparo bloqueado até cessar o ataque nesta entrada." if c.get("entry_attacked", false) else ""]
+	shelter_abandon_label.text = "Abandonar exige depósito vazio; devolve a cama à mochila e mantém as barricadas."
+	if int(c.get("stash_count", 0)) > 0:
+		shelter_abandon_label.text = "Abandono bloqueado: retire todos os %d itens do depósito da equipe. A cama será devolvida; barricadas permanecem." % int(c.stash_count)
+	if not _shelter_abandon_confirmation.is_empty():
+		shelter_abandon_label.text = "CONFIRMAR ABANDONO? A equipe perde este abrigo ativo; a cama volta à mochila. Barricadas permanecem. Clique novamente para confirmar."
+	shelter_buttons.abandon_shelter.text = "Confirmar abandono do abrigo" if not _shelter_abandon_confirmation.is_empty() else "Abandonar abrigo"
+	if not _shelter_actor_ready():
+		shelter_reason_label.text = "Ações bloqueadas: morte ou sobrevivente indisponível. O abrigo da equipe é preservado."
+	for op in shelter_buttons:
+		shelter_buttons[op].disabled = not _shelter_allowed(op, c)
+	if c.has("barricade_recipe"):
+		shelter_buttons.reinforce_entry.text = "Reforçar entrada • " + _shelter_recipe_text("", c.barricade_recipe).trim_prefix(": ")
+
+func _refresh_workshop() -> void:
+	var s = world.session
+	var developer := _is_developer_mode()
+	var available: bool = (developer or (s.shelter_built and s.in_shelter)) and not s.permadead
+	var scrap: int = s.stash.get("scrap", 0)
+	workshop_stock.text = "DEV  /  reparos grátis em qualquer lugar • restaura 100%" if developer else "SUCATA NO DEPÓSITO %d  /  reparo proporcional • restaura 100%%" % scrap
+	for kind in repair_buttons:
+		var exists: bool = s.has_weapon(kind)
+		var cost: int = s.repair_cost(kind)
+		workshop_labels[kind].text = "%s\nDurabilidade %d%% • manuseio %s" % [s.weapons[kind].title, s.weapon_durability(kind), "aprimorado" if s.weapons[kind].handling > 0 else "padrão"] if exists else "SEM ARMA / DESTRUÍDA\nObtenha uma nova; a antiga não pode ser reparada."
+		repair_buttons[kind].text = "Reparar • %d sucata" % cost if exists else "Destruída • reparo indisponível"
+		if developer and exists:
+			repair_buttons[kind].text = "Reparar · grátis (DEV)"
+		repair_buttons[kind].disabled = not available or not exists or s.weapon_durability(kind) >= 100 or (not developer and (cost == 0 or scrap < cost))
+		var upgraded: bool = exists and s.weapons[kind].handling > 0
+		upgrade_buttons[kind].text = "Manuseio aplicado ✓" if upgraded else "Manuseio desta arma • 4 sucata"
+		upgrade_buttons[kind].disabled = not available or not exists or upgraded or scrap < 4
+	var expansion: int = s.storage_expansion_cost()
+	expand_button.text = "Depósito no nível máximo" if expansion == 0 else "Ampliar depósito • %d sucata" % expansion
+	expand_button.disabled = not available or expansion == 0 or scrap < expansion
+
+func show_tab(tab: String) -> void:
+	if tab == "allies" and not _has_ally_api():
+		return
+	if not TABS.has(tab) and tab not in ["map", "settings", "shelter", "allies"]:
+		push_error("Campaign HUD: unknown tab: " + tab)
+		return
+	if not _built:
+		return
+	if tab == "map" and not _has_carried_map():
+		_refresh_notice()
+		_map_access_denied = true
+		_show_notice("Fabrique e carregue um mapa em Criação para consultar e registrar.")
+		refresh()
+		return
+	_map_access_denied = false
+	if tab != "shelter":
+		_shelter_abandon_confirmation.clear()
+	active_tab = tab
+	if tab == "stock" and not _transfer_prepared:
+		prepare_transfer()
+	modal.visible = tab != "map"
+	for key in pages:
+		pages[key].visible = key == tab
+	for key in nav_buttons:
+		nav_buttons[key].modulate = GOLD if key == tab else Color.WHITE
+	panels_changed.emit(tab)
+	refresh()
+
+func close_panels() -> void:
+	_shelter_abandon_confirmation.clear()
+	active_tab = ""
+	if modal != null:
+		modal.visible = false
+	if map_panel != null:
+		map_panel.visible = false
+	panels_changed.emit("")
+	refresh()
+
+func prepare_transfer() -> void:
+	if world == null or world.session == null or not _built:
+		return
+	if not _transfer_prepared:
+		_sync_quantities = true
+		for kind in quantity_inputs:
+			quantity_inputs[kind].max_value = int(world.session.inventory.get(kind, 0))
+			quantity_inputs[kind].value = int(world.session.inventory.get(kind, 0))
+		_sync_quantities = false
+		_transfer_prepared = true
+	_refresh_stock()
+
+func _build_skills() -> void:
+	if world == null or world.session == null:
+		push_error("Campaign HUD requires world.session before entering the tree")
+		return
+	_skill_definitions = world.session.get_script().get_script_constant_map().get("SKILLS", {})
+	var page: Control = pages.skills
+	var index := 0
+	for tree in TREES:
+		skill_tree_buttons[tree] = _button(page, Vector2(index * 146, 0), Vector2(141, 25), TREES[tree], show_skill_tree.bind(tree))
+		skill_lists[tree] = _scroll(page, Vector2(0, 31), Vector2(580, 113))
+		index += 1
+	for id in _skill_definitions:
+		var definition: Dictionary = _skill_definitions[id]
+		var tree: String = definition.get("tree", String(id).get_slice("_", 0))
+		if not skill_lists.has(tree):
+			push_error("Campaign HUD: unsupported skill tree for " + String(id))
+			continue
+		var row := _row(skill_lists[tree], 82)
+		var card := _panel(row, Vector2.ZERO, Vector2(560, 78))
+		_label(card, Vector2(7, 1), Vector2(425, 20), definition.title, 12)
+		var description := _label(card, Vector2(7, 26), Vector2(547, 25), definition.description, 10)
+		description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		skill_requirements[id] = _label(card, Vector2(7, 51), Vector2(547, 23), "", 10)
+		skill_requirements[id].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var manual: String = definition.get("manual", "")
+		var callback := _invoke.bind("buy_skill", [id]) if manual.is_empty() else _invoke.bind("study_manual", [manual])
+		skill_buttons[id] = _button(card, Vector2(434, 3), Vector2(119, 24), "", callback)
+		skill_buttons[id].tooltip_text = String(id) + "\n" + String(definition.description)
+	show_skill_tree(active_skill_tree)
+
+func show_skill_tree(tree: String) -> void:
+	if not skill_lists.has(tree):
+		push_error("Campaign HUD: unknown skill tree: " + tree)
+		return
+	active_skill_tree = tree
+	for id in skill_lists:
+		skill_lists[id].get_parent().visible = id == tree
+		skill_tree_buttons[id].modulate = GOLD if id == tree else Color.WHITE
+	if _built:
+		_refresh_skills()
+
+func _refresh_skills() -> void:
+	var s = world.session
+	for id in skill_buttons:
+		var definition: Dictionary = _skill_definitions[id]
+		var learned: bool = s.has_skill(id)
+		var ready := true
+		var requirements: Array[String] = []
+		for prerequisite in definition.get("prerequisites", []):
+			var acquired: bool = s.has_skill(prerequisite)
+			ready = ready and acquired
+			requirements.append(("✓ " if acquired else "○ ") + String(_skill_definitions.get(prerequisite, {}).get("title", prerequisite)))
+		var manual: String = definition.get("manual", "")
+		if not manual.is_empty():
+			var available: int = int(s.stash.get(manual, 0))
+			ready = ready and available > 0 and s.shelter_built and s.in_shelter
+			requirements.append("%s no depósito ×%d • estudar dentro do abrigo" % [ITEM_NAMES.get(manual, manual), available])
+			skill_buttons[id].text = "Adquirida ✓" if learned else "Estudar manual"
+		else:
+			ready = ready and s.xp >= int(definition.cost)
+			skill_buttons[id].text = "Adquirida ✓" if learned else "Aprender • %d XP" % definition.cost
+		skill_requirements[id].text = "Requer: " + " + ".join(requirements) if not requirements.is_empty() else "Sem pré-requisito • habilidade do sobrevivente"
+		skill_requirements[id].add_theme_color_override("font_color", MUTED if learned else GOLD if not ready else INK)
+		skill_buttons[id].disabled = learned or not ready or s.permadead
+
+func _line_input(parent: Node, at: Vector2, dimensions: Vector2, hint: String) -> LineEdit:
+	var field := LineEdit.new()
+	parent.add_child(field)
+	field.position = at
+	field.size = dimensions
+	field.placeholder_text = hint
+	field.add_theme_font_size_override("font_size", 11)
+	field.add_theme_color_override("font_color", INK)
+	return field
+
+func _build_network() -> void:
+	var page: Control = pages.network
+	network_status = _label(page, Vector2.ZERO, Vector2(580, 18), "PRIVADA • ATÉ 8 SOBREVIVENTES", 10)
+	_label(page, Vector2(0, 30), Vector2(24, 20), "IP", 10)
+	address_input = _line_input(page, Vector2(28, 25), Vector2(262, 26), "IP real do anfitrião / convite")
+	address_input.max_length = 45
+	address_input.tooltip_text = "Para entrar: IP do anfitrião. Para copiar convite: seu IP acessível aos convidados. UDP deve estar liberado."
+	_label(page, Vector2(0, 59), Vector2(38, 20), "Porta", 10)
+	port_input = SpinBox.new()
+	page.add_child(port_input)
+	port_input.position = Vector2(40, 55)
+	port_input.size = Vector2(86, 26)
+	port_input.min_value = 1
+	port_input.max_value = 65535
+	port_input.step = 1
+	port_input.value = 27970
+	port_input.add_theme_font_size_override("font_size", 11)
+	port_input.get_line_edit().add_theme_font_size_override("font_size", 11)
+	code_input = _line_input(page, Vector2(134, 55), Vector2(156, 26), "Código privado")
+	code_input.max_length = 128
+	host_button = _button(page, Vector2(0, 86), Vector2(92, 25), "Hospedar", _network_action.bind("host"))
+	join_button = _button(page, Vector2(99, 86), Vector2(92, 25), "Entrar", _network_action.bind("join"))
+	invite_button = _button(page, Vector2(198, 86), Vector2(92, 25), "Convite", _network_action.bind("invite"))
+	disconnect_button = _button(page, Vector2(0, 116), Vector2(290, 25), "Desconectar • personagem permanece", _invoke.bind("disconnect_session", []))
+	microphone_button = _button(page, Vector2(306, 25), Vector2(274, 26), "Ativar microfone (opcional)", _toggle_microphone)
+	radio_button = _button(page, Vector2(306, 55), Vector2(274, 26), "", _invoke.bind("toggle_radio", []))
+	voice_label = _label(page, Vector2(306, 87), Vector2(274, 57), "", 10)
+	voice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+func _voice_capture_active() -> bool:
+	if world == null or world.voice == null:
+		return false
+	# Capture status is not transmission status. Accept the public compatibility name.
+	for property in world.voice.get_property_list():
+		if property.name in ["capturing", "capture_enabled"]:
+			return bool(world.voice.get(property.name))
+	return false
+
+func _toggle_microphone() -> void:
+	if _voice_capture_active():
+		if not world.voice.has_method("stop_capture"):
+			push_error("Campaign HUD: voice.stop_capture is required to revoke consent")
+			return
+		world.voice.stop_capture()
+		refresh()
+	else:
+		_invoke("enable_microphone", [])
+
+func _network_action(action: String) -> void:
+	network_feedback = ""
+	var address := address_input.text.strip_edges()
+	var code := code_input.text
+	var port := int(port_input.value)
+	if action in ["join", "invite"] and not address.is_valid_ip_address():
+		network_feedback = "Informe um IP IPv4/IPv6 válido; não use um endereço inventado."
+	elif action == "join" and code.strip_edges().is_empty():
+		network_feedback = "Informe o código privado recebido do anfitrião."
+	elif action == "host":
+		_invoke("host_private", [port, code])
+	elif action == "join":
+		_invoke("join_private", [address, port, code])
+	elif action == "invite":
+		_invoke("copy_invite", [address])
+	refresh()
+
+func _refresh_network() -> void:
+	var s = world.session
+	var online: bool = world.network != null and world.network.active
+	var count: int = world.network.peers.size() if online else 1
+	var role := "ANFITRIÃO" if online and world.network.is_host else "CONECTADO" if online else "SOLO"
+	network_status.text = "%s  •  %d/8 SOBREVIVENTES  •  IP + porta UDP + código privado" % [role, count]
+	# Capture is never started here, nor when opening any panel.
+	var transmitting: bool = world.voice != null and world.voice.transmitting
+	var capturing: bool = _voice_capture_active()
+	microphone_button.text = "Microfone ativo • desativar" if capturing else "Ativar microfone (opcional)"
+	voice_label.text = "V segurar: proximidade • B segurar: rádio\n%s\nRádio nos dois lados • carga só ao transmitir" % ("TRANSMITINDO" if transmitting else "Sem transmissão • microfone só por opção")
+	radio_button.text = "%s rádio • carga %d%%" % ["Desligar" if s.radio_on else "Ligar", s.radio_charge]
+	radio_button.disabled = not s.radio_on and (int(s.inventory.get("radio", 0)) <= 0 or s.radio_charge <= 0)
+	host_button.disabled = online
+	join_button.disabled = online
+	invite_button.disabled = not online or not world.network.is_host
+	disconnect_button.disabled = not online
+
+func _build_stock() -> void:
+	var page: Control = pages.stock
+	stock_title = _label(page, Vector2.ZERO, Vector2(580, 20), "", 11)
+	var list := _scroll(page, Vector2(0, 25), Vector2(290, 119))
+	for kind in ITEM_NAMES:
+		var row := _row(list)
+		stock_counts[kind] = _label(row, Vector2(0, 3), Vector2(150, 21), "", 10)
+		var spin := SpinBox.new()
+		row.add_child(spin)
+		spin.position = Vector2(145, 0)
+		spin.get_line_edit().add_theme_font_size_override("font_size", 11)
+		spin.size = Vector2(76, 25)
+		spin.step = 1
+		spin.min_value = 0
+		spin.max_value = 0
+		spin.add_theme_font_size_override("font_size", 11)
+		spin.value_changed.connect(func(_value):
+			if not _sync_quantities:
+				_refresh_stock())
+		quantity_inputs[kind] = spin
+		withdraw_buttons[kind] = _button(row, Vector2(225, 0), Vector2(47, 25), "Ret. 1", _invoke.bind("withdraw", [kind]))
+		withdraw_buttons[kind].tooltip_text = "Retirar 1 " + String(ITEM_NAMES[kind]) + " do depósito"
+	var review_list := _scroll(page, Vector2(306, 25), Vector2(274, 119))
+	review_label = _label(review_list, Vector2.ZERO, Vector2(250, 100), "", 11)
+	review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	review_label.custom_minimum_size = Vector2(250, 0)
+	confirm_button = _button(modal, Vector2(402, 209), Vector2(190, 24), "Confirmar depósito", _confirm_deposit)
+	confirm_button.visible = false
+
+func selected_quantities() -> Dictionary:
+	var selection: Dictionary = {}
+	for kind in quantity_inputs:
+		if quantity_inputs[kind].value > 0:
+			selection[kind] = int(quantity_inputs[kind].value)
+	return selection
+
+func _confirm_deposit() -> void:
+	# Never rely on a prior preview as a reservation: root validates current authority.
+	_invoke("confirm_deposit", [selected_quantities()])
+
+func _refresh_stock() -> void:
+	if world == null or not _built:
+		return
+	var s = world.session
+	_sync_quantities = true
+	for kind in quantity_inputs:
+		quantity_inputs[kind].max_value = int(s.inventory.get(kind, 0))
+		stock_counts[kind].text = "%s  %d → %d" % [ITEM_NAMES[kind], s.inventory.get(kind, 0), s.stash.get(kind, 0)]
+		stock_counts[kind].tooltip_text = stock_counts[kind].text
+		withdraw_buttons[kind].disabled = not s.shelter_built or not s.in_shelter or s.permadead or s.bag_count() >= s.capacity or int(s.stash.get(kind, 0)) == 0
+	_sync_quantities = false
+	deposit_preview = s.preview_deposit(selected_quantities())
+	stock_title.text = "DEPÓSITO %d/%d slots  /  mochila → guardado  /  escolha quantidades" % [s.stash_count(), s.stash_capacity()]
+	var lines: Array[String] = ["ENTRA NO DEPÓSITO"]
+	var total := 0
+	for kind in deposit_preview.accepted:
+		var count: int = deposit_preview.accepted[kind]
+		total += count
+		lines.append("%s ×%d" % [ITEM_NAMES.get(kind, kind), count])
+	if total == 0:
+		lines.append("Nenhum item cabe nesta seleção.")
+	if not deposit_preview.excess.is_empty():
+		lines.append("EXCEDENTE FICA NA MOCHILA:")
+		for kind in deposit_preview.excess:
+			lines.append("%s ×%d" % [ITEM_NAMES.get(kind, kind), deposit_preview.excess[kind]])
+		lines.append("O excedente permanece na mochila.")
+	if not s.shelter_built or not s.in_shelter:
+		lines.append("Construa e entre no abrigo para depositar.")
+	review_label.text = "\n".join(lines)
+	# A clipped/autowrapped Label inside VBox can otherwise collapse to zero height.
+	review_label.custom_minimum_size.y = maxf(100.0, lines.size() * 16.0)
+	confirm_button.disabled = total == 0 or not s.shelter_built or not s.in_shelter or s.permadead
+
+func _ensure_maps() -> void:
+	if minimap != null or not ResourceLoader.exists("res://codigo/mundo/campaign_map_view.gd"):
+		return
+	var script = load("res://codigo/mundo/campaign_map_view.gd")
+	minimap = script.new()
+	add_child(minimap)
+	minimap.minimap = true
+	minimap.position = Vector2(527, 76)
+	minimap.size = Vector2(105, 105)
+	# Under menus, not on top of their controls. The shell stays available in play.
+	move_child(minimap, 0)
+	map_settings_button = _button(self, Vector2(605, 183), Vector2(27, 24), "⚙", show_tab.bind("settings"))
+	map_settings_button.tooltip_text = "Configurações do minimapa"
+	map_panel = script.new()
+	add_child(map_panel)
+	map_panel.position = Vector2(12, 16)
+	map_panel.size = Vector2(616, 328)
+	_button(map_panel, Vector2(573, 3), Vector2(30, 23), "×", close_panels)
+	if map_panel.has_signal("close_requested"):
+		map_panel.connect("close_requested", close_panels)
+
+func _has_carried_map() -> bool:
+	return world != null and world.session != null and world.session.has_method("has_map") and world.session.has_map()
+
+func _refresh_compass() -> void:
+	compass.visible = false
+	compass.direction = Vector2.ZERO
+	if not _has_carried_map() or not active_tab.is_empty() or world.player == null:
+		return
+	var model = world.local_record().get("map")
+	if model == null or not model.has_method("has_active_destination") or not model.has_active_destination():
+		return
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return
+	var origin: Vector3 = world.player.global_position
+	var direction: Vector2 = model.destination_direction(origin)
+	if direction.is_zero_approx():
+		return
+	# Project a short local displacement, not a distant point behind the camera.
+	var projected := camera.unproject_position(origin + Vector3(direction.x, 0, direction.y)) - camera.unproject_position(origin)
+	if not projected.is_finite() or projected.is_zero_approx():
+		return
+	compass.direction = projected.normalized()
+	compass.visible = true
+	compass.queue_redraw()
+
+func _refresh_maps() -> void:
+	_ensure_maps()
+	if minimap == null:
+		return
+	if not _has_carried_map():
+		map_panel.visible = false
+		if active_tab == "map":
+			close_panels()
+	var record: Dictionary = world.local_record()
+	var model = record.get("map")
+	var heading := 0.0
+	if world.player != null:
+		var aim = world.player.get("aim_direction")
+		heading = atan2(-aim.x, -aim.z) if aim is Vector3 and aim.length_squared() > 0.001 else world.player.rotation.y
+	for view in [minimap, map_panel]:
+		view.model = model
+		view.has_physical_map = _has_carried_map()
+		view.player_position = world.player.global_position if world.player != null else Vector3.ZERO
+		view.heading = heading
+		view.minute = world.session.minute
+		view.refresh()
+	minimap.visible = true
+	map_settings_button.visible = active_tab.is_empty()
+	map_panel.visible = active_tab == "map"
+	if minimap_orientation != null and model != null:
+		minimap_orientation.select(0 if model.get("minimap_rotates") == true else 1)
+
+func _refresh_help() -> void:
+	var record: Dictionary = world.local_record()
+	if world.finished:
+		help_label.text = "CAMPANHA ENCERRADA • [N] duas vezes: outra campanha do zero\nO checkpoint anterior é preservado • [F5] salvar encerramento"
+	elif world.paused:
+		help_label.text = "PAUSADO • [Esc] continuar\nO tempo e as ameaças estão parados."
+	elif active_tab == "skills":
+		help_label.text = "HABILIDADES • campanha pausada • [K] ou [Esc] voltar\nQuatro árvores • role a lista • pré-requisitos, custo e manuais em cada habilidade"
+	elif record.get("status", "active") == "downed":
+		help_label.text = "CAÍDO • um aliado com kit deve manter [F] para reanimar\nDano ou afastamento interrompem a ajuda • o kit só é gasto na conclusão"
+	elif record.get("status", "active") == "waiting":
+		help_label.text = "AGUARDANDO RETORNO • [Enter] tentar voltar quando o local estiver livre\nO retorno está bloqueado por ameaça • aliados podem limpar a área"
+	elif record.get("status", "active") == "dead":
+		help_label.text = "MORTE DEFINITIVA • este sobrevivente não pode retornar\nA campanha continua enquanto houver outro sobrevivente recuperável"
+	elif record.get("sleeping", false):
+		help_label.text = "DORMINDO ATÉ A MANHÃ • [T] interromper • ameaças podem acordar você\nA infecção continua avançando; só o descanso no abrigo preserva fome e sede"
+	elif active_tab.is_empty() and world.combat != null and world.combat.has_method("prompt"):
+		help_label.text = world.combat.prompt() + "\nWASD mover • Shift correr • Ctrl agachar • Mouse tiro/empurrão • F interagir • I mochila • M mapa • K habilidades"
+	else:
+		help_label.text = "WASD mover • Shift correr • Ctrl agachar • Mouse tiro/empurrão • Espaço golpe • R recarga\nF interagir • H abrigo • T dormir • Q/E combate • 1–4 usar • I mochila • O equipe • M mapa • K habilidades"
+
+func refresh() -> void:
+	if not _built or world == null or world.session == null:
+		return
+	var s = world.session
+	_refresh_details()
+	ally_open_button.visible = _has_ally_api()
+	status_fields.health.text = "SAÚDE %03d" % s.health
+	status_fields.hunger.text = "COMIDA %03d" % s.hunger
+	status_fields.thirst.text = "ÁGUA %03d" % s.thirst
+	status_fields.stamina.text = "VIGOR %03d/%03d" % [s.stamina, s.stamina_limit()]
+	health_bar.value = s.health
+	food_bar.value = s.hunger
+	water_bar.value = s.thirst
+	stamina_bar.value = s.stamina
+	stamina_bar.max_value = maxf(1.0, s.stamina_limit())
+	var magazine: int = world.combat.magazine if world.combat != null else 0
+	conditions_label.text = "MOCHILA %d/%d • XP %d • PISTOLA %d/4 + %d • %s" % [s.bag_count(), s.capacity, s.xp, magazine, s.inventory.get("ammo", 0), "NO ABRIGO" if s.in_shelter else "AO RELENTO"]
+	var conditions: Array[String] = []
+	# Small HUD fixtures/legacy roots may not expose the shared condition helper.
+	if world.has_method("condition_index"):
+		conditions.append("CONDIÇÃO " + ["Calmo", "Vento", "Agitado"][world.condition_index()])
+	if s.infection > 0:
+		var stage: String = {"initial": "Inicial", "severe": "Grave", "terminal": "Terminal", "dead": "Fatal"}.get(s.infection_stage(), "")
+		conditions.append("INFECÇÃO %s %.1f%%" % [stage, s.infection])
+	elif s.immunity_minutes > 0:
+		conditions.append("IMUNIDADE")
+	else:
+		conditions.append("SAUDÁVEL")
+	conditions_label.text += "\n" + " • ".join(conditions)
+	var seed_text := "—"
+	if world.campaign != null and world.campaign.layout != null:
+		seed_text = str(world.campaign.layout.seed_value)
+	var minute := int(s.minute) % 1440
+	seed_label.text = "%02d:%02d\nSEED %s" % [minute / 60, minute % 60, seed_text]
+	_refresh_notice()
+	notice_label.position = Vector2(18, 64) if not active_tab.is_empty() else Vector2(18, 294)
+	notice_label.add_theme_font_size_override("font_size", 10 if not active_tab.is_empty() else 11)
+	notice_label.size = Vector2(604, 12) if not active_tab.is_empty() else Vector2(604, 22)
+	var warnings: Array[String] = []
+	for kind in ["melee", "firearm"]:
+		if not s.has_weapon(kind):
+			weapon_labels[kind].text = ("CORPO A CORPO" if kind == "melee" else "ARMA DE FOGO") + "\nDestruída / sem arma • obtenha outra"
+			continue
+		var weapon: Dictionary = s.weapons[kind]
+		weapon_labels[kind].text = "%s  •  %d%%\nManuseio %s • mod. só desta arma" % [weapon.title, s.weapon_durability(kind), "aprimorado" if weapon.handling > 0 else "padrão"]
+		if s.weapon_durability(kind) <= 20:
+			warnings.append(String(weapon.title))
+	warning_label.text = "⚠ Perto de quebrar: " + ", ".join(warnings) if not warnings.is_empty() else ""
+	warning_label.visible = active_tab == ""
+	if s.infection_stage() in ["severe", "terminal"]:
+		warning_label.text += (" · " if not warning_label.text.is_empty() else "") + ("INFECÇÃO FATAL" if s.infection_stage() == "terminal" else "INFECÇÃO GRAVE")
+	_refresh_critical_state()
+	for kind in inventory_counts:
+		inventory_counts[kind].text = "%s  ×%d" % [ITEM_NAMES[kind], s.inventory.get(kind, 0)]
+		transfer_buttons[kind].disabled = int(s.inventory.get(kind, 0)) == 0 or s.permadead
+		if consume_buttons.has(kind):
+			consume_buttons[kind].disabled = int(s.inventory.get(kind, 0)) == 0 or s.permadead
+	footer.text = "Mundo ativo • vulnerável. Comer/beber: caminhar sim; correr/lutar não."
+	footer.tooltip_text = ""
+	modal_title.text = "HABILIDADES  /  Campanha pausada" if active_tab == "skills" else "SOBREVIVENTE  /  O mundo continua ativo"
+	confirm_button.visible = active_tab == "stock"
+	expand_button.visible = active_tab == "workshop"
+	footer.size.x = 380 if active_tab == "stock" else 580
+	if active_tab == "stock":
+		_refresh_stock()
+		footer.text = "Revisão não reserva slots • excesso não é descartado."
+		if not s.shelter_built or not s.in_shelter:
+			footer.text = "Construa e entre no abrigo para transferir."
+	elif active_tab == "craft":
+		_refresh_craft()
+		footer.text = "DEV · criação grátis • respeita os slots da mochila." if _is_developer_mode() else "Mundo ativo • parado e vulnerável • materiais gastos ao fabricar."
+	elif active_tab == "workshop":
+		_refresh_workshop()
+		footer.size.x = 322
+		footer.text = "DEV · reparos grátis, sem abrigo." if _is_developer_mode() else "Modificação se perde se a arma quebrar." if s.in_shelter else "Construa e entre no abrigo para usar a oficina."
+	elif active_tab == "shelter":
+		_refresh_shelter()
+		modal_title.text = "ABRIGO  /  Compartilhado por toda a equipe"
+		footer.text = "Mundo ativo • você continua vulnerável. Role para ver todas as ações."
+	elif active_tab == "network":
+		_refresh_network()
+		footer.text = network_feedback if not network_feedback.is_empty() else "Rede confiável/LAN/VPN • sem relay/NAT • sem migração do anfitrião."
+	elif active_tab == "allies":
+		_refresh_allies()
+		modal_title.text = "ALIADOS NPC  /  Viagens e resgates [J]"
+	elif active_tab == "skills":
+		_refresh_skills()
+		footer.text = "%d XP disponíveis • habilidades do sobrevivente, não modificações da arma." % s.xp
+	_refresh_help()
+	_refresh_maps()
+	_refresh_compass()

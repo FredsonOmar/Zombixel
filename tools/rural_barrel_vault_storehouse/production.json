@@ -1,0 +1,18 @@
+{
+  "id": "rural_barrel_vault_storehouse",
+  "owner": "fountain-follow-on-vault-storehouse",
+  "label": "Deposito rural com cobertura abobadada",
+  "created_utc": "2026-11-06T18:02:31.871538+00:00",
+  "model": "assets/environment_3d/rural_barrel_vault_storehouse/deposito_abobadado.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original static solid rural masonry storehouse exterior: grounded low plinth, long low rectangular masonry body, authored convex barrel-vault roof running the length of the building, four low external tapered buttresses fixed to side walls and plinth, one plain closed cosmetic front door, optional two small opaque side vent panels. Approximate artistic envelope4.6x6.4x3.7m revisable. Distinct from open metal arched shelters and bicycle canopy: enclosed masonry building with longitudinal vaulted silhouette and side buttresses. Roof and body may be full closed solids; no interior, actual door opening, hollow vault, storage contents, cooling/historic/authenticity claim, roof machinery, dome, chimney, people, text, ruin variants, animation, collision, gameplay or integration. Original local Mixar/bpy script-authored geometry with analytical matte masonry/roof/timber PBR, no external assets, services or credits; no structural, weatherproof, load, occupancy or safety certification. Additional artistic composition, not approved gameplay requirement.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "b66d2b4b45072d81158ad91639a0dbe4eafbded0ef88a512eff5c3dca66278b3",
+  "meshes": 8,
+  "triangles": 148,
+  "bytes": 12516,
+  "delivery": "output/rural-barrel-vault-storehouse/parent-delivery.json",
+  "launcher": "Abrir modelo Deposito abobadado.vbs",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

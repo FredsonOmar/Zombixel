@@ -1,0 +1,36 @@
+{
+  "id": "freight_storage_container",
+  "label": "Contêiner metálico de carga",
+  "sha256": "21c69fd0468bb29d00d0b2d1a0c36cb1019986fd16b8a268a061f34a1daa1a5a",
+  "meshes": 78,
+  "triangles": 1736,
+  "bounds_gltf": [
+    [
+      -3.0899999514222145,
+      0.0,
+      -1.2000000029802322
+    ],
+    [
+      3.0000000670552254,
+      2.634999990463257,
+      1.2000000029802322
+    ]
+  ],
+  "dimensions_gltf": [
+    6.09000001847744,
+    2.634999990463257,
+    2.4000000059604645
+  ],
+  "provenance": {
+    "method": "Original local Mixar/bpy script-authored geometry",
+    "materials": "Three analytic painted-steel/hardware finishes; no image maps or external generation credits"
+  },
+  "scope": "One original generic closed corrugated freight/storage container exterior: continuous closed floor, two long ribbed side walls, closed back wall, thick slightly crowned/ribbed roof with sealed perimeter, corner posts/blocks and lower rails, two CLOSED end door leaves with recessed rectangular panels and visible hinges/locking bars supported on brackets. No logos/text/codes/numbers, no specific commercial brand or ISO compliance claim, no open/interior/damage variants, no cargo, truck/crane/terrain, animation/physics/storage/gameplay. Agent-proposed approximate art envelope 6 x 2.4 x 2.6 m, not an engineering requirement. Distinct from hospital loot containers, garages, cabin and workshop. Local Mixar/bpy script geometry and existing appropriate metal PBR or restrained analytic painted steel, no external generation credits.",
+  "limitations": [
+    "Uniform clean finish and sharp simple hardware; no scan realism claim.",
+    "Closed static exterior; no cargo, open state, animation, physics or storage gameplay.",
+    "Finite contact/roof/corrugation and coplanar-face tests; no exhaustive interpenetration, engineering or ISO certification."
+  ],
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

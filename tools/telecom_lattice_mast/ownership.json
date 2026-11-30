@@ -1,0 +1,13 @@
+{
+  "asset_id": "telecom_lattice_mast",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "label": "Mastro treliçado de telecomunicações",
+  "scope": "compact triangular lattice mast, antenna panels, bases and cosmetic cables; no cabinets building or functionality",
+  "claim_method": "atomic exclusive mkdir of source namespace",
+  "claimed_utc": "2026-11-05T03:43:52.149930+00:00",
+  "authorization": "User: faça sem parar; continuous visual structure production, no intermediate approval; not aesthetic acceptance",
+  "source_namespace": "tools/telecom_lattice_mast/",
+  "asset_namespace": "assets/environment_3d/telecom_lattice_mast/",
+  "output_namespace": "output/telecom-lattice-mast/",
+  "status": "reserved"
+}

@@ -1,0 +1,372 @@
+{
+  "schema": 1,
+  "id": "workshop_parts_washer",
+  "asset_id": "workshop_parts_washer",
+  "owner": "workshop-shed-approved-follow-on-continuous-service",
+  "label": "Bancada de lavagem de peças",
+  "sha256": "6b95b984cc06bf2e776a7fbf2f67e7a5ba211d0ab5ad23d9f004714ed73d2ca5",
+  "meshes": 18,
+  "triangles": 504,
+  "pieces": {
+    "Sapata_0_0": {
+      "shape": "box",
+      "min": [
+        -0.485,
+        0,
+        -0.295
+      ],
+      "max": [
+        -0.375,
+        0.04,
+        -0.185
+      ]
+    },
+    "Perna_0_0": {
+      "shape": "box",
+      "min": [
+        -0.45999999999999996,
+        0.04,
+        -0.27
+      ],
+      "max": [
+        -0.4,
+        0.84,
+        -0.21
+      ]
+    },
+    "Sapata_0_1": {
+      "shape": "box",
+      "min": [
+        -0.485,
+        0,
+        0.185
+      ],
+      "max": [
+        -0.375,
+        0.04,
+        0.295
+      ]
+    },
+    "Perna_0_1": {
+      "shape": "box",
+      "min": [
+        -0.45999999999999996,
+        0.04,
+        0.21
+      ],
+      "max": [
+        -0.4,
+        0.84,
+        0.27
+      ]
+    },
+    "Sapata_1_0": {
+      "shape": "box",
+      "min": [
+        0.375,
+        0,
+        -0.295
+      ],
+      "max": [
+        0.485,
+        0.04,
+        -0.185
+      ]
+    },
+    "Perna_1_0": {
+      "shape": "box",
+      "min": [
+        0.4,
+        0.04,
+        -0.27
+      ],
+      "max": [
+        0.45999999999999996,
+        0.84,
+        -0.21
+      ]
+    },
+    "Sapata_1_1": {
+      "shape": "box",
+      "min": [
+        0.375,
+        0,
+        0.185
+      ],
+      "max": [
+        0.485,
+        0.04,
+        0.295
+      ]
+    },
+    "Perna_1_1": {
+      "shape": "box",
+      "min": [
+        0.4,
+        0.04,
+        0.21
+      ],
+      "max": [
+        0.45999999999999996,
+        0.84,
+        0.27
+      ]
+    },
+    "Cuba_fundo": {
+      "shape": "box",
+      "min": [
+        -0.5,
+        0.84,
+        -0.3
+      ],
+      "max": [
+        0.5,
+        0.88,
+        0.3
+      ]
+    },
+    "Cuba_esquerda": {
+      "shape": "box",
+      "min": [
+        -0.5,
+        0.88,
+        -0.3
+      ],
+      "max": [
+        -0.47,
+        1.08,
+        0.3
+      ]
+    },
+    "Cuba_direita": {
+      "shape": "box",
+      "min": [
+        0.47,
+        0.88,
+        -0.3
+      ],
+      "max": [
+        0.5,
+        1.08,
+        0.3
+      ]
+    },
+    "Cuba_frente": {
+      "shape": "box",
+      "min": [
+        -0.47,
+        0.88,
+        0.27
+      ],
+      "max": [
+        0.47,
+        1.08,
+        0.3
+      ]
+    },
+    "Cuba_fundo_vertical": {
+      "shape": "box",
+      "min": [
+        -0.47,
+        0.88,
+        -0.3
+      ],
+      "max": [
+        0.47,
+        1.08,
+        -0.27
+      ]
+    },
+    "Tubo_suporte": {
+      "shape": "box",
+      "min": [
+        0.32,
+        1.08,
+        -0.3
+      ],
+      "max": [
+        0.36,
+        1.4,
+        -0.27
+      ]
+    },
+    "Tubo_horizontal": {
+      "shape": "box",
+      "min": [
+        0.32,
+        1.4,
+        -0.3
+      ],
+      "max": [
+        0.36,
+        1.44,
+        -0.04
+      ]
+    },
+    "Bico_cosmetico": {
+      "shape": "box",
+      "min": [
+        0.32,
+        1.34,
+        -0.08
+      ],
+      "max": [
+        0.36,
+        1.4,
+        -0.04
+      ]
+    },
+    "Caixa_servico": {
+      "shape": "box",
+      "min": [
+        0.5,
+        0.9,
+        -0.22
+      ],
+      "max": [
+        0.64,
+        1.03,
+        0.02
+      ]
+    },
+    "Botao_sem_texto": {
+      "shape": "box",
+      "min": [
+        0.64,
+        0.945,
+        -0.12
+      ],
+      "max": [
+        0.66,
+        0.985,
+        -0.08
+      ]
+    }
+  },
+  "contacts": [
+    {
+      "child": "Perna_0_0",
+      "support": "Sapata_0_0",
+      "axis": 1
+    },
+    {
+      "child": "Perna_0_1",
+      "support": "Sapata_0_1",
+      "axis": 1
+    },
+    {
+      "child": "Perna_1_0",
+      "support": "Sapata_1_0",
+      "axis": 1
+    },
+    {
+      "child": "Perna_1_1",
+      "support": "Sapata_1_1",
+      "axis": 1
+    },
+    {
+      "child": "Cuba_fundo",
+      "support": "Perna_0_0",
+      "axis": 1
+    },
+    {
+      "child": "Cuba_fundo",
+      "support": "Perna_0_1",
+      "axis": 1
+    },
+    {
+      "child": "Cuba_fundo",
+      "support": "Perna_1_0",
+      "axis": 1
+    },
+    {
+      "child": "Cuba_fundo",
+      "support": "Perna_1_1",
+      "axis": 1
+    },
+    {
+      "child": "Cuba_esquerda",
+      "support": "Cuba_fundo",
+      "axis": 1
+    },
+    {
+      "child": "Cuba_direita",
+      "support": "Cuba_fundo",
+      "axis": 1
+    },
+    {
+      "child": "Cuba_frente",
+      "support": "Cuba_fundo",
+      "axis": 1
+    },
+    {
+      "child": "Cuba_fundo_vertical",
+      "support": "Cuba_fundo",
+      "axis": 1
+    },
+    {
+      "child": "Tubo_suporte",
+      "support": "Cuba_fundo_vertical",
+      "axis": 1
+    },
+    {
+      "child": "Tubo_horizontal",
+      "support": "Tubo_suporte",
+      "axis": 1
+    },
+    {
+      "child": "Tubo_horizontal",
+      "support": "Bico_cosmetico",
+      "axis": 1
+    },
+    {
+      "child": "Caixa_servico",
+      "support": "Cuba_direita",
+      "axis": 0
+    },
+    {
+      "child": "Botao_sem_texto",
+      "support": "Caixa_servico",
+      "axis": 0
+    }
+  ],
+  "special": [
+    {
+      "kind": "basin",
+      "bottom": "Cuba_fundo",
+      "wall_names": [
+        "Cuba_esquerda",
+        "Cuba_direita",
+        "Cuba_frente",
+        "Cuba_fundo_vertical"
+      ],
+      "interior_rect": [
+        -0.44,
+        0.44,
+        -0.24,
+        0.24
+      ],
+      "bottom_top": 0.88,
+      "rim_top": 1.08
+    }
+  ],
+  "sources": [],
+  "materials": "analytical core glTF metallic/roughness, no image maps",
+  "method": "local original scripted geometry; Mixar reimport for inspection",
+  "dependencies": [
+    {
+      "path": "tools/workshop_service_batch/build.py",
+      "sha256": "2fea41877210fea716179ae013679674b071678faa1a482eadd0ad705239370b"
+    },
+    {
+      "path": "tools/build_ak47_classic.py",
+      "sha256": "fec1d778cbd1f16dbbb7fc6bea294a7afe42a7f248512e7dac898e7ab8be6a5a"
+    }
+  ],
+  "status": "authored_technical_review_pending",
+  "limitations": [
+    "Artistic dimensions, not engineering or product clone",
+    "Static cosmetic components, no mechanical function, fluids, animation or gameplay",
+    "Human appearance, Godot, collision, LOD and integration pending"
+  ]
+}

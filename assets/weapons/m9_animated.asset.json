@@ -1,0 +1,78 @@
+{
+  "id": "m9-animated",
+  "status": "visually_approved",
+  "visual_approval": {
+    "scope": "Complete M9 visual model, revision 11, accepted in its current state",
+    "user_response": "aprovo o modelo",
+    "asset_sha256": "99beecfdba3af90a49571828d00b5d634c0cb66eee864b85b324a682b5f4210c",
+    "previous_front_visual_issue": "Closed by user acceptance of the current model; no additional geometry change claimed",
+    "excludes": ["Gameplay integration", "Pixel-art treatment", "Other backlog assets"]
+  },
+  "runtime_integrated": false,
+  "base_sha256": "05d364bc43611fc36854dafb07c5d0eee9d8d5a56d8bd163c1713394e090ee87",
+  "sha256": "99beecfdba3af90a49571828d00b5d634c0cb66eee864b85b324a682b5f4210c",
+  "recipe": "tools/build_m9_animations.py",
+  "reference": "User supplied Video Project 7.mp4, 23.3s, 1920x1080, 30fps; inspected extracted frames",
+  "revision": 11,
+  "rear_visual_reference": "image_bd6823.png and closeup image_8d9b2c.png; weapon only, no hand or environment",
+  "rigid_screw_correction": "image_153fde.png: rigid circular planar screw heads, shallow full-width recessed slots and round rims; conform only bedding underside; upper assembly seated inside broad grip panel; native keys preserved",
+  "low_profile_controls_correction": "image_8185bf.png: replace warped magazine-release stalk by low cap wholly on flat frame; reduce upper grip screw/recess relief; preserve all native keys",
+  "detail_seating_correction": "image_9440f4.png: source-triangle seating of grip screws, slots and adjacent surface controls; upper screw footprint moved inside its grip panel; native keys preserved",
+  "rear_penetration_correction": "image_2c0857.png and image_d00457.png: replace intersecting solid rear core with exterior cheeks, notch the rear plate, and separate hammer descent from slide travel; cosmetic surfaces only",
+  "front_gap_correction": "image_3e933b.png: integrated low front side skirts replace elliptical belly; thin seam above fixed frame, no added filler mesh or animation changes",
+  "hammer_visibility_correction": "image_592d42.png: user confirmed the serrated hammer, not the complete slide; lowered armed pose avoids total slide occlusion in reference side views",
+  "front_visual_reference": "User correction image_ee4844.png; existing front/top photographs in output/m9-reference/references; exterior geometry only",
+  "refinements": [
+    "Solid ribbed thumb pad and seated hammer",
+    "Crowned rear roof, sloped rear panel and round inset",
+    "Magazine fit, connected base and axial reload path",
+    "Slide release clip and persistent armed hammer pose",
+    "Rounded front hood with seated narrow sight",
+    "Broader continuous barrel and shallow dark mouth without silver plug"
+  ],
+  "source_preserved": true,
+  "clips": [
+    {
+      "name": "idle",
+      "duration": 2.4
+    },
+    {
+      "name": "fire",
+      "duration": 1.35
+    },
+    {
+      "name": "last_shot",
+      "duration": 1.35
+    },
+    {
+      "name": "reload",
+      "duration": 3.2
+    },
+    {
+      "name": "rack",
+      "duration": 1.25
+    },
+    {
+      "name": "slide_release",
+      "duration": 0.8
+    },
+    {
+      "name": "inspect",
+      "duration": 2.8
+    },
+    {
+      "name": "casing_eject",
+      "duration": 1.35
+    }
+  ],
+  "meshes": 139,
+  "triangles": 14458,
+  "interpretation": "Timings/offsets are cosmetic animation choices. Case trajectory/spin and visible round are authored approximations, not recovered mechanics.",
+  "not_in_scope": [
+    "Hands/character animation",
+    "Gameplay integration",
+    "Functional internal mechanisms",
+    "Audio",
+    "Pixel-art treatment"
+  ]
+}

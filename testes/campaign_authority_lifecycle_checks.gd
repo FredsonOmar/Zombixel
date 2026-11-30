@@ -1,0 +1,169 @@
+extends SceneTree
+## Real authority lifecycle and checkpoint fixtures; never user saves.
+var passed: Array[String] = []
+var failed: Array[String] = []
+var game
+const PATH := "res://output/validation/authority-lifecycle.json"
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func check(ok: bool, text: String) -> void:
+	print(("PASS " if ok else "FAIL ") + text)
+	if ok: passed.append(text)
+	else: failed.append(text)
+
+func _run() -> void:
+	Engine.max_fps = 60
+	create_timer(70).timeout.connect(func(): push_error("AUTHORITY LIFECYCLE TIMEOUT"); quit(1))
+	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game.start_in_developer_mode = false
+	game.automatic_persistence = false
+	game.seed_override = 812
+	root.add_child(game)
+	game.set_physics_process(false)
+	for actor: CharacterBody3D in game.survivors.values(): actor.set_physics_process(false)
+	for enemy: CharacterBody3D in game.enemies: enemy.set_physics_process(false)
+	check(game.save_campaign(PATH) == OK, "complete authority checkpoint initial creation succeeds")
+	var document: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(PATH))
+	check(document.get("model") == "campaign_checkpoint" and document.get("version") == 2 and document.get("campaign") is Dictionary and document.get("authority") is Dictionary and document.get("allies") is Dictionary and not FileAccess.file_exists(PATH + ".host.json"), "one versioned checkpoint contains campaign, allies and private authority in the same atomic generation")
+	if document.get("authority") is Dictionary:
+		game.session.inventory.ammo = 0
+		game.combat.magazine = 0
+		check(game.save_campaign(PATH) == OK, "atomic checkpoint replaces an existing complete generation")
+		var previous: String = FileAccess.get_file_as_string(PATH)
+		game.session.inventory.ammo = 1
+		check(game.save_campaign(PATH.get_base_dir()) != OK and FileAccess.get_file_as_string(PATH) == previous, "actual directory write failure preserves previous complete checkpoint bytes")
+		game.combat.magazine = 99
+		check(game.save_campaign(PATH) == ERR_INVALID_DATA and FileAccess.get_file_as_string(PATH) == previous, "invalid detached authority cannot publish half of a new generation")
+		game.combat.magazine = 0
+		check(game.load_campaign(PATH) == OK and game.session.inventory.ammo == 0 and game.combat.magazine == 0, "exact published target reloads matching campaign and authority without stale generation")
+		# A stale legacy sidecar is irrelevant to a self-contained envelope.
+		var stale := FileAccess.open(PATH + ".host.json", FileAccess.WRITE)
+		stale.store_string("{}"); stale.close()
+		check(game.load_campaign(PATH) == OK, "new envelope never mixes an obsolete separate sidecar into its generation")
+		DirAccess.remove_absolute(PATH + ".host.json")
+	_observation_xp()
+	_magazine_lifecycle()
+	await _disconnect_lifecycle()
+	await _permanent_load_guard()
+	for path: String in [PATH, PATH + ".host.json"]:
+		if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
+	game.free()
+	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
+	quit(0 if failed.is_empty() else 1)
+
+func _observation_xp() -> void:
+	var remote := "c".repeat(32)
+	game._peer_joined(2, remote)
+	var own: Dictionary = game.local_record()
+	var other: Dictionary = game.campaign.players[remote]
+	# Make the non-observer baseline quiet so only a genuine new discovery pays.
+	other.map.visit(other.position)
+	game._observe_nearby()
+	var other_xp: int = other.session.xp
+	var hospital: Dictionary = game.campaign.layout.hospital
+	var room: Dictionary = hospital.rooms[0]
+	var center: Vector2 = room.rect.get_center()
+	var at: Vector3 = hospital.position + Vector3(center.x, int(room.floor) * 3.2, center.y)
+	game.campaign.set_position(game.local_identity, at)
+	game.player.position = at
+	var probe = load("res://codigo/mundo/campaign_map.gd").new()
+	probe.configure(game.campaign.layout)
+	probe.apply_dict(own.map.to_dict())
+	var cells: int = probe.visit(at)
+	var new_pois: int = 0
+	for id: String in probe.nearby_poi_ids(at):
+		if not own.session.exploration_rewards.has("poi:" + id): new_pois += 1
+	var before_xp: int = own.session.xp
+	check(new_pois > 0, "POI XP fixture reaches an actual undiscovered generated hospital")
+	game._observe_nearby()
+	check(not own.session.has_map() and own.session.xp == before_xp + cells * 2 + new_pois * 8 and other.session.xp == other_xp and not own.map.discovered.has("hospital"), "mapless observer earns unchanged physical exploration XP without recording the hospital or rewarding the other survivor")
+	check(own.session.add_item("paper", 1) == 1 and own.session.add_item("pencil", 1) == 1, "observation XP fixture explicitly carries paper and pencil without exceeding twelve slots")
+	game.command({"op": "craft_map"})
+	check(own.session.has_map() and own.session.inventory.paper == 0 and own.session.inventory.pencil == 0 and own.session.bag_count() <= 12, "observer earns map access through the production physical recipe before discovery XP assertions")
+	game._observe_nearby()
+	check(own.session.xp == before_xp + cells * 2 + new_pois * 8 and other.session.xp == other_xp and own.map.discovered.has("hospital"), "later physical-map recording grants no duplicate eight-XP POI or two-XP cell reward and preserves individual progression")
+	var awarded: int = own.session.xp
+	game._observe_nearby()
+	check(own.session.xp == awarded and other.session.xp == other_xp, "repeat observation of the same POI and cell awards no duplicate discovery XP")
+
+func _permanent_load_guard() -> void:
+	var isolated = load("res://cenas/expedition_campaign.tscn").instantiate()
+	isolated.start_in_developer_mode = false
+	isolated.automatic_persistence = false
+	isolated.seed_override = 812
+	root.add_child(isolated)
+	isolated.set_physics_process(false)
+	var path := "res://output/validation/permanent-load-guard.json"
+	var guest := "d".repeat(32)
+	isolated._peer_joined(2, guest)
+	check(isolated.save_campaign(path) == OK, "permanent-death fixture saves an earlier living party checkpoint")
+	var record: Dictionary = isolated.campaign.players[guest]
+	record.session.permadead = true
+	record.session.health = 0.0
+	record.status = "dead"
+	var own_session = isolated.session
+	check(isolated.load_campaign(path) == ERR_UNAUTHORIZED and isolated.session == own_session and isolated.campaign.players[guest].session.permadead, "earlier checkpoint cannot revive a permanently dead guest in the ongoing party")
+	isolated.session.permadead = true
+	isolated.session.health = 0.0
+	isolated.local_record().status = "dead"
+	isolated.campaign.ended = true
+	check(isolated.load_campaign(path) == ERR_UNAUTHORIZED and isolated.campaign.ended and isolated.session.permadead, "ended campaign cannot restore living characters by loading an earlier checkpoint instead of starting another campaign")
+	isolated.free()
+	DirAccess.remove_absolute(path)
+	await process_frame
+
+func _magazine_lifecycle() -> void:
+	var id := "c".repeat(32)
+	var record: Dictionary = game.campaign.players[id]
+	var owner: Node = game.contexts[id].combat
+	record.session.replace_weapon("firearm")
+	owner.magazine = 3
+	game.receive_damage(id, 500)
+	check(record.status == "downed" and owner.magazine == 3, "rescuable downed survivor retains its actual loaded rounds until full death")
+	game.campaign.tick(16.0)
+	game.sync_actor(id)
+	check(not record.session.has_weapon("firearm") and owner.magazine == 0, "ordinary full death clears combat-owned loaded ammunition along with dropped weapons")
+	record.session.replace_weapon("firearm")
+	game.sync_actor(id)
+	check(owner.magazine == 0, "replacement gun after full death cannot resurrect the previous magazine")
+	owner.magazine = 2
+	record.session.damage_weapon("firearm", 1000.0)
+	game.sync_actor(id)
+	check(owner.magazine == 0, "destroyed firearm also clears loaded ammunition before any replacement weapon")
+
+func _disconnect_lifecycle() -> void:
+	check(game.local_record().connected and not game.simulation_paused(), "initial offline solo survivor counts as connected and remains playable")
+	var port: int = 33000 + int(Time.get_ticks_msec() % 1000)
+	check(game.network.host(port, "lifecycle-fixture", "127.0.0.1") == OK, "authority lifecycle opens an actual private loopback host")
+	game.automatic_persistence = true
+	game.checkpoint_path = PATH.get_base_dir()
+	game.disconnect_session()
+	check(game.network.active and game.local_record().connected and game.notice_text.to_lower().contains("salvar"), "failed real checkpoint write aborts hosted disconnect and visibly preserves the live session")
+	# Recover a failed implementation only so the remaining assertions can run.
+	if not game.network.active:
+		await create_timer(0.3).timeout
+		game.network.host(port, "lifecycle-fixture", "127.0.0.1")
+		game.campaign.set_connected(game.local_identity, true)
+	game.checkpoint_path = PATH
+	game.disconnect_session()
+	check(not game.network.active and not game.local_record().connected and game.simulation_paused(), "successful save closes host and pauses the whole simulation after the last disconnect")
+	var before: Vector3 = game.player.position
+	var elapsed: float = game.campaign.elapsed_minutes
+	var knowledge: Dictionary = game.local_record().map.to_dict()
+	game.player.velocity = Vector3(5, 0, 0)
+	game.player._physics_process(1.0)
+	game.combat.swing_pending = true
+	game.combat.swing_remaining = 0.5
+	game._physics_process(1.0)
+	check(game.player.position == before and game.campaign.elapsed_minutes == elapsed and game.combat.swing_remaining == 0.5 and game.local_record().map.to_dict() == knowledge, "no-connected pause freezes physical movement combat timers campaign time and observations together")
+	OS.delay_msec(300)
+	await process_frame
+	await process_frame
+	check(game.network.host(port, "lifecycle-fixture", "127.0.0.1") == OK, "closed host transport can reopen for callback failure coverage")
+	game.campaign.set_connected(game.local_identity, true)
+	game.checkpoint_path = PATH.get_base_dir()
+	game.network.close_session()
+	check(game.notice_text.to_lower().contains("salvar") and game.simulation_paused(), "transport close callback surfaces checkpoint failure instead of silently discarding it")
+	game.automatic_persistence = false

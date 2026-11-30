@@ -1,0 +1,9 @@
+{
+  "id": "neighborhood_stepped_cinema",
+  "owner": "fountain-follow-on-stepped-cinema",
+  "label": "Cinema de bairro com fachada escalonada",
+  "created_utc": "2026-11-06T18:38:08.593824+00:00",
+  "model": "assets/environment_3d/neighborhood_stepped_cinema/cinema_bairro.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original static neighborhood cinema exterior: grounded foundation, deep low solid auditorium body with authored flat roof slab and restrained rear service block, attached shallow taller front entrance volume with a stepped central facade/sign-band silhouette, broad entrance marquee supported on two slim grounded-on-foundation columns, two large closed opaque entrance-door panels, two empty dark poster-display panels and a blank unbranded sign fascia. Approximate artistic envelope8.8x10x5.5m revisable. Distinct from shops, fire station and community hall through deep auditorium, stepped front face, low entrance marquee and paired poster panels. One intact exterior design only; no actual interior, screen, seats, tickets, projection, functioning glazing, movie artwork, text, symbols, logos, lamps, emissive lights, people, vehicles, terrain, animation, collision, gameplay or integration. Roof, marquee and columns require finite-area real supports and no interpenetration or exterior same-facing coplanar overlap. Original local Mixar/bpy script-authored geometry, restrained matte mineral/painted metal/opaque panel PBR without external assets, services or credits. Printed signage would be English if separately authorized; blank fascia now. No occupancy, evacuation, accessibility, load, weatherproofing or safety certification. Additional artistic composition, not an approved gameplay requirement."
+}
