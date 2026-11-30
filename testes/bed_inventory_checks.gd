@@ -215,7 +215,7 @@ func _test_persistence(script: GDScript) -> void:
 
 func _test_legacy(script: GDScript) -> void:
 	for legacy_name: String in ["survival_session", "campaign_session"]:
-		var legacy: Variant = load("res://scripts/" + legacy_name + ".gd").new()
+		var legacy: Variant = load("res://codigo/sistema/" + legacy_name + ".gd").new()
 		legacy.stash.food = 2
 		legacy.stash.scrap = 3
 		var document: Dictionary = legacy.to_dict()

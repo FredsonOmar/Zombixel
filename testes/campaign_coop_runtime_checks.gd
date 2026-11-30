@@ -33,8 +33,11 @@ func _run() -> void:
 	Engine.max_fps = 60
 	create_timer(85).timeout.connect(func(): push_error("COOP RUNTIME TIMEOUT"); quit(1))
 	var ready := true
-	for path: String in ["campaign_state", "full_session", "world_layout", "streamed_environment", "campaign_map", "campaign_map_view", "campaign_combat", "campaign_actor", "campaign_network", "campaign_voice", "full_campaign_hud"]:
-		ready = ready and ResourceLoader.exists("res://scripts/" + path + ".gd")
+	for path: String in ["codigo/sistema/campaign_state", "codigo/sistema/full_session", "codigo/mundo/world_layout",
+			"codigo/sistema/streamed_environment", "codigo/mundo/campaign_map", "codigo/mundo/campaign_map_view",
+			"codigo/combate/campaign_combat", "codigo/jogador/campaign_actor", "codigo/sistema/campaign_network",
+			"codigo/sistema/campaign_voice", "codigo/interface/full_campaign_hud"]:
+		ready = ready and ResourceLoader.exists("res://" + path + ".gd")
 	check(ready, "all campaign systems are present for actual host/client integration")
 	if not ready:
 		finish()
