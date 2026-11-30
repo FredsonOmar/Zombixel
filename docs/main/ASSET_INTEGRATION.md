@@ -73,7 +73,46 @@ A costura reutiliza os padrões que já existiam em vez de criar um sistema novo
 **Escala** — 1 unidade = 1 metro em todo o projeto (`world_layout.gd:2`), e os
 assets foram modelados em metros reais. Entram sem redimensionar. O manifesto
 grava dimensões em Z-up (Blender); no Godot a altura é o eixo Y, e
-`LandmarkManifest.height_m()` faz essa conversão.
+`LandmarkManifest.height_m()` faz essa conversão. Confirmado em teste: a torre
+instancia com 12,72 m de altura, exatamente o valor do manifesto, e 105
+`StaticBody3D` — o sidecar declara 105 malhas.
+
+## Rota de carregamento, e um bloqueio em aberto
+
+O plano original era importar em tempo de editor e usar `load()` sobre a
+`PackedScene`. **Isso não foi possível.** A biblioteca não tem arquivos `.import`
+e três tentativas de gerá-los no projeto fonte falharam sem erro aparente:
+
+```
+godot --headless --path . --editor --import     # exit 0, nada importado
+godot --headless --path "$(pwd)" --import       # exit 0, nada importado
+```
+
+Nos dois casos o log mostra apenas `first_scan_filesystem`, `update_scripts_classes`,
+`_update_scan_actions` e `loading_editor_layout`. Os passos `preload_reimporting_scene`,
+`reimport` e `import` **não aparecem**, e `.godot/imported/` fica vazio. Afastar o
+`.godot` para forçar importação a frio não mudou nada.
+
+O contraste é instrutivo: a cópia isolada da regressão, criada por
+`preparar_copia` com apenas `assets`, `cenas`, `codigo`, `scenes`, `scripts`,
+`testes`, `tests` e `project.godot`, importa **279 GLBs normalmente** com os mesmos
+flags `--editor --import`. A diferença entre os dois projetos é o que está fora
+dessa lista — `tools/`, `output/`, `references/`, `docs/`, `.regression/`,
+`.hermes/`, `.perch/`, `.agents/`, `skills/`. O log da fonte registra
+`Detected another project.godot at res://output/residential-interior21/entrega-godot-anterior`,
+o que é um candidato a investigar, mas **a causa não foi confirmada**.
+
+Solução adotada: carregar por `GLTFDocument.append_from_file` + `generate_scene`,
+empacotar em `PackedScene` e manter em cache por `asset_id`. É a rota que já
+existe no repositório (`codigo/mundo/bank_portal_demo.gd:68-79`), inclusive com
+pin de SHA-256. Não depende de `.import` e o cache preserva o benefício de
+desempenho que motivava a importação em editor: parse uma vez, `instantiate()`
+a cada stream-in.
+
+Consequência prática: o editor do Godot mostra esses GLBs como não importados, e
+qualquer asset novo adicionado ao manifesto precisa seguir a mesma rota. Se o
+bloqueio do `--import` for resolvido, vale migrar para `load()`.
+
 
 ## Decisão pendente: a passarela não atravessa o rio
 
