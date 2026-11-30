@@ -93,14 +93,37 @@ Nos dois casos o log mostra apenas `first_scan_filesystem`, `update_scripts_clas
 `reimport` e `import` **não aparecem**, e `.godot/imported/` fica vazio. Afastar o
 `.godot` para forçar importação a frio não mudou nada.
 
-O contraste é instrutivo: a cópia isolada da regressão, criada por
-`preparar_copia` com apenas `assets`, `cenas`, `codigo`, `scenes`, `scripts`,
-`testes`, `tests` e `project.godot`, importa **279 GLBs normalmente** com os mesmos
-flags `--editor --import`. A diferença entre os dois projetos é o que está fora
-dessa lista — `tools/`, `output/`, `references/`, `docs/`, `.regression/`,
-`.hermes/`, `.perch/`, `.agents/`, `skills/`. O log da fonte registra
-`Detected another project.godot at res://output/residential-interior21/entrega-godot-anterior`,
-o que é um candidato a investigar, mas **a causa não foi confirmada**.
+**Causa raiz confirmada por bisseção** (projetos mínimos em `/tmp`, um por hipótese):
+o gatilho é a presença de **qualquer arquivo `.blend`** na árvore escaneada
+combinada com `--headless`. Em modo headless o Godot 4.7.2 não consegue
+configurar o caminho do Blender (`modules/gltf/editor/editor_scene_importer_blend.cpp:552`)
+e, ao encontrar um `.blend`, **aborta a fase inteira de reimportação** — saindo
+com código 0 e sem nenhum aviso de que nada foi importado.
+
+Reprodução mínima: projeto com `project.godot` + um GLB importa normalmente;
+acrescentar um único `.blend` faz os passos `import`/`reimport`/`preload_reimporting_scene`
+desaparecerem do log.
+
+Isso explica o contraste com a regressão: `preparar_copia` exclui `*.blend`
+(`shutil.ignore_patterns`), então a cópia isolada importa 279 GLBs sem problema,
+enquanto o projeto fonte, que tem 6 `.blend`, nunca importou nada.
+
+Hipóteses descartadas pela mesma bisseção: `project.godot` real, `project.godot`
+aninhado em `output/`, os 47 scripts de `tools/`, `docs/`, `references/`,
+`skills/`, `.hermes/`, `.perch/`, `.agents/`, e uma cópia aninhada dentro de
+`.regression/state/`. Todas importaram normalmente sem o `.blend`.
+
+**Resolução:** configurar `filesystem/import/blender/blender_path` nas
+configurações do editor (`%APPDATA%/Godot/editor_settings-4.7.tres`) apontando
+para `C:/Program Files/Blender Foundation/Blender 5.3/blender.exe` **e** importar
+sem `--headless`. Com isso o projeto fonte importa tudo, `.glb` e `.blend`, sem
+erros. Configurar o caminho sozinho não basta: em headless a limitação permanece.
+
+Efeito colateral tratado: importar a fonte passa a gerar `*.blend.import`. Como
+`preparar_copia` exclui `*.blend` mas copiaria esses `.import`, a cópia isolada
+receberia `.import` órfãos apontando para fontes ausentes. Corrigido em
+`.regression/run.py` acrescentando `*.blend.import` ao `ignore_patterns`, com
+teste RED → GREEN `test_copia_exclui_blend_import_orfao`.
 
 Solução adotada: carregar por `GLTFDocument.append_from_file` + `generate_scene`,
 empacotar em `PackedScene` e manter em cache por `asset_id`. É a rota que já

@@ -120,7 +120,7 @@ def preparar_copia(origem, destino):
     for nome in ("assets", "cenas", "codigo", "scenes", "scripts", "testes", "tests"):
         if (origem / nome).is_dir():
             shutil.copytree(origem / nome, destino / nome,
-                            ignore=shutil.ignore_patterns("*.blend", "*.blend1", "__pycache__"))
+                            ignore=shutil.ignore_patterns("*.blend", "*.blend1", "*.blend.import", "__pycache__"))
     for nome in ("project.godot", "icon.svg", "icon.svg.import"):
         if (origem / nome).is_file():
             shutil.copy2(origem / nome, destino / nome)

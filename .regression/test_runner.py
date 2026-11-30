@@ -153,6 +153,28 @@ class TesteValidacao(unittest.TestCase):
             self.assertTrue((copia/"testes/exemplo_checks.gd").is_file(),
                             "As suítes precisam entrar na cópia isolada")
 
+    def test_copia_exclui_blend_import_orfao(self):
+        """A cópia exclui *.blend; sem excluir também *.blend.import ela levaria .import órfão."""
+        import tempfile
+        caminho = Path(__file__).with_name("run.py")
+        spec = importlib.util.spec_from_file_location("runner", caminho)
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as pasta:
+            origem, copia = Path(pasta)/"origem", Path(pasta)/"copia"
+            (origem/"assets/modelo").mkdir(parents=True)
+            (origem/"assets/modelo/peca.blend").write_bytes(b"fonte blender")
+            (origem/"assets/modelo/peca.blend.import").write_text("[remap]\n", encoding="utf-8")
+            (origem/"assets/modelo/peca.glb").write_bytes(b"modelo")
+            (origem/"assets/modelo/peca.glb.import").write_text("[remap]\n", encoding="utf-8")
+            runner.preparar_copia(origem, copia)
+            self.assertFalse((copia/"assets/modelo/peca.blend").exists())
+            self.assertFalse((copia/"assets/modelo/peca.blend.import").exists(),
+                             ".blend.import sem o .blend de origem é órfão e confunde a importação headless")
+            self.assertTrue((copia/"assets/modelo/peca.glb").is_file())
+            self.assertTrue((copia/"assets/modelo/peca.glb.import").is_file(),
+                            ".import de recurso presente precisa ser copiado")
+
     def test_regressao_real_godot_preserva_origem_e_nao_mascara_erro(self):
         import tempfile
         caminho = Path(__file__).with_name("run.py")
