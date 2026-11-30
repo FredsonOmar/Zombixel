@@ -2,6 +2,8 @@ extends RefCounted
 ## Pure campaign data. Metres in X/Z; rooms are building-local X/Z rectangles.
 ## generate(0) chooses and records a fresh seed. Persist seed_value to replay.
 
+const LandmarkManifest = preload("res://codigo/mundo/landmark_manifest.gd")
+
 const SIZE: float = 8192.0
 const CHUNK: float = 128.0
 const FLOOR_HEIGHT: float = 3.2
@@ -42,6 +44,7 @@ var hospital: Dictionary = {}
 var water: Array[Dictionary] = []
 var crossings: Array[Dictionary] = []
 var cliffs: Array[Rect2] = []
+var landmarks: Array[Dictionary] = []
 var city: Rect2
 var _road_nodes: Dictionary = {}
 var _road_edges: Dictionary = {}
@@ -72,6 +75,7 @@ func generate(requested_seed: int = 0, version: int = GENERATION_VERSION) -> voi
 	water.clear()
 	crossings.clear()
 	cliffs.clear()
+	landmarks.clear()
 	_road_nodes.clear()
 	_road_edges.clear()
 	_chunks.clear()
@@ -174,6 +178,10 @@ func generate(requested_seed: int = 0, version: int = GENERATION_VERSION) -> voi
 		_refine_biomes()
 		_chunks.clear()
 		_index_data()
+	# Landmarks are placed last so parcel clearance sees the final buildings and roads.
+	_build_landmarks()
+	_chunks.clear()
+	_index_data()
 
 func _refine_biomes() -> void:
 	var rng := RandomNumberGenerator.new()
@@ -343,6 +351,44 @@ func _parcel_clear(footprint: Rect2, ignored_id: String) -> bool:
 func _region(id: String, type: String, title: String, at: Vector2, radius: float, danger: int, resources: Array) -> void:
 	regions.append({"id": id, "type": type, "title": title, "position": at, "radius": radius, "danger": danger, "resources": resources})
 
+## Approved GLB landmarks. Positions come from the authored manifest, never from
+## per-frame randomness, so a replayed seed reproduces the same world.
+func _build_landmarks() -> void:
+	var torre: Dictionary = LandmarkManifest.entry("torre_agua")
+	if not torre.is_empty():
+		var site: Vector2 = _clear_landmark_site(_industrial_anchor(), Vector2(9.0, 9.0))
+		if site.x == INF:
+			push_error("Nenhum sitio livre para a torre de agua; marco omitido")
+		else:
+			_add_landmark("torre_agua", "LandmarkTorreAgua", site, 0.0)
+	if not LandmarkManifest.entry("passarela_metalica").is_empty():
+		for crossing: Dictionary in crossings:
+			if str(crossing.id) == "river_ford":
+				# Spanning the river: the deck runs across the water, along world X.
+				_add_landmark("passarela_metalica", "LandmarkPassarela", crossing.rect.get_center(), PI * 0.5)
+				break
+
+func _industrial_anchor() -> Vector2:
+	for wanted: String in ["industrial_yard", "maintenance_shed"]:
+		for building: Dictionary in buildings:
+			if str(building.id) == wanted:
+				return Vector2(building.position.x, building.position.z) + Vector2(56, 0)
+	return Vector2(-2670, 248)
+
+func _clear_landmark_site(around: Vector2, footprint: Vector2) -> Vector2:
+	for attempt in 32:
+		var candidate: Vector2 = around + Vector2(float(attempt % 4) - 1.5, float(attempt / 4) - 3.5) * 32.0
+		if not _surface_passable(candidate):
+			continue
+		if _parcel_clear(Rect2(candidate - footprint * 0.5, footprint), ""):
+			return candidate
+	return Vector2(INF, INF)
+
+func _add_landmark(asset_id: String, node_name: String, at: Vector2, rotation_y: float) -> void:
+	landmarks.append({"id": asset_id, "asset_id": asset_id, "node_name": node_name,
+		"model": str(LandmarkManifest.entry(asset_id).get("model", "")),
+		"position": Vector3(at.x, height_at(at), at.y), "rotation_y": rotation_y})
+
 func _build_roads() -> void:
 	_road_line(Vector2(-3968, 0), Vector2(3968, 0))
 	_road_line(Vector2(0, -3712), Vector2(0, 3968))
@@ -456,7 +502,7 @@ func chunk_key(p: Vector2) -> Vector2i:
 
 func _bucket(key: Vector2i) -> Dictionary:
 	if not _chunks.has(key):
-		_chunks[key] = {"buildings": [], "roads": [], "containers": []}
+		_chunks[key] = {"buildings": [], "roads": [], "containers": [], "landmarks": []}
 	return _chunks[key]
 
 func _index_data() -> void:
@@ -471,9 +517,11 @@ func _index_data() -> void:
 				_bucket(Vector2i(x, z)).roads.append(road)
 	for container: Dictionary in containers.values():
 		_bucket(chunk_key(Vector2(container.position.x, container.position.z))).containers.append(container)
+	for landmark: Dictionary in landmarks:
+		_bucket(chunk_key(Vector2(landmark.position.x, landmark.position.z))).landmarks.append(landmark)
 
 func chunk_data(key: Vector2i) -> Dictionary:
-	return _chunks.get(key, {"buildings": [], "roads": [], "containers": []})
+	return _chunks.get(key, {"buildings": [], "roads": [], "containers": [], "landmarks": []})
 
 func _distance_to_road(p: Vector2) -> float:
 	var distance: float = INF
@@ -821,7 +869,8 @@ func local_route(from: Vector2, to: Vector2) -> PackedVector2Array:
 func to_dict() -> Dictionary:
 	var result: Dictionary = {"seed": seed_value, "size": SIZE, "city": city, "regions": regions.duplicate(true), "buildings": buildings.duplicate(true),
 		"containers": containers.duplicate(true), "roads": roads.duplicate(), "road_segments": road_segments.duplicate(true), "paths": paths.duplicate(true),
-		"returns": returns.duplicate(), "water": water.duplicate(true), "crossings": crossings.duplicate(true), "cliffs": cliffs.duplicate()}
+		"returns": returns.duplicate(), "water": water.duplicate(true), "crossings": crossings.duplicate(true), "cliffs": cliffs.duplicate(),
+		"landmarks": landmarks.duplicate(true)}
 	if generation_version >= 2:
 		result["generation_version"] = generation_version
 	return result

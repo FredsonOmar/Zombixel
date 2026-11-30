@@ -11,6 +11,7 @@ const MAX_SHARED_CHUNKS: int = (MAX_SURVIVORS + MAX_ALLIES) * 9
 const ARCHITECTURE = preload("res://codigo/mundo/building_architecture.gd")
 const GrassField = preload("res://codigo/mundo/grass_contact_field.gd")
 const ShrubModel = preload("res://codigo/mundo/campaign_shrub_model.gd")
+const LandmarkManifest = preload("res://codigo/mundo/landmark_manifest.gd")
 
 var layout: RefCounted
 var focus: Vector3 = Vector3.ZERO
@@ -24,6 +25,7 @@ var grass_contact_samples: Array[Dictionary] = []
 var shrub_fields: Dictionary = {}
 var _shrub_model = ShrubModel.new()
 var _shrub_clock: float = 0.0
+var _landmark_scenes: Dictionary = {}
 
 func refresh(position: Vector3, force: bool = false) -> void:
 	var positions: Array[Vector3] = [position]
@@ -181,6 +183,7 @@ func _build_chunk(key: Vector2i) -> void:
 	_water_and_cliffs(chunk, rect)
 	for building: Dictionary in layout.chunk_data(key).buildings:
 		_build_building(chunk, building)
+	_landmarks(chunk, key)
 	_vegetation(chunk, rect, key)
 	# A real world boundary rather than an invisible infinite floor beyond the map.
 	for x: float in [-4096.0, 4096.0]:
@@ -446,6 +449,65 @@ func advance_grass(delta: float, samples: Array[Dictionary]) -> void:
 		for plants: Array in shrub_fields.values():
 			for shrub: Node3D in plants:
 				shrub.advance_samples(0.05,samples)
+
+func _landmarks(chunk: Node3D, key: Vector2i) -> void:
+	## Approved GLB landmarks resident in the chunk, freed and rebuilt with it.
+	for landmark: Dictionary in layout.chunk_data(key).get("landmarks", []):
+		var scene: PackedScene = _landmark_scene(str(landmark.get("asset_id", "")), str(landmark.get("model", "")))
+		if scene == null:
+			push_error("Marco sem cena carregavel: " + str(landmark.get("id", "")))
+			continue
+		var node: Node3D = scene.instantiate()
+		node.name = str(landmark.get("node_name", "Landmark"))
+		var at: Vector3 = landmark.get("position", Vector3.ZERO)
+		node.transform = Transform3D(Basis(Vector3.UP, float(landmark.get("rotation_y", 0.0))), at)
+		chunk.add_child(node)
+		_add_landmark_collision(node)
+
+func _landmark_scene(asset_id: String, model: String) -> PackedScene:
+	## Cached per asset: chunks are rebuilt constantly, so the SHA-256 pin and the
+	## glTF parse happen once, not on every stream-in.
+	## Parsed through GLTFDocument instead of load() because the approved library
+	## ships without .import files; same route as codigo/mundo/bank_portal_demo.gd.
+	if _landmark_scenes.has(asset_id):
+		return _landmark_scenes[asset_id]
+	var scene: PackedScene = null
+	if LandmarkManifest.verify(asset_id):
+		scene = _parse_glb(model)
+	_landmark_scenes[asset_id] = scene
+	return scene
+
+func _parse_glb(model: String) -> PackedScene:
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	var error := document.append_from_file(ProjectSettings.globalize_path(model), state)
+	if error != OK:
+		push_error("Falha ao ler o GLB %s (codigo %d)" % [model, error])
+		return null
+	var scene: Node = document.generate_scene(state)
+	if scene == null:
+		push_error("GLB nao produziu cena: " + model)
+		return null
+	var packed := PackedScene.new()
+	packed.pack(scene)
+	scene.free()
+	return packed
+
+func _add_landmark_collision(node: Node3D) -> void:
+	## The approved GLBs ship without collision; static world geometry is layer 1.
+	var pending: Array[Node] = [node]
+	while not pending.is_empty():
+		var current: Node = pending.pop_back()
+		if current is MeshInstance3D and current.mesh != null:
+			var body := StaticBody3D.new()
+			body.collision_layer = 1
+			body.collision_mask = 0
+			current.add_child(body)
+			var shape := CollisionShape3D.new()
+			shape.shape = current.mesh.create_trimesh_shape()
+			body.add_child(shape)
+		for child in current.get_children():
+			pending.append(child)
 
 func _shrubs(chunk: Node3D, key: Vector2i) -> void:
 	var rng := RandomNumberGenerator.new()

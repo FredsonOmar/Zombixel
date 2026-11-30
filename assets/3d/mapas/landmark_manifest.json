@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "note": "Manifesto autoral dos assets 3D aprovados pelo usuario e autorizados a entrar na campanha. Fonte de verdade para a integracao: os .asset.json da biblioteca tem schema inconsistente (200+ nomes de campo) e nenhum marca aprovacao verdadeira, entao a aprovacao vem do journal e eh fixada aqui por SHA-256. Dimensoes em metros, eixo Z-up (Blender); no Godot a altura e o eixo Y.",
+  "entries": [
+    {
+      "id": "torre_agua",
+      "label": "Torre de agua industrial",
+      "model": "res://assets/3d/mapas/environment_3d/industrial_water_tower/torre_agua.glb",
+      "sha256": "0d0fa16006f8aa11ce50cb7915d44cbff6e761a4bd10cdd2c7ef11640a544419",
+      "dimensions_m_z_up": [6.05, 6.05, 12.72],
+      "meshes": 105,
+      "triangles": 5068,
+      "approved_on": "2026-11-04",
+      "approval_evidence": "docs/context/JOURNAL.md - usuario respondeu 'sim'; hash conferido em 2026-11-30"
+    },
+    {
+      "id": "passarela_metalica",
+      "label": "Passarela metalica de pedestres",
+      "model": "res://assets/3d/mapas/environment_3d/pedestrian_footbridge/passarela_metalica.glb",
+      "sha256": "9e29559909958a103a3ceaddaa2b34b155c5f602681db4c9de8cb3045d6244f4",
+      "dimensions_m_z_up": [9.4, 2.45, 1.885],
+      "meshes": 97,
+      "triangles": 1164,
+      "approved_on": "2026-11-04",
+      "approval_evidence": "docs/context/JOURNAL.md - usuario respondeu 'sim'; hash conferido em 2026-11-30"
+    }
+  ]
+}
