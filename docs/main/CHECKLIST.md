@@ -12,7 +12,10 @@ Reconstrução. O checklist original se perdeu junto com `docs/main/`.
 | Cópia isolada completa | **OK** | `preparar_copia` inclui `codigo`, `cenas`, `testes` |
 | Contrato do runner | **OK** | `python .regression/test_runner.py` → 14 testes OK |
 | Recibos de aprovação versionados | **OK** | `output/**/user-approval.json` re-incluído no `.gitignore` |
-| Importação de assets no projeto fonte | **BLOQUEADO** | `--import` não dispara reimportação na fonte |
+| `tools/` na cópia isolada | **OK** | sem isto a importação emitia `ERROR:` e reprovava a rodada inteira |
+| `*.blend.import` excluído da cópia | **OK** | evita `.import` órfão na importação headless |
+| Importação de assets no projeto fonte | **RESOLVIDA E REVERTIDA** | causa diagnosticada; artefatos revertidos a pedido do usuário |
+| Blender configurado no Godot | **OK** | `blender_path` apontando para o Blender 5.3 |
 | Histórico de regressões | **PERDIDO** | `.regression/results/` estava vazio |
 
 ## Jogo
@@ -21,6 +24,8 @@ Reconstrução. O checklist original se perdeu junto com `docs/main/`.
 |---|---|
 | Cena principal abre | OK — `res://cenas/expedition_campaign.tscn` |
 | Mundo procedural 8192×8192 m, chunks de 128 m | OK |
+| Geração de mundo | v4 — v4 acrescenta marcos; v1-v3 regeneram o mundo antigo sem marcos |
+| Saves anteriores à v4 | OK — não serializam `landmarks`, então `_equivalent()` continua batendo |
 | Streaming libera e reconstrói chunks | OK |
 | Save/load com marcos preservados | OK — `to_dict()` serializa `landmarks` |
 | Sobreviventes, aliados, infectados, combate, coleta | Implementado |
@@ -34,7 +39,9 @@ Reconstrução. O checklist original se perdeu junto com `docs/main/`.
 |---|---|
 | Biblioteca no disco | 286 GLBs, 216 sidecars |
 | Aprovados e verificados por hash | 3 (torre, passarela, espingarda) |
-| Integrados na campanha | 2 (torre, passarela) |
+| Integrados na campanha | 2 (torre, passarela) — 43 verificações, zero falhas |
+| Vegetação excluída do footprint dos marcos | OK — `landmark_at()`, mesmo contrato de `building_at()` |
+| `.import` de GLB no projeto fonte | **NÃO** — revertidos; runtime usa `GLTFDocument`, que não depende deles |
 | Espingarda over-under | Fora — mãos/personagem fora da entrega original |
 | Cadeira executiva R88 | **PERDIDA** — aprovada em 2026-11-23, arquivo não existe |
 | Mercearia soviética | **PENDENTE** — re-confirmação visual + exportar de 258 MB `.scn` |
