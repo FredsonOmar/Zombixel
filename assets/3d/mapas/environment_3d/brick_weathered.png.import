@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bpw7xsn20vuyx"
-path="res://.godot/imported/brick_weathered.png-7fad3df912ec041a6b63c39102e32bac.ctex"
+path="res://.godot/imported/brick_weathered.png-16e83bd343d7818d0a29ca2d2bd2ed8b.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/3d/mapas/environment_3d/brick_weathered.png"
-dest_files=["res://.godot/imported/brick_weathered.png-7fad3df912ec041a6b63c39102e32bac.ctex"]
+source_file="res://assets/environment_3d/brick_weathered.png"
+dest_files=["res://.godot/imported/brick_weathered.png-16e83bd343d7818d0a29ca2d2bd2ed8b.ctex"]
 
 [params]
 

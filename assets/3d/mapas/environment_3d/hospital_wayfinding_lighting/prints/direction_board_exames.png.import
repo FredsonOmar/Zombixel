@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://ljsatxgiheg1"
-path="res://.godot/imported/direction_board_exames.png-49610d82edfae3f3b94b46f797ecdb73.ctex"
+path="res://.godot/imported/direction_board_exames.png-18d62eb030e18448fa58ed1a2af78d8f.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/3d/mapas/environment_3d/hospital_wayfinding_lighting/prints/direction_board_exames.png"
-dest_files=["res://.godot/imported/direction_board_exames.png-49610d82edfae3f3b94b46f797ecdb73.ctex"]
+source_file="res://assets/environment_3d/hospital_wayfinding_lighting/prints/direction_board_exames.png"
+dest_files=["res://.godot/imported/direction_board_exames.png-18d62eb030e18448fa58ed1a2af78d8f.ctex"]
 
 [params]
 

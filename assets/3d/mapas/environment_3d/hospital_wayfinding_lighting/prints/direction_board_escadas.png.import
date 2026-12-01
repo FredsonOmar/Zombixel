@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://hxabkutif8iq"
-path="res://.godot/imported/direction_board_escadas.png-df40bbe5c310c30c722eb72a7a1ca6ff.ctex"
+path="res://.godot/imported/direction_board_escadas.png-d1196438ffc5603f82de2bd801d4bd64.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/3d/mapas/environment_3d/hospital_wayfinding_lighting/prints/direction_board_escadas.png"
-dest_files=["res://.godot/imported/direction_board_escadas.png-df40bbe5c310c30c722eb72a7a1ca6ff.ctex"]
+source_file="res://assets/environment_3d/hospital_wayfinding_lighting/prints/direction_board_escadas.png"
+dest_files=["res://.godot/imported/direction_board_escadas.png-d1196438ffc5603f82de2bd801d4bd64.ctex"]
 
 [params]
 

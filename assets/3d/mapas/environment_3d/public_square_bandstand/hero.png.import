@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://crfexqb6i735m"
-path="res://.godot/imported/hero.png-9b5bdd9be461c28eeadc8fff336bf448.ctex"
+path="res://.godot/imported/hero.png-08bf4e81678c0fce565dda8a07e058e2.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/3d/mapas/environment_3d/public_square_bandstand/hero.png"
-dest_files=["res://.godot/imported/hero.png-9b5bdd9be461c28eeadc8fff336bf448.ctex"]
+source_file="res://assets/environment_3d/public_square_bandstand/hero.png"
+dest_files=["res://.godot/imported/hero.png-08bf4e81678c0fce565dda8a07e058e2.ctex"]
 
 [params]
 

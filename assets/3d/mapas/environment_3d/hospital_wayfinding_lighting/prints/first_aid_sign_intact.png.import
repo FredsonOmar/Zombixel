@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b0g0dgsk6okr"
-path="res://.godot/imported/first_aid_sign_intact.png-39a9a138f5b7dae8fc86cd94262ce0d2.ctex"
+path="res://.godot/imported/first_aid_sign_intact.png-6492f1ba16826a6bb90aa6bc018dc931.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/3d/mapas/environment_3d/hospital_wayfinding_lighting/prints/first_aid_sign_intact.png"
-dest_files=["res://.godot/imported/first_aid_sign_intact.png-39a9a138f5b7dae8fc86cd94262ce0d2.ctex"]
+source_file="res://assets/environment_3d/hospital_wayfinding_lighting/prints/first_aid_sign_intact.png"
+dest_files=["res://.godot/imported/first_aid_sign_intact.png-6492f1ba16826a6bb90aa6bc018dc931.ctex"]
 
 [params]
 
