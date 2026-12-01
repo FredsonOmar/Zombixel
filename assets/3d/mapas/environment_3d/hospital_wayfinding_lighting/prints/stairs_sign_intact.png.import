@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bnv6r0joypsc7"
-path="res://.godot/imported/stairs_sign_intact.png-5a6fb12f910686b32542b6f099084622.ctex"
+path="res://.godot/imported/stairs_sign_intact.png-2752222efc27944b2c1e8e1e5f40a444.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/environment_3d/hospital_wayfinding_lighting/prints/stairs_sign_intact.png"
-dest_files=["res://.godot/imported/stairs_sign_intact.png-5a6fb12f910686b32542b6f099084622.ctex"]
+source_file="res://assets/3d/mapas/environment_3d/hospital_wayfinding_lighting/prints/stairs_sign_intact.png"
+dest_files=["res://.godot/imported/stairs_sign_intact.png-2752222efc27944b2c1e8e1e5f40a444.ctex"]
 
 [params]
 

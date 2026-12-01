@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cmbqa4a6iu3kw"
-path="res://.godot/imported/direction_board_enfermaria.png-14576a83c684408bb11b94ab31ce0f0c.ctex"
+path="res://.godot/imported/direction_board_enfermaria.png-c856e11530fc411992c2f5cc2a5f6817.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/environment_3d/hospital_wayfinding_lighting/prints/direction_board_enfermaria.png"
-dest_files=["res://.godot/imported/direction_board_enfermaria.png-14576a83c684408bb11b94ab31ce0f0c.ctex"]
+source_file="res://assets/3d/mapas/environment_3d/hospital_wayfinding_lighting/prints/direction_board_enfermaria.png"
+dest_files=["res://.godot/imported/direction_board_enfermaria.png-c856e11530fc411992c2f5cc2a5f6817.ctex"]
 
 [params]
 

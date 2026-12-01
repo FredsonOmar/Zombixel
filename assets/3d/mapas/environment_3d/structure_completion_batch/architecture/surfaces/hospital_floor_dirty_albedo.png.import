@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cc0bw36rg8k4p"
-path="res://.godot/imported/hospital_floor_dirty_albedo.png-cec8abebf9d16f36ebf1745eff9ee4bf.ctex"
+path="res://.godot/imported/hospital_floor_dirty_albedo.png-03dfb0610be5cdff0dd522a30621676b.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/environment_3d/structure_completion_batch/architecture/surfaces/hospital_floor_dirty_albedo.png"
-dest_files=["res://.godot/imported/hospital_floor_dirty_albedo.png-cec8abebf9d16f36ebf1745eff9ee4bf.ctex"]
+source_file="res://assets/3d/mapas/environment_3d/structure_completion_batch/architecture/surfaces/hospital_floor_dirty_albedo.png"
+dest_files=["res://.godot/imported/hospital_floor_dirty_albedo.png-03dfb0610be5cdff0dd522a30621676b.ctex"]
 
 [params]
 

@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://d07qswngtpwkj"
-path="res://.godot/imported/paint_roughness.png-0b5558b29a61650eb6dce31accd9659b.ctex"
+path="res://.godot/imported/paint_roughness.png-7c53648e013be16eb9a8de9645cbf8f9.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/environment_3d/fuel_station/textures/paint_roughness.png"
-dest_files=["res://.godot/imported/paint_roughness.png-0b5558b29a61650eb6dce31accd9659b.ctex"]
+source_file="res://assets/3d/mapas/environment_3d/fuel_station/textures/paint_roughness.png"
+dest_files=["res://.godot/imported/paint_roughness.png-7c53648e013be16eb9a8de9645cbf8f9.ctex"]
 
 [params]
 

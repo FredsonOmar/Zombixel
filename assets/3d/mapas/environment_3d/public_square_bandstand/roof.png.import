@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://6xlc5pyapynb"
-path="res://.godot/imported/roof.png-59c60053d94a8e52352d009a15a73f55.ctex"
+path="res://.godot/imported/roof.png-30aa8d63a6c92565355895ea3531cc16.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/environment_3d/public_square_bandstand/roof.png"
-dest_files=["res://.godot/imported/roof.png-59c60053d94a8e52352d009a15a73f55.ctex"]
+source_file="res://assets/3d/mapas/environment_3d/public_square_bandstand/roof.png"
+dest_files=["res://.godot/imported/roof.png-30aa8d63a6c92565355895ea3531cc16.ctex"]
 
 [params]
 
