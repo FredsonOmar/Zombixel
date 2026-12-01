@@ -119,11 +119,31 @@ para `C:/Program Files/Blender Foundation/Blender 5.3/blender.exe` **e** importa
 sem `--headless`. Com isso o projeto fonte importa tudo, `.glb` e `.blend`, sem
 erros. Configurar o caminho sozinho não basta: em headless a limitação permanece.
 
-Efeito colateral tratado: importar a fonte passa a gerar `*.blend.import`. Como
-`preparar_copia` exclui `*.blend` mas copiaria esses `.import`, a cópia isolada
-receberia `.import` órfãos apontando para fontes ausentes. Corrigido em
-`.regression/run.py` acrescentando `*.blend.import` ao `ignore_patterns`, com
-teste RED → GREEN `test_copia_exclui_blend_import_orfao`.
+Confirmado na prática em 2026-11-30: a importação com janela gerou 966 arquivos
+`.import`, cobrindo 188 dos 286 GLB, com zero erros de Blender. Como efeito
+colateral o Godot **extraiu 538 texturas embutidas** dos GLB para dentro das
+próprias pastas de assets, com nomes prefixados pelo nome do modelo.
+
+**Decisão do usuário: reverter esses artefatos.** A biblioteca de assets é curada,
+com sidecar `.asset.json`, controle por SHA-256 e um fluxo de entrega próprio
+(`.agents/skills/entrega-assets-3d/SKILL.md`), então misturar centenas de
+arquivos gerados pelo motor às entregas não é aceitável. O commit dos `.import`
+foi revertido e as 538 texturas extraídas foram removidas; `assets/`,
+`references/` e `tools/` voltaram a ser idênticos ao baseline. A remoção foi
+feita por caminho exato, preservando `.perch/rules/`, `scripts/tools/` e `scenes/`.
+
+Isso não custa nada à integração: o runtime usa `GLTFDocument`, que lê o `.glb`
+direto do disco e não depende de `.import`. A suíte passa com 43 verificações sem
+nenhum `.import` de GLB no projeto. A configuração do Blender permanece útil para
+quando alguém abrir o editor para autoria ou preview — só não deve ser usada para
+gerar importações em massa sem decidir antes o que fazer com as texturas
+extraídas.
+
+Efeito colateral tratado: se a importação voltar a ser feita, ela gera
+`*.blend.import`. Como `preparar_copia` exclui `*.blend` mas copiaria esses
+`.import`, a cópia isolada receberia `.import` órfãos apontando para fontes
+ausentes. Corrigido em `.regression/run.py` acrescentando `*.blend.import` ao
+`ignore_patterns`, com teste RED → GREEN `test_copia_exclui_blend_import_orfao`.
 
 Solução adotada: carregar por `GLTFDocument.append_from_file` + `generate_scene`,
 empacotar em `PackedScene` e manter em cache por `asset_id`. É a rota que já
