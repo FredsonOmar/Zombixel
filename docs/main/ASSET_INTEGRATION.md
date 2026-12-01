@@ -159,21 +159,30 @@ bloqueio do `--import` for resolvido, vale migrar para `load()`.
 
 ## Decisão pendente: a passarela não atravessa o rio
 
-**Este é um problema real de escala, não um detalhe.** A passarela tem 9,4 m de
-comprimento (`dimensions_m_xyz_z_up: [9.4, 2.45, 1.885]`). O rio gerado por
+**Este é um problema real, e já causou uma regressão de gameplay.** A passarela tem
+9,4 m de comprimento (`dimensions_m_xyz_z_up: [9.4, 2.45, 1.885]`). O rio gerado por
 `world_layout.gd` tem **56 m** de largura (`Rect2(river_x - 28, -4096, 56, SIZE)`).
-Colocada no vau raso, ela cobre um sexto do vão e fica visivelmente quebrada.
 
-Opções, todas dependendo de decisão de arte:
+**A passarela NÃO está colocada no mundo, e não deve estar enquanto isto não for
+resolvido.** A primeira implementação a colocava no centro do vau raso
+(`river_ford`), e isso reprovou `world_layout_checks.gd`: aquela suíte faz uma
+cápsula física (raio 0,3 m, altura 1,7 m) atravessar o vau em `z = 1536` de
+`rx - 42` até `rx + 42`, e a passarela com colisão bloqueava a única travessia a
+pe do rio. Não era só um problema visual — era regressão de gameplay.
+
+Como 9,4 m não atravessam 56 m em nenhuma posição, não existe colocação coerente
+sobre o rio. A passarela segue aprovada e listada no manifesto, mas sem
+colocação. Opções, todas dependendo de decisão de arte:
 
 1. Produzir uma passarela mais longa, ou um conjunto de vãos modulares
 2. Estreitar o rio, ou gerar um curso d'água menor especificamente para ela
 3. Reposicionar como píer/passadiço na margem do Lago do Cedro, onde não precisa
    atravessar nada — 9,4 m funcionam bem como trecho de margem
 
-A implementação atual coloca a passarela no centro do vau (`river_ford`),
-orientada com o tabuleiro ao longo do X mundial. Está funcional e testada, mas
-**não é aceitável visualmente** enquanto o vão não for resolvido. Precisa de
+Para impedir a reintrodução do defeito, ficaram dois invariantes:
+`_clear_landmark_site()` rejeita qualquer candidato sobre uma travessia
+(`_on_crossing()`), e `_travessias_livres()` na suíte verifica em várias sementes
+que nenhum marco intersecta o retângulo de nenhuma travessia. Precisa de
 decisão antes de qualquer aceite visual.
 
 ## A mercearia soviética

@@ -29,6 +29,7 @@ func _run() -> void:
 		await _residencia(layout)
 	_compatibilidade()
 	_passarela()
+	_travessias_livres()
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -70,47 +71,54 @@ func _compatibilidade() -> void:
 	check(not atual.landmarks.is_empty(), "geração v4 coloca marcos")
 	check(atual.to_dict().has("landmarks"), "geração v4 serializa marcos")
 
+## A passarela esta aprovada e continua no manifesto, mas NAO pode ser colocada:
+## com 9,4 m de tabuleiro ela nao atravessa o rio de 56 m, e po-la no vau raso
+## bloqueava a unica travessia a pe. world_layout_checks.gd faz uma capsula fisica
+## atravessar o vau em z=1536 e reprovou por causa disso. Coloca-la exige decisao
+## de arte; ver docs/main/ASSET_INTEGRATION.md.
 func _passarela() -> void:
-	var layout: RefCounted = null
-	for seed_value in range(1, 40):
-		var candidate: RefCounted = load("res://codigo/mundo/world_layout.gd").new()
-		candidate.generate(seed_value)
-		var tem_rio := false
-		for body: Dictionary in candidate.water:
+	check(not Manifest.entry("passarela_metalica").is_empty(),
+		"passarela segue no manifesto como asset aprovado, apenas sem colocação")
+	var dims: Variant = Manifest.entry("passarela_metalica").get("dimensions_m_z_up", [0, 0, 0])
+	var comprimento := float(dims[0])
+	for seed_value in range(1, 25):
+		var layout: RefCounted = load("res://codigo/mundo/world_layout.gd").new()
+		layout.generate(seed_value)
+		var rio_largura := 0.0
+		for body: Dictionary in layout.water:
 			if str(body.get("type", "")) == "river":
-				tem_rio = true
-		if tem_rio:
-			layout = candidate
-			break
-	check(layout != null, "encontrada uma semente que gera rio para testar a passarela")
-	if layout == null:
-		return
-	var passarela: Dictionary = {}
-	for landmark: Dictionary in layout.landmarks:
-		if str(landmark.get("asset_id", "")) == "passarela_metalica":
-			passarela = landmark
-	check(not passarela.is_empty(), "passarela é colocada quando o rio existe")
-	if passarela.is_empty():
-		return
-	var vau: Dictionary = {}
-	for crossing: Dictionary in layout.crossings:
-		if str(crossing.get("id", "")) == "river_ford":
-			vau = crossing
-	check(not vau.is_empty(), "vau raso existe para ancorar a passarela")
-	if not vau.is_empty():
-		var centro: Vector2 = vau.rect.get_center()
-		var pos: Vector3 = passarela.position
-		check(Vector2(pos.x, pos.z).distance_to(centro) < 0.01,
-			"passarela fica centrada no vau (marco em %.1f,%.1f; vau em %.1f,%.1f)" % [pos.x, pos.z, centro.x, centro.y])
-	check(is_equal_approx(float(passarela.get("rotation_y", 0.0)), PI * 0.5),
-		"passarela orientada com o tabuleiro atravessando o rio")
-	var rio_largura := 0.0
-	for body: Dictionary in layout.water:
-		if str(body.get("type", "")) == "river":
-			rio_largura = body.rect.size.x
-	var comprimento := float(Manifest.entry("passarela_metalica").get("dimensions_m_z_up", [0, 0, 0])[0])
-	print("NOTA passarela %.1f m versus rio %.1f m: cobre %.0f%% do vão — pendente de decisão de arte"
-		% [comprimento, rio_largura, 100.0 * comprimento / maxf(1.0, rio_largura)])
+				rio_largura = body.rect.size.x
+		if rio_largura <= 0.0:
+			continue
+		var colocada := false
+		for landmark: Dictionary in layout.landmarks:
+			if str(landmark.get("asset_id", "")) == "passarela_metalica":
+				colocada = true
+		check(not colocada, "passarela não é colocada enquanto o vão não tiver decisão de arte")
+		print("NOTA passarela %.1f m versus rio %.1f m: cobre %.0f%% do vão — decisão de arte pendente"
+			% [comprimento, rio_largura, 100.0 * comprimento / rio_largura])
+		break
+
+## Travessias são rotas de gameplay. Nenhum marco pode ocupar uma, senão a cápsula do
+## jogador não atravessa — foi exatamente assim que a passarela no vau reprovou.
+func _travessias_livres() -> void:
+	var verificados := 0
+	for seed_value in range(1, 12):
+		var layout: RefCounted = load("res://codigo/mundo/world_layout.gd").new()
+		layout.generate(seed_value)
+		if layout.crossings.is_empty():
+			continue
+		verificados += 1
+		var bloqueadas := 0
+		for landmark: Dictionary in layout.landmarks:
+			var pos: Vector3 = landmark.position
+			var footprint: Vector2 = landmark.get("footprint", Vector2(6, 6))
+			var rect := Rect2(Vector2(pos.x, pos.z) - footprint * 0.5, footprint).grow(1.0)
+			for crossing: Dictionary in layout.crossings:
+				if crossing.rect.intersects(rect):
+					bloqueadas += 1
+		check(bloqueadas == 0, "nenhum marco bloqueia travessia na semente %d" % seed_value)
+	check(verificados > 0, "invariante de travessia livre exercitado em sementes com travessias")
 
 func _manifesto() -> void:
 	var entries: Array = Manifest.entries()
@@ -132,12 +140,6 @@ func _colocacao(layout: RefCounted) -> void:
 	for landmark: Dictionary in layout.landmarks:
 		by_asset[str(landmark.get("asset_id", ""))] = landmark
 	check(by_asset.has("torre_agua"), "torre de agua e um marco permanente do mundo")
-	var tem_rio := false
-	for body: Dictionary in layout.water:
-		if str(body.get("type", "")) == "river":
-			tem_rio = true
-	check(by_asset.has("passarela_metalica") == tem_rio,
-		"passarela existe se e somente se o rio foi gerado (rio=%s, passarela=%s)" % [tem_rio, by_asset.has("passarela_metalica")])
 	for landmark: Dictionary in layout.landmarks:
 		var id := str(landmark.get("id", ""))
 		var pos: Vector3 = landmark.get("position", Vector3.ZERO)

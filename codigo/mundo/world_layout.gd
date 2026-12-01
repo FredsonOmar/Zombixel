@@ -362,12 +362,10 @@ func _build_landmarks() -> void:
 			push_error("Nenhum sitio livre para a torre de agua; marco omitido")
 		else:
 			_add_landmark("torre_agua", "LandmarkTorreAgua", site, 0.0)
-	if not LandmarkManifest.entry("passarela_metalica").is_empty():
-		for crossing: Dictionary in crossings:
-			if str(crossing.id) == "river_ford":
-				# Spanning the river: the deck runs across the water, along world X.
-				_add_landmark("passarela_metalica", "LandmarkPassarela", crossing.rect.get_center(), PI * 0.5)
-				break
+	# A passarela metalica esta aprovada mas NAO e colocada: com 9,4 m de tabuleiro
+	# ela nao atravessa o rio de 56 m, e po-la no vau raso bloqueia a unica travessia
+	# a pe (world_layout_checks.gd verifica a travessia fisica com uma capsula).
+	# Coloca-la exige decisao de arte; ver docs/main/ASSET_INTEGRATION.md.
 
 func _industrial_anchor() -> Vector2:
 	for wanted: String in ["industrial_yard", "maintenance_shed"]:
@@ -381,6 +379,8 @@ func _clear_landmark_site(around: Vector2, footprint: Vector2) -> Vector2:
 		var candidate: Vector2 = around + Vector2(float(attempt % 4) - 1.5, float(attempt / 4) - 3.5) * 32.0
 		if not _surface_passable(candidate):
 			continue
+		if _on_crossing(candidate):
+			continue # Travessias sao rotas de gameplay; um marco ali bloqueia a passagem.
 		if _parcel_clear(Rect2(candidate - footprint * 0.5, footprint), ""):
 			return candidate
 	return Vector2(INF, INF)
