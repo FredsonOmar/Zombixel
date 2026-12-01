@@ -141,6 +141,8 @@ class TesteValidacao(unittest.TestCase):
             (origem/"testes/exemplo_checks.gd").write_text("extends SceneTree", encoding="utf-8")
             (origem/"codigo/sistema/campanha.gd").write_text("extends Node3D", encoding="utf-8")
             (origem/"cenas/campanha.tscn").write_text("[gd_scene]\n", encoding="utf-8")
+            (origem/"tools").mkdir()
+            (origem/"tools/importar_cena.gd").write_text("extends EditorScenePostImport", encoding="utf-8")
             (origem/"project.godot").write_text('config_version=5\nrun/main_scene="res://cenas/campanha.tscn"\n', encoding="utf-8")
             suites = runner.descobrir_testes(origem)
             self.assertEqual([suite["nome"] for suite in suites], ["exemplo_checks"],
@@ -152,6 +154,9 @@ class TesteValidacao(unittest.TestCase):
                             "A cena principal precisa entrar na cópia isolada")
             self.assertTrue((copia/"testes/exemplo_checks.gd").is_file(),
                             "As suítes precisam entrar na cópia isolada")
+            self.assertTrue((copia/"tools/importar_cena.gd").is_file(),
+                            "tools/ precisa entrar na cópia: .import de asset referencia res://tools/, "
+                            "e ERROR na importação reprova a regressão inteira")
 
     def test_copia_exclui_blend_import_orfao(self):
         """A cópia exclui *.blend; sem excluir também *.blend.import ela levaria .import órfão."""

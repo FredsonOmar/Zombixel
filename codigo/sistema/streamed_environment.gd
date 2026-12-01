@@ -402,6 +402,8 @@ func _grass_site_clear(point: Vector2, clearance: float = 0.0) -> bool:
 			return false
 	if not layout.building_at(point).is_empty():
 		return false
+	if not layout.landmark_at(point).is_empty():
+		return false
 	return true
 
 func _tall_grass(chunk: Node3D, key: Vector2i) -> void:

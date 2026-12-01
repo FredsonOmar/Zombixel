@@ -39,6 +39,24 @@ func _run() -> void:
 ## continuar regenerando o mesmo mundo que tinha: campaign_state.gd:1057 compara o
 ## layout regenerado com o salvo via _equivalent(), que exige dicionários de mesmo
 ## tamanho — serializar "landmarks" em v3 rejeitaria todo save anterior.
+## Grama alta e arbustos são sorteados por chunk via _grass_site_clear(), que conhece
+## ruas e building_at() mas não conhecia marcos: sem isto a vegetação nascia
+## atravessando a base da torre. landmark_at() é o contrato que fecha isso.
+func _exclusao_vegetacao(layout: RefCounted, landmark: Dictionary) -> void:
+	var id := str(landmark.get("id", ""))
+	var pos: Vector3 = landmark.position
+	var centro := Vector2(pos.x, pos.z)
+	var achado: Dictionary = layout.landmark_at(centro)
+	check(not achado.is_empty() and str(achado.get("id", "")) == id,
+		"landmark_at encontra o marco no próprio centro: " + id)
+	var footprint: Vector2 = achado.get("footprint", Vector2.ZERO)
+	check(footprint.x > 0.5 and footprint.y > 0.5, "marco tem footprint em metros para excluir vegetação: " + id)
+	if id == "passarela_metalica":
+		check(footprint.x < footprint.y,
+			"footprint da passarela troca eixo pela rotação de 90 graus (%.2f x %.2f m)" % [footprint.x, footprint.y])
+	check(layout.landmark_at(centro + Vector2(600, 600)).is_empty(),
+		"landmark_at não encontra nada longe do marco: " + id)
+
 func _compatibilidade() -> void:
 	var modelo: GDScript = load("res://codigo/mundo/world_layout.gd")
 	for version: int in [1, 2, 3]:
@@ -126,6 +144,7 @@ func _colocacao(layout: RefCounted) -> void:
 		check(Manifest.entry(str(landmark.get("asset_id", ""))).size() > 0, "marco referencia asset do manifesto: " + id)
 		check(layout.bounds.grow(-8.0).has_point(Vector2(pos.x, pos.z)), "marco dentro dos limites do mapa: " + id)
 		check(absf(pos.y - layout.height_at(Vector2(pos.x, pos.z))) < 0.01, "marco apoiado na altura do terreno: " + id)
+		_exclusao_vegetacao(layout, landmark)
 	var replays: RefCounted = load("res://codigo/mundo/world_layout.gd").new()
 	replays.generate(12345)
 	check(replays.landmarks.size() == layout.landmarks.size(), "mesma semente reproduz os mesmos marcos")

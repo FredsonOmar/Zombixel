@@ -386,9 +386,27 @@ func _clear_landmark_site(around: Vector2, footprint: Vector2) -> Vector2:
 	return Vector2(INF, INF)
 
 func _add_landmark(asset_id: String, node_name: String, at: Vector2, rotation_y: float) -> void:
+	var dims: Variant = LandmarkManifest.entry(asset_id).get("dimensions_m_z_up", [])
+	var footprint := Vector2(6.0, 6.0)
+	if typeof(dims) == TYPE_ARRAY and dims.size() >= 2:
+		footprint = Vector2(float(dims[0]), float(dims[1]))
+	# O manifesto grava Z-up; girar 90 graus troca o comprimento pela largura no mundo X/Z.
+	if absf(sin(rotation_y)) > 0.7:
+		footprint = Vector2(footprint.y, footprint.x)
 	landmarks.append({"id": asset_id, "asset_id": asset_id, "node_name": node_name,
-		"model": str(LandmarkManifest.entry(asset_id).get("model", "")),
+		"model": str(LandmarkManifest.entry(asset_id).get("model", "")), "footprint": footprint,
 		"position": Vector3(at.x, height_at(at), at.y), "rotation_y": rotation_y})
+
+func landmark_at(p: Vector2) -> Dictionary:
+	## Mesmo contrato de building_at(): usado para vegetação não nascer dentro de um marco.
+	var key: Vector2i = chunk_key(p)
+	for x in range(key.x - 1, key.x + 2):
+		for z in range(key.y - 1, key.y + 2):
+			for landmark: Dictionary in chunk_data(Vector2i(x, z)).get("landmarks", []):
+				var center: Vector2 = Vector2(landmark.position.x, landmark.position.z)
+				if Rect2(center - landmark.footprint * 0.5, landmark.footprint).grow(0.5).has_point(p):
+					return landmark
+	return {}
 
 func _build_roads() -> void:
 	_road_line(Vector2(-3968, 0), Vector2(3968, 0))

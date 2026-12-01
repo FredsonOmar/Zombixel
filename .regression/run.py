@@ -117,7 +117,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
 def preparar_copia(origem, destino):
     """Copia recursos de execução; nunca reaproveita relatórios antigos."""
     destino.mkdir(parents=True, exist_ok=True)
-    for nome in ("assets", "cenas", "codigo", "scenes", "scripts", "testes", "tests"):
+    for nome in ("assets", "cenas", "codigo", "scenes", "scripts", "testes", "tests", "tools"):
         if (origem / nome).is_dir():
             shutil.copytree(origem / nome, destino / nome,
                             ignore=shutil.ignore_patterns("*.blend", "*.blend1", "*.blend.import", "__pycache__"))
