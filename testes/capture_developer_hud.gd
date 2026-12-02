@@ -34,7 +34,7 @@ func run() -> void:
 	root.mouse_passthrough = true
 	await frames(3)
 	create_timer(100).timeout.connect(func(): push_error("DEVELOPER CAPTURE TIMEOUT"); quit(1))
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.automatic_persistence = false
 	game.seed_override = 17321
 	root.add_child(game)

@@ -2,8 +2,10 @@ extends RefCounted
 ## One explicitly owned survivor. Construction never reads the filesystem.
 ## Equipped weapon dictionaries are separate from the twelve carried item units.
 
-const KINDS: Array[String] = ["food", "water", "medicine", "scrap", "ammo", "cure", "manual_combat", "manual_stealth", "manual_survival", "manual_workshop", "radio", "paper", "pencil", "pen", "map", "bed"]
-const MAX_JSON_INTEGER: float = 9007199254740991.0
+const ConteudoSessao = preload("res://dados/itens/conteudo_sessao.gd")
+
+const KINDS: Array[String] = ConteudoSessao.KINDS
+const MAX_JSON_INTEGER: float = ConteudoSessao.MAX_JSON_INTEGER
 
 var inventory: Dictionary = {}
 var stash: Dictionary = {}
@@ -158,8 +160,8 @@ func melee_recovery_duration() -> float:
 func reload_duration() -> float:
 	return 2.2 * weapon_handling_scale("firearm") * (0.85 if has_skill("workshop_2") else 1.0)
 
-const STORAGE_CAPACITIES: Array[int] = [24, 40, 64, 96]
-const STORAGE_COSTS: Array[int] = [8, 16, 24]
+const STORAGE_CAPACITIES: Array[int] = ConteudoSessao.STORAGE_CAPACITIES
+const STORAGE_COSTS: Array[int] = ConteudoSessao.STORAGE_COSTS
 
 func stash_capacity() -> int:
 	return STORAGE_CAPACITIES[storage_level] if shelter_built else 0
@@ -208,28 +210,8 @@ func withdraw_item(kind: String, count: int = 1) -> int:
 	stash[kind] -= accepted
 	return accepted
 
-const SKILLS: Dictionary = {
-	"combat_counter": {"tree": "combat", "title": "Contra-ataque", "description": "Esquiva perfeita abre contra-ataque pelo golpe normal.", "cost": 8, "prerequisites": [], "manual": ""},
-	"combat_push": {"tree": "combat", "title": "Empurrão eficiente", "description": "Empurrar custa menos vigor e derruba andarilhos.", "cost": 8, "prerequisites": [], "manual": ""},
-	"combat_wear": {"tree": "combat", "title": "Golpes controlados", "description": "Reduz o desgaste apenas dos golpes comuns.", "cost": 14, "prerequisites": ["combat_counter", "combat_push"], "manual": ""},
-	"combat_heavy": {"tree": "combat", "title": "Golpe pesado", "description": "Segurar prepara e soltar desfere um golpe de alto custo.", "cost": 14, "prerequisites": ["combat_counter"], "manual": ""},
-	"combat_still": {"tree": "combat", "title": "Mira firme", "description": "Reduz dispersão ao mirar parado, sem aumentar dano.", "cost": 8, "prerequisites": [], "manual": ""},
-	"combat_move": {"tree": "combat", "title": "Mira em marcha", "description": "Reduz dispersão andando; correr ainda prejudica muito a mira.", "cost": 14, "prerequisites": ["combat_still"], "manual": ""},
-	"combat_recover": {"tree": "combat", "title": "Retomar a mira", "description": "Recupera estabilidade mais rapidamente após o disparo.", "cost": 14, "prerequisites": ["combat_still"], "manual": ""},
-	"combat_special": {"tree": "combat", "title": "Finalização", "description": "Execução no chão leva 0,65 s em vez de 1 s.", "cost": 0, "prerequisites": [], "manual": "manual_combat"},
-	"stealth_1": {"tree": "stealth", "title": "Passo leve", "description": "Reduz ruído apenas agachado; não abafa disparos.", "cost": 8, "prerequisites": [], "manual": ""},
-	"stealth_2": {"tree": "stealth", "title": "Sombra baixa", "description": "Dificulta detecção visual agachado, sem aumentar velocidade.", "cost": 14, "prerequisites": ["stealth_1"], "manual": ""},
-	"stealth_special": {"tree": "stealth", "title": "Execução silenciosa", "description": "Execução furtiva leva 0,7 s em vez de 1,1 s.", "cost": 0, "prerequisites": [], "manual": "manual_stealth"},
-	"survival_1": {"tree": "survival", "title": "Racionamento", "description": "Fome e sede caem 20% mais devagar; consumo continua manual.", "cost": 8, "prerequisites": [], "manual": ""},
-	"survival_2": {"tree": "survival", "title": "Cura natural", "description": "Acelera a cura quando fome e sede estão ambas acima de 50%.", "cost": 14, "prerequisites": ["survival_1"], "manual": ""},
-	"survival_effort": {"tree": "survival", "title": "Economia de esforço", "description": "Reduz o vigor gasto ao correr, esquivar e atacar.", "cost": 8, "prerequisites": [], "manual": ""},
-	"survival_recovery": {"tree": "survival", "title": "Tomar fôlego", "description": "Acelera a recuperação de vigor somente ao parar.", "cost": 14, "prerequisites": ["survival_effort"], "manual": ""},
-	"survival_special": {"tree": "survival", "title": "Resistência", "description": "Infecção progride 20% mais devagar; não concede imunidade.", "cost": 0, "prerequisites": [], "manual": "manual_survival"},
-	"workshop_1": {"tree": "workshop", "title": "Conservação", "description": "Reduz desgaste de todas as armas em 20%.", "cost": 8, "prerequisites": [], "manual": ""},
-	"workshop_2": {"tree": "workshop", "title": "Recarga treinada", "description": "Reduz tempo de recarga em 15%; não modifica dano ou munição.", "cost": 14, "prerequisites": ["workshop_1"], "manual": ""},
-	"workshop_special": {"tree": "workshop", "title": "Reparo econômico", "description": "Reparo proporcional custa metade da sucata, arredondada para cima.", "cost": 0, "prerequisites": [], "manual": "manual_workshop"},
-}
-const SPECIALS: Dictionary = {"manual_combat": "combat_special", "manual_stealth": "stealth_special", "manual_survival": "survival_special", "manual_workshop": "workshop_special"}
+const SKILLS: Dictionary = ConteudoSessao.SKILLS
+const SPECIALS: Dictionary = ConteudoSessao.SPECIALS
 
 func award_xp(source: String, amount: int = 1) -> void:
 	if permadead or source not in ["explore", "discovery", "survival", "combat"] or amount <= 0:
@@ -355,10 +337,9 @@ func try_infect(roll: float) -> bool:
 	stamina = minf(stamina, stamina_limit())
 	return true
 
-const GAME_MINUTES_PER_SECOND: float = 1.5
-## 80 -> 100 at 0.1/game-minute leaves 200 game-minutes, never <180.
-const INFECTION_PER_MINUTE: float = 0.1
-const IMMUNITY_DURATION: float = 4320.0
+const GAME_MINUTES_PER_SECOND: float = ConteudoSessao.GAME_MINUTES_PER_SECOND
+const INFECTION_PER_MINUTE: float = ConteudoSessao.INFECTION_PER_MINUTE
+const IMMUNITY_DURATION: float = ConteudoSessao.IMMUNITY_DURATION
 var survival_seconds: float = 0.0
 
 ## The world/actor owns action locks and stamina regeneration. This model owns
@@ -453,7 +434,7 @@ func consume(kind: String) -> bool:
 
 ## Receiving has no battery cost. World/network chooses the recipients and calls
 ## transmit_radio only for authenticated push-to-talk radio audio, never proximity.
-const RADIO_DRAIN_PER_SECOND: float = 0.2
+const RADIO_DRAIN_PER_SECOND: float = ConteudoSessao.RADIO_DRAIN_PER_SECOND
 
 func radio_ready() -> bool:
 	return not permadead and health > 0.0 and inventory.radio > 0 and radio_on and radio_charge > 0.0
@@ -475,11 +456,11 @@ func transmit_radio(delta: float) -> bool:
 		radio_on = false
 	return true
 
-const SAVE_MODEL: String = "full_session"
-const SAVE_VERSION: int = 5
+const SAVE_MODEL: String = ConteudoSessao.SAVE_MODEL
+const SAVE_VERSION: int = ConteudoSessao.SAVE_VERSION
 ## Historical whitelists are fixed protocol data, not derived from current KINDS.
-const V4_KINDS: Array[String] = ["food", "water", "medicine", "scrap", "ammo", "cure", "manual_combat", "manual_stealth", "manual_survival", "manual_workshop", "radio", "paper", "pencil", "pen", "map"]
-const STATE_FIELDS: Array[String] = ["inventory", "stash", "capacity", "health", "hunger", "thirst", "stamina", "minute", "elapsed_minutes", "infection", "immunity_minutes", "permadead", "xp", "exploration_rewards", "skills", "in_shelter", "shelter_built", "storage_level", "weapons", "radio_on", "radio_charge", "next_weapon_id", "survival_seconds"]
+const V4_KINDS: Array[String] = ConteudoSessao.V4_KINDS
+const STATE_FIELDS: Array[String] = ConteudoSessao.STATE_FIELDS
 
 ## Detached JSON-only envelope; construction and serialization never touch disk.
 func to_dict() -> Dictionary:
@@ -552,7 +533,7 @@ func _migrate_full_v4(data: Dictionary) -> Dictionary:
 
 const LEGACY_SURVIVOR: GDScript = preload("res://codigo/sistema/survival_session.gd")
 const LEGACY_CAMPAIGN: GDScript = preload("res://codigo/sistema/campaign_session.gd")
-const LEGACY_COMBAT_IDS: Dictionary = {"combat_1": "combat_counter", "combat_2": "combat_push"}
+const LEGACY_COMBAT_IDS: Dictionary = ConteudoSessao.LEGACY_COMBAT_IDS
 
 ## Only known historical envelopes, using their original validators. No paths or
 ## resource names from the document are ever loaded/executed. Conversion happens

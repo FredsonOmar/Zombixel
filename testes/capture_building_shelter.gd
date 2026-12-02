@@ -51,7 +51,7 @@ func run() -> void:
 	root.size = Vector2i(1280, 720)
 	create_timer(110).timeout.connect(func(): push_error("BUILDING SHELTER CAPTURE TIMEOUT"); quit(1))
 	DirAccess.make_dir_recursive_absolute(OUTPUT)
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.automatic_persistence = false
 	game.seed_override = 17321

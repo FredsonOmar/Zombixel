@@ -1,0 +1,32 @@
+{
+  "asset_id": "public_postal_mailbox",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "d06316e8369243e5b579d55693ee87f0",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T04:39:56.101355+00:00",
+  "label": "Caixa postal publica generica",
+  "scope": "One original static generic public postal mailbox: grounded mineral pad/pedestal, rectangular metal box with closed bottom/back/sides/top and front panels defining a shallow horizontal recessed letter slot with closed rear wall. Lower access face closed, no functional interior/door. Restrained muted blue metal and dark slot interior; original generic no postal branding. Approx.65x.50x1.35m artistic estimate, not user constraint. No letters/envelopes/logos/text/symbols/flag/people/terrain/animation/physics/postal service/UI/gameplay or weatherproof/engineering certification.",
+  "authorization": "Standing goal faca sem parar and reauthorization faca em parar; local script production without intermediate approval, not human acceptance/integration/paid services. STOP preserved blocks engine/regression only, offline Mixar/resource/render/browser authorized.",
+  "source_namespace": "ferramentas/public_postal_mailbox/",
+  "asset_namespace": "assets/environment_3d/public_postal_mailbox/",
+  "output_namespace": "output/public-postal-mailbox/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "own focused tests/staging files"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

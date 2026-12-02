@@ -1,0 +1,23 @@
+{
+  "id": "public_bicycle_repair_stand",
+  "owner": "fountain-follow-on-bicycle-repair",
+  "label": "Suporte público de manutenção de bicicletas",
+  "created_utc": "2026-11-06T00:34:34.317447+00:00",
+  "model": "assets/environment_3d/public_bicycle_repair_stand/suporte_manutencao_bicicletas.glb",
+  "authorization": "Standing goal vá fazendo sem parar; sequential original static local structures without intermediate aesthetic acceptance, no external credits or engine integration",
+  "scope": "One original freestanding public bicycle maintenance pedestal: low ground foundation/footplate, single stable metal column, upper supported crosshead with two separated parallel projecting support arms and dark protective caps, small shallow attached empty tool tray with physical rim and two supported brackets. A static empty support, not a bicycle parking rack, workshop building or functional repair system. Proposed artistic envelope about 0.9 x 0.8 x 1.5 m, revisable, not engineering/ergonomics/load or bicycle compatibility certification. No bicycle, repair tools, tether cables, pump, pressure gauge, electricity, screen, logos, letters, numbers, symbols, building, terrain, people, animation, physics or gameplay. Original local Mixar/bpy script geometry with restrained analytic PBR materials, not a commercial product replica.",
+  "claim": "ferramentas/public_bicycle_repair_stand/ownership.json",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "eba1956abf1ed41c99071e8e036c1cb883d462434cadbcae5df8a484e68d997f",
+  "meshes": 15,
+  "triangles": 180,
+  "bytes": 17540,
+  "dimensions_width_depth_height_m": [0.8999999761581421, 0.8699999749660492, 1.399999976158142],
+  "delivery": "output/public-bicycle-repair-stand/parent-delivery.json",
+  "geometry": "output/public-bicycle-repair-stand/canonical-geometry.json",
+  "geometry_scope": "Actual transformed exported triangles: 15 complete outward axis boxes, 19 fixed-target interfaces with nine surface rays each, 83 positive/clear tray/arm rays, 89 mutation controls. Source-only tests are separate and not counted as exported validation.",
+  "preservation": "305/307 baseline files unchanged; two foreign soviet_housing GLBs differ, not restored or attributed. Sixteen preceding sequence models unchanged.",
+  "limitations": "Uniform analytic metal/rubber/concrete, square profiles, simple tray and endcaps; no welds or fastener detail. No textures or tangent basis verified. Finite rays and contact checks do not certify load, repair function or bike compatibility. No bike, tools, pump, physics, collision, LOD, animation, Godot or gameplay. Main catalog pending; central STOP preserved.",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

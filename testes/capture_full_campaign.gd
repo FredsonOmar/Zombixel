@@ -43,7 +43,7 @@ func _run() -> void:
 	create_timer(70).timeout.connect(func(): push_error("CAPTURE CAMPAIGN TIMEOUT"); quit(1))
 	root.set_flag(Window.FLAG_NO_FOCUS, true)
 	root.mouse_passthrough = true
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.seed_override = 17321
 	game.automatic_persistence = false

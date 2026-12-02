@@ -1,0 +1,19 @@
+{
+  "id": "rural_four_sail_windmill",
+  "owner": "fountain-follow-on-four-sail-windmill",
+  "label": "Moinho rural de quatro velas",
+  "created_utc": "2026-11-06T17:34:31.052002+00:00",
+  "model": "assets/environment_3d/rural_four_sail_windmill/moinho_quatro_velas.glb",
+  "authorization": "Standing continuous original structures: vá fazendo sem parar; no intermediate aesthetic gate; no credits or engine integration",
+  "scope": "One original static traditional masonry tower windmill exterior: grounded low plinth, straight polygonal masonry tower, authored thick pyramidal or faceted conical roof, short front axle anchored on an actual planar tower face, hub and four distinct large fixed sail assemblies in a vertical plane. Each sail visibly includes a simple timber arm and restrained pale closed cloth or board panel; finite-area supports, no intersecting coplanar exterior surfaces. One plain closed cosmetic door optional; no interior, open flow channels, moving sails, gearing, grinding equipment, people, signs, logos, ruin variants, collision, gameplay or engine integration. Approximate artistic envelope tower height7m/sail span5m revisable. Distinct from existing metal multiblade rural wind pump and waterwheel mill: substantial masonry tower and four large sails. Original local Mixar/bpy script-authored geometry, analytical matte masonry/timber/cloth PBR, no external assets, generation or credits; no wind power, structural, weatherproof, load or safety certification.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "16805012c1dfeca1ee85283f0da33776c661dd72abca30ab5b95d7e6598f7f2b",
+  "meshes": 14,
+  "triangles": 218,
+  "bytes": 18792,
+  "delivery": "output/rural-four-sail-windmill/parent-delivery.json",
+  "launcher": "Abrir modelo Moinho de quatro velas.vbs",
+  "independent_acceptance_contract": "ferramentas/rural_four_sail_windmill/parent-nominal.json",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

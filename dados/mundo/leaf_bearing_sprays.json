@@ -1,0 +1,79 @@
+{
+  "seed": 726413,
+  "colonies": [
+    {
+      "id": "front_west",
+      "x": -8.7,
+      "z": 5.9,
+      "radius_x": 2.85,
+      "radius_z": 1.5,
+      "height": 1.6,
+      "yaw": 0.1
+    },
+    {
+      "id": "front_east",
+      "x": -3.8,
+      "z": 6.4,
+      "radius_x": 2.05,
+      "radius_z": 1.55,
+      "height": 1.4,
+      "yaw": -0.15
+    },
+    {
+      "id": "left_middle",
+      "x": -10.6,
+      "z": -0.4,
+      "radius_x": 1.42,
+      "radius_z": 2.25,
+      "height": 1.85,
+      "yaw": 0.05
+    },
+    {
+      "id": "rear_west",
+      "x": -9.1,
+      "z": -5.8,
+      "radius_x": 2.15,
+      "radius_z": 1.65,
+      "height": 1.6,
+      "yaw": -0.25
+    },
+    {
+      "id": "rear_east",
+      "x": -4.0,
+      "z": -5.8,
+      "radius_x": 2.45,
+      "radius_z": 1.65,
+      "height": 1.8,
+      "yaw": 0.12
+    },
+    {
+      "id": "middle_accent",
+      "x": -6.7,
+      "z": 0.8,
+      "radius_x": 1.65,
+      "radius_z": 1.4,
+      "height": 1.15,
+      "yaw": 0.4
+    }
+  ],
+  "roots_per_colony": 3,
+  "root_y": 0.025,
+  "units": "Artistic scene-unit massing proposals; six thickets are multi-root planted colonies, not six identified botanical specimens. Shape proportions are revisable after evidence.",
+  "construction_requirements": "Rooted irregular branching graph with varied child count/internodes/fork angles and leaf-bearing outer shoots. No seven-lobe shell sampling, fixed7x9 twig combs, disconnected repeated islands or filling by dropping whole imported specimens. Leaves use existing four traced PBR profiles with independently varied orientation.",
+  "low_matrix": "Rebuild from existing local meshes/materials with NEW owned MultiMeshes; current buffers/counts/poses/heights are NOT invariants. Low turf/forbs should be patchy/interstitial and clearly subordinate, not a blank clearing or uniformly dense carpet. Source resources remain immutable. Preserve material vertex/instance-color semantics; report measured counts.",
+  "envelope": {
+    "x": [
+      -12.4,
+      2.0
+    ],
+    "y": [
+      0.025,
+      3.5
+    ],
+    "z": [
+      -9.0,
+      9.0
+    ]
+  },
+  "integration": "Private candidate only, no production/catalog writes or aesthetic approval"
+}

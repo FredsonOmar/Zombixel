@@ -27,7 +27,7 @@ func key(code: Key, down: bool) -> void:
 
 func _run() -> void:
 	create_timer(55).timeout.connect(func(): push_error("GRAPHICAL CAPTURE TIMEOUT"); quit(1))
-	game = load("res://cenas/survival_prototype.tscn").instantiate()
+	game = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
 	await frames(12)

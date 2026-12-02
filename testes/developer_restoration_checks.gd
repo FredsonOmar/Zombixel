@@ -10,7 +10,7 @@ func write_json(path: String, data: Dictionary) -> void:
 	file.store_string(JSON.stringify(data))
 	file.close()
 func make_game():
-	var game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	var game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.automatic_persistence = false
 	game.start_in_developer_mode = false
 	game.seed_override = 812
@@ -60,7 +60,7 @@ func _credentials() -> void:
 	var fixture: Dictionary = {"version": 1, "credentials": {"127.0.0.1:27970": {"identity": "a".repeat(32), "token": "b".repeat(64)}}}
 	write_json(path, fixture)
 	var original: String = FileAccess.get_file_as_string(path)
-	var game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	var game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.credentials_path = path
 	game.seed_override = 812
 	game.automatic_persistence = true
@@ -76,7 +76,7 @@ func _credentials() -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	file.store_string(broken)
 	file.close()
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.credentials_path = path
 	game.seed_override = 812
 	root.add_child(game)

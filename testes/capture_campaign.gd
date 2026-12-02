@@ -39,7 +39,7 @@ func tap(code: Key) -> void:
 
 func _run() -> void:
 	create_timer(60).timeout.connect(func(): push_error("Campaign capture timeout"); quit(1))
-	game = load("res://cenas/survival_prototype.tscn").instantiate()
+	game = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
 	await frames(6)

@@ -1,6 +1,6 @@
 extends SceneTree
-const Field = preload("res://codigo/mundo/grass_contact_field.gd")
-const Contact = preload("res://scripts/vegetation_contact/surface_contact.gd")
+const Field = preload("res://codigo/mundo/vegetacao/grass_contact_field.gd")
+const Contact = preload("res://codigo/mundo/vegetacao/surface_contact.gd")
 var passed: Array[String] = []
 var failed: Array[String] = []
 func _initialize() -> void: call_deferred("run")
@@ -102,7 +102,7 @@ func run() -> void:
             grounded = grounded and pose.origin.y <= layout.height_at(Vector2(pose.origin.x,pose.origin.z))-0.015
     check(grounded,"campaign roots are anchored slightly inside the soil, not hovering inside the capsule sole")
     stream.free()
-    var game = load("res://cenas/expedition_campaign.tscn").instantiate()
+    var game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
     game.start_in_developer_mode = false
     game.automatic_persistence = false
     game.seed_override = 812

@@ -1,0 +1,15 @@
+{
+  "asset_id": "industrial_bulk_hopper",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "claim": "ferramentas/industrial_bulk_hopper/ownership.json",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "delivery_report": "output/industrial-bulk-hopper/delivery.json",
+  "production_record": "docs/main/INDUSTRIAL_BULK_HOPPER_PRODUCTION.md",
+  "scope": "One original elevated rectangular industrial bulk hopper: open rectangular top, four thick tapered funnel walls with real open lower outlet and short hollow discharge throat, supporting upper frame/four grounded steel legs on concrete pads, restrained diagonal bracing and thick top lip. Empty static cosmetic outdoor structure; no contents, screw conveyor, motor, vehicle, ladder, walkway, building, silo cylinder, pressure/storage mechanics or gameplay. Artistic dimensions, not engineered or manufacturer reconstruction. Additional environmental composition, not a confirmed gameplay requirement.",
+  "authorization": "Standing goal faça sem parar: continue original structure production sequentially without intermediate visual approval. Not aesthetic acceptance, gameplay integration or paid generation.",
+  "model": "assets/environment_3d/industrial_bulk_hopper/moega_industrial.glb",
+  "output": "output/industrial-bulk-hopper",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "printed_language": "en_if_any_printed_text_no_text_planned"
+}

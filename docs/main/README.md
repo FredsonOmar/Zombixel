@@ -35,6 +35,8 @@ vez de ser reinventado. Não confundir reconstrução com restauração.
 - `GAME_DESIGN.md` — o jogo como ele existe hoje em código, com referências verificáveis
 - `CHECKLIST.md` — estado das partes do projeto
 - `ASSET_INTEGRATION.md` — a costura que liga a biblioteca de assets 3D aprovados à campanha
+- `ARQUITETURA.md` — responsabilidade dos diretórios e dependências permitidas
+- `PLANO_DE_TAREFAS.md` — cartões independentes, começando por iluminação
 
 ## O que mudou para não repetir a perda
 

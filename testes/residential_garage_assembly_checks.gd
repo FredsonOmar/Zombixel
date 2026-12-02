@@ -25,8 +25,8 @@ func pull_triangles(mesh: Mesh) -> int:
     return count
 func run() -> void:
     var holder:=Node3D.new();root.add_child(holder)
-    var factory: GDScript=load("res://codigo/mundo/residential_house_detail.gd")
-    var materials: Dictionary=load("res://codigo/mundo/residential_materials.gd").create()
+    var factory: GDScript=load("res://codigo/mundo/residencial/residential_house_detail.gd")
+    var materials: Dictionary=load("res://codigo/mundo/residencial/residential_materials.gd").create()
     var house: Node3D=factory.build(holder,materials)
     var door: MeshInstance3D=house.get_node("GarageDoor/ClosedSingleGarageDoor")
     var metal: MeshInstance3D=house.get_node("GarageDoor/MetalDetailBatch")
@@ -59,10 +59,10 @@ func run() -> void:
         check(finite and triangles==2752,"actual accepted native hoop has2752finite triangles and analytical materials")
         check(bounds.position.x>13.4 and bounds.end.x<14.85 and bounds.position.z>9.03,"whole hoop clears garage opening and corner")
         check(hoop.find_children("*","CollisionObject3D",true,false).is_empty(),"cosmetic hoop adds no physical gameplay blockers")
-        var builder: GDScript=load("res://codigo/mundo/residential_garage_hoop.gd")
+        var builder: GDScript=load("res://codigo/mundo/residencial/residential_garage_hoop.gd")
         var again: Node3D=builder.build(house)
         check(again==hoop and house.find_children("GarageBasketballHoop","Node3D",true,false).size()==1,"repeat build returns same assembly without duplicate")
-    check(ProjectSettings.get_setting("application/run/main_scene")=="res://cenas/expedition_campaign.tscn","campaign main entry unchanged")
+    check(ProjectSettings.get_setting("application/run/main_scene")=="res://cenas/principal/expedition_campaign.tscn","campaign main entry unchanged")
     holder.free();await process_frame
     var rebuilt_holder:=Node3D.new();root.add_child(rebuilt_holder)
     var rebuilt: Node3D=factory.build(rebuilt_holder,materials)

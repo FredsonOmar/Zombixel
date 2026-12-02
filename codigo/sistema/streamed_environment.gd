@@ -9,9 +9,10 @@ const MAX_CHUNKS: int = 72
 const MAX_ALLIES: int = 32 # Matches the persistent NPC validation bound, not party balance.
 const MAX_SHARED_CHUNKS: int = (MAX_SURVIVORS + MAX_ALLIES) * 9
 const ARCHITECTURE = preload("res://codigo/mundo/building_architecture.gd")
-const GrassField = preload("res://codigo/mundo/grass_contact_field.gd")
-const ShrubModel = preload("res://codigo/mundo/campaign_shrub_model.gd")
+const GrassField = preload("res://codigo/mundo/vegetacao/grass_contact_field.gd")
+const ShrubModel = preload("res://codigo/mundo/vegetacao/campaign_shrub_model.gd")
 const LandmarkManifest = preload("res://codigo/mundo/landmark_manifest.gd")
+const StreamedMaterials = preload("res://codigo/mundo/streamed_materials.gd")
 
 var layout: RefCounted
 var focus: Vector3 = Vector3.ZERO
@@ -50,7 +51,7 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 		push_error("StreamedEnvironment requires a generated layout before refresh")
 		return
 	if _materials.is_empty():
-		_build_materials()
+		_materials = StreamedMaterials.create()
 	force = force or _seed != int(layout.seed_value) or _source != layout.get_instance_id()
 	_seed = int(layout.seed_value)
 	_source = layout.get_instance_id()
@@ -85,52 +86,6 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 		if not chunks.has(key):
 			_build_chunk(key)
 	_update_cutaways()
-
-func _material(tint: Color, texture: String = "") -> StandardMaterial3D:
-	var material: StandardMaterial3D = StandardMaterial3D.new()
-	material.albedo_color = tint
-	material.roughness = 0.96
-	if not texture.is_empty():
-		material.albedo_texture = load(texture)
-		material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		material.uv1_triplanar = true
-		material.uv1_world_triplanar = true
-		material.uv1_scale = Vector3(0.2, 0.2, 0.2)
-	return material
-
-func _build_materials() -> void:
-	var concrete: String = "res://assets/3d/mapas/environment_3d/concrete_weathered.png"
-	_materials = {
-		"concrete": _material(Color("b6b0a0"), concrete),
-		"biome": _material(Color.WHITE, concrete),
-		"brick": _material(Color("b3a38b"), "res://assets/3d/mapas/environment_3d/brick_weathered.png"),
-		"asphalt": _material(Color("898a83"), "res://assets/3d/mapas/environment_3d/asphalt_weathered.png"),
-		"field": _material(Color("73774d"), concrete),
-		"forest": _material(Color("4c5f42"), concrete),
-		"water": _material(Color("3e6971")),
-		"shallow": _material(Color("817e5d"), concrete),
-		"roof": _material(Color("504b42"), concrete),
-		"tile_roof": _material(Color("94644a"), "res://assets/3d/mapas/environment_3d/brick_weathered.png"),
-		"industrial_roof": _material(Color("8b9692"), concrete),
-		"store_awning": _material(Color("60786c"), concrete),
-		"clinic_trim": _material(Color("4c777b")),
-		"wood_trim": _material(Color("66765a")),
-		"metal": _material(Color("5e6965")),
-		"glass": _material(Color("30474b")),
-		"paint": _material(Color("d3c9a8")),
-		"bark": _material(Color("574739")),
-		"leaves": _material(Color("394a39"))
-	}
-	_materials.biome.vertex_color_use_as_albedo = true
-	_materials.biome.vertex_color_is_srgb = true
-	for base: String in ["brick", "concrete"]:
-		for condition: String in ["weathered", "abandoned", "overgrown"]:
-			var material: StandardMaterial3D = _materials[base].duplicate()
-			if condition == "abandoned":
-				material.albedo_color *= Color(0.72, 0.68, 0.62)
-			elif condition == "overgrown":
-				material.albedo_color *= Color(0.65, 0.81, 0.63)
-			_materials[base + "_" + condition] = material
 
 func _mesh(parent: Node3D, label: String, mesh: Mesh, at: Vector3, material: Material) -> MeshInstance3D:
 	var instance: MeshInstance3D = MeshInstance3D.new()

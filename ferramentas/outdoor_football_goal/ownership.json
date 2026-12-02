@@ -1,0 +1,34 @@
+{
+  "asset_id": "outdoor_football_goal",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "a7d4fd7d9c804c5ebf685eb3a267120f",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-05T23:44:32.045561+00:00",
+  "label": "Trave de minifutebol sem rede",
+  "scope": "One original static small football goal frame WITHOUT net: two front upright posts and crossbar defining open goal, two grounded rearward runners, rear lower crossmember and two supported side braces. Restrained off-white painted metal, no net/cloth/ball/field/markings/people/terrain/logos/text, animation/physics/sports/gameplay or impact/equipment certification. Approx3x1x2m artistic proposal, not regulation/user constraint. Distinct from fitness/monkey bars and gates.",
+  "authorization": "Standing goal faça sem parar; original local script production without intermediate approval, not human acceptance/integration/external generation. STOP preserved only blocks Godot/regression; offline Mixar/model/render/resource/browser authorized.",
+  "source_namespace": "ferramentas/outdoor_football_goal/",
+  "asset_namespace": "assets/environment_3d/outdoor_football_goal/",
+  "output_namespace": "output/outdoor-football-goal/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "staging reports models renders"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publish.py",
+      "viewer_adapter.py",
+      "verify_browser.cjs",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

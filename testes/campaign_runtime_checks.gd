@@ -37,7 +37,7 @@ func done() -> void:
 
 func _run() -> void:
 	create_timer(50).timeout.connect(func(): push_error("CAMPAIGN RUNTIME TIMEOUT"); quit(1))
-	game = load("res://cenas/survival_prototype.tscn").instantiate()
+	game = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
 	await frames(4)

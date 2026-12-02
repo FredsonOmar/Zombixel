@@ -143,6 +143,8 @@ class TesteValidacao(unittest.TestCase):
             (origem/"cenas/campanha.tscn").write_text("[gd_scene]\n", encoding="utf-8")
             (origem/"tools").mkdir()
             (origem/"tools/importar_cena.gd").write_text("extends EditorScenePostImport", encoding="utf-8")
+            (origem/"ferramentas").mkdir()
+            (origem/"ferramentas/catalogo.py").write_text("RESULT = []\n", encoding="utf-8")
             (origem/"project.godot").write_text('config_version=5\nrun/main_scene="res://cenas/campanha.tscn"\n', encoding="utf-8")
             suites = runner.descobrir_testes(origem)
             self.assertEqual([suite["nome"] for suite in suites], ["exemplo_checks"],
@@ -157,6 +159,8 @@ class TesteValidacao(unittest.TestCase):
             self.assertTrue((copia/"tools/importar_cena.gd").is_file(),
                             "tools/ precisa entrar na cópia: .import de asset referencia res://tools/, "
                             "e ERROR na importação reprova a regressão inteira")
+            self.assertTrue((copia/"ferramentas/catalogo.py").is_file(),
+                            "ferramentas/ precisa entrar na cópia para catálogo e capturas")
 
     def test_copia_exclui_blend_import_orfao(self):
         """A cópia exclui *.blend; sem excluir também *.blend.import ela levaria .import órfão."""

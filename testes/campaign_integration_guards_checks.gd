@@ -296,7 +296,7 @@ func _snapshot_presentations() -> void:
 	game.survivors.clear()
 
 func _runtime_guards() -> void:
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.automatic_persistence = false
 	game.seed_override = 812

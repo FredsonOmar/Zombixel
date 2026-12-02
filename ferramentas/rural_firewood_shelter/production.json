@@ -1,0 +1,15 @@
+{
+  "asset_id": "rural_firewood_shelter",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "claim": "ferramentas/rural_firewood_shelter/ownership.json",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "delivery_report": "output/rural-firewood-shelter/delivery.json",
+  "production_record": "docs/main/RURAL_FIREWOOD_SHELTER_PRODUCTION.md",
+  "scope": "One original small freestanding empty rural firewood shelter: low raised ventilated plank storage deck on grounded runners/pads, four timber posts, spaced rear and side battens with real air gaps, fully open front, a low single-pitch thick metal roof with rafters and supported edge flashing/gutter. No firewood/logs, storage mechanics, door, bench, animals, growing crops, terrain or other building; not a copy of pavilion/pergola/barn. Compact artistic proportions, not structural or weatherproof certification. Optional environmental composition, no gameplay integration.",
+  "authorization": "Standing goal faça sem parar: local original structure production without intermediate appearance gate; no retrospective acceptance or gameplay integration.",
+  "model": "assets/environment_3d/rural_firewood_shelter/lenheiro_rural.glb",
+  "output": "output/rural-firewood-shelter",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "printed_language": "en_if_any_no_text_planned"
+}

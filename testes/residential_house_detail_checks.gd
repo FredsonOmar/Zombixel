@@ -19,7 +19,7 @@ func _check(condition: bool, message: String) -> void:
 		print("FAIL: ", message)
 
 func _run() -> void:
-	var path := "res://codigo/mundo/residential_house_detail.gd"
+	var path := "res://codigo/mundo/residencial/residential_house_detail.gd"
 	_check(ResourceLoader.exists(path), "residential builder exists")
 	if not ResourceLoader.exists(path):
 		_finish()

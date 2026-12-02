@@ -8,7 +8,7 @@ func check(ok: bool, text: String) -> void:
 	print(("PASS " if ok else "FAIL ") + text)
 func run() -> void:
 	create_timer(45).timeout.connect(func(): push_error("ALLY PERCEPTION TIMEOUT"); quit(1))
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.automatic_persistence = false
 	game.start_in_developer_mode = false
 	game.seed_override = 17321

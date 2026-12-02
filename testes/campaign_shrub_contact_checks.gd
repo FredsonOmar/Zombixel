@@ -16,7 +16,7 @@ func done() -> void:
     quit(0 if failed.is_empty() else 1)
 func run() -> void:
     create_timer(180,true).timeout.connect(func():push_error("CAMPAIGN SHRUB CONTACT TIMEOUT");quit(1))
-    game=load("res://cenas/expedition_campaign.tscn").instantiate()
+    game=load("res://cenas/principal/expedition_campaign.tscn").instantiate()
     game.start_in_developer_mode=false
     game.automatic_persistence=false
     game.seed_override=812
@@ -104,5 +104,5 @@ func run() -> void:
     stream.refresh(base.origin,true)
     var replay=stream.shrub_fields[owner_key][0]
     check(replay.template_id==template_id and replay.global_transform==base,"returning to a chunk reconstructs the same source shrub and placement")
-    check(ProjectSettings.get_setting("application/run/main_scene")=="res://cenas/expedition_campaign.tscn","actual configured main scene remains the consumer")
+    check(ProjectSettings.get_setting("application/run/main_scene")=="res://cenas/principal/expedition_campaign.tscn","actual configured main scene remains the consumer")
     done()

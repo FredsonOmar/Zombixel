@@ -1,6 +1,7 @@
 extends Node3D
 
 const ACTOR := preload("res://codigo/jogador/isometric_actor_3d.gd")
+const IsometricCamera = preload("res://codigo/apresentacao/camera_isometrica.gd")
 const REQUIRED := 3
 const START := Vector3(-1.0, 0.0, 3.0)
 const BASE := Vector3(-8.0, 0.0, 5.0)
@@ -39,7 +40,7 @@ func _ready() -> void:
 	_update_hud()
 
 func _build_environment() -> void:
-	scene_lighting = load("res://codigo/mundo/scene_lighting_3d.gd").new()
+	scene_lighting = load("res://codigo/apresentacao/iluminacao/rig_iluminacao_3d.gd").new()
 	scene_lighting.setup(self)
 
 func _material(color: Color, roughness := 0.9, metallic := 0.0) -> StandardMaterial3D:
@@ -223,25 +224,11 @@ func _build_tree(at: Vector3, leaves: Material, bark: Material) -> void:
 		add_child(crown)
 
 func _build_camera() -> void:
-	var rig := Node3D.new()
-	rig.name = "CameraRig"
-	add_child(rig)
-	camera = Camera3D.new()
-	camera.name = "IsometricCamera"
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 18.5
-	camera.near = 0.1
-	camera.far = 80.0
-	rig.add_child(camera)
-	camera.current = true
+	camera = IsometricCamera.build(self)
 	_follow_camera(0.0)
 
 func _follow_camera(_delta: float) -> void:
-	if not is_instance_valid(camera) or not is_instance_valid(player):
-		return
-	var target := player.global_position + Vector3(0.0, 0.0, -0.2)
-	camera.global_position = target + Vector3(10.0, 16.0, 10.0)
-	camera.look_at(target, Vector3.UP)
+	IsometricCamera.follow(camera, player)
 
 func _spawn_player() -> void:
 	player = ACTOR.new()

@@ -44,7 +44,7 @@ func capture_frame(filename: String) -> void:
 
 func _run() -> void:
 	create_timer(45).timeout.connect(func(): push_error("NEEDS EFFORT TIMEOUT"); quit(1))
-	game = load("res://cenas/survival_prototype.tscn").instantiate()
+	game = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
 	await frames(4)

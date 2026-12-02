@@ -11,12 +11,12 @@ func run() -> void:
 	create_timer(120).timeout.connect(func(): push_error("SHADOW PROFILE TIMEOUT"); quit(1))
 	var shared_root := Node3D.new()
 	root.add_child(shared_root)
-	var shared: RefCounted = load("res://codigo/mundo/scene_lighting_3d.gd").new()
+	var shared: RefCounted = load("res://codigo/apresentacao/iluminacao/rig_iluminacao_3d.gd").new()
 	shared.setup(shared_root)
-	check(shared.sun.shadow_enabled and shared.sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS, "shared campaign lighting retains its original four-split shadow policy")
+	check(shared.sun.shadow_enabled and shared.sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS, "shared campaign lighting applies the measured two-split shadow policy")
 	shared_root.free()
 	shared = null
-	var scene: Node3D = load("res://cenas/residential_quality.tscn").instantiate()
+	var scene: Node3D = load("res://cenas/prototipos/residential_quality.tscn").instantiate()
 	root.add_child(scene)
 	current_scene = scene
 	await process_frame
@@ -24,6 +24,7 @@ func run() -> void:
 	check(scene.lighting.sun.directional_shadow_mode == DirectionalLight3D.SHADOW_ORTHOGONAL, "residential entry point applies reviewed single-projection sunlight without a diagnostic helper")
 	check(scene.lighting.sun.shadow_enabled, "residential sunlight still casts real shadows")
 	check(scene.camera.projection == Camera3D.PROJECTION_ORTHOGONAL, "residential orthogonal inspection camera is unchanged")
+	check(is_equal_approx(scene.lighting.sun.rotation_degrees.x, -48.0), "residential reference hour preserves the reviewed solar elevation")
 	for minute: float in [870.0, 1020.0, 0.0, 870.0]:
 		scene.set_time(minute)
 		check(scene.lighting.sun.directional_shadow_mode == DirectionalLight3D.SHADOW_ORTHOGONAL, "time cycle retains reviewed residential shadow mode at " + str(minute))

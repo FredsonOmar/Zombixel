@@ -11,7 +11,7 @@ func frames(n: int) -> void:
 	await process_frame
 func run() -> void:
 	create_timer(65).timeout.connect(func(): push_error("CARTOGRAPHY RUNTIME TIMEOUT"); quit(1))
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.automatic_persistence = false
 	game.seed_override = 17321

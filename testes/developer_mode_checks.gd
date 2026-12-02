@@ -24,7 +24,7 @@ func finish() -> void:
 	quit(0 if failed.is_empty() else 1)
 func run() -> void:
 	create_timer(80).timeout.connect(func(): push_error("DEV MODE TIMEOUT"); quit(1))
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.automatic_persistence = false
 	game.seed_override = 812
 	root.add_child(game)

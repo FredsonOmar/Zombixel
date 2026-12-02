@@ -1,0 +1,22 @@
+{
+  "id": "louvered_weather_instrument_shelter",
+  "owner": "fountain-follow-on-louvered-shelter",
+  "label": "Abrigo de instrumentos com venezianas",
+  "created_utc": "2026-11-06T04:55:30.210663+00:00",
+  "model": "assets/environment_3d/louvered_weather_instrument_shelter/abrigo_instrumentos_venezianas.glb",
+  "authorization": "Standing continuous original local environmental structure production, no intermediate aesthetic gate, no external credits or gameplay integration",
+  "scope": "One small original raised louvered instrument shelter as a static environmental structure. Four grounded mineral footings, four short legs and supporting crossmembers, raised box floor, four corner posts and upper rails, three fixed louvered sides and one closed louvered front door, simple thick single-slope roof with visibly supported eaves. Pale matte painted timber or coated mineral-like panels, dark neutral roof and mineral feet, all analytic materials. Artistic envelope about 1.2 x 0.95 x 1.8 m revisable. Empty internal compartment without instruments; no functioning doors, handles optional cosmetic only. Louvers are real angled solids with open slots, not flat striped textures. No ladder, platform, sensor, thermometer, cables, power, antenna, labels, digits, symbols, logos, terrain, person, weather simulation, animation, collision or gameplay. Original local Mixar/bpy script-authored geometry, not a specific commercial or historic instrument enclosure replica. No meteorological calibration, ventilation, thermal performance, weatherproofing, load, engineering, safety or scientific-standard certification. Distinct from tall telecom/utility towers, solid electrical cabin, slatted rural granary and animal cage.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "42f316680c5bcf4c6220d11f9b9da7b6449ab12a006dd713413767c7b0cfcd78",
+  "meshes": 48,
+  "triangles": 576,
+  "bytes": 54488,
+  "dimensions_width_depth_height_m": [1.2000000476837158, 0.949999988079071, 1.732770323753357],
+  "materials": "Three analytic matte PBR materials; no image maps or tangent basis corners checked",
+  "evidence": "output/louvered-weather-instrument-shelter/parent-delivery.json; completion-report.json; canonical-geometry.json; parent-visual-inspection.json; browser-validation.json; browser-visual-inspection.json",
+  "preservation": "337/339 baseline files unchanged, two foreign soviet_housing GLBs differ without restoration or attribution; 21 prior models preserved; original baseline/STOP/claim intact.",
+  "limitations": ["Uniform pale materials, repeated sharp louver solids, low contrast/fine EEVEE shading noise; no unique front-door hardware or operation.", "Empty static compartment, no instruments, calibration, thermal/ventilation/weatherproofing, load, engineering or safety certification.", "Hidden mating planes checked geometrically, not visible in opaque render. Overhead browser view is roof-only; offline elevated overview reveals eaves.", "Browser self-shadow and ground shadow retained after local light frustum/near/far/bias correction; model/shared renderer unchanged.", "Aesthetic acceptance, Godot, collisions, LOD, gameplay integration and primary catalog remain pending."],
+  "claim": "ferramentas/louvered_weather_instrument_shelter/ownership.json",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

@@ -1,11 +1,11 @@
 extends SceneTree
 ## Resource integration checks; CPU upload metadata in headless, renderer buffers otherwise.
-const SCENE := "res://cenas/residential_quality.tscn"
+const SCENE := "res://cenas/prototipos/residential_quality.tscn"
 const MIXED := "ResidentialLandscape/ResidentialMixedLeafProfiles"
 const SPRAYS := "ResidentialLandscape/ResidentialLeafBearingSprays"
-const PROFILES := "res://assets/residential_quality/mixed_leaf_profiles.json"
-const LAYOUT := "res://assets/residential_quality/mixed_leaf_layout.json"
-const HELPER := "res://codigo/mundo/residential_mixed_leaf_profiles.gd"
+const PROFILES := "res://dados/mundo/mixed_leaf_profiles.json"
+const LAYOUT := "res://dados/mundo/mixed_leaf_layout.json"
+const HELPER := "res://codigo/mundo/residencial/residential_mixed_leaf_profiles.gd"
 const MAPS: Array[String] = ["res://assets/residential_quality/plants/periwinkle_plant/textures/periwinkle_plant_albedo_alpha_1k.png", "res://assets/residential_quality/plants/periwinkle_plant/textures/periwinkle_plant_nor_gl_1k.jpg", "res://assets/residential_quality/plants/periwinkle_plant/textures/periwinkle_plant_arm_1k.jpg"]
 var passed: Array[String] = []
 var failed: Array[String] = []
@@ -151,7 +151,7 @@ func run() -> void:
     check(sources_ok,"four source profiles and six colony layout available")
     if not sources_ok: scene.free();finish();return
     check(FileAccess.get_sha256(PROFILES)=="fde08a7207b57777973e061c1bb30d6e2f385ccbc08822c383cf8acd8949ac80" and FileAccess.get_sha256(LAYOUT)=="839654c6edae0d9cc3f834aa79005b01b3f950665c64e6b78a7ce3e1ed6838f6","exact reviewed profile and layout bytes")
-    var builder: GDScript = load("res://codigo/mundo/residential_garden_structure.gd") as GDScript
+    var builder: GDScript = load("res://codigo/mundo/residencial/residential_garden_structure.gd") as GDScript
     var geometry_ok: bool = builder!=null
     if geometry_ok:
         for i in 4:
@@ -183,7 +183,7 @@ func run() -> void:
     var helper: RefCounted = script.new()
     var invalid: Dictionary = helper.prepare(null)
     check(not bool(invalid.get("ok",true)) and not invalid.get("errors",[]).is_empty() and snapshot(scene,true)==before,"invalid preparation explicit nonmutating")
-    check(ProjectSettings.get_setting("application/run/main_scene")=="res://cenas/expedition_campaign.tscn" and scene.is_processing_unhandled_input() and scene.get_node("ResidentialInspectionCamera").projection==Camera3D.PROJECTION_ORTHOGONAL and scene.get_node_or_null("ResidentialSite")!=null and scene.get_node_or_null("DetailedResidence")!=null and scene.get_node_or_null("ResidentialLandscape/Streetlamp")!=null and not scene.find_children("*","WorldEnvironment",true,false).is_empty(),"campaign input camera house site lamp environment retained")
+    check(ProjectSettings.get_setting("application/run/main_scene")=="res://cenas/principal/expedition_campaign.tscn" and scene.is_processing_unhandled_input() and scene.get_node("ResidentialInspectionCamera").projection==Camera3D.PROJECTION_ORTHOGONAL and scene.get_node_or_null("ResidentialSite")!=null and scene.get_node_or_null("DetailedResidence")!=null and scene.get_node_or_null("ResidentialLandscape/Streetlamp")!=null and not scene.find_children("*","WorldEnvironment",true,false).is_empty(),"campaign input camera house site lamp environment retained")
     var content: Array = snapshot(holder,false)
     scene.free()
     var rebuilt: Node3D = packed.instantiate() as Node3D

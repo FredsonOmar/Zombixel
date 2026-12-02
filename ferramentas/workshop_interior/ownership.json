@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "asset_id": "workshop_interior",
+  "owner": "workshop-shed-approved-follow-on-interior",
+  "created_at": 1793925920.5519183,
+  "scope": "separate static furnished workshop interior cutaway, no approved-exterior edits or gameplay",
+  "model": "assets/environment_3d/workshop_interior/interior_oficina.glb",
+  "output": "output/workshop-interior",
+  "protected": [
+    {
+      "path": "assets/environment_3d/workshop_shed/galpao_oficina.glb",
+      "sha256": "d713f2882269f66f558fe372e7e1ed99de6f337998ad7e474c739d0780fc23e0"
+    },
+    {
+      "path": "assets/environment_3d/workshop_shed/galpao_oficina.asset.json",
+      "sha256": "4eb56c2e7e8561b210aae487de453a500ca257ca5b9849bac7e5fab39ba6ef88"
+    },
+    {
+      "path": "ferramentas/workshop_shed/build.py",
+      "sha256": "01fcdda3b06b65d8639df4373fa2a72a13d0d5e8e8efcd3182142e29d734eaea"
+    },
+    {
+      "path": "ferramentas/workshop_shed/render.py",
+      "sha256": "933918ef983fc691c4c9da450b5b9a4d1c8677915c439757065d1a3f6ca1d81c"
+    },
+    {
+      "path": "ferramentas/workshop_shed/review.py",
+      "sha256": "73e9cf936b7dfd7825a9e7bd0d20cc4cf8844d035692d1517dab22d9a9b11fcf"
+    },
+    {
+      "path": "Abrir modelo Galpao de oficina.vbs",
+      "sha256": "11efe98b25407982560a365888ea2951f6b9478dcd8576b274326680772a52ee"
+    }
+  ]
+}

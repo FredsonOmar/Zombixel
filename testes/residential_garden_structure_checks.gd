@@ -1,9 +1,9 @@
 extends SceneTree
 ## CPU/resource checks only; these are not renderer or visual acceptance tests.
 ## Contract: each direct plant root carries bed, variant and species metadata.
-const CONFIG := "res://assets/residential_quality/garden_structure.json"
-const HELPER := "res://codigo/mundo/residential_garden_structure.gd"
-const SCENE := "res://cenas/residential_quality.tscn"
+const CONFIG := "res://dados/mundo/garden_structure.json"
+const HELPER := "res://codigo/mundo/residencial/residential_garden_structure.gd"
+const SCENE := "res://cenas/prototipos/residential_quality.tscn"
 const ROOT_NAME := "ResidentialGardenStructure"
 const EPS := 0.002
 var passed: Array[String] = []

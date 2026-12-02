@@ -1,0 +1,20 @@
+{
+  "asset_id": "ground_satellite_dish",
+  "label": "Antena parabólica terrestre",
+  "filename": "antena_parabolica.glb",
+  "scope": "One original static ground-mounted communications dish: visibly concave parabolic bowl with volumetric thickness, back radial ribs, central mounting hub on tilted yoke and grounded pedestal with footplate on concrete pad, three supported slender feed arms and small cosmetic feed head at focus. No telecom lattice mast, building, wires, radar motion, signal/communications gameplay, text or symbols. Generic artistic form not commercial reconstruction or functional RF design.",
+  "owner": "hospital-corridors-doors-court-continuous-sequence",
+  "claimed_utc": "2026-11-05T21:30:37.620932+00:00",
+  "claim_method": "atomic exclusive source directory creation",
+  "status": "delivered",
+  "authorization": "User: faça sem parar; continuous sequential local original visual production without intermediate approval; not aesthetic acceptance, paid services or engine/gameplay integration",
+  "source_namespace": "ferramentas/ground_satellite_dish/",
+  "asset_namespace": "assets/environment_3d/ground_satellite_dish/",
+  "output_namespace": "output/ground-satellite-dish/",
+  "aesthetic_approval": "pending",
+  "integration": "not_authorized",
+  "printed_text_language": "English if any; prefer none",
+  "worker_ownership": "all per-item sources/render/audit/viewer/launcher and per-item records; no shared backlog/catalog writes",
+  "delivery_model": "assets/environment_3d/ground_satellite_dish/antena_parabolica.glb",
+  "delivery_sha256": "6bb5bb9c221a40092c7c25de7e5746ff5e2acae5fbc7293b8c12703a0f06b2b6"
+}

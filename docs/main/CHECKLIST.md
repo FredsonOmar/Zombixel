@@ -12,7 +12,7 @@ Reconstrução. O checklist original se perdeu junto com `docs/main/`.
 | Cópia isolada completa | **OK** | `preparar_copia` inclui `codigo`, `cenas`, `testes` |
 | Contrato do runner | **OK** | `python .regression/test_runner.py` → 14 testes OK |
 | Recibos de aprovação versionados | **OK** | `output/**/user-approval.json` re-incluído no `.gitignore` |
-| `tools/` na cópia isolada | **OK** | sem isto a importação emitia `ERROR:` e reprovava a rodada inteira |
+| `ferramentas/` na cópia isolada | **OK** | sem isto a importação emitia `ERROR:` e reprovava a rodada inteira |
 | `*.blend.import` excluído da cópia | **OK** | evita `.import` órfão na importação headless |
 | Importação de assets no projeto fonte | **RESOLVIDA E REVERTIDA** | causa diagnosticada; artefatos revertidos a pedido do usuário |
 | Blender configurado no Godot | **OK** | `blender_path` apontando para o Blender 5.3 |
@@ -22,7 +22,7 @@ Reconstrução. O checklist original se perdeu junto com `docs/main/`.
 
 | Item | Estado |
 |---|---|
-| Cena principal abre | OK — `res://cenas/expedition_campaign.tscn` |
+| Cena principal abre | OK — `res://cenas/principal/expedition_campaign.tscn` |
 | Mundo procedural 8192×8192 m, chunks de 128 m | OK |
 | Geração de mundo | v4 — v4 acrescenta marcos; v1-v3 regeneram o mundo antigo sem marcos |
 | Saves anteriores à v4 | OK — não serializam `landmarks`, então `_equivalent()` continua batendo |

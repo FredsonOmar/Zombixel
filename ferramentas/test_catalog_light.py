@@ -1,0 +1,202 @@
+"""Light catalog acceptance: references, allowlist, cache and scoped lifetime."""
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import asset_preview_server as preview
+
+ROOT=Path(__file__).resolve().parents[1]
+SCRATCH=Path('C:/Users/Freds/AppData/Local/hermes/cache/scratch')
+
+class LightCatalogTests(unittest.TestCase):
+    def fixture(self,root):
+        from test_catalog_categories import CategoryTests
+        state=CategoryTests().fixture(root)
+        (root/'project.godot').write_text('fixture')
+        (root/'ferramentas').mkdir()
+        for name in ('asset_preview_capture.gd','asset_preview_campaign.gd','export_preview_models.gd'):
+            (root/'ferramentas'/name).write_text('fixture')
+        return state
+
+    def exported_fixture(self):
+        """Fresh isolated exports, never the production root's historical cache."""
+        from test_cartography_catalog import CartographyCatalogTests
+        import light_asset_catalog as light
+        temporary=tempfile.TemporaryDirectory(prefix='catalog-light-',dir=SCRATCH)
+        self.addCleanup(temporary.cleanup)
+        root=Path(temporary.name)
+        state=CartographyCatalogTests().light_fixture(root)
+        (root/'project.godot').write_text('fixture')
+        manifest=light.inspect_exports(root,state.scene_image.parent,state.inventory)
+        state.inventory=manifest
+        state.viewer_models={entry['slug']:entry for entry in manifest['models']}
+        return root,state,manifest
+
+    def test_prepare_caches_engine_and_failure_preserves_generation(self):
+        import light_asset_catalog as light
+        self.assertTrue(hasattr(light,'prepare_catalog'),'light manifest transaction missing')
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+            root=Path(tmp)
+            source=self.fixture(root)
+            import shutil,base64,gzip
+            def capture(state):
+                for path in (source.scene_image,source.model_frames/'campaign-hospital-exterior.png',source.model_frames/'campaign-hospital-corridor.png'):
+                    target=state.scene_image if path==source.scene_image else state.model_frames/path.name
+                    shutil.copy2(path,target)
+                for slug,entry in source.viewer_models.items():
+                    (state.model_frames/(slug+'.glb')).write_bytes(gzip.decompress(base64.b64decode(entry['gzip'])))
+                state.inventory=source.inventory
+                return True
+            with patch.object(preview.PreviewState,'capture_scene',capture) as engine:
+                first=light.prepare_catalog(root)
+                self.assertTrue(first['engine_rebuilt'])
+                second=light.prepare_catalog(root)
+                self.assertFalse(second['rebuilt'])
+                (root/'ferramentas/classifier-note.py').write_text('# UI-only change')
+                third=light.prepare_catalog(root)
+                self.assertTrue(third['rebuilt'])
+                self.assertFalse(third['engine_rebuilt'])
+            state_path=root/'output/asset_catalog_open/light-state.json'
+            good=state_path.read_bytes()
+            glbs={p:p.read_bytes() for p in root.glob('output/asset_catalog_open/generations/**/*.glb')}
+            (root/'codigo/mundo/art.gd').write_text('source changed')
+            with patch.object(preview.PreviewState,'capture_scene',return_value=False):
+                with self.assertRaises(RuntimeError):light.prepare_catalog(root)
+            self.assertEqual(good,state_path.read_bytes())
+            self.assertEqual(glbs,{p:p.read_bytes() for p in glbs})
+
+    def test_light_page_reuses_urls_without_embedding_model_or_image_bytes(self):
+        self.assertTrue(hasattr(preview,'make_light_page'),'lightweight URL renderer is missing')
+        root,state,manifest=self.exported_fixture()
+        page=preview.make_light_page(state)
+        self.assertLess(len(page.encode()),60000)
+        for forbidden in ('base64,','srcdoc=','viewer-runtime-gzip','/api/version','function poll','data:image/'):
+            self.assertNotIn(forbidden,page)
+        expected=preview.expected_model_ids(root)
+        self.assertEqual({entry['slug'] for entry in manifest['models']},expected)
+        self.assertEqual(page.count('<iframe class="interactive-viewer"'),len(expected))
+        self.assertEqual(page.count('/viewer/'),len(expected))
+        for slug in expected:
+            self.assertEqual(page.count('src="/viewer/'+slug+'"'),1)
+        self.assertIn('/asset/actors/survivor_atlas.png',page)
+        self.assertIn('tab-texturas',page)
+
+    def test_allowlist_serves_only_manifest_assets_and_local_ui(self):
+        import importlib.util
+        self.assertIsNotNone(importlib.util.find_spec('light_asset_catalog'),'window-scoped server is missing')
+        import light_asset_catalog as light
+        root,state,manifest=self.exported_fixture()
+        routes=light.asset_routes(root,manifest)
+        self.assertEqual({route for route in routes if route.startswith('/glb/')},
+                         {'/glb/'+slug+'.glb' for slug in preview.expected_model_ids(root)})
+        self.assertEqual({route for route in routes if route.startswith('/asset/')},
+                         {'/asset/'+p.relative_to(root/'assets').as_posix() for p in preview.source_images(root)})
+        for forbidden in ('/project.godot','/dados/mundo/conteudo_mundo.gd','/asset/actors/animations.json','/../README.md','/output/asset_catalog_open/build-state.json'):
+            self.assertNotIn(forbidden,routes)
+        self.assertTrue(all(path.is_file() for path in routes.values()))
+
+    def test_manifest_cannot_expand_allowlist_to_project_sources(self):
+        import copy,light_asset_catalog as light
+        root,state,manifest=self.exported_fixture()
+        bad=copy.deepcopy(manifest)
+        bad['models'][0]['path']='project.godot'
+        bad['models'][0]['sha256']=light.sha(root/'project.godot')
+        with self.assertRaises(ValueError):light.asset_routes(root,bad)
+
+    def test_light_validator_rejects_omitted_tiles_wrong_categories_and_payloads(self):
+        import re,light_asset_catalog as light
+        self.assertTrue(hasattr(light,'validate_light_page'),'light inventory validator missing')
+        root,state,manifest=self.exported_fixture()
+        page=preview.make_light_page(state)
+        light.validate_light_page(page,manifest)
+        variants=[re.sub(r'<iframe.*?</iframe>','',page,count=1),page.replace('data-category="texturas"','data-category="assets"',1),page.replace('/asset/environment_3d/wall.png','data:image/png;base64,YmFk',1)]
+        for invalid in variants:
+            self.assertNotEqual(page,invalid,'fault injection must change the actual fixture page')
+            with self.assertRaises(ValueError):light.validate_light_page(invalid,manifest)
+
+    def test_server_requires_session_rejects_paths_methods_and_wrong_host(self):
+        import light_asset_catalog as light
+        self.assertTrue(hasattr(light,'create_server'),'restricted server missing')
+        import http.client,threading
+        root,state,manifest=self.exported_fixture()
+        server=light.create_server(root,'<html>test</html>',manifest)
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        port=server.server_address[1]
+        connection=http.client.HTTPConnection('127.0.0.1',port,timeout=5)
+        def request(path,method='GET',headers=None):
+            connection.request(method,path,headers=headers or {})
+            response=connection.getresponse();body=response.read()
+            return response.status,dict(response.getheaders()),body
+        try:
+            self.assertEqual(request('/')[0],403)
+            status,headers,body=request('/?session='+server.session_token)
+            self.assertEqual(status,200)
+            cookie=headers['Set-Cookie'].split(';')[0]
+            auth={'Cookie':cookie}
+            for path in ('/dados/mundo/conteudo_mundo.gd','/asset/actors/animations.json','/asset/../project.godot','/%2e%2e/README.md','/api/version'):
+                self.assertEqual(request(path,headers=auth)[0],404,path)
+            self.assertEqual(request('/scene.png',headers=auth)[0],200)
+            self.assertEqual(request('/viewer/sedan',headers=auth)[0],200)
+            self.assertEqual(request('/glb/tree.glb',headers=auth)[0],200)
+            self.assertEqual(request('/',method='POST',headers=auth)[0],405)
+            self.assertEqual(request('/',headers={**auth,'Host':'evil.example'})[0],403)
+            self.assertEqual(request('/',headers={**auth,'Origin':'https://evil.example'})[0],403)
+        finally:
+            connection.close();server.shutdown();server.server_close();thread.join(3)
+
+    def test_lifetime_ends_after_window_close_or_browser_crash(self):
+        import light_asset_catalog as light
+        self.assertTrue(hasattr(light,'wait_for_window'),'browser lifetime supervisor missing')
+        class Process:
+            def poll(self):return None
+        values=iter([True,True,False,False,False,False])
+        self.assertEqual(light.wait_for_window(Process(),lambda:next(values,False),interval=.005,startup_timeout=.1,close_grace=.01),'window-closed')
+        class Crashed:
+            def poll(self):return 7
+        self.assertEqual(light.wait_for_window(Crashed(),lambda:True,interval=.005),'browser-exited')
+        with self.assertRaisesRegex(RuntimeError,'janela'):
+            light.wait_for_window(Process(),lambda:False,interval=.005,startup_timeout=.02)
+
+    def test_primary_entry_is_small_without_making_heavy_html_backup(self):
+        import light_asset_catalog as light
+        self.assertTrue(hasattr(light,'publish_entry'),'lightweight primary entry missing')
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+            root=Path(tmp)
+            (root/'Catalogo visual.html').write_bytes(b'OLD HEAVY PAGE'*20000)
+            light.publish_entry(root)
+            entry=(root/'Catalogo visual.html').read_text(encoding='utf-8')
+            self.assertLess(len(entry.encode()),2000)
+            self.assertIn('Abrir catálogo visual',entry)
+            self.assertNotIn('base64',entry)
+            self.assertEqual(len(list(root.rglob('*'))),1,'primary migration must not duplicate the heavy old document')
+
+    def test_retired_server_entry_has_no_source_watcher(self):
+        self.assertFalse(hasattr(preview.PreviewState,'start'),'retired source watcher can still be started')
+        import open_asset_catalog as launcher
+        with patch.object(launcher,'main',return_value=0) as launched:
+            self.assertEqual(preview.main(),0)
+            launched.assert_called_once_with()
+
+    def test_historical_template_has_no_baked_asset_payloads(self):
+        import re
+        template=(ROOT/'ferramentas/interactive_model_viewer.template.html').read_text(encoding='utf-8')
+        models=re.search(r'<script id="viewer-models" type="application/json">(.*?)</script>',template,re.S)
+        self.assertEqual(json.loads(models[1]),{},'archived template still duplicates four model payloads')
+
+    def test_engine_fingerprint_tracks_capture_implementation_not_ui_code(self):
+        import light_asset_catalog as light
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+            root=Path(tmp);self.fixture(root)
+            source=root/'ferramentas/asset_preview_server.py'
+            source.write_text('class PreviewState:\n def capture_scene(self):\n  return 1\n def _assemble_model_turntables(self):\n  return 2\n')
+            first=light.engine_fingerprint(root)
+            source.write_text(source.read_text()+'\ndef make_page(state):\n return "new UI"\n')
+            self.assertEqual(first,light.engine_fingerprint(root))
+            source.write_text(source.read_text().replace('return 1','return 3'))
+            self.assertNotEqual(first,light.engine_fingerprint(root),'changed exporter driver reused stale engine cache')
+
+if __name__=='__main__': unittest.main(verbosity=2)

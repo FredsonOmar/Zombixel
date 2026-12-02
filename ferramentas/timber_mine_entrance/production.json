@@ -1,0 +1,27 @@
+{
+  "id": "timber_mine_entrance",
+  "owner": "fountain-follow-on-mine-entrance",
+  "claim": "ferramentas/timber_mine_entrance/ownership.json",
+  "status": "recovered_resource_render_browser_verified_human_engine_pending",
+  "sha256": "5834da251e4133e07b4edffbc5288f2f0831102b5c4c23cff313bb1970a27876",
+  "meshes": 30,
+  "triangles": 3208,
+  "dimensions_width_depth_height": [5.2762618065, 3.8163966797, 4.5341903567],
+  "delivery": "output/timber-mine-entrance/parent-delivery.json",
+  "recovery": "Owner exited; no live writer or canonical model. Frozen prior artifacts showed mismatched render/model hashes. Fresh source build reproduced 9edfc30b; outward-solid audit rejected right wall and ceiling negative volumes. Source normals corrected before UV/tangent export, two new matching builds and all four views refreshed. Old artifacts retained in recovery-prior and recovered-normal-red.json.",
+  "verification": {
+    "resource": "Strict GLB/UV/tangent derivative/image/source audit and roughness packed-channel pixel matching on current candidate",
+    "geometry": "44 finite checks: six jamb/shoe/floor contacts, lintels and projected brace joins, portal/depth/rear evidence; observer tolerance 0.10 is not a clearance or physics guarantee. Brace intersections are cosmetic joins, no exhaustive overlap claim.",
+    "outward_solids": "All 30 imported objects closed, consistent edges and positive connected-component volumes with 1e-5 positional weld; corner normals agree. No self-intersection or cavity nesting certification.",
+    "controls": "Geometry CLI positive and raised/capped mutation reject; five normal-audit controls including transformed solid, inverted shell, missing cap, mixed components and mismatched normals",
+    "browser": "Real canonical launcher/hash/30 meshes/views/framing/orbit/zoom/close/crash/reopen/cleanup passed",
+    "preservation": "207/209 baseline identical, two Soviet housing GLBs in other production namespaces differ and were not restored; gameplay/config/viewer and seven prior sequence models unchanged",
+    "limits": "Dark coarse/faceted brown mineral surface uses gravel maps as artistic rock approximation; block-like rear footprint and repeated wood. Closed short gallery, not playable mine.",
+    "html_bytes": 1650,
+    "glb_bytes": 6891476
+  },
+  "scope": "One original static mine-entrance vignette: timber jambs and lintels/diagonal braces on seated stone/concrete shoes, two further distinct support frames inside a short actual recessed rock-sided gallery with floor and closed rear beyond a visibly open portal, small rough rock surround and minor blank iron fixing plates. No rails/train/carts, explosives/ferramentas/weapons, sign/logo/text, characters, ore/fuel loot systems, doors, terrain landscape or traversable gameplay. Distinct from walled gateway/culvert/bridge; artistic proportions, not mining/structural instructions or certification.",
+  "model": "assets/environment_3d/timber_mine_entrance/entrada_mina.glb",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

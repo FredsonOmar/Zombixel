@@ -1,0 +1,20 @@
+{
+  "asset_id": "open_vehicle_wash_bay",
+  "label": "Baia aberta de lavagem de veículos",
+  "filename": "baia_lavagem.glb",
+  "scope": "One original static roofless vehicle wash bay: thick mineral pad with shallow formed slope toward a real recessed central drain channel, removable-looking slotted drain grates, two low side splash walls with thick coping, open front/back lane, two supported steel uprights and crosshead with short fixed cosmetic hose boom and draped hose seated at its hanger. No vehicle, shed/canopy, fuel pump, working water/electricity, controls, washing simulation, animation, branding or gameplay. Artistic dimensions, not drainage/engineering certification. Distinct from fuel station, storage bays and loading platform.",
+  "owner": "hospital-corridors-doors-court-continuous-sequence",
+  "claimed_utc": "2026-11-05T21:30:37.608869+00:00",
+  "claim_method": "atomic exclusive source directory creation",
+  "status": "delivered",
+  "authorization": "User: faça sem parar; continuous sequential local original visual production without intermediate approval; not aesthetic acceptance, paid services or engine/gameplay integration",
+  "source_namespace": "ferramentas/open_vehicle_wash_bay/",
+  "asset_namespace": "assets/environment_3d/open_vehicle_wash_bay/",
+  "output_namespace": "output/open-vehicle-wash-bay/",
+  "aesthetic_approval": "pending",
+  "integration": "not_authorized",
+  "printed_text_language": "English if any; prefer none",
+  "worker_ownership": "all per-item sources/render/audit/viewer/launcher and per-item records; no shared backlog/catalog writes",
+  "delivery_model": "assets/environment_3d/open_vehicle_wash_bay/baia_lavagem.glb",
+  "delivery_sha256": "e3793cc5ed59b8de206cd9d7195f3a87c913d5aa64fe5c019ee04f7d751f0164"
+}

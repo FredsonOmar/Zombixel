@@ -4,7 +4,7 @@ func _initialize() -> void:
 	call_deferred("_capture")
 
 func _capture() -> void:
-	var scene := load("res://cenas/isometric_3d.tscn") as PackedScene
+	var scene := load("res://cenas/prototipos/isometric_3d.tscn") as PackedScene
 	var instance := scene.instantiate()
 	root.add_child(instance)
 	await create_timer(2.0).timeout

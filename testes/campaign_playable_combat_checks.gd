@@ -100,7 +100,7 @@ func _run() -> void:
 		root.set_flag(Window.FLAG_NO_FOCUS, true)
 		root.mouse_passthrough = true
 	await frames(2)
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.seed_override = 812
 	game.automatic_persistence = false

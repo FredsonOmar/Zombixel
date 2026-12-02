@@ -37,11 +37,11 @@ func done() -> void:
 
 func _run() -> void:
 	create_timer(40).timeout.connect(func(): push_error("COMBAT CHECK TIMEOUT"); quit(1))
-	if not ResourceLoader.exists("res://cenas/survival_prototype.tscn"):
+	if not ResourceLoader.exists("res://cenas/prototipos/survival_prototype.tscn"):
 		check(false, "free exploration prototype exists separately from the preserved legacy scene")
 		done()
 		return
-	game = load("res://cenas/survival_prototype.tscn").instantiate()
+	game = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
 	await frames(4)

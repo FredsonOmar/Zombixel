@@ -12,7 +12,7 @@ func check(value: bool, message: String) -> void:
 
 func _run() -> void:
 	create_timer(90).timeout.connect(func(): push_error("LIGHTING CHECKS TIMEOUT"); quit(1))
-	var game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	var game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.automatic_persistence = false
 	game.seed_override = 17321

@@ -9,7 +9,7 @@ func _initialize() -> void:
 func _run() -> void:
 	create_timer(20).timeout.connect(func(): push_error("CAPTURE TIMEOUT"); quit(2))
 	DirAccess.make_dir_recursive_absolute(output)
-	var scene: PackedScene = load("res://cenas/urban_street.tscn")
+	var scene: PackedScene = load("res://cenas/prototipos/urban_street.tscn")
 	game = scene.instantiate()
 	root.add_child(game)
 	current_scene = game

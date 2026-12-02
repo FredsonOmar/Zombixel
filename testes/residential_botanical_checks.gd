@@ -11,7 +11,7 @@ func check(ok: bool, label: String) -> void:
 	print("PASS " if ok else "FAIL ", label)
 
 func _run() -> void:
-	var path := "res://codigo/mundo/residential_botanical_detail.gd"
+	var path := "res://codigo/mundo/residencial/residential_botanical_detail.gd"
 	check(ResourceLoader.exists(path), "scanned botanical planting module exists")
 	if not ResourceLoader.exists(path):
 		finish()

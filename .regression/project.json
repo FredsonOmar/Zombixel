@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "name": "Poeira e Abrigo — Godot 2",
+  "name": "Zombixel",
   "watch": {
-    "include": ["codigo", "cenas", "testes", "scripts", "scenes", "tests", "assets", "tools", "project.godot", ".regression/run.py", ".regression/test_runner.py", ".regression/project.json"],
+    "include": ["codigo", "cenas", "testes", "tests", "assets", "dados", "ferramentas", "tools", "project.godot", ".regression/run.py", ".regression/test_runner.py", ".regression/project.json"],
     "exclude": [".godot", "output", "dist", "cache", ".regression/results", ".regression/state", ".regression/__pycache__"]
   },
   "steps": [
@@ -16,7 +16,7 @@
     },
     {
       "name": "catálogo on-open (tooling e extração isolada, não gameplay)",
-      "command": ["{python}", "-m", "unittest", "discover", "-s", "tools", "-p", "test*catalog*.py", "-v"],
+      "command": ["{python}", "-m", "unittest", "discover", "-s", "ferramentas", "-p", "test*catalog*.py", "-v"],
       "cwd": ".",
       "timeout_seconds": 600,
       "kind": "test",
@@ -24,9 +24,9 @@
     },
     {
       "name": "regressão de gameplay e animações Godot",
-      "command": ["{python}", ".regression/run.py", "--godot", "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe"],
+      "command": ["{python}", ".regression/run.py", "--godot", "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe", "--blender", "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"],
       "cwd": ".",
-      "timeout_seconds": 900,
+      "timeout_seconds": 3600,
       "kind": "runtime",
       "required": true
     }

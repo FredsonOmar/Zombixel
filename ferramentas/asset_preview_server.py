@@ -1,0 +1,765 @@
+"""Engine export and URL gallery helpers. CLI opens the scoped light viewer."""
+from __future__ import annotations
+
+import argparse
+import base64
+import gzip
+import hashlib
+import html
+import json
+import mimetypes
+import os
+import re
+import shutil
+import socket
+import struct
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from PIL import Image
+from catalog_image_categories import classify_images as _classify_images, source_images, validate_svg
+
+ROOT = Path(__file__).resolve().parents[1]
+PREVIEW_SLOWDOWN = 2.0
+MODEL_TURN_FRAMES = 12
+MODEL_PREVIEWS = {
+    "sedan": "Sedã abandonado",
+    "tree": "Árvore",
+    "water-bottle": "Garrafa de água",
+    "supply-can": "Lata de suprimentos",
+}
+ASSETS = ROOT / "assets"
+CAPTURE_SCRIPT = ROOT / "ferramentas" / "asset_preview_capture.gd"
+GODOT_DEFAULT = Path(
+    "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/"
+    "godot.windows.opt.tools.64.exe"
+)
+
+
+def default_scratch_dir() -> Path:
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        return Path(local_app_data) / "hermes" / "cache" / "scratch"
+    return Path.home() / ".cache" / "hermes" / "scratch"
+
+
+def remove_capture_stage(stage: Path) -> None:
+    # copytree preserves Windows read-only attributes; clear only our disposable
+    # copy, never the project assets or their ACLs.
+    for path in [*stage.rglob("*"), stage]:
+        if not path.is_symlink():
+            path.chmod(stat.S_IREAD | stat.S_IWRITE | stat.S_IEXEC)
+    shutil.rmtree(stage)
+
+
+def capture_source_files(project_root: Path) -> list[Path]:
+    """Project actual runtime inputs, not unrelated source-art/import libraries.
+
+    Keep all runtime code/scenes/data for Godot's class registry. Follow their literal
+    resources and declared dynamic resource directories, including glTF URIs.
+    The full catalog fingerprint/inventory still covers original source assets.
+    """
+    root = project_root.resolve()
+    pending = [root / "project.godot"]
+    for folder in ("codigo", "cenas", "dados"):
+        pending.extend(p for p in (root / folder).rglob("*") if p.is_file())
+    pending.extend(root / "ferramentas" / name for name in (
+        "asset_preview_capture.gd", "asset_preview_campaign.gd", "export_preview_models.gd"))
+    pending.append(root / "tools/importar_bloco_residencial.gd")
+    selected: set[Path] = set()
+    text_types = {".gd", ".gdshader", ".tscn", ".tres", ".json", ".gltf", ".godot"}
+    while pending:
+        path = pending.pop().resolve()
+        path.relative_to(root)
+        if path in selected:
+            continue
+        if not path.is_file():
+            raise FileNotFoundError(f"Required capture input missing: {path}")
+        selected.add(path)
+        sidecar = Path(str(path) + ".import")
+        if sidecar.is_file():
+            pending.append(sidecar)
+        if path.suffix not in text_types:
+            continue
+        text = path.read_text(encoding="utf-8-sig")
+        for relative in re.findall(r'''["']res://([^"']+)["']''', text):
+            if relative.startswith(("output/", ".godot/", "tests/")):
+                continue
+            # A declared directory or formatted path is an explicit dynamic
+            # resource root; copy that root, not its entire sibling library.
+            if "%" in relative:
+                relative = relative.split("%", 1)[0].rsplit("/", 1)[0] + "/"
+            resource = (root / relative).resolve()
+            resource.relative_to(root)
+            if resource.is_dir():
+                pending.extend(p for p in resource.rglob("*") if p.is_file())
+            elif resource.is_file():
+                pending.append(resource)
+            elif relative.startswith("assets/"):
+                raise FileNotFoundError(f"Required capture asset missing: {relative}")
+        if path.suffix == ".gltf":
+            document = json.loads(text)
+            for entry in document.get("buffers", []) + document.get("images", []):
+                uri = entry.get("uri", "")
+                if uri and not uri.startswith("data:"):
+                    dependency = (path.parent / unquote(uri)).resolve()
+                    dependency.relative_to(root)
+                    pending.append(dependency)
+    return sorted(selected)
+
+
+class PreviewState:
+    def __init__(self, scratch: Path, godot: str | None, project_root: Path = ROOT) -> None:
+        self.project_root = project_root
+        self.scene_image = scratch / "asset-preview-3d-live.png"
+        self.model_frames = scratch / "asset-preview-model-frames"
+        self.model_images = scratch / "asset-preview-models"
+        self.interactive_viewer = scratch / "interactive-model-viewer.html"
+        self.model_frames.mkdir(parents=True, exist_ok=True)
+        self.model_images.mkdir(parents=True, exist_ok=True)
+        self.godot = godot
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.version = self.fingerprint()
+        self.capture_status = "Aguardando captura 3D"
+        self.campaign_models: dict[str, dict] = {}
+        self.viewer_models: dict[str, dict] = {}
+        self.inventory: dict = {}
+        self.capture_log = scratch / "asset-preview-capture.log"
+
+    def fingerprint(self) -> str:
+        # Share the content-based on-open contract, including classifier/tools.
+        from open_asset_catalog import fingerprint
+        return fingerprint(self.project_root)[:16]
+
+    def capture_scene(self) -> bool:
+        if not self.godot or not Path(self.godot).is_file():
+            with self.lock:
+                self.capture_status = "Godot não encontrado; captura 3D anterior preservada"
+            return False
+        stage = Path(tempfile.mkdtemp(prefix="asset-preview-stage-", dir=self.model_frames.parent))
+        env = os.environ.copy()
+        env["ASSET_PREVIEW_CAPTURE_PATH"] = str(stage / "scene.png")
+        env["ASSET_PREVIEW_MODEL_DIR"] = str(stage)
+        env["MODEL_PREVIEW_EXPORT_DIR"] = str(stage)
+        # Engine imports/UIDs and all exports stay in an ephemeral source copy.
+        project = stage / "project"
+        project.mkdir()
+        try:
+            for source in capture_source_files(self.project_root):
+                destination = project / source.relative_to(self.project_root.resolve())
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+        except (OSError, ValueError) as exc:
+            self.capture_log.write_text(str(exc), encoding="utf-8")
+            self.capture_status = f"Falha ao preparar fontes reais da captura: {exc}"
+            remove_capture_stage(stage)
+            return False
+        command = [
+            self.godot,
+            "--minimized",
+            "--path",
+            str(project),
+            "--audio-driver",
+            "Dummy",
+            "--script",
+            "res://ferramentas/asset_preview_capture.gd",
+        ]
+        try:
+            logs = []
+            commands = [
+                [self.godot, "--headless", "--path", str(project), "--editor", "--import"],
+                [self.godot, "--headless", "--path", str(project), "--audio-driver", "Dummy", "--script", "res://ferramentas/export_preview_models.gd"],
+                command,
+            ]
+            for invocation in commands:
+                result = subprocess.run(invocation, cwd=project, env=env,
+                                        capture_output=True, text=True, encoding="utf-8",
+                                        timeout=180, check=False)
+                logs.append("COMMAND " + repr(invocation) + "\n" + result.stdout + "\n" + result.stderr)
+                if result.returncode != 0 or re.search(r"(?:SCRIPT ERROR:|ERROR:)", logs[-1]):
+                    break
+                if len(logs) == 2:
+                    # Fail before spending a graphical capture on incomplete or
+                    # corrupt legacy exports. Never reuse a previous GLB.
+                    for slug in MODEL_PREVIEWS:
+                        validate_glb((stage / (slug + ".glb")).read_bytes())
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            self.capture_log.write_text("\n".join(logs) + "\n" + str(exc), encoding="utf-8")
+            with self.lock:
+                self.capture_status = f"Falha ao atualizar captura 3D: {exc}"
+            remove_capture_stage(stage)
+            return False
+        output = "\n".join(logs).strip()
+        self.capture_log.write_text(output, encoding="utf-8")
+        ok = result.returncode == 0 and (stage / "scene.png").is_file() and not re.search(r"(?:SCRIPT ERROR:|ERROR:)", output)
+        if ok:
+            try:
+                self._assemble_model_turntables(stage, stage)
+                manifest_path = stage / "campaign-models.json"
+                campaign_entries = json.loads(manifest_path.read_text(encoding="utf-8"))
+                models = {}
+                inventory = []
+                entries = [{"slug": slug, "label": label, "file": slug + ".glb",
+                            "source": "cenas/prototipos/survival_prototype.tscn / codigo/mundo/isometric_world_3d.gd",
+                            "description": "Modelo real do runtime exportado nesta geração"}
+                           for slug, label in MODEL_PREVIEWS.items()] + campaign_entries
+                for entry in entries:
+                    slug = entry["slug"]
+                    if slug in models or entry["file"] != slug + ".glb":
+                        raise ValueError(f"Inventário duplicado ou caminho inválido: {slug}")
+                    payload = (stage / entry["file"]).read_bytes()
+                    meshes = validate_glb(payload)
+                    if "meshes" in entry and entry["meshes"] != meshes:
+                        raise ValueError(f"Contagem de malhas inconsistente: {slug}")
+                    metadata = {**entry, "meshes": meshes, "sha256": hashlib.sha256(payload).hexdigest()}
+                    inventory.append(metadata)
+                    models[slug] = {**metadata, "gzip": base64.b64encode(gzip.compress(payload, mtime=0)).decode("ascii")}
+                expected = expected_model_ids(self.project_root)
+                if set(models) != expected:
+                    raise ValueError(f"Inventário incompleto: esperado {sorted(expected)}, obtido {sorted(models)}")
+                # Publish only after all frames/GLBs are complete. Existing scene
+                # images remain available throughout the expensive recapture.
+                for generated in stage.iterdir():
+                    if generated.is_dir():
+                        continue
+                    destination = self.scene_image if generated.name == "scene.png" else ((self.model_images if generated.suffix == ".webp" else self.model_frames) / generated.name)
+                    os.replace(generated, destination)
+                with self.lock:
+                    self.viewer_models = models
+                    self.campaign_models = {slug: entry for slug, entry in models.items() if slug.startswith("campaign-")}
+                    self.inventory = {"models": inventory, "unit": "4 runtime props + 1 representative per campaign CATALOG kind + available cartography create_prop kinds; internal mesh parts/collisions are not separate models, and GLBs are derived previews, not source assets"}
+                status = f"Cena 3D e {len(models)} modelos reais atualizados das fontes atuais"
+            except (OSError, ValueError, KeyError) as exc:
+                ok = False
+                status = f"Falha ao montar as prévias dos modelos: {exc}"
+        else:
+            tail = output[-350:].replace("\n", " ")
+            status = f"Falha na captura 3D (exit {result.returncode}): {tail}"
+        with self.lock:
+            self.capture_status = status
+        remove_capture_stage(stage)
+        return ok
+
+    def _assemble_model_turntables(self, source: Path | None = None, destination: Path | None = None) -> None:
+        source = source or self.model_frames
+        destination = destination or self.model_images
+        for slug in MODEL_PREVIEWS:
+            frames: list[Image.Image] = []
+            for frame_index in range(MODEL_TURN_FRAMES):
+                frame_path = source / f"{slug}-{frame_index:02d}.png"
+                if not frame_path.is_file():
+                    raise OSError(f"captura ausente: {frame_path.name}")
+                with Image.open(frame_path) as image:
+                    frames.append(image.convert("RGBA"))
+            output = destination / f"{slug}.webp"
+            try:
+                frames[0].save(
+                    output,
+                    format="WEBP",
+                    save_all=True,
+                    append_images=frames[1:],
+                    duration=140,
+                    loop=0,
+                    lossless=True,
+                    method=4,
+                )
+            finally:
+                for frame in frames:
+                    frame.close()
+
+
+    def status(self) -> dict[str, str]:
+        with self.lock:
+            return {"version": self.version, "capture": self.capture_status}
+
+
+def pngs_in(folder: Path) -> list[Path]:
+    if not folder.exists():
+        return []
+    return sorted(path for path in folder.rglob("*.png") if path.is_file())
+
+
+def classify_images(root: Path) -> list[dict]:
+    """Keep established categories; add explicit residential/glTF map evidence."""
+    inventory = _classify_images(root)
+    by_source = {item['source']: item for item in inventory}
+    factory = root / 'codigo/mundo/residencial/residential_materials.gd'
+    provenance = root / 'assets/residential_quality/PROVENANCE.json'
+    if factory.is_file() and provenance.is_file():
+        text = factory.read_text(encoding='utf-8')
+        roles = json.loads(provenance.read_text(encoding='utf-8')).get('factory_texture_roles', {})
+        slots = {'diffuse': 'albedo_texture', 'normal_opengl': 'normal_texture', 'roughness': 'roughness_texture'}
+        for source, role in roles.items():
+            slot = slots.get(role)
+            if source in by_source and slot and slot in text:
+                item = by_source[source]
+                item['category'] = 'texturas'
+                usage = 'referenciado na fábrica atual' if 'res://' + source in text else 'mapa documentado preservado; uso atual não implícito'
+                item['evidence'] = [f'codigo/mundo/residencial/residential_materials.gd::{slot} ({role}; {usage}); assets/residential_quality/PROVENANCE.json::factory_texture_roles']
+    assets = (root / 'assets').resolve()
+    for gltf in sorted((root / 'assets').rglob('*.gltf')):
+        document = json.loads(gltf.read_text(encoding='utf-8'))
+        for index, image in enumerate(document.get('images', [])):
+            uri = image.get('uri')
+            if not isinstance(uri, str): continue  # Embedded bufferView, not a loose original.
+            url = urlsplit(uri)
+            if url.scheme or url.netloc or url.query or url.fragment: continue
+            path = (gltf.parent / unquote(url.path)).resolve()
+            try:
+                path.relative_to(assets)
+                source = path.relative_to(root.resolve()).as_posix()
+            except ValueError:
+                continue  # External paths never become catalog routes.
+            if source in by_source:
+                item = by_source[source]
+                item['category'] = 'texturas'
+                item['evidence'] = [f'{gltf.relative_to(root).as_posix()}::images[{index}].uri']
+    if provenance.is_file():
+        recorded = json.loads(provenance.read_text(encoding='utf-8'))
+        for asset in recorded.get('assets', []):
+            for role, record in asset.get('maps', {}).items():
+                source = record.get('path')
+                if source in by_source:
+                    item = by_source[source]
+                    proof = item['evidence'] if item['category'] == 'texturas' else []
+                    item['category'] = 'texturas'
+                    item['evidence'] = proof + [f'assets/residential_quality/PROVENANCE.json::assets[{asset["asset_id"]}].maps.{role} (original preservado; uso em runtime não implícito)']
+        for derivative in recorded.get('color_derivatives', []):
+            source = derivative.get('path')
+            original = derivative.get('derived_from')
+            if (derivative.get('role') == 'diffuse' and source in by_source
+                    and original in by_source and by_source[original]['category'] == 'texturas'):
+                by_source[source]['category'] = 'texturas'
+                by_source[source]['evidence'] = ['assets/residential_quality/PROVENANCE.json::color_derivatives (albedo calibrado preservado; uso atual não implícito)']
+    plants_provenance = root / 'assets/residential_quality/plants/PROVENANCE.json'
+    if plants_provenance.is_file():
+        recorded = json.loads(plants_provenance.read_text(encoding='utf-8'))
+        for derivation in recorded.get('derivations', []):
+            source = derivation.get('path')
+            if source not in by_source or 'alpha from original opacity' not in derivation.get('operation', ''):
+                continue
+            output = root / source
+            inputs = [(output.parent / name).resolve() for name in derivation.get('inputs', [])]
+            input_sources = []
+            for path in inputs:
+                try:
+                    path.relative_to(assets)
+                    input_sources.append(path.relative_to(root.resolve()).as_posix())
+                except ValueError:
+                    continue
+            # A documented alpha-composite derived from a real glTF map, not
+            # a filename/folder blanket that could hide unrelated reference art.
+            if any(s in by_source and by_source[s]['category'] == 'texturas' for s in input_sources):
+                for related in [source, *input_sources]:
+                    if related in by_source:
+                        by_source[related]['category'] = 'texturas'
+                        by_source[related]['evidence'] = ['assets/residential_quality/plants/PROVENANCE.json::derivations (diffuse + opacity para albedo RGBA)']
+    return inventory
+
+
+def scene_capture_specs(root: Path) -> list[tuple[str, str, str]]:
+    """Authoritative scene inventory shared by HTML, manifest and allowlist."""
+    specs = [
+        ('capture/0', '/scene.png', 'asset-preview-3d-live.png'),
+        ('capture/1', '/campaign-scene/campaign-hospital-exterior.png', 'asset-preview-model-frames/campaign-hospital-exterior.png'),
+        ('capture/2', '/campaign-scene/campaign-hospital-corridor.png', 'asset-preview-model-frames/campaign-hospital-corridor.png'),
+    ]
+    if (root / 'cenas/prototipos/residential_quality.tscn').is_file():
+        specs.append(('capture/3', '/campaign-scene/residential-quality.png', 'asset-preview-model-frames/residential-quality.png'))
+    return specs
+
+
+def expected_model_ids(root: Path) -> set[str]:
+    source = (root / "dados/mundo/conteudo_mundo.gd").read_text(encoding="utf-8")
+    block = re.search(r"const CATALOG: Dictionary = \{(.*?)\n\}", source, re.DOTALL)
+    if not block:
+        raise ValueError("Não foi possível descobrir conteudo_mundo.gd::CATALOG")
+    kinds = re.findall(r'^\s*"([a-z][a-z0-9_-]*)":\s*\{"size":', block[1], re.MULTILINE)
+    if not kinds or len(kinds) != len(set(kinds)):
+        raise ValueError("Inventário CATALOG vazio ou duplicado")
+    expected = set(MODEL_PREVIEWS) | {"campaign-" + kind for kind in kinds}
+    # Preview GLBs are derived outputs, never proof that an asset source exists.
+    if (root / "codigo/mundo/cartography_props.gd").is_file():
+        expected.update("cartography-" + kind for kind in ("map", "paper", "pencil", "pen"))
+    shelter_source = root / "codigo/sistema/expedition_campaign.gd"
+    if shelter_source.is_file() and "func _build_shelter_bed_visual(" in shelter_source.read_text(encoding="utf-8"):
+        expected.add("shelter-bed")
+    if (root / "codigo/mundo/residencial/residential_house_detail.gd").is_file():
+        expected.add("residential-house")
+    return expected
+
+
+def validate_glb(payload: bytes) -> int:
+    """Reject truncated/empty/external-resource GLBs before embedding/publish."""
+    if len(payload) < 20 or payload[:4] != b"glTF":
+        raise ValueError("GLB inválido: cabeçalho")
+    version, total = struct.unpack_from("<II", payload, 4)
+    if version != 2 or total != len(payload):
+        raise ValueError("GLB inválido: versão/tamanho")
+    cursor, chunks = 12, []
+    while cursor < total:
+        if cursor + 8 > total:
+            raise ValueError("GLB inválido: chunk truncado")
+        size, kind = struct.unpack_from("<II", payload, cursor)
+        cursor += 8
+        if size % 4 or cursor + size > total:
+            raise ValueError("GLB inválido: limites do chunk")
+        chunks.append((kind, payload[cursor:cursor + size]))
+        cursor += size
+    if not chunks or chunks[0][0] != 0x4e4f534a:
+        raise ValueError("GLB inválido: JSON ausente")
+    document = json.loads(chunks[0][1])
+    meshes = document.get("meshes", [])
+    nodes = document.get("nodes", [])
+    count = sum(1 for node in nodes if "mesh" in node)
+    if not meshes or count == 0 or not document.get("scenes"):
+        raise ValueError("GLB vazio: malhas/cena ausentes")
+    scenes = document["scenes"]
+    scene_index = document.get("scene", 0)
+    if type(scene_index) is not int or not 0 <= scene_index < len(scenes):
+        raise ValueError("GLB inválido: índice de cena")
+    for scene in scenes:
+        if any(type(index) is not int or not 0 <= index < len(nodes) for index in scene.get("nodes", [])):
+            raise ValueError("GLB inválido: node da cena ausente")
+    for node in nodes:
+        if "mesh" in node and (type(node["mesh"]) is not int or not 0 <= node["mesh"] < len(meshes)):
+            raise ValueError("GLB inválido: índice de malha")
+        if any(type(index) is not int or not 0 <= index < len(nodes) for index in node.get("children", [])):
+            raise ValueError("GLB inválido: node filho ausente")
+    binaries = [data for kind, data in chunks if kind == 0x004e4942]
+    buffers = document.get("buffers", [])
+    if len(buffers) != 1 or not binaries or "uri" in buffers[0] or buffers[0]["byteLength"] > len(binaries[0]):
+        raise ValueError("GLB inválido: buffer ausente/externo")
+    views = document.get("bufferViews", [])
+    for view in views:
+        if view.get("buffer", 0) != 0 or view.get("byteOffset", 0) < 0 or view.get("byteLength", 0) <= 0 or view.get("byteOffset", 0) + view["byteLength"] > buffers[0]["byteLength"]:
+            raise ValueError("GLB inválido: limites de bufferView")
+    accessors = document.get("accessors", [])
+    component_bytes = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
+    dimensions = {"SCALAR": (1, 1), "VEC2": (1, 2), "VEC3": (1, 3), "VEC4": (1, 4),
+                  "MAT2": (2, 2), "MAT3": (3, 3), "MAT4": (4, 4)}
+    for accessor in accessors:
+        view_index = accessor.get("bufferView")
+        size = component_bytes.get(accessor.get("componentType"))
+        shape = dimensions.get(accessor.get("type"))
+        offset, length = accessor.get("byteOffset", 0), accessor.get("count")
+        if (type(view_index) is not int or not 0 <= view_index < len(views) or not size or not shape
+                or type(offset) is not int or offset < 0 or type(length) is not int or length <= 0):
+            raise ValueError("GLB inválido: accessor ausente/inválido")
+        view = views[view_index]
+        columns, rows = shape
+        column_bytes = rows * size
+        if columns > 1:
+            column_bytes = (column_bytes + 3) // 4 * 4
+        element_bytes = columns * column_bytes
+        stride = view.get("byteStride", element_bytes)
+        if (type(stride) is not int or stride < element_bytes or stride % size or offset % size
+                or offset + stride * (length - 1) + element_bytes > view["byteLength"]):
+            raise ValueError("GLB inválido: accessor ultrapassa bufferView/alinhamento")
+    for mesh in meshes:
+        if not mesh.get("primitives"):
+            raise ValueError("GLB vazio: primitivas ausentes")
+        for primitive in mesh["primitives"]:
+            position = primitive.get("attributes", {}).get("POSITION")
+            if type(position) is not int or not 0 <= position < len(accessors) or accessors[position].get("count", 0) <= 0:
+                raise ValueError("GLB vazio: posições ausentes")
+    if any("uri" in image for image in document.get("images", [])):
+        raise ValueError("GLB inválido: textura externa")
+    return count
+
+
+def _interactive_model_card(template: str, slug: str, label: str, model: dict[str, str]) -> str:
+    if not template:
+        return (f'<figure class="model-card interactive-model-card"><div class="model-stage">'
+                f'<iframe class="interactive-viewer" title="Prévia 3D: {html.escape(label)}" '
+                f'sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" '
+                f'src="/viewer/{html.escape(slug)}"></iframe></div>'
+                f'<figcaption>{html.escape(label)}</figcaption></figure>')
+    models_json = json.dumps({slug: model}, ensure_ascii=False, separators=(",", ":"))
+    viewer_document, count = re.subn(
+        r'(<script id="viewer-models" type="application/json">).*?(</script>)',
+        lambda match: f"{match.group(1)}{models_json}{match.group(2)}",
+        template,
+        count=1,
+        flags=re.DOTALL,
+    )
+    if count != 1:
+        raise ValueError(f"Não foi possível preparar o modelo {slug}")
+    frame = (
+        f'<iframe class="interactive-viewer" title="Prévia 3D: {html.escape(label)}" '
+        f'sandbox="allow-scripts" referrerpolicy="no-referrer" '
+        f'srcdoc="{html.escape(viewer_document, quote=True)}"></iframe>'
+    )
+    return (
+        f'<figure class="model-card interactive-model-card"><div class="model-stage">{frame}</div>'
+        f'<figcaption>{html.escape(label)}</figcaption></figure>'
+    )
+
+
+def make_page(state: PreviewState, lightweight: bool = True) -> str:
+    ASSETS = state.project_root / "assets"
+    image_inventory = classify_images(state.project_root)
+    grouped = {category: [item for item in image_inventory if item['category'] == category]
+               for category in ('personagens', 'texturas', 'assets', 'imagens')}
+    def image_tile(item):
+        source, category = item['source'], item['category']
+        name = Path(source).stem.replace('_', ' ')
+        return (f'<figure class="tile {"material" if category == "texturas" else ""}">'
+                f'<img data-source="{html.escape(source)}" data-category="{category}" '
+                f'src="/asset/{html.escape(source.removeprefix("assets/"))}?v={version}" '
+                f'alt="{html.escape(name)}"><figcaption>{html.escape(name)}</figcaption></figure>')
+    try:
+        animation_data = json.loads((ASSETS / "actors" / "animations.json").read_text(encoding="utf-8"))
+        animations = animation_data["animations"]
+        frame_w, frame_h = animation_data["size"]
+    except (OSError, ValueError, KeyError) as exc:
+        animations, frame_w, frame_h = {}, 40, 48
+        animation_error = str(exc)
+    else:
+        animation_error = ""
+
+    version = html.escape(state.status()["version"])
+    scene = (
+        f'<img class="scene" data-source="capture/0" data-category="cena" src="/scene.png?v={version}" alt="Captura de runtime da cena 3D">'
+        if state.scene_image.is_file()
+        else '<div class="missing">Aguardando a primeira captura 3D…</div>'
+    )
+    model_cards = "".join(
+        f'<figure class="model-card"><div class="model-stage"><img src="/model/{slug}.webp?v={version}" '
+        f'alt="Modelo 3D: {html.escape(label)}" loading="lazy"></div><figcaption>{html.escape(label)}'
+        f'<small>Modelo do runtime · giro 360°</small></figcaption></figure>'
+        if (state.model_images / f"{slug}.webp").is_file()
+        else f'<figure class="model-card"><div class="model-stage missing">Aguardando captura…</div>'
+        f'<figcaption>{html.escape(label)}</figcaption></figure>'
+        for slug, label in MODEL_PREVIEWS.items()
+    )
+    actors_html: list[str] = []
+    for actor, label in (("survivor", "Sobrevivente"), ("infected", "Infectado")):
+        atlas_rel = f"actors/{actor}_atlas.png"
+        if not any(item['source'] == 'assets/' + atlas_rel for item in grouped['personagens']):
+            continue
+        atlas_url = f"/asset/{atlas_rel}?v={version}"
+        clips_html: list[str] = []
+        for action, action_label in (("idle", "Parado"), ("walk", "Caminhada"), ("attack", "Ataque"), ("hurt", "Ferido")):
+            clip = animations.get(f"{action}_south", {"row": 0, "frames": 1, "fps": 1})
+            row, frames, fps = int(clip["row"]), int(clip["frames"]), int(clip["fps"])
+            # steps(n,end) samples 0..n-1; the endpoint is one cell beyond
+            # the final frame, otherwise each step splits neighbouring poses.
+            end_x = -(frames * frame_w)
+            clips_html.append(
+                f'<figure class="clip"><div class="stage"><div class="sprite" '
+                f'data-action="{action}" style="--sheet:url(\'{atlas_url}\');--y:{-row * frame_h}px;'
+                f'--end:{end_x}px;--steps:{frames};--duration:{1000 * frames / fps * PREVIEW_SLOWDOWN:.3f}ms"></div></div>'
+                f'<figcaption><strong>{action_label}</strong><small>{frames} quadros · {fps / PREVIEW_SLOWDOWN:g} fps na prévia · atlas: {fps} fps</small></figcaption></figure>'
+            )
+        actors_html.append(
+            f'<section class="actor-block"><div class="section-head"><h3>{label}</h3>'
+            f'<label>Direção <select class="direction"><option value="south">Sul</option>'
+            f'<option value="east">Leste</option><option value="north">Norte</option>'
+            f'<option value="west">Oeste</option></select></label></div>'
+            f'<div class="actor-layout"><figure class="atlas"><img data-source="assets/{atlas_rel}" data-category="personagens" src="{atlas_url}" alt="Atlas do {label.lower()}">'
+            f'<figcaption>Atlas completo · 4 direções</figcaption></figure>'
+            f'<div class="clip-grid">{"".join(clips_html)}</div></div></section>'
+        )
+
+    actor_props_html = ''.join(image_tile(item) for item in grouped['personagens']
+                               if item['source'] not in {'assets/actors/survivor_atlas.png', 'assets/actors/infected_atlas.png'})
+    labels = {'texturas': 'Texturas', 'assets': 'Assets 2D', 'imagens': 'Imagens'}
+    category_tabs = ''.join(f'<button type="button" role="tab" id="tab-{category}" aria-controls="panel-{category}" aria-selected="false" data-tab="{category}">{label}</button>'
+                            for category, label in labels.items() if grouped[category])
+    category_panels = ''.join(f'<section class="catalog-panel" id="panel-{category}" role="tabpanel" aria-labelledby="tab-{category}" data-tab-panel="{category}" hidden><h2>{label}</h2><div class="tiles">{"".join(image_tile(item) for item in grouped[category])}</div></section>'
+                              for category, label in labels.items() if grouped[category])
+    error_html = f'<p class="warning">Metadados de animação indisponíveis: {html.escape(animation_error)}</p>' if animation_error else ""
+    animation_json = json.dumps(animations, ensure_ascii=False, separators=(",", ":"))
+    try:
+        viewer_template = "" if lightweight else state.interactive_viewer.read_text(encoding="utf-8")
+        models_match = True if lightweight else re.search(
+            r'(<script id="viewer-models" type="application/json">)(.*?)(</script>)',
+            viewer_template,
+            re.DOTALL,
+        )
+        if models_match is None:
+            raise ValueError("JSON dos modelos não encontrado no visualizador")
+        # The template supplies renderer code ONLY. Never use its baked models.
+        with state.lock:
+            viewer_models = dict(state.viewer_models)
+        if set(viewer_models) != expected_model_ids(state.project_root):
+            raise ValueError("Inventário de modelos incompleto antes de gerar HTML")
+        model_labels = {slug: entry["label"] for slug, entry in viewer_models.items()}
+        viewer_template = viewer_template.replace("#e9eade", "#ffffff")
+        # A ground plane must not hide the entire model after an orbit under it.
+        viewer_template = viewer_template.replace("controls.maxPolarAngle=Math.PI-.035", "controls.maxPolarAngle=Math.PI/2-.035")
+        viewer_template = viewer_template.replace("controls.minDistance=Math.max(fitDistance*.18,.12)", "controls.minDistance=Math.max(radius*1.05,fitDistance*.18,.12)")
+        viewer_template = viewer_template.replace(
+            "button.textContent=data.label;",
+            "button.textContent=({sedan:'Sedã',tree:'Árvore','water-bottle':'Garrafa','supply-can':'Lata'})[slug]||data.label;",
+        )
+        viewer_template = viewer_template.replace(
+            "</head>",
+            """<style>
+html,body{width:100%;height:100%;min-height:0;margin:0;overflow:hidden;background:#fff!important;color:#26362e}
+main{position:relative;width:100%;height:100%;min-height:0;padding:0;margin:0}
+.kicker,#model-title,.intro,.caption,.hint,.model-tabs{display:none!important}
+.viewer{position:absolute;inset:0;width:100%;height:100%;min-height:0;aspect-ratio:1/1;border:0;background:#fff}
+.viewer canvas{background:#fff}
+.views{display:none!important}
+.views button{padding:4px 5px;font-size:9px;background:#ffffffed;border-color:#111;color:#26362e}
+.views button[aria-pressed="true"]{background:#315b49;border-color:#315b49;color:#fff}
+.status{color:#68736a}
+</style></head>""",
+        )
+        model_cards = "".join(
+            _interactive_model_card(viewer_template, slug, label, viewer_models[slug])
+            for slug, label in model_labels.items()
+            if slug in viewer_models
+        )
+        viewer_error = "" if all(slug in viewer_models for slug in model_labels) else (
+            '<p class="warning">Um ou mais modelos não têm dados no visualizador interativo.</p>'
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        raise ValueError(f"Visualizador 3D interativo indisponível: {exc}") from exc
+
+    campaign_scenes = "".join(
+        f'<figure><img class="scene" data-source="capture/{index}" data-category="cena" src="/campaign-scene/{filename}?v={version}" alt="{label}"><figcaption>{label} · captura real Godot, câmera de inspeção e posição controladas; não é travessia completa.</figcaption></figure>'
+        for index, (filename, label) in enumerate((("campaign-hospital-exterior.png", "Hospital Santa Luz — exterior"), ("campaign-hospital-corridor.png", "Hospital Santa Luz — corredor térreo")), 1)
+        if (state.model_frames / filename).is_file()
+    )
+    residential_scene = ""
+    if (state.project_root / 'cenas/prototipos/residential_quality.tscn').is_file():
+        residential_scene = (f'<figure><img class="scene" data-source="capture/3" data-category="cena" '
+            f'src="/campaign-scene/residential-quality.png?v={version}" alt="Cena residencial — captura real Godot">'
+            '<figcaption>Cena residencial · captura real Godot da cena residential_quality.tscn; '
+            'câmera e luz diurna originais, GI estabilizada; instruções de inspeção ocultas.</figcaption></figure>')
+    residential_note = (' Casa residencial detalhada: materiais PBR aproximados sem triplanar; '
+        'o navegador não reproduz a iluminação do jogo. Veja a captura real na aba Cena.'
+        if 'residential-house' in viewer_models else '')
+    # Source-version polling belongs only to the retired live viewer. The
+    # window-scoped production server serves immutable on-open generations.
+    polling_script = "" if lightweight else """async function poll(){try{const r=await fetch('/api/version?ts='+Date.now(),{cache:'no-store'});const data=await r.json();document.getElementById('capture-status').textContent=data.capture;if(previous&&data.version!==previous&&!busy){busy=true;location.reload();return}previous=data.version}catch(e){document.getElementById('capture-status').textContent='Servidor indisponível'}setTimeout(poll,1000)}
+window.addEventListener('load',()=>{poll()});"""
+    mode_label = "CATÁLOGO LOCAL · atualizado ao abrir" if lightweight else "PRÉVIA AO VIVO · atualização automática"
+    return f'''<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prévia visual dos assets</title><link rel="icon" href="data:,">
+<style>
+body{{--foreground:#eaf2ff;--muted-foreground:#aec2d9;--accent:#82c5ff;--border:#31506e;--card:#102844;margin:0;color:var(--foreground);font-family:inherit;background:#07182b;line-height:1.45;min-height:100vh}}main{{padding:14px 16px 26px;max-width:1180px}}h1{{font-size:1.55rem;margin:0 0 5px}}h2{{font-size:1.2rem;margin:26px 0 10px;border-bottom:1px solid var(--border);padding-bottom:6px}}h3{{font-size:1.05rem;margin:0}}p,.muted,small{{color:var(--muted-foreground)}}.sub{{margin:0 0 14px}}.live{{display:inline-block;color:var(--accent);font-size:.8rem;margin-bottom:7px}}.scene{{display:block;width:min(960px,100%);height:auto;border:1px solid var(--border)}}.caption,.note{{font-size:.84rem;margin-top:7px;max-width:90ch}}.actor-block{{margin:14px 0 20px;padding:14px;border:1px solid var(--border);background:var(--card);max-width:1120px}}.section-head{{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}}select{{margin-left:5px;padding:6px 8px;color:var(--foreground);background:var(--card);border:1px solid var(--border);border-radius:5px}}.actor-layout{{display:grid;grid-template-columns:minmax(145px,205px) 1fr;gap:12px;margin-top:12px;align-items:start}}.atlas{{margin:0;padding:8px;border:1px solid var(--border);text-align:center}}.atlas img{{display:block;max-height:370px;max-width:100%;width:auto;height:auto;image-rendering:pixelated;margin:0 auto 6px}}.atlas figcaption,.tile figcaption{{font-size:.8rem;color:var(--muted-foreground);overflow-wrap:anywhere}}.clip-grid{{display:grid;grid-template-columns:repeat(4,minmax(100px,1fr));gap:8px}}.clip{{margin:0;min-width:0;padding:6px}}.stage{{height:auto;aspect-ratio:1/1;display:grid;place-items:center;overflow:hidden;background:repeating-conic-gradient(color-mix(in srgb,var(--card) 65%,transparent) 0% 25%,transparent 0% 50%) 50%/16px 16px}}.sprite{{width:{frame_w}px;height:{frame_h}px;background-image:var(--sheet);background-repeat:no-repeat;background-position:0 var(--y);image-rendering:pixelated;transform:scale(2);animation:play var(--duration) steps(var(--steps),end) infinite}}@keyframes play{{to{{background-position:var(--end) var(--y)}}}}.clip figcaption{{margin-top:7px;font-size:.88rem;display:flex;flex-direction:column;gap:2px}}.tiles{{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;max-width:1120px}}.tile{{min-width:0;margin:0;padding:0;background:transparent}}.tile img{{display:block;width:100%;height:auto;aspect-ratio:1/1;box-sizing:border-box;object-fit:contain;padding:8px;border:3px solid #111;outline:none;filter:none}}.material img{{height:auto;image-rendering:auto}}.warning,.missing{{padding:18px;border:1px solid var(--border);color:var(--muted-foreground);max-width:900px}}code{{color:var(--accent)}}@media(max-width:700px){{.actor-layout{{grid-template-columns:1fr}}.atlas img{{max-height:270px}}.clip-grid{{grid-template-columns:repeat(2,minmax(100px,1fr))}}}}
+ </style><style>.tile{{border:0;padding:0;background:transparent}}.tile img{{width:100%;height:auto;aspect-ratio:1/1;box-sizing:border-box;object-fit:contain;padding:8px;border:3px solid #111;outline:none;filter:none;background:#fff}}.material img{{height:auto;image-rendering:auto}}.atlas{{border:0;padding:0}}.atlas img{{width:100%;height:auto;max-height:none;aspect-ratio:1/1;box-sizing:border-box;object-fit:contain;padding:8px;border:3px solid #111;filter:none;background:#fff}}.clip{{border:0;padding:0}}.stage{{width:100%;height:auto;aspect-ratio:1/1;box-sizing:border-box;border:3px solid #111;background:#fff}}.sprite{{filter:none}}.scene{{outline:1px solid var(--border);outline-offset:1px}}.model-grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;max-width:1000px}}.interactive-viewer{{display:block;width:100%;height:100%;border:0;background:#fff}}.model-card{{margin:0;min-width:0}}.model-stage{{width:100%;aspect-ratio:1/1;box-sizing:border-box;overflow:hidden;border:3px solid #111;background:#fff;display:grid;place-items:center}}.model-card figcaption{{padding-top:5px;font-size:.9rem;color:var(--foreground)}}.catalog-tabs{{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 18px}}.catalog-tabs button{{padding:7px 12px;border:1px solid var(--border);border-radius:5px;background:var(--card);color:var(--foreground);font:inherit;cursor:pointer}}.catalog-tabs button[aria-selected="true"]{{background:var(--accent);color:#07182b;border-color:var(--accent)}}.catalog-panel[hidden]{{display:none!important}}.catalog-panel>h2:first-child{{margin-top:0}}@media(max-width:700px){{.model-grid{{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}}}}</style></head><body><main>
+<span class="live">● {mode_label}</span><h1>Catálogo de assets</h1><p class="sub">Estado: <span id="capture-status">{html.escape(state.status()["capture"])}</span></p>
+<nav class="catalog-tabs" role="tablist" aria-label="Categorias do catálogo">
+<button type="button" role="tab" id="tab-modelos" aria-controls="panel-modelos" aria-selected="true" data-tab="modelos">Modelos 3D</button>
+<button type="button" role="tab" id="tab-cena" aria-controls="panel-cena" aria-selected="false" data-tab="cena">Cena</button>
+<button type="button" role="tab" id="tab-personagens" aria-controls="panel-personagens" aria-selected="false" data-tab="personagens">Personagens</button>
+{category_tabs}
+</nav>
+<section class="catalog-panel" id="panel-modelos" role="tabpanel" aria-labelledby="tab-modelos" data-tab-panel="modelos"><h2>Modelos 3D</h2>{viewer_error}<p class="note">Edifícios da campanha: malhas procedurais reais, materiais PBR aproximados sem triplanar Godot. Modelos anteriores preservados.{residential_note}</p><div class="model-grid">{model_cards}</div></section>
+<section class="catalog-panel" id="panel-cena" role="tabpanel" aria-labelledby="tab-cena" data-tab-panel="cena" hidden><h2>Cena completa em jogo</h2>{scene}<p class="caption">Captura do runtime da cena principal configurada.</p>{campaign_scenes}{residential_scene}</section>
+<section class="catalog-panel" id="panel-personagens" role="tabpanel" aria-labelledby="tab-personagens" data-tab-panel="personagens" hidden><h2>Personagens e animações</h2>{error_html}<p class="note">Animações derivadas dos atlases; prévia em 50% da velocidade indicada nos metadados.</p>{''.join(actors_html)}<h2>Arte e props de personagem</h2><div class="tiles">{actor_props_html}</div></section>
+{category_panels}
+</main><script>
+const clips={animation_json};let previous="";let busy=false;
+document.querySelectorAll('.catalog-tabs [role="tab"]').forEach(tab=>tab.addEventListener('click',()=>{{document.querySelectorAll('.catalog-tabs [role="tab"]').forEach(button=>button.setAttribute('aria-selected',String(button===tab)));document.querySelectorAll('.catalog-panel').forEach(panel=>panel.hidden=panel.dataset.tabPanel!==tab.dataset.tab);}}));
+document.querySelectorAll('.actor-block').forEach(block=>{{const select=block.querySelector('.direction');function update(){{block.querySelectorAll('.sprite').forEach(sprite=>{{const m=clips[sprite.dataset.action+'_'+select.value];if(!m)return;sprite.style.setProperty('--y',(-m.row*{frame_h})+'px');sprite.style.setProperty('--end',(-(m.frames*{frame_w}))+'px');sprite.style.setProperty('--steps',m.frames);sprite.style.setProperty('--duration',(1000*m.frames/m.fps*{PREVIEW_SLOWDOWN})+'ms');sprite.style.animation='none';void sprite.offsetWidth;sprite.style.animation='';}})}}select.addEventListener('change',update)}});
+window.addEventListener('message',event=>{{if(event.source!==parent||event.data?.type!=='asset-preview-theme')return;const vars=event.data.variables||{{}};for(const name of ['foreground','muted-foreground','accent','border','card'])document.documentElement.style.setProperty('--'+name,vars[name]||'')}});
+{polling_script}
+function reportHeight(){{parent.postMessage({{type:'asset-preview-height',height:document.documentElement.scrollHeight}},'*')}};window.addEventListener('load',reportHeight);new ResizeObserver(reportHeight).observe(document.body);
+</script></body></html>'''
+
+
+def make_light_page(state: PreviewState) -> str:
+    return make_page(state, lightweight=True)
+
+
+class PreviewHandler(BaseHTTPRequestHandler):
+    state: PreviewState
+
+    def log_message(self, _format: str, *_args: object) -> None:
+        return
+
+    def _send(self, body: bytes, content_type: str, status: int = 200) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        path = unquote(urlsplit(self.path).path)
+        if path == "/":
+            self._send(make_page(self.state).encode("utf-8"), "text/html; charset=utf-8")
+            return
+        if path == "/api/version":
+            body = json.dumps(self.state.status(), ensure_ascii=False).encode("utf-8")
+            self._send(body, "application/json; charset=utf-8")
+            return
+        if path == "/scene.png":
+            if self.state.scene_image.is_file():
+                self._send(self.state.scene_image.read_bytes(), "image/png")
+            else:
+                self._send(b"3D capture not ready", "text/plain; charset=utf-8", 404)
+            return
+        if path.startswith("/campaign-scene/"):
+            filename = path.removeprefix("/campaign-scene/")
+            candidate = self.state.model_frames / filename
+            allowed = {url.removeprefix('/campaign-scene/') for _, url, _ in scene_capture_specs(self.state.project_root) if url.startswith('/campaign-scene/')}
+            if filename not in allowed or not candidate.is_file():
+                self._send(b"Not found", "text/plain; charset=utf-8", 404)
+                return
+            self._send(candidate.read_bytes(), "image/png")
+            return
+        if path.startswith("/model/"):
+            filename = path.removeprefix("/model/")
+            allowed = {f"{slug}.webp" for slug in MODEL_PREVIEWS}
+            candidate = self.state.model_images / filename
+            if filename not in allowed or not candidate.is_file():
+                self._send(b"Not found", "text/plain; charset=utf-8", 404)
+                return
+            self._send(candidate.read_bytes(), "image/webp")
+            return
+        if path.startswith("/asset/"):
+            relative = path.removeprefix("/asset/")
+            assets = self.state.project_root / "assets"
+            candidate = (assets / relative).resolve()
+            try:
+                candidate.relative_to(assets.resolve())
+            except ValueError:
+                self._send(b"Not found", "text/plain; charset=utf-8", 404)
+                return
+            if not candidate.is_file() or candidate.suffix.lower() not in {".png", ".svg", ".json", ".ttf"}:
+                self._send(b"Not found", "text/plain; charset=utf-8", 404)
+                return
+            payload = candidate.read_bytes()
+            if candidate.suffix.lower() == ".svg":
+                try:
+                    validate_svg(payload)
+                except ValueError:
+                    self._send(b"Invalid SVG", "text/plain; charset=utf-8", 422)
+                    return
+            content_type = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+            self._send(payload, content_type)
+            return
+        self._send(b"Not found", "text/plain; charset=utf-8", 404)
+
+
+class PreviewHTTPServer(ThreadingHTTPServer):
+    # Windows SO_REUSEADDR otherwise permits two catalog writers on one port.
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def main() -> int:
+    from open_asset_catalog import main as open_window
+    return open_window()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -34,7 +34,7 @@ func tap(code: Key) -> void:
 
 func _run() -> void:
 	create_timer(35).timeout.connect(func(): push_error("TEST TIMEOUT"); quit(2))
-	var scene: PackedScene = load("res://cenas/urban_street.tscn")
+	var scene: PackedScene = load("res://cenas/prototipos/urban_street.tscn")
 	game = scene.instantiate()
 	root.add_child(game)
 	current_scene = game

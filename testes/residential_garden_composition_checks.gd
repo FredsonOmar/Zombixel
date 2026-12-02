@@ -1,7 +1,7 @@
 extends SceneTree
 ## Integration contract for the actual residential scene. Headless payloads are
 ## CPU upload evidence, not GPU readback or a visual-acceptance substitute.
-const LAYOUT := "res://assets/residential_quality/garden_composition.json"
+const LAYOUT := "res://dados/mundo/garden_composition.json"
 const EPS := 0.0001
 var passed: Array[String] = []
 var failed: Array[String] = []
@@ -29,7 +29,7 @@ func _run() -> void:
 		print("RESULT ", JSON.stringify({"passed": passed, "failed": failed, "kind": "resource"}))
 		quit(1)
 	)
-	var packed: PackedScene = load("res://cenas/residential_quality.tscn")
+	var packed: PackedScene = load("res://cenas/prototipos/residential_quality.tscn")
 	if packed == null:
 		check(false, "reference scene loads")
 		_finish()
@@ -50,7 +50,7 @@ func _run() -> void:
 		if sun.visible and sun.light_energy > 0.0:
 			lit = true
 	check(lit and not scene.find_children("*", "WorldEnvironment", true, false).is_empty(), "reference scene retains daylight and world environment")
-	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/expedition_campaign.tscn", "configured campaign main scene is unchanged")
+	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "configured campaign main scene is unchanged")
 	var buffers_ok := botany != null and landscape != null
 	var seen := 0
 	if buffers_ok:

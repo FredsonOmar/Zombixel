@@ -1,0 +1,22 @@
+{
+  "id": "urban_parcel_locker_bank",
+  "owner": "fountain-follow-on-parcel-lockers",
+  "label": "Armário urbano de encomendas",
+  "created_utc": "2026-11-06T00:15:25.961637+00:00",
+  "model": "assets/environment_3d/urban_parcel_locker_bank/armario_encomendas.glb",
+  "authorization": "Standing goal vá fazendo sem parar; sequential original local static structures, no intermediate aesthetic acceptance or external credits; no engine integration",
+  "scope": "One original freestanding outdoor parcel-locker bank: shallow raised plinth with supported cabinet outer frame/back/top, 3 columns of closed compartment doors in clearly different height divisions, visible narrow door gaps, small attached pulls and subtle empty cosmetic lock pads. Approximately 2.4 x 0.65 x 2.1 m artistic proposal, not user fit/ergonomic/safety/certified electrical dimensions. Three columns are one composition/design. No labels, digits, logos, letters, brand, screen/interface, QR codes, mail slot, open doors/interiors/parcels, roof/building/terrain, people, lighting, electrical system, delivery function, animation, physics or gameplay. Original script-authored local Mixar/bpy geometry with muted analytic materials or appropriate existing maps; not a branded product reconstruction.",
+  "claim": "ferramentas/urban_parcel_locker_bank/ownership.json",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "0d9aee9feee18ba6cf32ad1268d0421336f9283ce061635b35807dac1339a72c",
+  "meshes": 33,
+  "triangles": 396,
+  "bytes": 39516,
+  "delivery": "output/urban-parcel-locker-bank/parent-delivery.json",
+  "geometry": "output/urban-parcel-locker-bank/canonical-geometry.json",
+  "geometry_scope": "80 parent checks, 134 negative controls, 38 mandatory full-footprint interfaces, 9 door-front positive hits plus door removal controls; 33 closed axis boxes. Original candidate checks retained.",
+  "preservation": "305/305 baseline files unchanged; fifteen preceding sequence models unchanged.",
+  "limitations": "Nine closed doors with solid backing; pulls and lock pads are rectangular cosmetic blocks, not U handles or functional locks. Three analytic finishes, no maps/tangent basis checked. Rear/top plain; engine, collision, LOD, opening, physics and gameplay pending. Viewer mesh self-shadow disabled locally to remove shadow acne, ground cast shadow retained; no GLB or shared renderer change. Main catalog pending; central STOP preserved.",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

@@ -44,7 +44,7 @@ func _run() -> void:
 		check(false, "watchdog: provision edge checks completed within 30 seconds")
 		finish()
 	)
-	game = load("res://cenas/survival_prototype.tscn").instantiate()
+	game = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
 	await frames(4)

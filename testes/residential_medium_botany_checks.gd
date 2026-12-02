@@ -1,8 +1,8 @@
 extends SceneTree
 ## Resource/CPU checks in headless; graphical transfer parity is a separate gate.
-const SCENE := "res://cenas/residential_quality.tscn"
-const HELPER := "res://codigo/mundo/residential_medium_botany.gd"
-const CONFIG := "res://assets/residential_quality/medium_botanical_layer.json"
+const SCENE := "res://cenas/prototipos/residential_quality.tscn"
+const HELPER := "res://codigo/mundo/residencial/residential_medium_botany.gd"
+const CONFIG := "res://dados/mundo/medium_botanical_layer.json"
 const ROOT_PATH := "ResidentialLandscape/ResidentialMediumBotany"
 var checks: int = 0
 var failures: int = 0

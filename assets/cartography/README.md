@@ -5,7 +5,7 @@ Arte vetorial SVG escrita no projeto e malhas procedurais determinísticas. Sem 
 ## API de integração
 
 ```gdscript
-const Props = preload("res://scripts/cartography_props.gd")
+const Props = preload("res://codigo/mundo/cartography_props.gd")
 var visual: Node3D = Props.create_prop("map") # map | paper | pencil | pen
 contents.add_child(visual)
 icon.texture = load(Props.ICONS["map"])

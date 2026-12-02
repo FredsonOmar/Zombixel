@@ -26,7 +26,7 @@ func finish() -> void:
 	quit(0 if failed.is_empty() else 1)
 func run() -> void:
 	create_timer(80).timeout.connect(func(): push_error("PHYSICAL MAP RUNTIME TIMEOUT"); quit(1))
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.seed_override = 17321
 	game.automatic_persistence = false

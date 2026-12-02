@@ -1,0 +1,15 @@
+"""113 white sill end reimport, same112neutral diagnostic light; no window copy."""
+from pathlib import Path
+import hashlib,json,os
+ROOT=Path(__file__).resolve().parents[3];OUT=ROOT/'output/soviet-housing-video-exterior/review-65/environment113';sha=lambda p:hashlib.sha256(Path(p).read_bytes()).hexdigest();c=json.loads((OUT/'claim.json').read_text())
+for k in ('source_delivery','accepted_window','reference','reference_scope_clarification'):assert sha(c[k])==c[k+'_sha256']
+for p,v in json.loads(Path(c['source_delivery']).read_text())['sources'].items():assert sha(p)==v
+assert sha('C:/Projects/regression-automation/state/STOP')==c['STOP_sha256'];case=os.environ.get('END113_CASE','after');view=os.environ.get('END113_VIEW','end');assert case in ('before','after') and view in ('end','general');folder=OUT/('capture-'+view)/case;assert not folder.exists();oldmodel=next(row for row in c['source_models'] if row['case']=='closed');model=Path(oldmodel['path']) if case=='before' else OUT/'candidate/closed'/Path(oldmodel['path']).name;model_sha=sha(model)
+control=OUT.parent/'environment112/capture-neutral-general/manifest.json';cm=json.loads(control.read_text());sourcepath=Path(cm['expanded_core']);assert sha(sourcepath)==cm['expanded_core_sha256'];source=sourcepath.read_text();frozen=source;oldout='OUT = Path(%r)'%str(sourcepath.parent);newout='OUT = Path(%r)'%str(folder);oldpath="path = Path(%r) / ('bloco_baixo_' + variant + '.glb')"%str(Path(oldmodel['path']).parent);newpath="path = Path(%r) / ('bloco_baixo_' + variant + '.glb')"%str(model.parent)
+for old,new in ((oldout,newout),(oldpath,newpath)):assert source.count(old)==1;source=source.replace(old,new,1)
+oldpose="'detail': ((5.20,-8.60,4.00),(7.50,-4.20,4.725),65)";newpose="'detail': ((8.65,-5.80,4.50),(8.09,-4.55,4.06),65)"
+if view=='end':assert source.count(oldpose)==1;source=source.replace(oldpose,newpose,1)
+normalized=source.replace(newout,oldout,1).replace(newpath,oldpath,1)
+if view=='end':normalized=normalized.replace(newpose,oldpose,1)
+assert normalized==frozen;CORE=ROOT/'ferramentas/soviet_housing/render.py';ns={'__file__':str(CORE),'__name__':'visible_white_end113'};exec(compile(source,str(CORE),'exec'),ns);row=ns['render_variant']('video_envelhecido');assert row['model_sha256']==model_sha;expanded=folder/'expanded-core.py';assert not expanded.exists();expanded.write_text(source,encoding='utf-8');m={'case':case,'view':view,'record':row,'adapter_sha256':sha(__file__),'control_manifest':str(control),'control_manifest_sha256':sha(control),'control_core':str(sourcepath),'control_core_sha256':sha(sourcepath),'expanded_core':str(expanded),'expanded_core_sha256':sha(expanded),'only_model_output_and_declared_end_camera_changed':True,'lighting':'Frozen112neutraldiagnostic111sky,NOTreferencephotolighting','purpose':'Onlyvisiblewhiteendcollar; no graypiece/referencewindow copied, allaccepted102windowexact. Endviewadditionalinspectionnotphotocamerarecovery.'};p=folder/'manifest.json';assert not p.exists();p.write_text(json.dumps(m,indent=2),encoding='utf-8');assert sha(model)==model_sha
+print('WHITE_END113_CAPTURE_OK',case,view,p,flush=True)

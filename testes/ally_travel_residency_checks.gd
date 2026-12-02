@@ -13,7 +13,7 @@ func supported(point: Vector3) -> bool:
 func run() -> void:
 	RenderingServer.render_loop_enabled = false
 	create_timer(100).timeout.connect(func(): push_error("ALLY RESIDENCY TIMEOUT"); quit(1))
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.automatic_persistence = false
 	game.start_in_developer_mode = false
 	game.seed_override = 17321

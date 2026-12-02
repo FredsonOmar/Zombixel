@@ -19,7 +19,7 @@ func _check(ok: bool, label: String) -> void:
 		print("FAIL ", label)
 
 func _run() -> void:
-	var source = load("res://codigo/mundo/residential_landscape_detail.gd")
+	var source = load("res://codigo/mundo/residencial/residential_landscape_detail.gd")
 	_check(source != null and source.has_method("build"), "landscape exposes build API")
 	if source == null or not source.has_method("build"):
 		_finish()

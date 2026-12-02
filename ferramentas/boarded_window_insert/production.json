@@ -1,0 +1,21 @@
+{
+  "asset_id": "boarded_window_insert",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "ferramentas/boarded_window_insert/ownership.json",
+  "scope": "Selected Porta e janela backlog static boarded window INSERT ONLY: rectangular four-piece frame with true opening, three separated horizontal timber boards mounted on front faces of both frame jambs, no glass/shutter/sash/hardwarewall/building. One closed/barricaded visual state and original design, open strips betweenboards. Artistframejambsx[-.71,-.59]and[.59,.71],y[-.06,.06],z[.12,1.60]; sillx[-.71,.71],y[-.06,.06],z[0,.12]; lintelsamex/y z[1.60,1.72]. Threeboardsspanx[-.71,.71]y[-.10,-.06],z[.30,.50],[.75,.95],[1.20,1.40], fullrectangularpatchonbothjambfrontfaces, naturalcantileveroveropening. Sevenclosedboxpieces, approx1.42x.16x1.72m artisticrevisable; independentwallmountinsert notfreestandingfunctional window/safetystructure. Framebottomauthoringdatum0 not claimingfloorgroundedarchitecturalinstallation. WoodboardsverifiedexistingPBR, restraineddarkpaintedframeanalyticalorverifiedmap nofakeglass. No house/wall/terrain/roof/rope/person/walker/textlogo/nailsifnotexplicit/animation/openingmechanic/barricadingrecipe/physics/navigation/collision/gameplay/engineeringload/safetysecuritycert. OriginallocalMixarbpy noexternalservicescredits. Prior fencevariantsremainimmutable; staticvisualproductionnotengineorbuildingintegration.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/boarded_window_insert/janela_barricada.glb",
+  "output": "output/boarded-window-insert",
+  "protected_baseline": "output/boarded-window-insert/protected-baseline.json",
+  "baseline_files": 887,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "24b470c7685f2eb5a974a8119063bc425894d27367eacfb71c15b32155d94ff6",
+  "meshes": 7,
+  "triangles": 84,
+  "delivery": "output/boarded-window-insert/delivery.json",
+  "record": "docs/main/BOARDED_WINDOW_INSERT_PRODUCTION.md"
+}

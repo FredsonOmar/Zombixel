@@ -1,0 +1,21 @@
+{
+  "asset_id": "rural_timber_straight_fence",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "ferramentas/rural_timber_straight_fence/ownership.json",
+  "scope": "Selected Cerca e muro backlog STATIC VISUAL straight timber fence module: TWO founded upright square posts, THREE spaced horizontal timber rails in ONE straight bay, two identical low mineral ground footings. One straight design/one intact state, same adopted original nominal timber sizes/material/grain as corner module but standalone new authored export, not edited corner/tether model. Postcenters(-1,0),(1,0), postwidth.16,z.10..1.45, footing.34squareground0...10; railsx[-.92,.92]y[-.0325,.0325]z[.35,.45],[.75,.85],[1.15,1.25]. Full flat terminalfacescontacteachpostinnerface, wholepostbottomsupportedbyfooting. Proposed2.34x.34x1.45m artisticrevisable; no enginegrid/snap/installednetworkcompatibilitycertification. Original localscriptMixar/bpy verifiedexistingwoodPBR/analyticalmineral no servicescredits. No tie loop/gate/rope/walker/animal/person/terrain/textlogos/animation/physics/navigation/collision/gameplay/load/engineering/safety/containmentcertification. Preservepreviouscorner/corral/gate/tether. Finishes remaining straight shape of recorded fences before damaged variants/integration which remain pending.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/rural_timber_straight_fence/trecho_cerca_rural.glb",
+  "output": "output/rural-timber-straight-fence",
+  "protected_baseline": "output/rural-timber-straight-fence/protected-baseline.json",
+  "baseline_files": 877,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "4808d8d0bad5147b9dc5ca0c42166bd2d180a0638c55cb5b49307b3f2d4494cb",
+  "meshes": 7,
+  "triangles": 84,
+  "delivery": "output/rural-timber-straight-fence/delivery.json",
+  "record": "docs/main/RURAL_TIMBER_STRAIGHT_FENCE_PRODUCTION.md"
+}

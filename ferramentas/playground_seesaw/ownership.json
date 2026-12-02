@@ -1,0 +1,34 @@
+{
+  "asset_id": "playground_seesaw",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "5d4cde45a1cb43d888c90fc25914cd8b",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-05T21:49:56.821829+00:00",
+  "label": "Gangorra de praça",
+  "scope": "One original static playground seesaw: two central cheeks/footplates on grounded pads, cosmetic axle and level continuous beam with two seats and two attached handgrips, two grounded rubber-like end buffers. Open space between grips and clear underbeam windows; no people, movement, physics, landscaping, logos/text, equipment/accessibility certification or gameplay. Not picnic table/swing/slide. Artistic dimensions.",
+  "authorization": "Standing goal faça sem parar; original local Mixar script production without intermediate aesthetic approvals. No integration or external generation.",
+  "source_namespace": "ferramentas/playground_seesaw/",
+  "asset_namespace": "assets/environment_3d/playground_seesaw/",
+  "output_namespace": "output/playground-seesaw/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "staging reports models renders"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publish.py",
+      "viewer_adapter.py",
+      "verify_browser.cjs",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

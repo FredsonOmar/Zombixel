@@ -1,9 +1,9 @@
 extends SceneTree
 ## Resource/lifecycle integration. Headless retained uploads are NOT GPU evidence.
-const SCENE: String = "res://cenas/residential_quality.tscn"
+const SCENE: String = "res://cenas/prototipos/residential_quality.tscn"
 const MIXED: String = "ResidentialLandscape/ResidentialMixedLeafProfiles"
-const Adapter = preload("res://codigo/mundo/residential_wind_controller.gd")
-const Motion = preload("res://codigo/mundo/residential_vegetation_motion_math.gd")
+const Adapter = preload("res://codigo/mundo/residencial/residential_wind_controller.gd")
+const Motion = preload("res://codigo/mundo/residencial/residential_vegetation_motion_math.gd")
 var passed: Array[String] = []
 var failed: Array[String] = []
 
@@ -233,6 +233,6 @@ func run() -> void:
         check(rebuilt_helper != null and inventory_ok(rebuilt_helper) and deterministic_steps(rebuilt_controller, rebuilt_helper) == first, "independent default rebuild reproduces complete deterministic motion")
         rebuilt_helper = null
     rebuilt.free()
-    check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/expedition_campaign.tscn", "campaign entry point remains unchanged")
+    check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "campaign entry point remains unchanged")
     print("WIND READBACK: ", "retained CPU uploads only; NOT GPU or visual evidence" if DisplayServer.get_name() == "headless" else "RenderingServer native buffers; visual acceptance remains separate")
     finish()

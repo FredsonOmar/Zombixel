@@ -10,8 +10,11 @@ config_version=5
 
 [application]
 
-config/name="Poeira e Abrigo"
-run/main_scene="res://cenas/expedition_campaign.tscn"
+config/name="Zombixel"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="Godot/app_userdata/Poeira e Abrigo"
+config/custom_user_dir_name.linuxbsd="godot/app_userdata/Poeira e Abrigo"
+run/main_scene="res://cenas/principal/expedition_campaign.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 
 [display]

@@ -16,7 +16,7 @@ func check(ok: bool, text: String) -> void:
 func _run() -> void:
 	Engine.max_fps = 60
 	create_timer(70).timeout.connect(func(): push_error("AUTHORITY LIFECYCLE TIMEOUT"); quit(1))
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.automatic_persistence = false
 	game.seed_override = 812
@@ -89,7 +89,7 @@ func _observation_xp() -> void:
 	check(own.session.xp == awarded and other.session.xp == other_xp, "repeat observation of the same POI and cell awards no duplicate discovery XP")
 
 func _permanent_load_guard() -> void:
-	var isolated = load("res://cenas/expedition_campaign.tscn").instantiate()
+	var isolated = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	isolated.start_in_developer_mode = false
 	isolated.automatic_persistence = false
 	isolated.seed_override = 812

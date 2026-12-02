@@ -1,0 +1,22 @@
+{
+  "id": "rural_slatted_granary",
+  "owner": "fountain-follow-on-slatted-granary",
+  "label": "Armazém rural ripado elevado",
+  "created_utc": "2026-11-06T04:07:13.726328+00:00",
+  "model": "assets/environment_3d/rural_slatted_granary/armazem_ripado.glb",
+  "authorization": "Standing continuous original local static structure production without intermediate review; no credits or gameplay integration",
+  "scope": "One original small elevated rural slatted storage building, artistic envelope about 3.2 x 2.3 x 3.2 m revisable. Four grounded mineral footings, four short timber piers and two load beams, raised solid floor, full-height corner posts, visibly spaced vertical timber slats on four walls, one closed slatted front door panel, paired solid pitched-roof slopes with a supported ridge and eave beams. One static exterior composition with empty internal space, no authored interior props. Closed door not operable. No stairs, crops/grain contents, sacks, tools, animals, persons, landscape, signs/text/logos, plumbing, mechanical systems, animation, physics or gameplay. Original script-authored local Mixar/bpy geometry with appropriate existing verified wood maps or analytic matte timber/mineral/roof materials. No historical subtype, storage/ventilation/weatherproofing, load, engineering or safety certification. Distinct from existing solid-walled barn, silo, greenhouse and open firewood shelter.",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "sha256": "22204f1eda9768af76c6ae573e7fac9c2600f014d3c62327119db9d79b89a280",
+  "meshes": 87,
+  "triangles": 1048,
+  "bytes": 131768,
+  "dimensions_width_depth_height_m": [3.200000047683716, 2.240000009536743, 3.309999942779541],
+  "materials": "Four analytic matte PBR materials, no texture maps or tangent basis corners checked",
+  "evidence": "output/rural-slatted-granary/parent-delivery.json; completion-report.json; canonical-geometry.json; browser-validation.json; browser-visual-inspection.json",
+  "preservation": "322/324 original protected baseline files unchanged, two foreign soviet_housing GLB differences observed without restoration or attribution; 19 prior models intact. Original broad baseline preserved under history-before-completion/protected-baseline.json; worker replaced the top-level baseline with only STOP/claim checks, not used as broad preservation proof.",
+  "limitations": ["Repeated rectangular slats, uniform analytic materials, sharp edges and no detailed fixings.", "Static exterior and non-operable closed door; no interior props or gameplay.", "Model self-shadow disabled only in viewer to remove striping; ground shadow retained, GLB unchanged, EEVEE retains self-shadow.", "No structural/load/safety/historical/storage/ventilation/weatherproofing certification. Godot/collisions/LODs/integration and main catalog pending."],
+  "claim": "ferramentas/rural_slatted_granary/ownership.json",
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

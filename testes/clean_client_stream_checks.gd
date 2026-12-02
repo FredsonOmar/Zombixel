@@ -8,7 +8,7 @@ func check(ok: bool, label: String) -> void:
 	(passed if ok else failed).append(label)
 func run() -> void:
 	create_timer(50).timeout.connect(func(): push_error("CLEAN CLIENT STREAM TIMEOUT"); quit(1))
-	var game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	var game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.automatic_persistence = false
 	game.seed_override = 812

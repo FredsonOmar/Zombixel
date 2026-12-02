@@ -3,7 +3,7 @@ extends RefCounted
 ## Os .asset.json da biblioteca tem schema inconsistente e nenhum marca aprovacao,
 ## entao a aprovacao e fixada por SHA-256 no manifesto autoral.
 
-const MANIFEST := "res://assets/3d/mapas/landmark_manifest.json"
+const MANIFEST := "res://dados/mundo/landmark_manifest.json"
 
 static var _cache: Dictionary = {}
 

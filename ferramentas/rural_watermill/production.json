@@ -1,0 +1,20 @@
+{
+  "id": "rural_watermill",
+  "owner": "fountain-follow-on-watermill",
+  "claim": "ferramentas/rural_watermill/ownership.json",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "scope": "One original compact rural watermill exterior: simple masonry/timber closed building on seated stone base, authored pitched roof with gable infill, flashing/gutter, closed door and recessed window openings; one large static timber water wheel on visibly supported axle and two bearings, circular rim/spokes/blades with real gaps, short dry supply trough seated above the wheel. No river/water/terrain, interior/grain/milling/animation/physics/simulation, signage/logos/weapons/characters. Distinct from wind pump, well, barn/workshop. Artistic proportions only, not mechanical/manufacturing or engineering instructions.",
+  "model": "assets/environment_3d/rural_watermill/moinho_rural.glb",
+  "sha256": "302f6fdb946ac5cea109d2a6955b9537ea906f2e0845c062fb50a15531098914",
+  "meshes": 97,
+  "triangles": 1220,
+  "measured_dimensions_width_depth_height_m": [5.965000119060278, 4.650000095367432, 4.580938417532234],
+  "method": "Original local script-authored Mixar/bpy geometry; reused existing PBR maps, no external generation credits",
+  "verified": ["Two byte-identical fresh builds and current recipe hashes", "Strict GLB resources and 3660 tangent corners", "12 decoded material-source map identities and effective roughness/metallic factors", "97 closed outward-oriented solids", "Sampled roof/gable/gutter/bearing/trough contacts plus negative controls", "127 wheel checks including gaps, blade/rim/spoke/axle contacts and six negative controls", "RED 80 same-facing coplanar wheel pairs to GREEN zero; raw intentional mating intersections retained", "Four current-hash reimported EEVEE renders inspected", "Canonical-path launcher model/hash/mesh count, four views, framing, orbit, zoom, normal close, crash, unchanged reopen and closed owned processes/listeners"],
+  "launcher": "Abrir modelo Moinho rural.vbs",
+  "delivery_report": "output/rural-watermill/parent-delivery.json",
+  "preservation": "211/213 baseline files unchanged; two foreign Soviet-housing GLB differences recorded without attribution/restoration; this conversation's eight previous models intact",
+  "limitations": ["Hard edges, polygonal wheel and repeated world-projected wood", "Concrete-floor maps are a stone-like artistic approximation", "Window backing opaque, not physical glass", "Remaining dark narrow spoke faces also appear on an isolated neutral-material spoke; not all dark edges were defects", "Finite contact and gap samples, not structural/engineering proof", "No river, water, milling, animation or gameplay", "Central STOP preserved; Godot/regression not run; collisions, LOD and integration pending", "Main project catalog not republished; independent viewer verified"],
+  "human_appearance_approved": false,
+  "engine_integration": false
+}

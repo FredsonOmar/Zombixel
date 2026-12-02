@@ -17,7 +17,7 @@ Ou seja: **os sidecars não servem para saber o que foi aprovado.** A autoridade
 palavra exata usada. Por isso a integração parte de um manifesto autoral que
 fixa essa informação por SHA-256.
 
-Manifesto: `assets/3d/mapas/landmark_manifest.json`
+Manifesto: `dados/mundo/landmark_manifest.json`
 Loader: `codigo/mundo/landmark_manifest.gd`
 
 O loader confere o SHA-256 do manifesto contra o arquivo no disco
@@ -46,7 +46,7 @@ Fora desta integração:
 ## A costura
 
 Não existia nenhuma abstração de "modelo colocável": o código inteiro carregava
-um único GLB (`codigo/mundo/bank_portal_demo.gd:4`) e o mundo era 100% procedural.
+um único GLB (`codigo/prototipos/banco/bank_portal_demo.gd:4`) e o mundo era 100% procedural.
 A costura reutiliza os padrões que já existiam em vez de criar um sistema novo.
 
 **Dados** — `codigo/mundo/world_layout.gd`:
@@ -67,7 +67,7 @@ A costura reutiliza os padrões que já existiam em vez de criar um sistema novo
   uma vez, não a cada stream-in
 - `_add_landmark_collision()` aplica `StaticBody3D` com `collision_layer = 1`,
   `collision_mask = 0` e `mesh.create_trimesh_shape()` por `MeshInstance3D`,
-  seguindo o precedente de `codigo/mundo/bank_portal_demo.gd:120-129`. Os GLBs
+  seguindo o precedente de `codigo/prototipos/banco/bank_portal_demo.gd:120-129`. Os GLBs
   aprovados declaram explicitamente "sem colisões"
 
 **Escala** — 1 unidade = 1 metro em todo o projeto (`world_layout.gd:2`), e os
@@ -109,7 +109,7 @@ Isso explica o contraste com a regressão: `preparar_copia` exclui `*.blend`
 enquanto o projeto fonte, que tem 6 `.blend`, nunca importou nada.
 
 Hipóteses descartadas pela mesma bisseção: `project.godot` real, `project.godot`
-aninhado em `output/`, os 47 scripts de `tools/`, `docs/`, `references/`,
+aninhado em `output/`, os 47 scripts de `ferramentas/`, `docs/`, `references/`,
 `skills/`, `.hermes/`, `.perch/`, `.agents/`, e uma cópia aninhada dentro de
 `.regression/state/`. Todas importaram normalmente sem o `.blend`.
 
@@ -129,8 +129,8 @@ com sidecar `.asset.json`, controle por SHA-256 e um fluxo de entrega próprio
 (`.agents/skills/entrega-assets-3d/SKILL.md`), então misturar centenas de
 arquivos gerados pelo motor às entregas não é aceitável. O commit dos `.import`
 foi revertido e as 538 texturas extraídas foram removidas; `assets/`,
-`references/` e `tools/` voltaram a ser idênticos ao baseline. A remoção foi
-feita por caminho exato, preservando `.perch/rules/`, `scripts/tools/` e `scenes/`.
+`references/` e `ferramentas/` voltaram a ser idênticos ao baseline. A remoção foi
+feita por caminho exato, preservando `.perch/rules/`, `scripts/ferramentas/` e `scenes/`.
 
 Isso não custa nada à integração: o runtime usa `GLTFDocument`, que lê o `.glb`
 direto do disco e não depende de `.import`. A suíte passa com 43 verificações sem
@@ -147,7 +147,7 @@ ausentes. Corrigido em `.regression/run.py` acrescentando `*.blend.import` ao
 
 Solução adotada: carregar por `GLTFDocument.append_from_file` + `generate_scene`,
 empacotar em `PackedScene` e manter em cache por `asset_id`. É a rota que já
-existe no repositório (`codigo/mundo/bank_portal_demo.gd:68-79`), inclusive com
+existe no repositório (`codigo/prototipos/banco/bank_portal_demo.gd:68-79`), inclusive com
 pin de SHA-256. Não depende de `.import` e o cache preserva o benefício de
 desempenho que motivava a importação em editor: parse uma vez, `instantiate()`
 a cada stream-in.
@@ -196,7 +196,7 @@ Caso separado, e mais difícil que os dois GLBs:
   prévia 99 em 2026-11-27) estavam em `output/soviet-grocery-store/…`, que foi
   esvaziado. O mtime do `.scn` é 2026-11-28, posterior à aprovação, então
   provavelmente contém a revisão aprovada — **mas não há como provar**
-- O tooling aponta para caminhos mortos: `tools/soviet_grocery_store/build.py`
+- O tooling aponta para caminhos mortos: `ferramentas/soviet_grocery_store/build.py`
   gera em `output/soviet-grocery-store/staging/` e `finalize_versions.py:8`
   referencia `assets/environment_3d/soviet_grocery_store/soviet_grocery_store.glb`,
   que não existe mais. O metadata gravado por `build.py:248` diz

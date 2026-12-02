@@ -1,0 +1,34 @@
+{
+  "asset_id": "park_pedestal_grill",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "222898d5291d40a79e6f0c1851815662",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-05T22:56:21.174671+00:00",
+  "label": "Churrasqueira de pedestal de praça",
+  "scope": "One original static freestanding park pedestal grill: grounded concrete pad/footplate and metal pedestal supporting open-top rectangular metal firebox with closed bottom/three side windguards, supported real spaced grate bars and one attached cosmetic side handle. No roof/chimney/oven, food/fuel/flames/ash/smoke/heat, cooking simulation, utensils/people/terrain/text/logos or gameplay; not certified cooking equipment or mechanical design. Artistic dimensions, distinct from masonry oven.",
+  "authorization": "Standing goal faça sem parar; original local script production no intermediate approval, not human aesthetic acceptance/engine integration/paid external generation.",
+  "source_namespace": "ferramentas/park_pedestal_grill/",
+  "asset_namespace": "assets/environment_3d/park_pedestal_grill/",
+  "output_namespace": "output/park-pedestal-grill/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "verify_repeatability.py",
+      "validate_resource.py",
+      "staging reports models renders"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publish.py",
+      "viewer_adapter.py",
+      "verify_browser.cjs",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

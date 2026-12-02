@@ -25,7 +25,9 @@ func run() -> void:
 	var stream = load("res://codigo/sistema/streamed_environment.gd").new()
 	stream.layout = layout
 	root.add_child(stream)
-	stream._build_materials()
+	# Initialize the stream without loading chunks into the building fixture.
+	var positions: Array[Vector3] = []
+	stream.refresh_many(positions)
 	var holder := Node3D.new()
 	stream.add_child(holder)
 	var representatives: Dictionary = {}

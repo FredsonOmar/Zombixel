@@ -1,0 +1,26 @@
+{
+  "asset_id": "park_award_podium",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "2d6849111b2e41dcb4cd780dd8593646",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T10:44:17.820074+00:00",
+  "label": "Podio externo de tres niveis",
+  "scope": "One original static outdoor awards podium with low grounded slab and three contiguous side-by-side rectangular solid standing tiers, central highest/left middle/right lowest. SourceZup Slab x[-1.65,1.65] y[-.70,.70] z[0,.10]; TierLeft x[-1.5,-.5] y[-.6,.6] z[.10,.60]; TierCenter x[-.5,.5] y[-.6,.6] z[.10,.85]; TierRight x[.5,1.5] y[-.6,.6] z[.10,.40]. Four closed boxes; three full bottom/slab footprints, two vertical tier-to-tier interfaces over shared lower height. Artistic3.3x1.4x.85m revisable, not sports accessibility/load/safety/engineering. Two scalar analytical materials: neutral dark mineral slab, muted blue-green matte painted tiers. No maps. No numbers/text/logo/medals/flags/people/stairs/handrails/terrain/roof/lights/animation/physics/gameplay/credits.",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance/engine/gameplay integration/paid services. Preserve STOP engine/regression pause; local offline authoring/resource/render/viewer allowed.",
+  "source_namespace": "ferramentas/park_award_podium/",
+  "asset_namespace": "assets/environment_3d/park_award_podium/",
+  "output_namespace": "output/park-award-podium/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "staging/authoring-01 raw/inventory/recipe/log"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "QA/pipeline/render/publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

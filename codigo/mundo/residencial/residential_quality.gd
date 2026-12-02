@@ -1,0 +1,184 @@
+extends Node3D
+## Reference-driven residential quality scene; campaign entry point stays intact.
+## This static authored slice can use SDFGI; streamed campaign cutaways cannot
+## inherit this profile without their own voxel-invalidation validation.
+@export var enable_sdfgi: bool = true
+@export_enum("Original", "Layered", "Sprays", "Mixed") var garden_variant: String = "Mixed"
+@export var garden_wind_enabled: bool = true
+const GardenWindController = preload("res://codigo/mundo/residencial/residential_wind_controller.gd")
+const RESIDENTIAL_PROFILE = preload("res://dados/iluminacao/residencial.tres")
+var materials: Dictionary = {}
+var camera: Camera3D
+var lighting: RefCounted
+var residence: Node3D
+var landscape: Node3D
+var controls: CanvasLayer
+var target := Vector3(1.0, 3.8, -1.0)
+var azimuth: float = -43.0
+var elevation: float = 37.0
+var view_size: float = 20.6
+var dragging: bool = false
+var interior_view: String = "Exterior"
+
+func _ready() -> void:
+	materials = load("res://codigo/mundo/residencial/residential_materials.gd").create()
+	var site: Node3D = load("res://codigo/mundo/residencial/residential_site_geometry.gd").build(self, materials)
+	site.get_node("GardenSoil").material_override = load("res://codigo/mundo/residencial/residential_materials.gd").create_ground_material(materials.soil)
+	var paving: Material = load("res://codigo/mundo/residencial/residential_materials.gd").create_ground_material(materials.concrete, 0.40)
+	for mesh: MeshInstance3D in site.find_children("*", "MeshInstance3D", true, false):
+		if str(mesh.name).begins_with("SidewalkPanel") or str(mesh.name).begins_with("FarSidewalk") or str(mesh.name).begins_with("Approach_") or str(mesh.name).begins_with("Driveway_") or str(mesh.name).begins_with("NeighbourDriveway_"):
+			mesh.material_override = paving
+	site.get_node("Road").material_override = load("res://codigo/mundo/residencial/residential_materials.gd").create_ground_material(materials.asphalt, 0.5, 1.3)
+	residence = load("res://codigo/mundo/residencial/residential_house_detail.gd").build(self, materials)
+	landscape = load("res://codigo/mundo/residencial/residential_landscape_detail.gd").build(self, materials, 17321)
+	load("res://codigo/mundo/residencial/residential_botanical_detail.gd").build(self, 17321)
+	if not load("res://codigo/mundo/residencial/residential_garden_composition.gd").apply(self):
+		push_error("Residential garden composition failed; inspection scene stopped")
+		return
+	if not load("res://codigo/mundo/residencial/residential_garden_structure.gd").apply(self):
+		push_error("Residential garden structure failed; inspection scene stopped")
+		return
+	if not load("res://codigo/mundo/residencial/residential_medium_botany.gd").apply(self):
+		push_error("Residential medium botany failed; inspection scene stopped")
+		return
+	if garden_variant in ["Layered", "Sprays", "Mixed"]:
+		if not load("res://codigo/mundo/residencial/residential_layered_planting.gd").apply(self):
+			push_error("Residential layered planting failed; inspection scene stopped")
+			return
+		if garden_variant in ["Sprays", "Mixed"]:
+			if not load("res://codigo/mundo/residencial/residential_leaf_bearing_sprays.gd").apply(self):
+				push_error("Residential leaf-bearing sprays failed; inspection scene stopped")
+				return
+			if garden_variant == "Mixed":
+				if not load("res://codigo/mundo/residencial/residential_mixed_leaf_profiles.gd").apply(self):
+					push_error("Residential mixed leaf profiles failed; inspection scene stopped")
+					return
+	elif garden_variant != "Original":
+		push_error("Unknown residential garden variant: " + garden_variant)
+		return
+	_build_periphery()
+	for node: MultiMeshInstance3D in find_children("*", "MultiMeshInstance3D", true, false):
+		node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	lighting = load("res://codigo/apresentacao/iluminacao/rig_iluminacao_3d.gd").new()
+	lighting.profile = RESIDENTIAL_PROFILE
+	lighting.setup(self)
+	set_time(870.0)
+	var environment: Environment = lighting.environment
+	environment.sdfgi_enabled = enable_sdfgi
+	environment.ssao_intensity = lighting.profile.ssao_intensity
+	environment.ssil_intensity = lighting.profile.ssil_intensity
+	environment.fog_density = lighting.profile.fog_density
+	camera = Camera3D.new()
+	camera.name = "ResidentialInspectionCamera"
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.near = 0.2
+	camera.far = 150.0
+	add_child(camera)
+	camera.current = true
+	update_camera()
+	_build_controls()
+	if garden_wind_enabled and garden_variant == "Mixed":
+		if GardenWindController.apply(self):
+			if not load("res://codigo/mundo/residencial/residential_garden_contact.gd").apply(self):
+				push_error("Residential garden contact integration failed")
+
+func _build_periphery() -> void:
+	var planting: GDScript = load("res://codigo/mundo/residencial/residential_landscape_detail.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 30119
+	var transforms: Array[Transform3D] = []
+	var colors: Array[Color] = []
+	for index in range(65000):
+		var at := Vector3(rng.randf_range(-12.0, 18.0), 0.024, rng.randf_range(-24.0, 20.0))
+		if at.x < 2 and at.z > -9.6 and at.z < 10.9: continue
+		if at.x > 1.8 and at.x < 13.3 and at.z > -9.3 and at.z < 2.3: continue
+		if at.x > 7.7 and at.x < 15.6 and at.z > 1.7 and at.z < 15.2: continue
+		if Rect2(-12.7, 8.7, 18.65, 1.9).has_point(Vector2(at.x, at.z)): continue
+		if Rect2(4.05, 1.7, 1.9, 8.25).has_point(Vector2(at.x, at.z)): continue
+		if at.x > -8.1 and at.x < -1.1 and at.z > -18.2 and at.z < -10.1: continue
+		var height: float = rng.randf_range(0.08, 0.33)
+		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(0.85, height, 0.85))
+		transforms.append(Transform3D(basis, at))
+		colors.append(Color("4b5828").lerp(Color("817444"), rng.randf()) * rng.randf_range(0.8, 1.1))
+	planting._batch(self, "NeighbourhoodGrass", planting._blade_mesh(3), planting._foliage_material(), transforms, colors)
+
+func update_camera() -> void:
+	var yaw: float = deg_to_rad(azimuth)
+	var pitch: float = deg_to_rad(elevation)
+	camera.position = target + Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * 48.0
+	camera.size = view_size
+	camera.look_at(target)
+
+func set_time(minute: float) -> void:
+	lighting.set_time(minute)
+
+func reset_view() -> void:
+	azimuth = -43.0
+	elevation = 37.0
+	view_size = 20.6
+	target = Vector3(1.0, 3.8, -1.0)
+	update_camera()
+
+func set_interior_view(mode: String) -> void:
+	if mode not in ["Exterior", "GroundFloor", "UpperFloor"]:
+		push_error("Unknown residential floor view: " + mode)
+		return
+	interior_view = mode
+	# Inspection-only cutaway of the real assembly; collisions remain intact.
+	for child: Node in residence.get_children():
+		if child is Node3D and child.name not in ["Interior", "Furniture"]:
+			child.visible = mode == "Exterior" or (mode == "GroundFloor" and child.name == "GarageDoor")
+	for assembly: String in ["Interior", "Furniture"]:
+		var group: Node3D = residence.get_node_or_null(assembly)
+		if group == null:
+			continue
+		for child: Node in group.get_children():
+			if child is Node3D:
+				child.visible = mode == "Exterior" or (child.name in ["GroundFloor", "Garage"] and mode == "GroundFloor") or (child.name == "UpperFloor" and mode == "UpperFloor") or child.name == "Stairs"
+	if mode == "Exterior":
+		reset_view()
+	else:
+		azimuth = 0.0
+		elevation = 72.0
+		view_size = 22.0 if mode == "GroundFloor" else 15.8
+		target = Vector3(8.0, 1.0, 0.0) if mode == "GroundFloor" else Vector3(7.5, 3.6, -3.5)
+		update_camera()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_LEFT: dragging = event.pressed
+		if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			view_size = clampf(view_size * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1), 9.0, 42.0)
+			update_camera()
+	if event is InputEventMouseMotion and dragging:
+		azimuth -= event.relative.x * 0.2
+		elevation = clampf(elevation + event.relative.y * 0.15, 20.0, 75.0)
+		update_camera()
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_R: set_interior_view("Exterior")
+			KEY_I:
+				var next: String = "GroundFloor" if interior_view == "Exterior" else "UpperFloor" if interior_view == "GroundFloor" else "Exterior"
+				set_interior_view(next)
+			KEY_1: set_time(870.0)
+			KEY_2: set_time(1020.0)
+			KEY_3: set_time(0.0)
+			KEY_H: controls.visible = not controls.visible
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT: dragging = false
+
+func _build_controls() -> void:
+	controls = CanvasLayer.new()
+	controls.name = "InspectionControls"
+	add_child(controls)
+	var label := Label.new()
+	label.position = Vector2(10, 338)
+	label.text = "I: exterior / térreo / andar superior  ·  V: visitar jardim  ·  Arrastar: orbitar  ·  Roda: zoom  ·  1/2/3: luz  ·  R: exterior  ·  H: ocultar"
+	label.add_theme_font_size_override("font_size", 11)
+	label.add_theme_color_override("font_color", Color("e5e7de"))
+	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	label.add_theme_constant_override("shadow_offset_x", 1)
+	label.add_theme_constant_override("shadow_offset_y", 1)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls.add_child(label)

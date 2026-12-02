@@ -26,7 +26,7 @@ func done() -> void:
 
 func run() -> void:
     create_timer(160.0, true).timeout.connect(func(): push_error("CAMPAIGN GRASS CONTACT TIMEOUT"); quit(1))
-    game = load("res://cenas/expedition_campaign.tscn").instantiate()
+    game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
     game.start_in_developer_mode = false
     game.automatic_persistence = false
     game.seed_override = 812
@@ -127,7 +127,7 @@ func run() -> void:
     check(old_field.get_ref() == null and not stream.grass_fields.has(key), "streaming unload releases grass and contact history with its real chunk")
     stream.refresh(at, true)
     check(stream.grass_fields.has(key) and stream.grass_fields[key].poses == saved_poses, "returning to the chunk regenerates deterministic original grass without accumulated deformation")
-    var mesh_source: Mesh = load("res://codigo/mundo/residential_layered_planting.gd").new()._grass_mesh()
+    var mesh_source: Mesh = load("res://codigo/mundo/residencial/residential_layered_planting.gd").new()._grass_mesh()
     check(stream.grass_fields[key].multimesh.mesh.surface_get_arrays(0) == mesh_source.surface_get_arrays(0), "campaign reuses existing local five-blade geometry instead of replacing residential assets")
-    check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/expedition_campaign.tscn" and game.automatic_persistence == false, "feature runs in the configured game while isolated tests avoid user saves")
+    check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn" and game.automatic_persistence == false, "feature runs in the configured game while isolated tests avoid user saves")
     done()

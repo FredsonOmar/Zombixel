@@ -15,7 +15,7 @@ func spawn():
 	view.size = Vector2i(640, 360)
 	view.own_world_3d = true
 	root.add_child(view)
-	var game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	var game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.automatic_persistence = false
 	game.seed_override = 17321

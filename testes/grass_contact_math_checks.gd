@@ -1,6 +1,6 @@
 extends SceneTree
-const Motion = preload("res://codigo/mundo/grass_contact_math.gd")
-const Field = preload("res://codigo/mundo/grass_contact_field.gd")
+const Motion = preload("res://codigo/mundo/vegetacao/grass_contact_math.gd")
+const Field = preload("res://codigo/mundo/vegetacao/grass_contact_field.gd")
 var passed: Array[String] = []
 var failed: Array[String] = []
 func _initialize() -> void:

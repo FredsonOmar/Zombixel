@@ -1,0 +1,56 @@
+{
+  "id": "outdoor_bouldering_wall",
+  "owner": "fountain-follow-on-bouldering-wall",
+  "label": "Parede externa de escalada baixa",
+  "created_utc": "2026-11-06T03:34:24.909628+00:00",
+  "model": "assets/environment_3d/outdoor_bouldering_wall/parede_escalada_baixa.glb",
+  "authorization": "Standing goal vá fazendo sem parar; continuous sequential original local static structures without intermediate appearance gate; no external credits or gameplay integration",
+  "scope": "One original freestanding low bouldering-wall environmental structure: two grounded wide transverse foundation feet, supported upright metal frame with rear bracing, two thick vertical adjacent opaque panels and a restrained arrangement of visibly projecting faceted climbing holds attached to their front faces. One design/static state, artistic envelope approximately 3.4 x 1.8 x 2.7 m, revisable, not certified playground/climbing equipment, structural/load/safety or route design. Rear bracing and panel thickness visible. No climber, ropes, harness, floor mat, landscape, building, signage, letters/digits/logos, lighting, physics, animation, climbing interaction or gameplay. Original local script-authored Mixar/bpy geometry and analytic materials or appropriate verified existing maps, not a commercial product recreation.",
+  "claim": "ferramentas/outdoor_bouldering_wall/ownership.json",
+  "status": "resource_render_browser_verified_human_engine_pending",
+  "human_appearance_approved": false,
+  "engine_integration": false,
+  "sha256": "4dc4c620e19913ad7ccb217ddadf1d5fdc14c7bf0c4c48aa504624c442e55c56",
+  "meshes": 26,
+  "triangles": 312,
+  "bytes": 33800,
+  "dimensions_gltf": [
+    3.1200000643730164,
+    2.649999976158142,
+    1.7999999523162842
+  ],
+  "materials": "Five analytic PBR materials, no image maps, zero tangent basis corners checked",
+  "evidence": {
+    "completion-report.json": "1453f928afa02d719ac7a560edec4c13d0a3148f3c3c0f845dba5629bd095218",
+    "parent-publication.json": "0a723338fab8475e18ef3d21b3b36ab0e74ce7de7245f102daf2502d98917820",
+    "canonical-geometry.json": "629a7f958accb1baa1138648cf2e04741cff924c30bd790e5fb1e7eb4e763975",
+    "browser-validation.json": "09edca070a3e576096134f3d792ab7ee513a73a7f362dcd6401b8c889fd01abd",
+    "browser-visual-inspection.json": "b7fbf9f77e570690560d09f809a87c96ca5f2fc98b2d88d14987ca160ac5143f",
+    "parent-delivery.json": "6a25269ec9a9615daee88dd93fdf46755ba04131cf27586e2b9c379c36a4f71d"
+  },
+  "preservation": {
+    "baseline_files": 313,
+    "baseline_unchanged": 311,
+    "previous_models": 18,
+    "differences_not_restored": [
+      {
+        "path": "assets/environment_3d/soviet_housing/bloco_baixo_video_conservado.glb",
+        "baseline_sha256": "39ed7f310ca1c5fdbe7b0cfab0d66c5ded4c2795098e3e7a7eec7c2001721560",
+        "current_sha256": "5bd1d8acc58fa9c600bc1ca4b6e8f4ce27c08b79e3cb0e3736672f9ff2cc92d7",
+        "attribution": "Observed difference only; writer not established"
+      },
+      {
+        "path": "assets/environment_3d/soviet_housing/bloco_baixo_video_envelhecido.glb",
+        "baseline_sha256": "97f04bc2f2b805c576dd1b0b6566ee18478f8d578cb5bd7fce5ffbef3b8f7d31",
+        "current_sha256": "9844a950d095a7e84a8b20a5910932da75aaea2e58b8ba1bae9d8deb8076e308",
+        "attribution": "Observed difference only; writer not established"
+      }
+    ]
+  },
+  "limits": [
+    "Repeated faceted holds/sharp profiles/no detailed fixings or texture maps.",
+    "Viewer model self-shadow off to remove stripe artifact; floor shadow retained; GLB unchanged, EEVEE retains self-shadow.",
+    "Static environmental proposal, no safety/load/route certification, engine, collision, LOD or gameplay validation."
+  ],
+  "catalog_main_pending": true
+}

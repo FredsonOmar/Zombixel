@@ -1,4 +1,4 @@
-# Poeira e Abrigo — estado verificado do design
+# Zombixel — estado verificado do design
 
 Reconstrução de 2026-11-30 a partir do código. Cada afirmação tem caminho e linha.
 O GDD original se perdeu; a intenção de design por trás das escolhas **não** é
@@ -19,7 +19,7 @@ primeiro protótipo. O jornal de 2026-10-22 registra essa decisão.
 | Item | Valor | Fonte |
 |---|---|---|
 | Motor | Godot 4.7, Forward Plus | `project.godot` `config/features` |
-| Cena principal | `res://cenas/expedition_campaign.tscn` | `project.godot` `run/main_scene` |
+| Cena principal | `res://cenas/principal/expedition_campaign.tscn` | `project.godot` `run/main_scene` |
 | Viewport | 640×360, override 1280×720, stretch `canvas_items`, escala inteira | `project.godot` `[display]` |
 | Raiz | `Node3D` com câmera **ortográfica** (`size 18.5`, `far 300`) | `codigo/mundo/isometric_world_3d.gd:225-237`, `codigo/sistema/expedition_campaign.gd:112` |
 | Unidades | 1 unidade = 1 metro | `codigo/mundo/world_layout.gd:2` |

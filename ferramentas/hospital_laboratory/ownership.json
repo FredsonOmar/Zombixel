@@ -1,0 +1,11 @@
+{
+  "asset_id": "hospital_laboratory",
+  "owner": "walled_gateway_approved_sequence",
+  "claim_method": "atomic exclusive directory creation ferramentas/hospital_laboratory",
+  "scope": "Original static medical laboratory cutaway; no other chat assets",
+  "source_namespace": "ferramentas/hospital_laboratory/",
+  "asset_namespace": "assets/environment_3d/hospital_laboratory/",
+  "output_namespace": "output/hospital-laboratory/",
+  "record": "docs/main/HOSPITAL_LABORATORY_PRODUCTION.md",
+  "status": "produced_visually_approved_not_integrated"
+}

@@ -1,0 +1,21 @@
+{
+  "asset_id": "coiled_rope_prop",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "ferramentas/coiled_rope_prop/ownership.json",
+  "scope": "Backlog Corda fabricada: ONE original static loosely laid planar spiral of SOLID rope, NOT hollow hose, capture/lead/walker restraint or animated rope. Local scripted Mixar/bpy, no services/credits. One connected closed outward-oriented mesh. Independent artist-coordinate centerline for i=0..240,theta=2*pi*i/96 (2.5 turns),k=.024/(2*pi),radius=.04+k*theta,center=(radius*cos(theta),radius*sin(theta),.00672). Tangent normalized(k*cos(theta)-radius*sin(theta),k*sin(theta)+radius*cos(theta),0);Z=(0,0,1),N=cross(tangent,Z). Cross section12 vertices phi=2*pi*j/12;rho=.006*(1+.12*cos(3*phi-pi/2-12*theta));vertex=center+rho*(cos(phi)*N+sin(phi)*Z). Connect adjacent rings with outward faces,flat triangles,solid planar endcaps (no lumen). Three-lobed traveling shallow geometric twist suggests laid strands,not separate interpenetrating strand meshes. Coilpitch.024m vs maxdiameter.01344 leaves deliberate gaps; do not fill center/gaps. At least i=0,j=9 bottomZ0 authoring datum; expected several support ridges at same datum across turns,not every crosssection atZ0. Analytical matte warm hemp-like material baseColor(.32,.22,.12,1),metallic0,roughness.9; zeroimages. Natural-fiber-like appearance only,not exact plant/species certification. Envelope approximately.20x.20x.01344m ARTISTIC/REVISABLE; derive exact nominal/export bound rather than stretching. No printed text/logos/labels/symbols/ties/wrappers,knots/hook/fastener,person/terrain/building, hollow end,rubber sheen or wire. No procedural map generator, no scan. Validate actual oriented spiral surfaces/topology,solid caps and visible center/interturn clearances,never convex hull entire concave coil. No knot simulation,physical stability/load/lengthcapacity/manufacturing/handling/safety certification. No craftingrecipe change/capturewalker/lootregistration/icon/animation/physics/collision/nav/gameplay/Godot/regression. Previous hose/scrap/architecture and gameplay immutable; preserve STOP,handoff/journal. Human appearance/icon/engine/integration pending.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy without intermediate approval; human appearance stays pending. No external credits/services or Godot/gameplay authorization.",
+  "model": "assets/environment_3d/coiled_rope_prop/corda_enrolada.glb",
+  "output": "output/coiled-rope-prop",
+  "protected_baseline": "output/coiled-rope-prop/protected-baseline.json",
+  "baseline_files": 945,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "156ee47592e3522d8436fea2ec2bf5e48455e8a9eee964a5bde0e04ce0dfb121",
+  "meshes": 1,
+  "triangles": 5780,
+  "delivery": "output/coiled-rope-prop/delivery.json",
+  "record": "docs/main/COILED_ROPE_PROP_PRODUCTION.md"
+}

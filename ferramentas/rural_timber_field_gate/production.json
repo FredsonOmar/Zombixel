@@ -1,0 +1,21 @@
+{
+  "asset_id": "rural_timber_field_gate",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "ferramentas/rural_timber_field_gate/ownership.json",
+  "scope": "One original static freestanding double-leaf rural timber field gate in CLOSED pose: two grounded mineral footings/two outer wooden posts, two distinct timber leaves with framed uprights/three separated horizontal infill rails each and one rear diagonal brace each, two restrained dark rigid cosmetic hinge blocks per leaf attached to the corresponding post and leaf. Real central gap and open gaps between rails. Approximate artistic envelope 3.6x0.45x1.55m revisable, not livestock barrier/climbability/ergonomics/hinge operation/load/safety/engineering certification. Distinct from masonry gateway, freestanding fence crossing stairs, garage doors or vehicle barrier. No attached fence/terrain/people/animals/text/logo/marks/latch mechanism/functional hinge/animation/open state/navigation/collision/gameplay. Original local script Mixar/bpy with verified existing timber PBR and analytical mineral/dark-metal material, no external service/credits.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/rural_timber_field_gate/porteira_rural.glb",
+  "output": "output/rural-timber-field-gate",
+  "protected_baseline": "output/rural-timber-field-gate/protected-baseline.json",
+  "baseline_files": 828,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "88cb70270d81edb45e8112e6ae170ae74aded476a63c7bef1f4c7a9453948c20",
+  "meshes": 24,
+  "triangles": 288,
+  "delivery": "output/rural-timber-field-gate/delivery.json",
+  "record": "docs/main/RURAL_TIMBER_FIELD_GATE_PRODUCTION.md"
+}

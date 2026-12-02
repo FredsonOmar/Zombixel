@@ -45,7 +45,7 @@ func done() -> void:
 
 func _run() -> void:
 	create_timer(40).timeout.connect(func(): push_error("TACTICAL COMBAT TIMEOUT"); quit(1))
-	game = load("res://cenas/survival_prototype.tscn").instantiate()
+	game = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
 	root.add_child(game)
 	current_scene = game
 	await frames(4)

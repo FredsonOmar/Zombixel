@@ -1,0 +1,15 @@
+{
+  "asset_id": "road_concrete_jersey_barrier",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "6efabf27c44c67694240d7d8051813c0",
+  "claimed_utc": "2026-11-05T22:44:18.946218+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "scope": "One original static generic road concrete barrier module with broad flat grounded foot, stepped/sloped shoulders and narrow top, two small closed recessed end sockets and two shallow real lifting recesses on top if feasible. One module, not a row or colour variations. Approximately 3.0x0.65x0.90 metres artistic proposal, not highway certification or impact engineering. No road, vehicle, people, signage, markings, reflective text, movable gates, simulation, collision or gameplay. Distinct from weighbridge guides, cattle grid, sidewalk, loading ramps and wall gateways.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "method": "Original local scripted Mixar/bpy, verified existing concrete PBR, analytical neutral socket material, no new services; no new services.",
+  "source_namespace": "ferramentas/road_concrete_jersey_barrier/",
+  "asset_namespace": "assets/environment_3d/road_concrete_jersey_barrier/",
+  "output_namespace": "output/road-concrete-jersey-barrier/",
+  "human_approval": "pending",
+  "printed_language": "en_if_any_no_text_planned"
+}

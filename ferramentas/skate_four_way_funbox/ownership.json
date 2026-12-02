@@ -1,0 +1,26 @@
+{
+  "asset_id": "skate_four_way_funbox",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "202114ea039c4bc893424210b7218891",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T10:16:39.150173+00:00",
+  "label": "Plataforma de skate com quatro rampas",
+  "scope": "One original static low four-way skate funbox: rectangular grounded central plateau and four grounded straight triangular-prism approach ramps attached to its four sides, cross-shaped footprint with open corner regions intentional. Five closed convex solids; flat top0.45m, plateau1.6x1.2m, each ramp1m run; envelope3.6x3.2x.45m artistic revisable not safety/sport/engineering. Analytic mineral plateau/ramps, no images. No curvedhalfpipe/bowl/rails/stairs/coping/hardware/ball/skateboard/person/terrain/text/logo/lights/animation/physics/sport function/gameplay/paidservices.",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance/engine/gameplay integration/paid services. Preserve STOP engine/regression pause; local offline authoring/resource/render/viewer allowed.",
+  "source_namespace": "ferramentas/skate_four_way_funbox/",
+  "asset_namespace": "assets/environment_3d/skate_four_way_funbox/",
+  "output_namespace": "output/skate-four-way-funbox/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "staging/authoring-01 raw/inventory/recipe/log"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "QA/pipeline/render/publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "asset_id": "truck_weighbridge",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "claim": "ferramentas/truck_weighbridge/ownership.json",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "delivery_report": "output/truck-weighbridge/delivery.json",
+  "scope": "One original low outdoor truck weighing platform: segmented supported deck, two solid approach ramps, longitudinal support beams/plinths, low side wheel-guide rails outside the lane and a blank static indicator pedestal. No booth/building, roof, vehicle, functioning scale/electronics, logistics, road system or gameplay. Artistic dimensions, no engineering certification.",
+  "authorization": "Standing user goal faça sem parar: next distinct static structure, no per-model approval pause; not aesthetic acceptance or integration.",
+  "model": "assets/environment_3d/truck_weighbridge/balanca_rodoviaria.glb",
+  "output": "output/truck-weighbridge",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved"
+}

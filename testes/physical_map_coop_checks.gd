@@ -16,7 +16,7 @@ func spawn_game():
 	viewport.size = Vector2i(640, 360)
 	viewport.own_world_3d = true
 	root.add_child(viewport)
-	var scene = load("res://cenas/expedition_campaign.tscn").instantiate()
+	var scene = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	scene.start_in_developer_mode = false
 	scene.seed_override = 17321
 	scene.automatic_persistence = false

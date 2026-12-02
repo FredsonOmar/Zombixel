@@ -1,0 +1,15 @@
+{
+  "asset_id": "railway_buffer_stop",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "claim": "ferramentas/railway_buffer_stop/ownership.json",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "delivery_report": "output/railway-buffer-stop/delivery.json",
+  "production_record": "docs/main/RAILWAY_BUFFER_STOP_PRODUCTION.md",
+  "scope": "One original static railway end-stop structure: two short grounded longitudinal base shoes, two mirrored braced steel A-frame side supports with deliberately open triangular centres, transverse bumper beam with two thick dark buffer pads and supporting backplates, cross-ties and restrained bolt plates. Small concrete footing pads, no continuous track or rail network, wheels/train, station/building, terrain, hydraulic internals, springs, impact simulation, animation or gameplay. Generic artistic environmental composition, not manufacturer reconstruction, certified stopping device or implementation of railway mechanics.",
+  "authorization": "Standing goal faça sem parar, original local structures sequentially without intermediate appearance gate; no retrospective approval, integration or paid generation.",
+  "model": "assets/environment_3d/railway_buffer_stop/batente_ferroviario.glb",
+  "output": "output/railway-buffer-stop",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "printed_language": "en_if_any_no_text_planned"
+}

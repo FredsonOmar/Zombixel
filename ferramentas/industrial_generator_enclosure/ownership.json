@@ -1,0 +1,19 @@
+{
+  "asset_id": "industrial_generator_enclosure",
+  "owner": "hospital-corridors-doors-court-continuous-sequence",
+  "claimed_utc": "2026-11-05T22:53:31.897485+00:00",
+  "claim_method": "atomic exclusive source directory creation",
+  "status": "delivered",
+  "label": "Gerador estacionário carenado",
+  "filename": "gerador_carenado.glb",
+  "scope": "One original static cosmetic stationary-generator enclosure: two grounded steel skids, thick base tray, compact closed metal housing with three attached closed side service panels and supported handles, one genuinely recessed end radiator-grille opening with separated ribs and dark backing, closed supported roof with overhang and small capped cosmetic exhaust stack. No exposed engine internals, fuel/liquid, wiring/electric circuits, actual cooling/exhaust path, controls/text/logos, particles/sound, animation, power generation/survival gameplay, people, terrain/building or engineering/safety claim. Approximate3.6x1.4x2.2m artistic proposal, not user dimension limit. Distinct from inhabitable service cabin, fuel pump, transformer, shipping container and garage.",
+  "authorization": "Standing faça sem parar; original local Mixar script visual production without intermediate approval; not aesthetic acceptance, paid generation or integration.",
+  "source_namespace": "ferramentas/industrial_generator_enclosure/",
+  "asset_namespace": "assets/environment_3d/industrial_generator_enclosure/",
+  "output_namespace": "output/industrial-generator-enclosure/",
+  "aesthetic_approval": "pending",
+  "integration": "not_authorized",
+  "printed_text_language": "English if any, no text planned",
+  "delivery_model": "assets/environment_3d/industrial_generator_enclosure/gerador_carenado.glb",
+  "delivery_sha256": "08556451b09ab0a0aaf20a73a7ca78780d589d336d3735de2994763615acc913"
+}

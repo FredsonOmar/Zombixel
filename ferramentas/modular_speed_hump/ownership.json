@@ -1,0 +1,26 @@
+{
+  "asset_id": "modular_speed_hump",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "f70f5c3fbaa04dbcb579c92fe4bfadbc",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T09:53:33.214056+00:00",
+  "label": "Lombada modular baixa",
+  "scope": "One original static modular low speed hump: six adjacent closed convex trapezoidal prism modules across width, alternating matte dark rubber-colour and muted yellow analytical factors. Cross section along travel is sloped rise/flat crest/sloped descent, flat grounded underside. Six meaningful parts, no extra road base. Artistic3.6x.6x.08metres revised freely not road law/load/traction/safety/certification. No road/terrain/car/people/bolts/recesses/logos/text/arrows/lights/animation/physics/traffic/gameplay/paidservices. Different from skatehalfpipe/jerseybarrier/parkingmeter.",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no aesthetic acceptance/engine/gameplay integration/paid services. Preserve STOP engine/regression pause; local authoring/resource/render/viewer allowed.",
+  "source_namespace": "ferramentas/modular_speed_hump/",
+  "asset_namespace": "assets/environment_3d/modular_speed_hump/",
+  "output_namespace": "output/modular-speed-hump/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "staging/authoring-01 raw/inventory/recipe/log"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "QA/pipeline/render/publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

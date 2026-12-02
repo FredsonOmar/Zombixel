@@ -1,0 +1,15 @@
+{
+  "asset_id": "rural_hay_feeder",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "token": "a0408dbef43c48fb198f3729410fdd64",
+  "claimed_utc": "2026-11-05T23:02:10.005520+00:00",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "scope": "One original static empty freestanding rural hay-feeding rack: two grounded end trestles with four feet, longitudinal base and upper support rails, open V-shaped cradle made of spaced inclined wooden slats, narrow solid bottom board and open top, restrained side/end stops. No hay, animal, roof, water trough, terrain, fence, wheels, markings, function, animation or gameplay. Approximately 2.4x1.2x1.4 metres artistic dimensions, not livestock safety/ergonomics/load certification. Distinct from picnic tables, workbenches, washhouse basins, hopper, cattle grid and livestock loading ramp.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "method": "Original local scripted Mixar/bpy, verified existing timber PBR on slats and analytical steel supports; no new services.",
+  "source_namespace": "ferramentas/rural_hay_feeder/",
+  "asset_namespace": "assets/environment_3d/rural_hay_feeder/",
+  "output_namespace": "output/rural-hay-feeder/",
+  "human_approval": "pending",
+  "printed_language": "en_if_any_no_text_planned"
+}

@@ -1,0 +1,22 @@
+{
+  "asset_id": "rural_clothesline",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "ferramentas/rural_clothesline/ownership.json",
+  "scope": "One original static freestanding rural empty clothesline: two grounded small concrete footings, two upright timber posts with two transverse T crossbars, four spaced straight taut cord cylinders joining the inner flat crossbar faces. All pieces physically seated, no hanging clothes/pegs/trees/terrain/fence/house/roof/pulley/electric equipment/text/brand/symbol/animation/cloth simulation/function/gameplay. Approximately 3.6x1.4x2.2m artistic envelope, revisable, not load/weather/safety/engineering certification. One environmental prop design, not four designs. Distinct from feeding rack, apiary, picnic table, hospital laundry and power/railway gantry. Original local script Mixar/bpy with verified existing timber/concrete PBR or honestly declared analytical materials, no external generation or services.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/rural_clothesline/varal_rural.glb",
+  "output": "output/rural-clothesline",
+  "protected_baseline": "output/rural-clothesline/protected-baseline.json",
+  "baseline_files": 802,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "3819aa50a6c6705bd6301a6baec9c0f1a45636321eb2e5f89f96c4b6a8fa5f84",
+  "meshes": 10,
+  "triangles": 312,
+  "delivery": "output/rural-clothesline/delivery.json",
+  "record": "docs/main/RURAL_CLOTHESLINE_PRODUCTION.md",
+  "preservation": "802/802 byte-identical; no foreign files restored"
+}

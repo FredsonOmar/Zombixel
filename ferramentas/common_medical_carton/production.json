@@ -1,0 +1,21 @@
+{
+  "asset_id": "common_medical_carton",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "ferramentas/common_medical_carton/ownership.json",
+  "scope": "Backlog Suprimento medico comum ONLY: ONE original static closed generic small supply carton visual prop, not rare cure/firstaidkit/syringe or actual medicine/use instructions. Local scripted Mixar/bpy, no external services/credits/realproduct. Exactly3 closed outward oriented axisaligned boxes artistZup: body x[-.060,.060] y[-.0225,.0225] z[0,.075]; inset top closure flap x[-.058,.058] y[-.0215,.0215] z[.075,.0762]; plain solid mutedblue identifying panel x[-.052,-.034] y[-.0229,-.0225] z[.010,.065]. Flap has full bottom footprint supported atZ.075 by bodytop with positivearea .116*.043; panel rearY-.0225 fullyattached bodyfront with area .018*.055. No overlapvolumes or coincident exterior surfaces; opposite-face mounting contacts allowed. Body grounded entirefootprint atZ0. Exact nominalbbox .120x.0454x.0762m ARTISTICREVISABLE not actualmanufacturecapacitydosage. Mainbody/flap analytical matte warmoffwhite(.72,.69,.61,1),metallic0roughness.88;panel matte mutedblue(.12,.25,.28,1),metallic0roughness.88; two materials0images. Bluepanel contains NO text/numbers/pictogram/logos/crosses/symbols/barcodes,only uniformcolor; no strips elsewhere. No paper scan/pretend license, no photographic sources. Generic carton with raised inset lid seam, no wrapper/contents/pills/bottle/blister/medical device visible. Exactly one item visual,not 3gameitems. Independentcompleteboxcontours/contactplanarpatch/datums/materialroles to be validated by parent,not AABB alone. No medical efficacy/sterility/contents/identification/engineering/handling/safety certification or instructions. Scope conveys game supply packaging only; icon/loot/inventory/gameplay/Godotintegration/Humanappearance remainpending. Do not modify existing generic procedural cylinderloot scripts/isometric_world_3d.gd or hospital props; preserve them. Cartography map/paper/pencil/pen already authored procedurally scripts/cartography_props.gd and skipped instead of duplicating. No animation/physics/nav/collision/Godot/regression/paidcredits. STOP/handoff/journal preserved, priorresourcesimmutable.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy without intermediate approval; no aesthetic acceptance or external credits/gameplay/engine permission.",
+  "model": "assets/environment_3d/common_medical_carton/caixa_suprimento_comum.glb",
+  "output": "output/common-medical-carton",
+  "protected_baseline": "output/common-medical-carton/protected-baseline.json",
+  "baseline_files": 951,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "5d44a979d632a3d15a0d171b11ccf27bb16fe268b720405a5007dacd24adbd19",
+  "meshes": 3,
+  "triangles": 36,
+  "delivery": "output/common-medical-carton/delivery.json",
+  "record": "docs/main/COMMON_MEDICAL_CARTON_PRODUCTION.md"
+}

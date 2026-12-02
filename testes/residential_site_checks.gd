@@ -13,7 +13,7 @@ func _run() -> void:
 	var materials: Dictionary = {}
 	for key: String in ["soil", "asphalt", "concrete", "foundation", "gravel", "wood", "trim", "metal"]:
 		materials[key] = StandardMaterial3D.new()
-	var site: Node3D = load("res://codigo/mundo/residential_site_geometry.gd").build(holder, materials)
+	var site: Node3D = load("res://codigo/mundo/residencial/residential_site_geometry.gd").build(holder, materials)
 	await physics_frame
 	await physics_frame
 	var space: PhysicsDirectSpaceState3D = holder.get_world_3d().direct_space_state

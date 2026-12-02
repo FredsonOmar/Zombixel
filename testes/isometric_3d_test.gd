@@ -33,7 +33,7 @@ func tap(code: Key) -> void:
 
 func _run() -> void:
 	create_timer(30).timeout.connect(func(): push_error("ISOMETRIC TEST TIMEOUT"); quit(2))
-	var packed := load("res://cenas/isometric_3d.tscn") as PackedScene
+	var packed := load("res://cenas/prototipos/isometric_3d.tscn") as PackedScene
 	game = packed.instantiate()
 	root.add_child(game)
 	current_scene = game

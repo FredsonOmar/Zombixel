@@ -1,0 +1,26 @@
+{
+  "asset_id": "outdoor_rebound_wall",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "167b91ed53b44a5b8d273d4e862ab3ce",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "claimed_utc": "2026-11-06T10:03:17.444831+00:00",
+  "label": "Parede externa de rebote",
+  "scope": "One original static outdoor practice/rebound wall: grounded low mineral slab, broad vertical mineral panel, two rear triangular convex buttresses and restrained horizontal painted-material stripe integrated by splitting wall into adjacent solid regions, no overlapping decal. Approx4.4x1.4x2.7m artistic proposal revisable not sport/engineering/structural safety. Front face continuous and free, no hoop/net/ball/people/court/terrain/roof/text/numbers/logos/lights/animation/physics/sport function/gameplay/paidservices. Different from blank noticeboard and road noise barrier. Prefer6meaningfulclosedconvexpieces.",
+  "authorization": "Standing continuous original local scripted structure production without intermediate approval; no human appearance acceptance, engine/gameplay integration or paid services. Preserve STOP engine/regression pause, local offline authoring/resource/render/viewer allowed.",
+  "source_namespace": "ferramentas/outdoor_rebound_wall/",
+  "asset_namespace": "assets/environment_3d/outdoor_rebound_wall/",
+  "output_namespace": "output/outdoor-rebound-wall/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "staging/authoring-01 raw/inventory/recipe/log"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "QA/pipeline/render/publication/viewer",
+      "launcher",
+      "shared backlog"
+    ]
+  }
+}

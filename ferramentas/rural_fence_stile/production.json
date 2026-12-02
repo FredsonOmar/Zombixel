@@ -1,0 +1,22 @@
+{
+  "asset_id": "rural_fence_stile",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "ferramentas/rural_fence_stile/ownership.json",
+  "scope": "One original static freestanding rural timber fence crossing stile: four grounded feet/posts, two opposed short stair flights of THREE distinct horizontal treads EACH ending at ONE common narrow central landing, longitudinal stringers/supports, and one simple side handhold post attached. Approximately2.3x0.9x1.6m artistic envelope revisable, not accessibility/climbability/structural/safety certified. One environmental crossing prop, not a staircase attached to a building or a fence/gate kit; no actual fence, terrain, people, text/mark/brand, moving gate, gameplay traversal/navigation/collision/animation. Seven tread surfaces total (three+landing+three), unambiguous elevations and support coverage. Original local script Mixar/bpy, verified timber PBR, no services/credits.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/rural_fence_stile/passa_cerca.glb",
+  "output": "output/rural-fence-stile",
+  "protected_baseline": "output/rural-fence-stile/protected-baseline.json",
+  "baseline_files": 816,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "cc966c4dcd19bfe5881ed8dfd7add74c068c8b8c011c760d9919c24c4dfbbb7e",
+  "meshes": 26,
+  "triangles": 312,
+  "delivery": "output/rural-fence-stile/delivery.json",
+  "record": "docs/main/RURAL_FENCE_STILE_PRODUCTION.md",
+  "preservation": "814/816 byte-identical; two foreign Soviet-housing GLBs match review-12, observed only, no restoration/causal attribution"
+}

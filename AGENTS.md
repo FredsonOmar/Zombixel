@@ -13,6 +13,7 @@
 - Não altere gameplay apenas para tornar os testes verdes. Registre falhas herdadas, bloqueios de dependência e defeitos de infraestrutura separadamente.
 - Nunca aprove zero verificações, término sem marcador ou `SCRIPT ERROR`/erro real do Godot, mesmo com exit code 0. Não conte testes do runner, capturas ou recursos como prova de gameplay; headless não é aceitação visual/humana.
 - Preserve os arquivos existentes, saves e relatórios históricos; use a cópia isolada criada pelo runner. Não execute geradores de arte na regressão automática.
+- Mantenha `dados` em `watch.include` e na cópia isolada. Separe dados de apresentação/gameplay de código; siga `docs/main/ARQUITETURA.md` e execute um cartão de `docs/main/PLANO_DE_TAREFAS.md` por vez.
 - Mantenha `assets` em `watch.include` e exclua `.godot`, outputs, cache, resultados e estado temporário. Mantenha handoff e jornal sujeitos à aprovação explícita do usuário, conforme `skills/project-context/SKILL.md`.
 
 

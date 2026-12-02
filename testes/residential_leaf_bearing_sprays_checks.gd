@@ -1,6 +1,6 @@
 extends SceneTree
 ## Headless reads CPU upload metadata, graphical reads RenderingServer buffers.
-const SCENE = "res://cenas/residential_quality.tscn"
+const SCENE = "res://cenas/prototipos/residential_quality.tscn"
 const ROOT_PATH = "ResidentialLandscape/ResidentialLeafBearingSprays"
 var passed: Array[String] = []
 var failed: Array[String] = []
@@ -87,7 +87,7 @@ func run() -> void:
     check(holder!=null and holder.is_visible_in_tree() and scene.get("garden_variant")=="Sprays","selected Sprays scene applies visible retained garden")
     if holder==null:scene.free();finish();return
     check(holder.get_meta("leaf_sprays_complete",false)==true,"canonical completion marker")
-    var layout: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://assets/residential_quality/leaf_bearing_sprays.json"))
+    var layout: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://dados/mundo/leaf_bearing_sprays.json"))
     var layout_ok: bool = layout is Dictionary and layout.get("colonies") is Array and layout.colonies.size()==6 and int(layout.get("roots_per_colony",0))==3
     if layout_ok:
         for item: Variant in layout.colonies:
@@ -108,9 +108,9 @@ func run() -> void:
         if batch.visible:grass_ok=false
     check(grass_ok and old_grass==90000,"all original90000grass retained hidden")
     var before: Array = snapshot(scene,true)
-    var script: GDScript = load("res://codigo/mundo/residential_leaf_bearing_sprays.gd") as GDScript
+    var script: GDScript = load("res://codigo/mundo/residencial/residential_leaf_bearing_sprays.gd") as GDScript
     check(script.apply(scene) and script.apply(scene) and snapshot(scene,true)==before,"repeat apply retains exact tree/resource identities and buffers")
-    check(ProjectSettings.get_setting("application/run/main_scene")=="res://cenas/expedition_campaign.tscn" and scene.is_processing_unhandled_input() and scene.get_node("ResidentialInspectionCamera").projection==Camera3D.PROJECTION_ORTHOGONAL and scene.get_node_or_null("ResidentialSite")!=null and scene.get_node_or_null("DetailedResidence")!=null and scene.get_node_or_null("ResidentialLandscape/Streetlamp")!=null and not scene.find_children("*","WorldEnvironment",true,false).is_empty(),"campaign,input,orthographic camera,house,site,lamp,environment retained")
+    check(ProjectSettings.get_setting("application/run/main_scene")=="res://cenas/principal/expedition_campaign.tscn" and scene.is_processing_unhandled_input() and scene.get_node("ResidentialInspectionCamera").projection==Camera3D.PROJECTION_ORTHOGONAL and scene.get_node_or_null("ResidentialSite")!=null and scene.get_node_or_null("DetailedResidence")!=null and scene.get_node_or_null("ResidentialLandscape/Streetlamp")!=null and not scene.find_children("*","WorldEnvironment",true,false).is_empty(),"campaign,input,orthographic camera,house,site,lamp,environment retained")
     var bad: RefCounted = script.new()
     var invalid: Dictionary = bad.prepare(null)
     check(not bool(invalid.get("ok",true)) and not invalid.get("errors",[]).is_empty() and snapshot(scene,true)==before,"invalid preparation explicit and nonmutating")

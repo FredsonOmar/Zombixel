@@ -1,6 +1,6 @@
 extends SceneTree
 ## Headless reads CPU upload metadata, graphical reads RenderingServer buffers.
-const SCENE = "res://cenas/residential_quality.tscn"
+const SCENE = "res://cenas/prototipos/residential_quality.tscn"
 const ROOT_PATH = "ResidentialLandscape/ResidentialLayeredPlanting"
 var passed: Array[String] = []
 var failed: Array[String] = []
@@ -60,7 +60,7 @@ func inspect(scene: Node3D, holder: Node3D) -> Dictionary:
         totals[category] += m.instance_count
         if category in ["Meadow","BroadLeaves"]:
             var foliage: ShaderMaterial = n.material_override as ShaderMaterial
-            if foliage == null or foliage.shader == null or foliage.shader.code != load("res://codigo/mundo/residential_landscape_detail.gd")._foliage_material().shader.code: errors.append("existing foliage shader mismatch")
+            if foliage == null or foliage.shader == null or foliage.shader.code != load("res://codigo/mundo/residencial/residential_landscape_detail.gd")._foliage_material().shader.code: errors.append("existing foliage shader mismatch")
         if category == "Leaves":
             var material: StandardMaterial3D = n.material_override as StandardMaterial3D
             if material == null or material.albedo_texture == null or material.albedo_texture.resource_path != "res://assets/residential_quality/plants/searsia_lucida/textures/searsia_lucida_albedo_alpha_1k.png" or not material.normal_enabled or material.normal_texture == null or material.roughness_texture == null or material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or material.cull_mode != BaseMaterial3D.CULL_DISABLED: errors.append("traced leaf PBR mismatch")
@@ -106,7 +106,7 @@ func run() -> void:
     if not property_found or holder == null:
         scene.free(); finish(); return
     check(scene.get("garden_variant")=="Layered" and holder.get_meta("layered_planting_complete",false)==true,"Layered selector and completion marker")
-    var layout: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://assets/residential_quality/layered_planting.json"))
+    var layout: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://dados/mundo/layered_planting.json"))
     var layout_ok: bool = layout is Dictionary and layout.get("plants") is Array and layout.plants.size()==20
     if layout_ok:
         for plant: Variant in layout.plants:
@@ -133,12 +133,12 @@ func run() -> void:
         else: grass_count += grass.multimesh.instance_count
     check(grass_ok and grass_count==90000,"six original grass batches and 90000 instances retained hidden")
     var before: Array = snapshot(scene,true)
-    var helper: GDScript = load("res://codigo/mundo/residential_layered_planting.gd") as GDScript
+    var helper: GDScript = load("res://codigo/mundo/residencial/residential_layered_planting.gd") as GDScript
     var first: bool = helper.apply(scene)
     var second: bool = helper.apply(scene)
     check(first and second and snapshot(scene,true)==before,"repeat apply preserves complete tree and resource identities")
     check(scene.get_node_or_null("ResidentialInspectionCamera") is Camera3D and scene.get_node_or_null("ResidentialLandscape") != null,"camera and landscape remain available")
-    check(ProjectSettings.get_setting("application/run/main_scene")=="res://cenas/expedition_campaign.tscn" and scene.is_processing_unhandled_input() and scene.get_node("ResidentialInspectionCamera").projection==Camera3D.PROJECTION_ORTHOGONAL and scene.get_node_or_null("ResidentialSite")!=null and scene.get_node_or_null("DetailedResidence")!=null and scene.get_node_or_null("ResidentialLandscape/Streetlamp")!=null and not scene.find_children("*","WorldEnvironment",true,false).is_empty() and not scene.find_children("*","DirectionalLight3D",true,false).is_empty(),"campaign, input, house, site, streetlamp, orthographic camera and daylight environment retained")
+    check(ProjectSettings.get_setting("application/run/main_scene")=="res://cenas/principal/expedition_campaign.tscn" and scene.is_processing_unhandled_input() and scene.get_node("ResidentialInspectionCamera").projection==Camera3D.PROJECTION_ORTHOGONAL and scene.get_node_or_null("ResidentialSite")!=null and scene.get_node_or_null("DetailedResidence")!=null and scene.get_node_or_null("ResidentialLandscape/Streetlamp")!=null and not scene.find_children("*","WorldEnvironment",true,false).is_empty() and not scene.find_children("*","DirectionalLight3D",true,false).is_empty(),"campaign, input, house, site, streetlamp, orthographic camera and daylight environment retained")
     scene.free()
     var rebuilt: Node3D = packed.instantiate() as Node3D
     rebuilt.set("garden_variant","Layered")

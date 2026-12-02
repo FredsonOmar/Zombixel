@@ -1,0 +1,32 @@
+{
+  "asset_id": "plaza_timber_pergola",
+  "owner": "water-tower-footbridge-continuous-structures",
+  "token": "31259c206e2d46e4a2588a1791500006",
+  "claimed_utc": "2026-11-05T11:43:54.310610+00:00",
+  "status": "published_for_visual_review_not_engine_integrated",
+  "label": "Pérgola de madeira de praça",
+  "scope": "One original freestanding six-post timber pergola, open spaced slats not a watertight roof, longitudinal beams, cross rafters, braces, six supported concrete pads and metal shoes; no benches, landscape, walls, enclosing building, lighting or gameplay. Artistic dimensions. Distinct from solid-roof bandstand, bus shelter, market pavilion and bicycle shelter.",
+  "authorization": "Standing goal faça sem parar: sequential offline local mesh production and inspection, no intermediate approval pause; no human appearance acceptance, engine integration or paid generation.",
+  "source_namespace": "ferramentas/plaza_timber_pergola/",
+  "asset_namespace": "assets/environment_3d/plaza_timber_pergola/",
+  "output_namespace": "output/plaza-timber-pergola/",
+  "writer_partition": {
+    "worker": [
+      "build.py",
+      "build_all.py",
+      "audit_export.py",
+      "test_geometry.py",
+      "render.py",
+      "staging files and render evidence"
+    ],
+    "parent": [
+      "ownership.json",
+      "production.json",
+      "publish.py",
+      "viewer_adapter.py",
+      "verify_browser.cjs",
+      "launcher",
+      "backlog and docs"
+    ]
+  }
+}

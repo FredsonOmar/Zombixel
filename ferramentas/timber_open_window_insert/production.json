@@ -1,0 +1,21 @@
+{
+  "asset_id": "timber_open_window_insert",
+  "owner": "fuel-market-urban-industrial-follow-on",
+  "status": "visual_resource_delivered_human_engine_integration_pending",
+  "claim": "ferramentas/timber_open_window_insert/ownership.json",
+  "scope": "Porta e janela: ONE original static OPEN two-leaf timber window/shutter visual state, four frame pieces/two sideways-folded opaque leaves/four rear battens/four analytical dark static mounting spacers=14closedboxes/168triangles expected. Artist Z-up frame identical nominal closed family: jamb_left x[-.71,-.59],jamb_right x[.59,.71],y[-.06,.06],z[.12,1.60];sillx[-.71,.71],samey,z0...12;lintelsamexy,z1.60..1.72. Open leaf_left x[-1.30,-.65],right[.65,1.30],y[-.18,-.14],z[.06,1.66]. Four wooden battens behind leaf: leftx[-1.26,-.67],right[.67,1.26],y[-.14,-.10],z[.36,.48] and[1.24,1.36]. Leaves/battens can be understood as closed nominal geometry rotated180about vertical artistic pivots(-.65,-.12),(.65,-.12); static pose only, no verified kinematics/hardware. Four dark rectangular mounting spacers: leftx[-.71,-.65],right[.65,.71],y[-.14,-.06],z[.62,.74] and[1.00,1.12]. Each spacer rearface contacts framefront and frontface contacts leafrear with .06*.12m patch. Battens and spacers have disjoint Z intervals. Aperture truly open x[-.59,.59],z[.12,1.60] through depth, no glass/backing/central leaf. Approxartist envelope2.60x.24x1.72m revisable. Existing woodPBR verifiedCC0 plus analyticalframe/darkmetal spacers; no credits/services. New state namespace, preserve closedwindow exported bytes/no rebuild previousasset. No wall/building/terrain/people/text/logos/symbols/animation/navigation/collision/physics/gameplay/working hinge/latch/handles/security/weather/engineering/load/installation claims. Static mounting blocks not certified detailed hinge design. Datum authoring only. STOP preserved noGodot/regression.",
+  "authorization": "Standing faça sem parar; sequential original local Mixar/bpy, no intermediate approval gate or aesthetic acceptance; no paid services, Godot or gameplay integration.",
+  "model": "assets/environment_3d/timber_open_window_insert/janela_madeira_aberta.glb",
+  "output": "output/timber-open-window-insert",
+  "protected_baseline": "output/timber-open-window-insert/protected-baseline.json",
+  "baseline_files": 917,
+  "printed_language": "en_if_any_no_text_planned",
+  "human_approval": "pending",
+  "godot": "not_run_STOP_preserved",
+  "integration": "not_authorized",
+  "sha256": "73468c822961ddc333f77431acf1eb3c56edc6f5aa68bd451bae95e35306ac6d",
+  "meshes": 14,
+  "triangles": 168,
+  "delivery": "output/timber-open-window-insert/delivery.json",
+  "record": "docs/main/TIMBER_OPEN_WINDOW_INSERT_PRODUCTION.md"
+}

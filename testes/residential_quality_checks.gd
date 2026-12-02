@@ -8,7 +8,7 @@ func check(ok: bool, label: String) -> void:
 	print(("PASS " if ok else "FAIL ") + label)
 func _run() -> void:
 	create_timer(180).timeout.connect(func(): push_error("RESIDENTIAL QUALITY TIMEOUT"); quit(1))
-	var scene = load("res://cenas/residential_quality.tscn").instantiate()
+	var scene = load("res://cenas/prototipos/residential_quality.tscn").instantiate()
 	root.add_child(scene)
 	current_scene = scene
 	await process_frame
@@ -45,7 +45,7 @@ func _run() -> void:
 	check(pbr, "distinct scanned surfaces retain real color normal and roughness maps")
 	check(scene.materials.roof.albedo_texture != null and not scene.materials.roof.uv1_triplanar and scene.materials.roof.uv1_scale == Vector3.ONE, "individual shingles sample real scan interiors through their own UVs rather than a second triplanar tile grid")
 	check(scene.find_children("*", "SpriteBase3D", true, false).is_empty(), "reference scene does not substitute pixel sprites for 3D objects")
-	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/expedition_campaign.tscn", "quality production preserves the configured campaign and its progression")
+	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "quality production preserves the configured campaign and its progression")
 	var original_size: float = scene.view_size
 	var wheel := InputEventMouseButton.new()
 	wheel.position = Vector2(320, 180)

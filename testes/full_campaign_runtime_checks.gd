@@ -51,11 +51,11 @@ func same_saved_map(actual: Dictionary, expected: Dictionary) -> bool:
 
 func _run() -> void:
 	create_timer(90).timeout.connect(func(): push_error("FULL CAMPAIGN RUNTIME TIMEOUT"); quit(1))
-	check(ResourceLoader.exists("res://cenas/expedition_campaign.tscn"), "full campaign has a real playable scene without replacing preserved legacy scenes")
+	check(ResourceLoader.exists("res://cenas/principal/expedition_campaign.tscn"), "full campaign has a real playable scene without replacing preserved legacy scenes")
 	if failed.size() > 0:
 		finish()
 		return
-	game = load("res://cenas/expedition_campaign.tscn").instantiate()
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
 	game.start_in_developer_mode = false
 	game.seed_override = 20261024
 	game.automatic_persistence = false

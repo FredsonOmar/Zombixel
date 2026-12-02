@@ -24,7 +24,7 @@ func event(action_: String, pressed_: bool) -> void:
 
 func run() -> void:
     create_timer(220.0, true).timeout.connect(func(): push_error("GARDEN CONTACT INTEGRATION TIMEOUT"); quit(1))
-    var scene: Node3D = load("res://cenas/residential_quality.tscn").instantiate()
+    var scene: Node3D = load("res://cenas/prototipos/residential_quality.tscn").instantiate()
     scene.enable_sdfgi = false
     root.add_child(scene)
     var contact: Node = scene.get_node_or_null("ResidentialGardenContact")
@@ -91,5 +91,5 @@ func run() -> void:
     contact.stop_visit()
     scene.free()
     await process_frame
-    check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/expedition_campaign.tscn", "campaign entry and saves remain outside this garden-only integration")
+    check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "campaign entry and saves remain outside this garden-only integration")
     finish()

@@ -6,8 +6,8 @@ func _initialize() -> void:
 func run() -> void:
 	create_timer(150.0).timeout.connect(func(): push_error("BANK PORTAL TIMEOUT"); quit(1))
 	root.size = Vector2i(1280, 800)
-	var game = load("res://cenas/bank_portal_demo.tscn").instantiate()
+	var game = load("res://cenas/prototipos/bank_portal_demo.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
-	var checker = load("res://codigo/mundo/bank_portal_acceptance.gd").new()
+	var checker = load("res://codigo/prototipos/banco/bank_portal_acceptance.gd").new()
 	await checker.run(game)
