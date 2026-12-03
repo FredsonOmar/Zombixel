@@ -96,6 +96,8 @@ func voice_checks() -> void:
 	check(voice.encode_pcm(PackedVector2Array([Vector2(-1, -1), Vector2.ZERO, Vector2.ONE])) == pcm, "mono PCM16 encode preserves endpoints")
 	check(voice.playback(2, pcm) == OK, "synthetic PCM enters real generator playback without capture")
 	check(voice.get_node_or_null("Voice_2") != null and voice.get_node("Voice_2").stream is AudioStreamGenerator, "playback uses AudioStreamGenerator")
+	check(voice.get_node_or_null("Voice_2") != null and voice.get_node("Voice_2").bus == &"Voz" and AudioServer.get_bus_index(&"Voz") > 0, "received voice routes through the configured project voice bus")
+	check(is_equal_approx(voice.proximity_gain(0.0), 1.0) and is_equal_approx(voice.proximity_gain(11.0), 0.5) and voice.proximity_gain(22.0) == 0.0, "local audio profile preserves the existing proximity gain curve")
 	voice.stop_capture()
 	check(not voice.capturing and not voice.transmitting, "explicit capture stop is safe before opt-in")
 	var key := InputEventKey.new()
@@ -124,6 +126,37 @@ func voice_checks() -> void:
 	voice.queue_free()
 	await process_frame
 	await synthetic_capture_check()
+	await voice_mix_check(script)
+
+func voice_mix_check(voice_script: GDScript) -> void:
+	var voice: Node = voice_script.new()
+	root.add_child(voice)
+	var master := AudioServer.get_bus_index(&"Master")
+	var capture := AudioEffectCapture.new()
+	capture.buffer_length = 0.5
+	var effect_index := AudioServer.get_bus_effect_count(master)
+	AudioServer.add_bus_effect(master, capture)
+	var samples := PackedVector2Array()
+	samples.resize(480)
+	samples.fill(Vector2(0.5, 0.5))
+	var pcm: PackedByteArray = voice.encode_pcm(samples)
+	var received := true
+	for _packet in range(5):
+		for peer in range(2, 5):
+			var result: Error = voice.playback(peer, pcm)
+			received = received and result == OK
+		OS.delay_msec(17)
+		await process_frame
+	OS.delay_msec(120)
+	var peak := 0.0
+	var captured := capture.get_buffer(capture.get_frames_available())
+	for frame in captured:
+		peak = maxf(peak, maxf(absf(frame.x), absf(frame.y)))
+	check(received and not voice.capturing, "three simultaneous synthetic peers reach playback without microphone consent")
+	check(peak > 0.7 and peak < 0.95, "actual master mix limits three overlapping voices below full scale")
+	voice.queue_free()
+	AudioServer.remove_bus_effect(master, effect_index)
+	await process_frame
 
 func synthetic_capture_check() -> void:
 	# Exercise actual AudioEffectCapture on a muted bus with synthetic playback,

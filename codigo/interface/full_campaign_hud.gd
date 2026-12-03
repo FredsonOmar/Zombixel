@@ -7,9 +7,12 @@ const INK := Color("e5e4cf")
 const MUTED := Color("a6b6a7")
 const GOLD := Color("ecc684")
 const NOTICE_DURATION_MSEC := 4000
-const ITEM_NAMES := {"food": "Comida", "water": "Água", "medicine": "Kit médico", "scrap": "Sucata", "ammo": "Munição", "cure": "Tratamento", "manual_combat": "Manual • combate", "manual_stealth": "Manual • furtividade", "manual_survival": "Manual • sobrevivência", "manual_workshop": "Manual • oficina", "radio": "Rádio portátil", "paper": "Papel", "pencil": "Lápis", "pen": "Caneta", "map": "Mapa", "bed": "Cama"}
-const TABS := {"inventory": "Mochila [I]", "stock": "Depósito", "craft": "Criação", "workshop": "Oficina", "network": "Equipe", "skills": "Habilidades [K]"}
-const TREES := {"combat": "Combate", "stealth": "Furtividade", "survival": "Sobrevivência", "workshop": "Oficina"}
+const Layout = preload("res://codigo/interface/campaign_hud_layout.gd")
+const Navigation = preload("res://codigo/interface/campaign_hud_navigation.gd")
+const Copy = preload("res://dados/interface/textos_hud_campanha.gd")
+const ITEM_NAMES := Copy.ITEM_NAMES
+const TABS := Copy.TABS
+const TREES := Copy.TREES
 
 class DestinationCompass extends Control:
 	var direction := Vector2.ZERO
@@ -101,11 +104,13 @@ var craft_map_button: Button
 var craft_materials: Label
 var craft_recipe_thumbnail: TextureRect
 var item_icons: Dictionary = {}
+var inventory_open_button: Button
 var map_settings_button: Button
 var minimap_orientation: OptionButton
 var _map_access_denied := false
 var details_visible := false
 var details_button: Button
+var close_button: Button
 var state_label: Label
 var ammo_label: Label
 var _last_notice_text := ""
@@ -124,6 +129,25 @@ var _ally_ids: Array[String] = []
 func _process(_delta: float) -> void:
 	if _built and world != null:
 		_refresh_notice()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _built or world == null or not event is InputEventJoypadButton:
+		return
+	var shortcut := Navigation.panel_shortcut(event, active_tab)
+	if not shortcut.is_empty():
+		get_viewport().set_input_as_handled()
+		if shortcut == "close":
+			close_panels()
+		else:
+			show_tab(shortcut)
+			if shortcut == "map" and active_tab == "map":
+				map_panel.start_controller()
+		return
+	if active_tab == "map" and map_panel != null and map_panel.handle_controller(event):
+		get_viewport().set_input_as_handled()
+	elif modal.visible and event.pressed and get_viewport().gui_get_focus_owner() == null:
+		_focus_modal()
+		get_viewport().set_input_as_handled()
 
 func _show_notice(text: String) -> void:
 	notice_label.text = text
@@ -146,7 +170,7 @@ func _refresh_notice() -> void:
 func _is_developer_mode() -> bool:
 	return world != null and world.has_method("is_developer_mode") and world.is_developer_mode()
 
-## Root routes F1; this presentation layer deliberately owns no key handler.
+## The campaign routes F1 to this presentation action.
 func set_details_visible(enabled: bool) -> void:
 	details_visible = enabled
 	refresh()
@@ -155,7 +179,7 @@ func toggle_details() -> void:
 	set_details_visible(not details_visible)
 
 func _refresh_details() -> void:
-	status_panel.size.y = 64 if details_visible else 32
+	status_panel.size.y = Layout.STATUS_EXPANDED_HEIGHT if details_visible else Layout.STATUS_COMPACT_HEIGHT
 	conditions_label.visible = details_visible
 	seed_label.visible = details_visible
 	help_panel.visible = details_visible
@@ -244,7 +268,7 @@ func _bar(at: Vector2, color: Color) -> ProgressBar:
 func _ready() -> void:
 	layer = 4
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	status_panel = _panel(self, Vector2.ZERO, Vector2(640, 32))
+	status_panel = _panel(self, Layout.STATUS.position, Layout.STATUS.size)
 	status_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for i in range(4):
 		var key: String = ["health", "hunger", "thirst", "stamina"][i]
@@ -264,11 +288,12 @@ func _ready() -> void:
 	seed_label.visible = false
 	details_button = _button(status_panel, Vector2(514, 3), Vector2(116, 25), "F1 detalhes", toggle_details)
 	details_button.add_theme_font_size_override("font_size", 10)
-	help_panel = _panel(self, Vector2(0, 320), Vector2(640, 40))
+	details_button.focus_mode = Control.FOCUS_NONE
+	help_panel = _panel(self, Layout.HELP.position, Layout.HELP.size)
 	help_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	help_panel.visible = false
-	help_label = _label(help_panel, Vector2(12, 3), Vector2(616, 35), "WASD mover • Shift correr • Ctrl agachar • Mouse mirar/tiro • Espaço golpe • R recarga\nF interagir • Q esquiva • E contexto • I mochila • M mapa • K habilidades • Esc pausa", 10)
-	notice_label = _label(self, Vector2(18, 294), Vector2(604, 22))
+	help_label = _label(help_panel, Vector2(12, 3), Vector2(616, 35), Copy.HELP_PLAY, 10)
+	notice_label = _label(self, Layout.NOTICE.position, Layout.NOTICE.size)
 	notice_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	notice_label.add_theme_color_override("font_color", GOLD)
 	notice_label.add_theme_constant_override("outline_size", 3)
@@ -290,19 +315,23 @@ func _ready() -> void:
 	compass.size = Vector2(40, 40)
 	compass.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	compass.visible = false
-	modal = _panel(self, Vector2(18, 80), Vector2(604, 234))
-	modal_title = _label(modal, Vector2(12, 3), Vector2(520, 20), "SOBREVIVENTE  /  O mundo continua ativo", 12)
-	_button(modal, Vector2(552, 3), Vector2(40, 23), "×", close_panels)
-	var index := 0
+	modal = _panel(self, Layout.MODAL.position, Layout.MODAL.size)
+	modal_title = _label(modal, Layout.TITLE.position, Layout.TITLE.size, "SOBREVIVENTE  /  O mundo continua ativo", 12)
+	close_button = _button(modal, Layout.CLOSE.position, Layout.CLOSE.size, "×", close_panels)
+	close_button.tooltip_text = Copy.CLOSE_TOOLTIP
+	var tab_index := 0
 	for tab in TABS:
-		nav_buttons[tab] = _button(modal, Vector2(12 + index * 97, 29), Vector2(93, 25), TABS[tab], show_tab.bind(tab))
-		nav_buttons[tab].add_theme_font_size_override("font_size", 10)
-		index += 1
+		var rect: Rect2 = Layout.tab_rect(tab_index)
+		var button := _button(modal, rect.position, rect.size, TABS[tab], show_tab.bind(tab))
+		button.add_theme_font_size_override("font_size", 10)
+		nav_buttons[tab] = button
+		tab_index += 1
+	Navigation.connect_tab_row(nav_buttons.values())
 	body = Control.new()
 	modal.add_child(body)
-	body.position = Vector2(12, 61)
-	body.size = Vector2(580, 144)
-	footer = _label(modal, Vector2(12, 211), Vector2(580, 19), "", 10)
+	body.position = Layout.PAGE.position
+	body.size = Layout.PAGE.size
+	footer = _label(modal, Layout.FOOTER.position, Layout.FOOTER.size, "", 10)
 	footer.add_theme_color_override("font_color", GOLD)
 	for tab in TABS:
 		var page := Control.new()
@@ -329,6 +358,7 @@ func _scroll(parent: Node, at: Vector2, dimensions: Vector2) -> VBoxContainer:
 	scroll.position = at
 	scroll.size = dimensions
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list.add_theme_constant_override("separation", 4)
@@ -374,13 +404,12 @@ func _build_craft() -> void:
 	var page: Control = pages.craft
 	var card := _panel(page, Vector2.ZERO, Vector2(580, 140))
 	craft_recipe_thumbnail = _item_icon(card, Vector2(8, 7), Vector2(98, 72), "res://assets/cartography/recipe.svg")
-	_label(card, Vector2(118, 7), Vector2(450, 23), "MAPA  /  cartografia pessoal", 13)
-	_label(card, Vector2(118, 32), Vector2(450, 20), "Papel + lápis OU caneta · criação instantânea", 11)
-	_label(card, Vector2(118, 52), Vector2(450, 18), "Quantidades finais em aberto; receita existente preservada.", 10)
+	_label(card, Vector2(118, 11), Vector2(450, 23), Copy.CRAFT_MAP_TITLE, 13)
+	_label(card, Vector2(118, 38), Vector2(450, 20), Copy.CRAFT_MAP_RECIPE, 11)
 	craft_materials = _label(card, Vector2(12, 75), Vector2(550, 18), "", 10)
-	_label(card, Vector2(12, 89), Vector2(355, 40), "Fabrique em qualquer lugar. Carregue o mapa\npara consultar e registrar suas anotações.", 10)
-	craft_map_button = _button(card, Vector2(387, 98), Vector2(180, 28), "Fabricar mapa", _invoke.bind("craft_map", []))
-	craft_map_button.tooltip_text = "O protótipo preserva a receita existente (1 papel + 1 lápis ou caneta). Quantidades finais ainda não definidas."
+	_label(card, Vector2(12, 103), Vector2(363, 20), Copy.CRAFT_MAP_USE, 10)
+	craft_map_button = _button(card, Vector2(387, 98), Vector2(180, 28), Copy.CRAFT_MAP_ACTION, _invoke.bind("craft_map", []))
+	craft_map_button.tooltip_text = Copy.CRAFT_MAP_TOOLTIP
 
 func _item_icon(parent: Node, at: Vector2, dimensions: Vector2, path: String) -> TextureRect:
 	var icon := TextureRect.new()
@@ -420,7 +449,7 @@ func _refresh_craft() -> void:
 		craft_map_button.disabled = s.permadead or s.health <= 0 or s.bag_count() >= s.capacity or _has_carried_map()
 		craft_map_button.text = "Mapa disponível ✓" if _has_carried_map() else "Fabricar mapa · DEV"
 	else:
-		craft_map_button.text = "Fabricar mapa"
+		craft_map_button.text = Copy.CRAFT_MAP_ACTION
 
 func _build_workshop() -> void:
 	var page: Control = pages.workshop
@@ -702,7 +731,7 @@ func show_tab(tab: String) -> void:
 	if tab == "map" and not _has_carried_map():
 		_refresh_notice()
 		_map_access_denied = true
-		_show_notice("Fabrique e carregue um mapa em Criação para consultar e registrar.")
+		_show_notice(Copy.MAP_REQUIRED)
 		refresh()
 		return
 	_map_access_denied = false
@@ -718,6 +747,12 @@ func show_tab(tab: String) -> void:
 		nav_buttons[key].modulate = GOLD if key == tab else Color.WHITE
 	panels_changed.emit(tab)
 	refresh()
+	if modal.visible:
+		_focus_modal()
+
+func _focus_modal() -> void:
+	var button: Button = nav_buttons.get(active_tab, close_button)
+	button.grab_focus()
 
 func close_panels() -> void:
 	_shelter_abandon_confirmation.clear()
@@ -979,17 +1014,24 @@ func _ensure_maps() -> void:
 	minimap = script.new()
 	add_child(minimap)
 	minimap.minimap = true
-	minimap.position = Vector2(527, 76)
-	minimap.size = Vector2(105, 105)
+	minimap.position = Layout.MINIMAP.position
+	minimap.size = Layout.MINIMAP.size
 	# Under menus, not on top of their controls. The shell stays available in play.
 	move_child(minimap, 0)
-	map_settings_button = _button(self, Vector2(605, 183), Vector2(27, 24), "⚙", show_tab.bind("settings"))
-	map_settings_button.tooltip_text = "Configurações do minimapa"
+	inventory_open_button = _button(self, Layout.INVENTORY.position, Layout.INVENTORY.size, Copy.INVENTORY_BUTTON, show_tab.bind("inventory"))
+	inventory_open_button.tooltip_text = Copy.INVENTORY_TOOLTIP
+	inventory_open_button.focus_mode = Control.FOCUS_NONE
+	inventory_open_button.add_theme_font_size_override("font_size", 10)
+	map_settings_button = _button(self, Layout.MAP_SETTINGS.position, Layout.MAP_SETTINGS.size, "⚙", show_tab.bind("settings"))
+	map_settings_button.tooltip_text = Copy.MAP_SETTINGS
+	map_settings_button.focus_mode = Control.FOCUS_NONE
 	map_panel = script.new()
 	add_child(map_panel)
-	map_panel.position = Vector2(12, 16)
-	map_panel.size = Vector2(616, 328)
-	_button(map_panel, Vector2(573, 3), Vector2(30, 23), "×", close_panels)
+	map_panel.position = Layout.PAPER_MAP.position
+	map_panel.size = Layout.PAPER_MAP.size
+	var exit_map := _button(map_panel, Layout.CLOSE_MAP.position, Layout.CLOSE_MAP.size, "×", close_panels)
+	exit_map.tooltip_text = Copy.CLOSE_TOOLTIP
+	exit_map.focus_mode = Control.FOCUS_NONE
 	if map_panel.has_signal("close_requested"):
 		map_panel.connect("close_requested", close_panels)
 
@@ -1041,6 +1083,7 @@ func _refresh_maps() -> void:
 		view.minute = world.session.minute
 		view.refresh()
 	minimap.visible = true
+	inventory_open_button.visible = active_tab.is_empty()
 	map_settings_button.visible = active_tab.is_empty()
 	map_panel.visible = active_tab == "map"
 	if minimap_orientation != null and model != null:
@@ -1049,23 +1092,23 @@ func _refresh_maps() -> void:
 func _refresh_help() -> void:
 	var record: Dictionary = world.local_record()
 	if world.finished:
-		help_label.text = "CAMPANHA ENCERRADA • [N] duas vezes: outra campanha do zero\nO checkpoint anterior é preservado • [F5] salvar encerramento"
+		help_label.text = Copy.HELP_ENDED
 	elif world.paused:
-		help_label.text = "PAUSADO • [Esc] continuar\nO tempo e as ameaças estão parados."
+		help_label.text = Copy.HELP_PAUSED
 	elif active_tab == "skills":
-		help_label.text = "HABILIDADES • campanha pausada • [K] ou [Esc] voltar\nQuatro árvores • role a lista • pré-requisitos, custo e manuais em cada habilidade"
+		help_label.text = Copy.HELP_SKILLS
 	elif record.get("status", "active") == "downed":
-		help_label.text = "CAÍDO • um aliado com kit deve manter [F] para reanimar\nDano ou afastamento interrompem a ajuda • o kit só é gasto na conclusão"
+		help_label.text = Copy.HELP_DOWNED
 	elif record.get("status", "active") == "waiting":
-		help_label.text = "AGUARDANDO RETORNO • [Enter] tentar voltar quando o local estiver livre\nO retorno está bloqueado por ameaça • aliados podem limpar a área"
+		help_label.text = Copy.HELP_WAITING
 	elif record.get("status", "active") == "dead":
-		help_label.text = "MORTE DEFINITIVA • este sobrevivente não pode retornar\nA campanha continua enquanto houver outro sobrevivente recuperável"
+		help_label.text = Copy.HELP_DEAD
 	elif record.get("sleeping", false):
-		help_label.text = "DORMINDO ATÉ A MANHÃ • [T] interromper • ameaças podem acordar você\nA infecção continua avançando; só o descanso no abrigo preserva fome e sede"
+		help_label.text = Copy.HELP_SLEEPING
 	elif active_tab.is_empty() and world.combat != null and world.combat.has_method("prompt"):
-		help_label.text = world.combat.prompt() + "\nWASD mover • Shift correr • Ctrl agachar • Mouse tiro/empurrão • F interagir • I mochila • M mapa • K habilidades"
+		help_label.text = world.combat.prompt() + Copy.HELP_WITH_COMBAT
 	else:
-		help_label.text = "WASD mover • Shift correr • Ctrl agachar • Mouse tiro/empurrão • Espaço golpe • R recarga\nF interagir • H abrigo • T dormir • Q/E combate • 1–4 usar • I mochila • O equipe • M mapa • K habilidades"
+		help_label.text = Copy.HELP_PLAY
 
 func refresh() -> void:
 	if not _built or world == null or world.session == null:
@@ -1102,9 +1145,10 @@ func refresh() -> void:
 	var minute := int(s.minute) % 1440
 	seed_label.text = "%02d:%02d\nSEED %s" % [minute / 60, minute % 60, seed_text]
 	_refresh_notice()
-	notice_label.position = Vector2(18, 64) if not active_tab.is_empty() else Vector2(18, 294)
+	var notice_rect: Rect2 = Layout.MODAL_NOTICE if not active_tab.is_empty() else Layout.NOTICE
+	notice_label.position = notice_rect.position
 	notice_label.add_theme_font_size_override("font_size", 10 if not active_tab.is_empty() else 11)
-	notice_label.size = Vector2(604, 12) if not active_tab.is_empty() else Vector2(604, 22)
+	notice_label.size = notice_rect.size
 	var warnings: Array[String] = []
 	for kind in ["melee", "firearm"]:
 		if not s.has_weapon(kind):

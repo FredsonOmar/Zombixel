@@ -20,6 +20,9 @@ static func target(root_: Vector3, tuft_height: float, samples: Array[Dictionary
             continue
         var away := Vector2(root_.x - foot.x, root_.z - foot.z)
         var distance_: float = away.length()
+        var weight: float = clampf(1.0 - maxf(0.0, distance_ - radius) / REACH, 0.0, 1.0)
+        if weight == 0.0:
+            continue
         var direction: Vector2
         if distance_ > 0.00001:
             direction = away / distance_
@@ -28,7 +31,6 @@ static func target(root_: Vector3, tuft_height: float, samples: Array[Dictionary
             direction = Vector2(movement.x, movement.z).normalized()
             if direction == Vector2.ZERO:
                 direction = previous.normalized()
-        var weight: float = clampf(1.0 - maxf(0.0, distance_ - radius) / REACH, 0.0, 1.0)
         weight = weight * weight * (3.0 - 2.0 * weight)
         var candidate: Vector2 = direction * MAX_ANGLE * weight
         if candidate.length_squared() > selected.length_squared():
@@ -50,28 +52,30 @@ static func exclude_capsules(point: Vector3, root_: Vector3, root_bound: float, 
     # interiors also stay on the outside, unlike per-vertex sphere projection.
     var nearby: int = 0
     var bottom: float = INF
+    var contact: Dictionary = {}
+    var distance_: float = 0.0
     for sample: Dictionary in samples:
         var foot: Vector3 = sample.foot
         if root_.y >= foot.y+float(sample.height) or root_.y+tuft_height <= foot.y: continue
-        if Vector2(root_.x-foot.x,root_.z-foot.z).length()>float(sample.radius)+tuft_height+root_bound: continue
+        var distance_to_root := Vector2(root_.x-foot.x,root_.z-foot.z).length()
+        if distance_to_root > float(sample.radius)+tuft_height+root_bound: continue
         nearby += 1
         bottom = minf(bottom,foot.y)
+        contact = sample
+        distance_ = distance_to_root
+    if nearby == 0:
+        return point
     if nearby>1:
         # One common half-space avoids conflicting sequential projections.
         point.y = minf(point.y,bottom)
         return point
-    for sample: Dictionary in samples:
-        var foot: Vector3 = sample.foot
-        var radius: float = sample.radius
-        if root_.y >= foot.y + float(sample.height) or root_.y + tuft_height <= foot.y:
-            continue
-        var away := Vector2(root_.x-foot.x,root_.z-foot.z)
-        if away.length()>radius+tuft_height+root_bound: continue
-        var direction: Vector2 = away.normalized()
-        var reach: float = maxf(0.0,away.length()-root_bound)
-        var normal := Vector3(direction.x*reach,-radius,direction.y*reach).normalized()
-        var center: Vector3 = foot+Vector3.UP*radius
-        var distance_: float = normal.dot(point-center)
-        if distance_ < radius:
-            point += normal*(radius-distance_)
+    var foot: Vector3 = contact.foot
+    var radius: float = contact.radius
+    var direction := Vector2(root_.x-foot.x,root_.z-foot.z).normalized()
+    var reach: float = maxf(0.0,distance_-root_bound)
+    var normal := Vector3(direction.x*reach,-radius,direction.y*reach).normalized()
+    var center: Vector3 = foot+Vector3.UP*radius
+    var gap: float = normal.dot(point-center)
+    if gap < radius:
+        point += normal*(radius-gap)
     return point

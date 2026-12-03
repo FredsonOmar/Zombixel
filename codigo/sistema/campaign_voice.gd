@@ -12,6 +12,7 @@ signal error_occurred(reason: String)
 signal capture_changed(enabled: bool)
 signal packet_sent(bytes: int, via_radio: bool)
 
+const AudioProfile = preload("res://dados/audio/perfil_voz.gd")
 const SAMPLE_RATE := 24000
 const FRAMES_PER_PACKET := 480
 const MAX_PEERS := 8
@@ -45,7 +46,7 @@ func start_capture() -> Error:
 	var index := AudioServer.bus_count - 1
 	AudioServer.set_bus_name(index, _bus_name)
 	_capture = AudioEffectCapture.new()
-	_capture.buffer_length = 0.12
+	_capture.buffer_length = AudioProfile.CAPTURE_BUFFER_SECONDS
 	AudioServer.add_bus_effect(index, _capture)
 	AudioServer.set_bus_mute(index, true)
 	_mic = AudioStreamPlayer.new()
@@ -106,7 +107,7 @@ func _process(_delta: float) -> void:
 	# Stale playback streams are bounded and discarded without touching capture.
 	var now := Time.get_ticks_msec()
 	for id in _speakers.keys():
-		if now - int(_last_audio[id]) > 2000:
+		if now - int(_last_audio[id]) > AudioProfile.SPEAKER_IDLE_MSEC:
 			_speakers[id].stop()
 			_speakers[id].queue_free()
 			_speakers.erase(id)
@@ -135,21 +136,28 @@ func _process(_delta: float) -> void:
 			break
 		packet_sent.emit(pcm.size(), radio)
 
+func proximity_gain(distance: float) -> float:
+	return clampf(1.0 - distance / AudioProfile.PROXIMITY_FALLOFF_METRES, 0.0, 1.0)
+
 func playback(peer_id: int, pcm: PackedByteArray, gain: float = 1.0) -> Error:
 	if not is_inside_tree() or peer_id <= 0 or not is_finite(gain) or pcm.is_empty() or pcm.size() > FRAMES_PER_PACKET * 2 or pcm.size() % 2:
 		return _fail(ERR_INVALID_DATA, "Invalid bounded PCM voice playback")
 	if not _speakers.has(peer_id):
 		if _speakers.size() >= MAX_PEERS:
 			return _fail(ERR_OUT_OF_MEMORY, "Too many voice speakers")
+		if AudioServer.get_bus_index(AudioProfile.VOICE_BUS) < 0:
+			return _fail(ERR_UNCONFIGURED, "Voice playback bus unavailable")
 		var player := AudioStreamPlayer.new()
 		player.name = "Voice_%d" % peer_id
+		player.bus = AudioProfile.VOICE_BUS
 		var generator := AudioStreamGenerator.new()
 		generator.mix_rate = SAMPLE_RATE
-		generator.buffer_length = 0.12
+		generator.buffer_length = AudioProfile.PLAYBACK_BUFFER_SECONDS
 		player.stream = generator
 		add_child(player)
 		player.play()
 		_speakers[peer_id] = player
+		_last_audio[peer_id] = Time.get_ticks_msec()
 	var output: AudioStreamGeneratorPlayback = _speakers[peer_id].get_stream_playback()
 	var frames := decode_pcm(pcm, gain)
 	if output == null or not output.can_push_buffer(frames.size()):

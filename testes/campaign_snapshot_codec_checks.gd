@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Codec = preload("res://codigo/sistema/campaign_snapshot_codec.gd")
+const Replication = preload("res://codigo/sistema/campaign_replication.gd")
 
 class MapModel extends RefCounted:
 	var document: Dictionary
@@ -99,7 +100,29 @@ func _run() -> void:
 	check(not Codec.credential_data_valid({"127.0.0.1:70000": record}), "out-of-range credential ports are rejected")
 	check(not Codec.credential_data_valid({"127.0.0.1:07777": record}), "non-canonical credential ports are rejected")
 	check(not Codec.credential_data_valid({"127.0.0.1:7777": {"identity": "ab", "token": record.token}}), "short credential identities are rejected")
+	_check_recipient_projection()
 	enemy.free()
 	restored.free()
 	print("RESULT ", JSON.stringify({"failed": failed, "passed": passed}))
 	quit(1 if not failed.is_empty() else 0)
+
+func _check_recipient_projection() -> void:
+	var campaign = load("res://codigo/sistema/campaign_state.gd").new()
+	campaign.setup(812)
+	var owner_id := "a".repeat(32)
+	var other_id := "b".repeat(32)
+	var owner: Dictionary = campaign.add_player(owner_id)
+	var other: Dictionary = campaign.add_player(other_id)
+	owner.session.xp = 9
+	other.session.xp = 25
+	var box: String = campaign.layout.containers.keys()[0]
+	campaign.set_position(owner_id, campaign.layout.containers[box].position)
+	var snapshot := Replication.build_for(campaign, owner_id, 2)
+	check(snapshot.identity == owner_id and snapshot.session.state.xp == 9 and snapshot.magazine == 2 and snapshot.personal_containers.has(box), "recipient projection includes only the owner's session and nearby private loot")
+	if snapshot.personal_containers.has(box):
+		snapshot.personal_containers[box].remaining.clear()
+		check(not owner.loot[box].remaining.is_empty() and not other.loot[box].remaining.is_empty(), "changing projected loot leaves both players' live ledgers intact")
+	check(Replication.read_header(snapshot, other_id, campaign.GENERATION_VERSION).is_empty() and not Replication.read_header(snapshot, owner_id, campaign.GENERATION_VERSION).is_empty(), "replica header accepts only its designated recipient")
+	var declared_owners := [other_id]
+	snapshot.ally_owners = declared_owners
+	check(Replication.read_allies(snapshot, campaign.layout, owner_id, []) != null and declared_owners == [other_id], "legacy ally defaults include the recipient without changing the received owner list")

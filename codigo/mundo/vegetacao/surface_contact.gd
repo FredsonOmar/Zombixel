@@ -52,10 +52,13 @@ static func segment_triangle(p: Vector3, q: Vector3, a: Vector3, b: Vector3, c: 
         distance_ = minf(distance_, pair[0].distance_to(pair[1]))
     return distance_
 
-static func clearance(vertices: PackedVector3Array, indices: PackedInt32Array, foot: Vector3, radius: float, height_: float) -> float:
+# When the caller only needs a threshold comparison, the first face below it is enough.
+static func clearance(vertices: PackedVector3Array, indices: PackedInt32Array, foot: Vector3, radius: float, height_: float, stop_below: float = -INF) -> float:
     var p: Vector3 = foot + Vector3.UP * radius
     var q: Vector3 = foot + Vector3.UP * (height_ - radius)
     var gap: float = INF
     for face in range(0, indices.size(), 3):
         gap = minf(gap, segment_triangle(p, q, vertices[indices[face]], vertices[indices[face + 1]], vertices[indices[face + 2]]) - radius)
+        if gap < stop_below:
+            return gap
     return gap

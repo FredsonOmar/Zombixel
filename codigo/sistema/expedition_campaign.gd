@@ -1,5 +1,7 @@
 extends "res://codigo/mundo/isometric_world_3d.gd"
 const CampaignSnapshotCodec = preload("res://codigo/sistema/campaign_snapshot_codec.gd")
+const CampaignReplication = preload("res://codigo/sistema/campaign_replication.gd")
+const CampaignIdentity = preload("res://codigo/sistema/campaign_identity.gd")
 ## Integrated presentation of the host-owned campaign. Legacy scenes stay unchanged.
 var seed_override: int = 0
 var automatic_persistence: bool = true
@@ -550,22 +552,10 @@ func _apply_command(identity: String, payload: Dictionary) -> void:
 	var owner: Node = contexts[identity].combat
 	var op: String = str(payload.get("op", ""))
 	if op == "minimap_orientation":
-		if record.get("connected", true) and record.status == "active" and payload.get("rotates") is bool:
-			record.map.minimap_rotates = payload.rotates
+		campaign.set_minimap_orientation(identity, payload.get("rotates"))
 		return
-	# Map annotations remain editable with the map open (and during a shared
-	# skills pause). The authenticated sender can replace only its own targets.
 	if op == "waypoints":
-		var points = payload.get("points")
-		var active = payload.get("active", -1)
-		if not record.get("connected", true) or record.status != "active" or not record.session.has_map() or not points is Array or points.size() > maxi(10, record.map.waypoints.size()): return
-		if not _bounded_integer(active, -1, points.size() - 1): return
-		var targets: Array[Vector2] = []
-		for point in points:
-			if not point is Vector2 or not point.is_finite() or not campaign.layout.bounds.has_point(point): return
-			targets.append(point)
-		record.map.waypoints = targets
-		record.map.active_destination = int(active)
+		campaign.update_waypoints(identity, payload.get("points"), payload.get("active", -1))
 		return
 	if op == "panel":
 		var tab: String = str(payload.get("tab", ""))
@@ -1465,7 +1455,7 @@ func _network_command(peer_id: int, payload: Dictionary) -> void:
 	_apply_command(str(network.peers[peer_id]), payload)
 
 func _credential_data_valid(data: Variant) -> bool:
-	return CampaignSnapshotCodec.credential_data_valid(data)
+	return CampaignIdentity.credential_data_valid(data)
 
 func load_saved_credentials() -> Error:
 	if not automatic_persistence: return OK
@@ -1496,29 +1486,8 @@ func _publish_snapshots() -> void:
 		if peer_id == 1: continue
 		var identity: String = network.peers[peer_id]
 		if not campaign.players.has(identity): continue
-		var record: Dictionary = campaign.players[identity]
-		var nearby: Array = []
-		for other: String in survivors:
-			if campaign.players[other].position.distance_to(record.position) < 160:
-				nearby.append({"identity": other, "position": survivors[other].position, "health": survivors[other].health, "status": campaign.players[other].status})
-		var infected: Array = []
-		for enemy: CharacterBody3D in enemies:
-			if enemy.position.distance_to(record.position) < 160: infected.append(_enemy_snapshot(enemy))
-		var finds: Array = []
-		for id: String in weapon_nodes:
-			var find: Node3D = weapon_nodes[id]
-			if not taken_weapons.has(id) and find.position.distance_to(record.position) < 160:
-				finds.append({"id": id, "kind": find.get_meta("kind"), "position": find.position})
-		var nearby_containers: Dictionary = {}
-		for id: String in campaign.layout.containers:
-			if campaign.layout.containers[id].position.distance_to(record.position) <= 180:
-				nearby_containers[id] = record.loot[id].duplicate(true)
-		var nearby_beds: Dictionary = {}
-		for id: String in campaign.beds:
-			if campaign.beds[id].position.distance_to(record.position) <= 180: nearby_beds[id] = campaign.beds[id].duplicate(true)
-		var state: Dictionary = {"personal_containers": nearby_containers, "weapon_finds": finds, "seed": campaign.layout.seed_value, "identity": identity, "minute": campaign.minute, "elapsed": campaign.elapsed_minutes, "ended": campaign.ended, "session": record.session.to_dict(), "map": _map_snapshot_payload(record.map), "magazine": contexts[identity].combat.magazine, "position": record.position, "status": record.status, "sleeping": record.sleeping, "survivors": nearby, "infected": infected, "shelter": campaign.shelter, "bags": campaign.bags, "barricades": campaign.barricades}
-		state.beds = nearby_beds
-		state.generation_version = campaign.layout.generation_version
+		var state := CampaignReplication.build_for(campaign, identity, contexts[identity].combat.magazine)
+		CampaignReplication.add_entities(state, campaign.players, survivors, enemies, weapon_nodes, taken_weapons)
 		state.shelter_context = _shelter_context_for(identity)
 		state.allies = allies.to_dict()
 		state.ally_owners = campaign.players.keys()
@@ -1526,28 +1495,11 @@ func _publish_snapshots() -> void:
 		var error: Error = network.send_snapshot(peer_id, state)
 		if error != OK: _show_notice("Falha na sincronização: " + error_string(error))
 
-const MAX_MAP_SNAPSHOT_BYTES: int = 16777216
-
-func _map_snapshot_payload(model: RefCounted) -> Dictionary:
-	return CampaignSnapshotCodec.map_snapshot_payload(model)
-
-func _map_snapshot_document(payload: Variant) -> Dictionary:
-	return CampaignSnapshotCodec.map_snapshot_document(payload)
-
-func _enemy_snapshot(enemy: CharacterBody3D) -> Dictionary:
-	return CampaignSnapshotCodec.enemy_snapshot(enemy)
-
-func _apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary) -> void:
-	CampaignSnapshotCodec.apply_enemy_snapshot(enemy, incoming)
-
 func _snapshot(state: Dictionary) -> void:
-	if authoritative or str(state.get("identity", "")) != local_identity: return
-	if not state.get("session") is Dictionary or not state.get("map") is Dictionary or not state.get("position") is Vector3: return
-	if not _bounded_integer(state.get("magazine"), 0, 4): return
-	var map_document: Dictionary = _map_snapshot_document(state.map)
-	if map_document.is_empty(): return
-	if not _bounded_integer(state.get("generation_version", 1), 1, campaign.GENERATION_VERSION): return
-	var generation: int = int(state.get("generation_version", 1))
+	if authoritative: return
+	var header := CampaignReplication.read_header(state, local_identity, campaign.GENERATION_VERSION)
+	if header.is_empty(): return
+	var generation: int = header.generation
 	if campaign.layout.seed_value != int(state.get("seed", 0)) or campaign.layout.generation_version != generation or not campaign.players.has(local_identity):
 		campaign.setup(int(state.seed), generation)
 		for node: Node in contexts.values(): node.queue_free()
@@ -1560,29 +1512,10 @@ func _snapshot(state: Dictionary) -> void:
 		enemy_context.identity = local_identity
 		enemy_context.player = player
 		enemy_context.combat = combat
+	var ally_candidate := CampaignReplication.read_allies(state, campaign.layout, local_identity, network.peers.values())
+	if ally_candidate == null or not CampaignReplication.apply_model(campaign, local_identity, state, header.map_document):
+		return
 	var record: Dictionary = local_record()
-	var ally_candidate = load("res://codigo/sistema/ally_travel_state.gd").new()
-	var ally_owners: Array = state.get("ally_owners", network.peers.values())
-	if ally_owners.size() > 8: return
-	for id: Variant in ally_owners:
-		if not network._hex(id, 32): return
-	if not ally_owners.has(local_identity): ally_owners.append(local_identity)
-	if state.has("allies"):
-		if not ally_candidate.from_dict(state.allies, campaign.layout, ally_owners): return
-	else: ally_candidate.setup(campaign.layout, ally_owners)
-	if not campaign.validate_personal_loot(state.get("personal_containers"), float(state.elapsed)): return
-	if record.session.apply_dict(state.session) != OK or record.map.apply_dict(map_document) != OK: return
-	if campaign.apply_personal_loot(local_identity, state.personal_containers, float(state.elapsed)) != OK: return
-	record.position = state.position
-	record.status = state.status
-	record.sleeping = state.sleeping
-	campaign.minute = state.minute
-	campaign.elapsed_minutes = state.elapsed
-	campaign.ended = state.ended
-	campaign.shelter = state.shelter
-	campaign.bags = state.bags
-	campaign.barricades = state.barricades
-	campaign.beds = state.get("beds", {}).duplicate(true)
 	_remote_shelter_context = state.get("shelter_context", {}).duplicate(true)
 	_remote_ally_context = state.get("ally_context", {}).duplicate(true)
 	allies = ally_candidate
@@ -1617,7 +1550,7 @@ func _snapshot(state: Dictionary) -> void:
 		if not existing_infected.has(id):
 			_spawn_enemy_record(id, incoming.position, str(incoming.kind), int(incoming.health))
 			existing_infected[id] = enemies.back()
-		_apply_enemy_snapshot(existing_infected[id], incoming)
+		CampaignSnapshotCodec.apply_enemy_snapshot(existing_infected[id], incoming)
 	for id: String in existing_infected:
 		if not visible_infected.has(id):
 			var enemy: CharacterBody3D = existing_infected[id]
@@ -1637,25 +1570,18 @@ func _snapshot(state: Dictionary) -> void:
 func _voice_request(peer_id: int, pcm: PackedByteArray, radio: bool) -> void:
 	if not authoritative or not network.peers.has(peer_id): return
 	var identity: String = network.peers[peer_id]
-	if not campaign.players.has(identity): return
-	var sender: Dictionary = campaign.players[identity]
-	if sender.status != "active": return
-	if radio:
-		if not sender.session.transmit_radio(float(pcm.size()) / 48000.0): return
+	if not campaign.authorize_voice(identity, radio, float(pcm.size()) / 48000.0): return
 	var audience: Array[int] = []
 	for target: int in network.peers:
-		if target == peer_id: continue
-		var listener: Dictionary = campaign.players[network.peers[target]]
-		if radio:
-			if listener.session.radio_ready(): audience.append(target)
-		elif listener.position.distance_to(sender.position) <= 18: audience.append(target)
+		if target != peer_id and campaign.can_hear_voice(network.peers[target], identity, radio):
+			audience.append(target)
 	network.route_voice(peer_id, pcm, radio, audience)
 
 func _voice_playback(peer_id: int, pcm: PackedByteArray, radio: bool) -> void:
 	var gain: float = 1.0
 	if not radio and network.peers.has(peer_id) and campaign.players.has(network.peers[peer_id]):
 		var distance: float = player.position.distance_to(campaign.players[network.peers[peer_id]].position)
-		gain = clampf(1.0 - distance / 22.0, 0.0, 1.0)
+		gain = voice.proximity_gain(distance)
 	voice.playback(peer_id, pcm, gain)
 
 func _session_closed(reason: String) -> void:

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Manifesto autoral dos assets 3D aprovados pelo usuario e autorizados a entrar na campanha. Fonte de verdade para a integracao: os .asset.json da biblioteca tem schema inconsistente (200+ nomes de campo) e nenhum marca aprovacao verdadeira, entao a aprovacao vem do journal e eh fixada aqui por SHA-256. Dimensoes em metros, eixo Z-up (Blender); no Godot a altura e o eixo Y.",
+  "note": "Manifesto dos assets 3D aprovados pelo usuário e autorizados a entrar na campanha. Cada entrada vincula a evidência de aprovação ao modelo por SHA-256. Dimensões em metros, eixo Z-up (Blender). No Godot, a altura é o eixo Y.",
   "entries": [
     {
       "id": "torre_agua",
@@ -23,6 +23,17 @@
       "triangles": 1164,
       "approved_on": "2026-11-04",
       "approval_evidence": "docs/context/JOURNAL.md - usuario respondeu 'sim'; hash conferido em 2026-11-30"
+    },
+    {
+      "id": "mercearia_sovietica",
+      "label": "Mercearia soviética",
+      "model": "res://assets/3d/mapas/environment_3d/soviet_grocery_store/mercearia_sovietica.scn",
+      "sha256": "7f9b1fae4275cedc9d7b87aee5369251bbffda0d3eac4a9ed2be6904bc782668",
+      "dimensions_m_z_up": [13.23, 8.92, 5.045],
+      "meshes": 148,
+      "triangles": 79792,
+      "approved_on": "2026-12-03",
+      "approval_evidence": "docs/main/PLANO_DE_TAREFAS.md (T09); output/validation/t09/user-approval.json"
     }
   ]
 }

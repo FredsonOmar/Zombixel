@@ -26,7 +26,9 @@ func _run() -> void:
 		_colocacao(layout)
 		_indexacao(layout)
 		_serializacao(layout)
-		await _residencia(layout)
+		for asset_id: String in ["torre_agua", "mercearia_sovietica", "passarela_metalica"]:
+			await _residencia(layout, asset_id)
+		await _footbridge_physics_checks(layout)
 	_compatibilidade()
 	_passarela()
 	_travessias_livres()
@@ -52,9 +54,6 @@ func _exclusao_vegetacao(layout: RefCounted, landmark: Dictionary) -> void:
 		"landmark_at encontra o marco no próprio centro: " + id)
 	var footprint: Vector2 = achado.get("footprint", Vector2.ZERO)
 	check(footprint.x > 0.5 and footprint.y > 0.5, "marco tem footprint em metros para excluir vegetação: " + id)
-	if id == "passarela_metalica":
-		check(footprint.x < footprint.y,
-			"footprint da passarela troca eixo pela rotação de 90 graus (%.2f x %.2f m)" % [footprint.x, footprint.y])
 	check(layout.landmark_at(centro + Vector2(600, 600)).is_empty(),
 		"landmark_at não encontra nada longe do marco: " + id)
 
@@ -65,39 +64,102 @@ func _compatibilidade() -> void:
 		antigo.generate(17321, version)
 		check(antigo.landmarks.is_empty(), "geração v%d não coloca marcos novos" % version)
 		check(not antigo.to_dict().has("landmarks"), "geração v%d não serializa marcos, preservando saves antigos" % version)
+	var anterior: RefCounted = modelo.new()
+	anterior.generate(17321, 4)
+	check(anterior.landmarks.map(func(marco: Dictionary): return marco.id) == ["torre_agua"],
+		"geração v4 preserva a torre como seu único marco")
+	check(anterior.to_dict().has("landmarks"), "geração v4 serializa marcos")
 	var atual: RefCounted = modelo.new()
 	atual.generate(17321)
-	check(atual.generation_version == 4, "nova campanha usa a geração v%d" % atual.generation_version)
-	check(not atual.landmarks.is_empty(), "geração v4 coloca marcos")
-	check(atual.to_dict().has("landmarks"), "geração v4 serializa marcos")
+	check(atual.generation_version == 6, "nova campanha usa a geração v%d" % atual.generation_version)
+	var v5: RefCounted = modelo.new()
+	v5.generate(17321, 5)
+	check(v5.landmarks.map(func(marco: Dictionary): return marco.id) == ["torre_agua", "mercearia_sovietica"],
+		"geração v5 preserva torre e mercearia sem acrescentar a passarela")
+	check(anterior.landmarks.size() == 1 and v5.landmarks.has(anterior.landmarks[0]),
+		"geração v5 preserva a posição da torre da v4")
+	check(atual.landmarks.slice(0, v5.landmarks.size()) == v5.landmarks, "geração v6 preserva as posições dos marcos da v5")
+	check(atual.to_dict().has("landmarks"), "geração v6 serializa marcos")
 
-## A passarela esta aprovada e continua no manifesto, mas NAO pode ser colocada:
-## com 9,4 m de tabuleiro ela nao atravessa o rio de 56 m, e po-la no vau raso
-## bloqueava a unica travessia a pe. world_layout_checks.gd faz uma capsula fisica
-## atravessar o vau em z=1536 e reprovou por causa disso. Coloca-la exige decisao
-## de arte; ver docs/main/ASSET_INTEGRATION.md.
+func _footbridge_physics_checks(layout: RefCounted) -> void:
+	var crossing: Dictionary = {}
+	for entry: Dictionary in layout.crossings:
+		if entry.type == "footbridge":
+			crossing = entry
+			break
+	check(not crossing.is_empty(), "campaign generates the metal footbridge crossing")
+	if crossing.is_empty():
+		return
+	var stream: Node3D = load("res://codigo/sistema/streamed_environment.gd").new()
+	stream.layout = layout
+	root.add_child(stream)
+	var body := CharacterBody3D.new()
+	body.floor_snap_length = 0.4
+	var collider := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.3
+	capsule.height = 1.7
+	collider.shape = capsule
+	collider.position.y = 0.85
+	body.add_child(collider)
+	root.add_child(body)
+	var center: Vector2 = crossing.rect.get_center()
+	var at := Vector3(center.x, 0.0, center.y)
+	stream.refresh(at, true)
+	await physics_frame
+	await physics_frame
+	var west := at - Vector3(11.0, 0.0, 0.0)
+	var east := at + Vector3(11.0, 0.0, 0.0)
+	body.position = west + Vector3.UP * 0.1
+	body.velocity = Vector3.ZERO
+	check(await _walk_footbridge(body, at + Vector3.UP * 0.8), "survivor capsule climbs the west ramp onto the metal deck")
+	check(await _walk_footbridge(body, east), "survivor capsule descends the east ramp onto the opposite bank")
+	check(await _walk_footbridge(body, west), "survivor capsule returns across the complete footbridge from the east")
+	body.position = west + Vector3(0.0, 0.1, 8.0)
+	body.velocity = Vector3.ZERO
+	for frame in range(120):
+		await physics_frame
+		body.velocity.x = 8.0
+		body.velocity.y -= 18.0 / 60.0
+		body.move_and_slide()
+	check(body.position.x < at.x - 4.0 and absf(body.position.y) < 0.1, "drainage channel blocks the capsule beside the footbridge")
+	var water_point := at + Vector3(0.0, 0.0, 8.0)
+	var ray := PhysicsRayQueryParameters3D.create(water_point - Vector3.UP * 0.05, water_point - Vector3.UP, 1)
+	ray.hit_from_inside = false
+	var bed: Dictionary = stream.get_world_3d().direct_space_state.intersect_ray(ray)
+	check(not bed.is_empty() and absf(bed.position.y + 0.65) < 0.03, "the streamed channel has a recessed bed below the water")
+	body.free()
+	stream.free()
+
+func _walk_footbridge(body: CharacterBody3D, target: Vector3) -> bool:
+	for frame in range(250):
+		await physics_frame
+		var direction := Vector2(target.x - body.position.x, target.z - body.position.z)
+		if direction.length() < 0.18 and absf(body.position.y - target.y) < 0.18:
+			body.velocity = Vector3.ZERO
+			return true
+		var pace := direction.limit_length(1.0) * 6.0
+		body.velocity = Vector3(pace.x, body.velocity.y - 18.0 / 60.0, pace.y)
+		body.move_and_slide()
+	print("WALK BLOCKED feet=%s target=%s" % [body.position, target])
+	return false
+
 func _passarela() -> void:
-	check(not Manifest.entry("passarela_metalica").is_empty(),
-		"passarela segue no manifesto como asset aprovado, apenas sem colocação")
-	var dims: Variant = Manifest.entry("passarela_metalica").get("dimensions_m_z_up", [0, 0, 0])
-	var comprimento := float(dims[0])
 	for seed_value in range(1, 25):
 		var layout: RefCounted = load("res://codigo/mundo/world_layout.gd").new()
 		layout.generate(seed_value)
-		var rio_largura := 0.0
-		for body: Dictionary in layout.water:
-			if str(body.get("type", "")) == "river":
-				rio_largura = body.rect.size.x
-		if rio_largura <= 0.0:
+		var channels: Array = layout.water.filter(func(body: Dictionary): return body.type == "drainage_channel")
+		var crossings: Array = layout.crossings.filter(func(crossing: Dictionary): return crossing.type == "footbridge")
+		check(channels.size() == 1 and crossings.size() == 1, "canal e travessia únicos na semente %d" % seed_value)
+		if channels.size() != 1 or crossings.size() != 1:
 			continue
-		var colocada := false
-		for landmark: Dictionary in layout.landmarks:
-			if str(landmark.get("asset_id", "")) == "passarela_metalica":
-				colocada = true
-		check(not colocada, "passarela não é colocada enquanto o vão não tiver decisão de arte")
-		print("NOTA passarela %.1f m versus rio %.1f m: cobre %.0f%% do vão — decisão de arte pendente"
-			% [comprimento, rio_largura, 100.0 * comprimento / rio_largura])
-		break
+		var channel: Dictionary = channels[0]
+		var crossing: Dictionary = crossings[0]
+		var center: Vector2 = channel.rect.get_center()
+		check(channel.rect.size.x == 8.0 and crossing.water == channel.id and crossing.rect.get_center() == center
+			and layout.landmark_at(center).get("id") == crossing.id and layout.passable(center)
+			and not layout.passable(center + Vector2(0.0, 8.0)),
+			"passarela ocupa o vão de 8 m e deixa o canal intransitável fora do tabuleiro na semente %d" % seed_value)
 
 ## Travessias são rotas de gameplay. Nenhum marco pode ocupar uma, senão a cápsula do
 ## jogador não atravessa — foi exatamente assim que a passarela no vau reprovou.
@@ -115,14 +177,14 @@ func _travessias_livres() -> void:
 			var footprint: Vector2 = landmark.get("footprint", Vector2(6, 6))
 			var rect := Rect2(Vector2(pos.x, pos.z) - footprint * 0.5, footprint).grow(1.0)
 			for crossing: Dictionary in layout.crossings:
-				if crossing.rect.intersects(rect):
+				if crossing.rect.intersects(rect) and not (crossing.type == "footbridge" and crossing.id == landmark.id):
 					bloqueadas += 1
 		check(bloqueadas == 0, "nenhum marco bloqueia travessia na semente %d" % seed_value)
 	check(verificados > 0, "invariante de travessia livre exercitado em sementes com travessias")
 
 func _manifesto() -> void:
 	var entries: Array = Manifest.entries()
-	check(entries.size() == 2, "manifesto lista os dois assets aprovados (obtido: %d)" % entries.size())
+	check(entries.size() == 3, "manifesto lista os três assets aprovados (obtido: %d)" % entries.size())
 	for item: Dictionary in entries:
 		var id := str(item.get("id", ""))
 		check(FileAccess.file_exists(str(item.get("model", ""))), "modelo presente no disco: " + id)
@@ -140,6 +202,13 @@ func _colocacao(layout: RefCounted) -> void:
 	for landmark: Dictionary in layout.landmarks:
 		by_asset[str(landmark.get("asset_id", ""))] = landmark
 	check(by_asset.has("torre_agua"), "torre de agua e um marco permanente do mundo")
+	check(by_asset.has("mercearia_sovietica"), "mercearia soviética é um marco permanente do mundo")
+	check(by_asset.has("passarela_metalica"), "passarela metálica é um marco permanente do mundo")
+	if by_asset.has("mercearia_sovietica"):
+		var pos: Vector3 = by_asset.mercearia_sovietica.position
+		var front := Vector2(pos.x, pos.z + 5.43)
+		check(layout.landmark_at(front).get("id", "") == "mercearia_sovietica",
+			"exclusão de vegetação cobre a escada adiante do pivô da mercearia")
 	for landmark: Dictionary in layout.landmarks:
 		var id := str(landmark.get("id", ""))
 		var pos: Vector3 = landmark.get("position", Vector3.ZERO)
@@ -175,23 +244,28 @@ func _serializacao(layout: RefCounted) -> void:
 	if data.has("landmarks"):
 		check(Array(data["landmarks"]).size() == layout.landmarks.size(), "save preserva a contagem de marcos")
 
-func _residencia(layout: RefCounted) -> void:
+func _residencia(layout: RefCounted, asset_id: String) -> void:
 	var stream: Node3D = load("res://codigo/sistema/streamed_environment.gd").new()
 	stream.layout = layout
 	root.add_child(stream)
 	var alvo: Dictionary = {}
 	for landmark: Dictionary in layout.landmarks:
-		if str(landmark.get("asset_id", "")) == "torre_agua":
+		if str(landmark.get("asset_id", "")) == asset_id:
 			alvo = landmark
+			break
 	if alvo.is_empty():
-		check(false, "marco da torre localizado para o teste de residencia")
+		check(false, "marco localizado para o teste de residencia: " + asset_id)
 		stream.queue_free()
 		return
 	var pos: Vector3 = alvo.position
+	var key: Vector2i = layout.chunk_key(Vector2(pos.x, pos.z))
+	if asset_id == "mercearia_sovietica":
+		stream.refresh(pos + Vector3(layout.CHUNK * 2.0, 0.0, 0.0), true)
+		check(not stream.chunks.has(key) and stream._pending_landmark_paths.has(asset_id),
+			"aproximação inicia leitura da mercearia antes de seu chunk entrar no raio")
 	stream.refresh(pos, true)
 	await process_frame
 	await process_frame
-	var key: Vector2i = layout.chunk_key(Vector2(pos.x, pos.z))
 	var chunk: Node3D = stream.chunks.get(key)
 	check(chunk != null, "chunk do marco foi construido pelo streaming")
 	if chunk == null:
@@ -209,8 +283,8 @@ func _residencia(layout: RefCounted) -> void:
 	var esperada := Manifest.height_m(str(alvo.get("asset_id", "")))
 	check(absf(altura - esperada) < maxf(1.0, esperada * 0.2),
 		"marco entra em escala real de metros (altura %.2f m, manifesto %.2f m)" % [altura, esperada])
-	stream.focus = Vector3(pos.x + 4000.0, 0, pos.z + 4000.0)
-	stream.refresh(Vector3(pos.x + 4000.0, 0, pos.z + 4000.0), true)
+	var distant: Vector2 = layout.bounds.position + Vector2.ONE * layout.CHUNK
+	stream.refresh(Vector3(distant.x, 0.0, distant.y), true)
 	await process_frame
 	check(not stream.chunks.has(key), "chunk do marco e liberado quando sai do raio de streaming")
 	stream.refresh(pos, true)

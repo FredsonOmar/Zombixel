@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Identity = preload("res://codigo/sistema/campaign_identity.gd")
 const MAX_MAP_SNAPSHOT_BYTES: int = 16777216
 
 static func _bounded_integer(value: Variant, minimum: int, maximum: int) -> bool:
@@ -59,19 +60,4 @@ static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary) -
 	enemy.status.visible = incoming.get("status_visible", enemy.infected_type != "special")
 
 static func credential_data_valid(data: Variant) -> bool:
-	if not data is Dictionary or data.size() > 1024: return false
-	var validator = load("res://codigo/sistema/campaign_network.gd").new()
-	var valid := true
-	for endpoint in data:
-		if not endpoint is String or endpoint.length() > 256:
-			valid = false
-			break
-		var split: int = endpoint.rfind(":")
-		var address: String = endpoint.substr(0, split) if split > 0 else ""
-		var port: String = endpoint.substr(split + 1)
-		var record = data[endpoint]
-		if not address.is_valid_ip_address() or not port.is_valid_int() or str(port.to_int()) != port or port.to_int() < 1 or port.to_int() > 65535 or not record is Dictionary or record.size() != 2 or not validator._hex(record.get("identity"), 32) or not validator._hex(record.get("token"), 64):
-			valid = false
-			break
-	validator.free()
-	return valid
+	return Identity.credential_data_valid(data)

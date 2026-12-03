@@ -280,8 +280,12 @@ func _stream_checks(layout: RefCounted) -> void:
 	check(not body.get_world_3d().direct_space_state.intersect_ray(query).is_empty(), "hospital facade retains real collision with cutaway enabled")
 	await _capture_world(stream)
 	stream.refresh(origin + Vector3(0, 0, 30))
-	check(building_node.get_node("Roof").visible, "leaving the interior restores the exterior roof without disabling collision")
+	check(stream.building_nodes.hospital == building_node and building_node.get_node("Roof").visible,
+		"leaving the interior restores the roof on the same resident building without disabling collision")
 	body.free()
+	var hospital_key: Vector2i = layout.chunk_key(Vector2(origin.x, origin.z))
+	var terrain: MeshInstance3D = stream.chunks[hospital_key].get_node("Terrain")
+	var terrain_arrays: Array = terrain.mesh.surface_get_arrays(0)
 	var positions: Array[Vector3] = layout.returns.duplicate()
 	stream.refresh_many(positions, true)
 	await physics_frame
@@ -292,10 +296,15 @@ func _stream_checks(layout: RefCounted) -> void:
 		supported = supported and not stream.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 	check(stream.chunks.size() == 72 and supported, "eight distant survivors including disconnected ones simultaneously retain nine chunks and solid ground each")
 	print("WORLD STREAM eight_survivors chunks=%d nodes=%d" % [stream.chunks.size(), stream.find_children("*", "", true, false).size()])
-	stream.refresh(layout.hospital.position, true)
+	stream.refresh(layout.hospital.position)
 	await physics_frame
 	await physics_frame
 	check(stream.chunks.size() == 9 and stream.building_nodes.has("hospital"), "returning focus unloads remote chunks and reconstructs the hospital")
+	var previous_chunk: WeakRef = weakref(stream.chunks[hospital_key])
+	stream.refresh(layout.hospital.position, true)
+	terrain = stream.chunks[hospital_key].get_node("Terrain")
+	check(previous_chunk.get_ref() == null and terrain.mesh.surface_get_arrays(0) == terrain_arrays,
+		"forcing a restart in the same chunk frees the old node and rebuilds identical terrain")
 	await _water_physics_checks(layout, stream)
 	var empty_positions: Array[Vector3] = []
 	stream.refresh_many(empty_positions, true)

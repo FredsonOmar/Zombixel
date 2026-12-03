@@ -22,6 +22,18 @@ func gap(field, foot: Vector3, radius: float, height_: float) -> float:
     return minimum
 func run() -> void:
     create_timer(120,true).timeout.connect(func(): push_error("GRASS EXCLUSION TIMEOUT"); quit(1))
+    var triangles := PackedVector3Array([
+        Vector3(0.12, 0.3, -0.2), Vector3(0.12, 0.6, -0.2), Vector3(0.12, 0.3, 0.2),
+        Vector3(-0.2, 0.4, -0.2), Vector3(0.2, 0.4, -0.2), Vector3(0, 0.4, 0.2),
+    ])
+    var faces := PackedInt32Array([0, 1, 2, 3, 4, 5])
+    var margin := 0.0008
+    var exact_gap := Contact.clearance(triangles, faces, Vector3.ZERO, 0.24, 0.8)
+    var blocked_gap := Contact.clearance(triangles, faces, Vector3.ZERO, 0.24, 0.8, margin)
+    check(exact_gap < blocked_gap and blocked_gap < margin, "threshold search detects contact early while exact clearance still checks every face")
+    var raised_foot := Vector3.UP * 2.0
+    var clear_gap := Contact.clearance(triangles, faces, raised_foot, 0.24, 0.8)
+    check(clear_gap >= margin and Contact.clearance(triangles, faces, raised_foot, 0.24, 0.8, margin) == clear_gap, "threshold search preserves the exact gap when every face clears the capsule")
     var field = Field.new()
     root.add_child(field)
     var poses: Array[Transform3D] = []

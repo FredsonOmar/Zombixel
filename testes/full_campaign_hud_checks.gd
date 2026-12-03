@@ -113,6 +113,7 @@ func run() -> void:
 	check(not world.paused and not world.map_open and not world.skills_open, "HUD never silently sets root pause or map flags")
 	hud.close_panels()
 	check(not hud.modal.visible and changes.back() == "", "closing panels restores unobscured view and notifies root")
+	await _test_controller_navigation(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -297,6 +298,59 @@ func click_position(at: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT) -> voi
 		event.pressed = pressed
 		root.push_input(event, true)
 		await process_frame
+
+func tap_controller(button: JoyButton) -> void:
+	for pressed: bool in [true, false]:
+		var event := InputEventJoypadButton.new()
+		event.button_index = button
+		event.pressed = pressed
+		root.push_input(event, true)
+		await process_frame
+
+func _test_controller_navigation(hud, world) -> void:
+	await click_control(hud.inventory_open_button)
+	check(hud.active_tab == "inventory", "mouse opens the backpack directly from the compact HUD")
+	hud.close_panels()
+	await tap_controller(JOY_BUTTON_START)
+	check(hud.active_tab == "inventory" and root.gui_get_focus_owner() == hud.nav_buttons.inventory, "controller Menu opens backpack with visible initial tab focus")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	var focused: Control = root.gui_get_focus_owner()
+	check(focused != null and hud.pages.inventory.is_ancestor_of(focused), "controller directional input reaches backpack actions below the tab row")
+	await tap_controller(JOY_BUTTON_B)
+	await tap_controller(JOY_BUTTON_START)
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(root.gui_get_focus_owner() == hud.nav_buttons.stock, "directional input moves focus to the next tab")
+	await tap_controller(JOY_BUTTON_A)
+	check(hud.active_tab == "stock", "controller confirmation opens the focused tab")
+	await tap_controller(JOY_BUTTON_B)
+	check(hud.active_tab.is_empty() and root.gui_get_focus_owner() == null, "controller Back closes the modal and releases its focus")
+	await tap_controller(JOY_BUTTON_Y)
+	check(hud.active_tab.is_empty() and hud.notice_label.text.begins_with("Fabrique e carregue"), "controller map shortcut preserves carried-map requirement")
+	world.session.inventory.map = 1
+	hud.refresh()
+	await tap_controller(JOY_BUTTON_Y)
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	await tap_controller(JOY_BUTTON_A)
+	check(hud.active_tab == "map" and hud.map_panel.has_pending_destination and world.map_model.waypoints.is_empty(), "controller selects a map point before saving it")
+	await tap_controller(JOY_BUTTON_A)
+	check(world.map_model.waypoints.size() == 1, "second controller confirmation creates one personal waypoint")
+	await tap_controller(JOY_BUTTON_X)
+	check(world.map_model.waypoints.is_empty(), "controller removes the mark near its cursor")
+	for index in range(10):
+		world.map_model.add_waypoint(Vector2(-3000 + index * 500, -3200))
+	var original: Vector2 = world.map_model.waypoints[1]
+	await tap_controller(JOY_BUTTON_A)
+	await tap_controller(JOY_BUTTON_A)
+	check(hud.map_panel.replacement_pending, "controller opens the replacement choice at the ten-mark limit")
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	await tap_controller(JOY_BUTTON_A)
+	check(world.map_model.waypoints.size() == 10 and world.map_model.waypoints[1] != original and not hud.map_panel.replacement_pending, "controller replaces the selected mark without increasing the limit")
+	while not world.map_model.waypoints.is_empty():
+		world.map_model.remove_waypoint(world.map_model.waypoints.size() - 1)
+	await tap_controller(JOY_BUTTON_B)
+	check(hud.active_tab.is_empty() and not hud.map_panel.visible and not world.paused, "controller exits map without assuming root simulation ownership")
+	world.session.inventory.map = 0
+	hud.refresh()
 
 func _test_input_and_restart(hud, world) -> void:
 	hud.show_tab("stock")

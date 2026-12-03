@@ -4,7 +4,7 @@ extends RefCounted
 const SIZE: float = 8192.0
 const CHUNK: float = 128.0
 const FLOOR_HEIGHT: float = 3.2
-const GENERATION_VERSION: int = 4
+const GENERATION_VERSION: int = 6
 const CATALOG: Dictionary = {
 	"house": {"size": Vector2(22, 20), "floors": 1, "title": "Casa com quintal",
 		"rooms": [["living", Rect2(-9, 0, 18, 8)], ["kitchen", Rect2(-9, -8, 8, 7)], ["bedroom", Rect2(1, -8, 8, 7)]]},

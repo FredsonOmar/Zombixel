@@ -2,6 +2,7 @@ extends RefCounted
 ## Shared host authority. Presentation/physics/network belong to the parent world.
 const RATE := 1.5
 const MAX_PLAYERS := 8
+const PROXIMITY_VOICE_REACH := 18.0
 const GENERATION_VERSION: int = preload("res://codigo/mundo/world_layout.gd").GENERATION_VERSION
 var layout
 var players: Dictionary = {}
@@ -661,6 +662,42 @@ func _near(a: Vector3, b: Vector3, reach: float = 2.5) -> bool:
 func _active(identity: String) -> bool:
 	return not ended and players.has(identity) and players[identity].status == "active" and not players[identity].session.permadead
 
+func set_minimap_orientation(identity: String, rotates: Variant) -> void:
+	if not players.has(identity):
+		return
+	var record: Dictionary = players[identity]
+	if record.get("connected", true) and record.status == "active" and rotates is bool:
+		record.map.minimap_rotates = rotates
+
+## Map annotations are allowed while consulting the map or paused in skills.
+func update_waypoints(identity: String, points: Variant, active: Variant) -> void:
+	if not players.has(identity):
+		return
+	var record: Dictionary = players[identity]
+	if not record.get("connected", true) or record.status != "active" or not record.session.has_map():
+		return
+	if not points is Array or points.size() > maxi(10, record.map.waypoints.size()) or not _whole(active, -1, points.size() - 1):
+		return
+	var targets: Array[Vector2] = []
+	for point in points:
+		if not point is Vector2 or not point.is_finite() or not layout.bounds.has_point(point):
+			return
+		targets.append(point)
+	record.map.waypoints = targets
+	record.map.active_destination = int(active)
+
+func authorize_voice(identity: String, via_radio: bool, duration: float) -> bool:
+	if not players.has(identity) or players[identity].status != "active":
+		return false
+	return not via_radio or players[identity].session.transmit_radio(duration)
+
+func can_hear_voice(listener: String, speaker: String, via_radio: bool) -> bool:
+	if not players.has(listener) or not players.has(speaker):
+		return false
+	if via_radio:
+		return players[listener].session.radio_ready()
+	return players[listener].position.distance_to(players[speaker].position) <= PROXIMITY_VOICE_REACH
+
 func _observe_box(identity: String, id: String) -> void:
 	# Only the actor's own completed interaction records loot knowledge.
 	# Nearby allies discover POIs independently, never this mutable loot ledger.
@@ -729,10 +766,14 @@ func loot(identity: String, container_id: String) -> Dictionary:
 	if not _active(identity) or not players[identity].connected or not _near(players[identity].position, layout.containers[container_id].position):
 		return result
 	var session = players[identity].session
-	for kind in box.remaining.keys():
-		var count: int = session.add_item(kind, int(box.remaining[kind]))
+	var priority: Array[String] = session.first_map_loot_priority(box.remaining)
+	var loot_order: Array = priority + box.remaining.keys()
+	for index: int in loot_order.size():
+		var kind: String = loot_order[index]
+		var available: int = int(box.remaining.get(kind, 0))
+		var count: int = session.add_item(kind, 1 if index < priority.size() else available)
 		if count > 0:
-			result.taken[kind] = count
+			result.taken[kind] = int(result.taken.get(kind, 0)) + count
 			box.remaining[kind] -= count
 			if box.remaining[kind] == 0:
 				box.remaining.erase(kind)

@@ -43,7 +43,7 @@ func _run() -> void:
 
 func _persistence_checks() -> void:
 	var model: GDScript = load("res://codigo/sistema/campaign_state.gd")
-	for version: int in [1, 2, 3, 4]:
+	for version: int in [1, 2, 3, 4, 5, 6]:
 		var campaign = model.new()
 		campaign.setup(17321, version)
 		campaign.add_player("survivor")
@@ -53,7 +53,7 @@ func _persistence_checks() -> void:
 		parser.parse(JSON.stringify(document, "", true, true))
 		check(restored.apply_dict(parser.data) == OK and restored.layout.generation_version == version and var_to_str(restored.layout.to_dict()) == var_to_str(campaign.layout.to_dict()), "JSON campaign reload preserves exact world generation v%d" % version)
 		var before: String = var_to_str(restored.to_dict())
-		for invalid: Variant in [0, 5, 1.5, true, "2"]:
+		for invalid: Variant in [0, 7, 1.5, true, "2"]:
 			var malformed: Dictionary = document.duplicate(true)
 			malformed.layout["generation_version"] = invalid
 			check(restored.apply_dict(malformed) == ERR_INVALID_DATA and var_to_str(restored.to_dict()) == before, "invalid generation is rejected atomically v%d value %s" % [version, str(invalid)])

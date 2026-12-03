@@ -1,0 +1,11 @@
+{
+  "user_response": "sim",
+  "approved_on": "2026-12-03",
+  "source_sha256": "90eccfe7845d8547e0fe37f3b3ada63b9a4bc16bb44f08bdb92dbff6e431b7eb",
+  "views": {
+    "01-fachada.png": "58a01c034bcf31c8ecd3b0911f833cc2fda5587cdd1a3129e12e387fa1f9a47e",
+    "02-entrada-corrimaos.png": "10882700800c5b01a210233c0c2468e1d8b563eaf64e5b9b874b93eb08dfe89d",
+    "03-beiral-esquerdo.png": "9ca7e5bdd543bfa0358a33f4c7260c46f8fdd68463a7aa072f86c773f0dad8de",
+    "04-beiral-direito.png": "eea8279c92ec8d0a604eedf2b7a2014af63be7bb0d1dd049b80a263e4ecf645e"
+  }
+}

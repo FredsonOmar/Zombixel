@@ -32,6 +32,7 @@ signal error_occurred(reason: String)
 signal identity_ready(identity: String)
 signal credentials_changed
 
+const Identity = preload("res://codigo/sistema/campaign_identity.gd")
 const MAX_PLAYERS := 8
 const MAX_COMMAND_BYTES := 4096
 const MAX_SNAPSHOT_BYTES := 196608
@@ -534,12 +535,7 @@ func _secure_equal(expected: String, actual: Variant) -> bool:
 	return _hex(actual, 64) and _crypto.constant_time_compare(expected.to_utf8_buffer(), String(actual).to_utf8_buffer())
 
 func _hex(value: Variant, length: int) -> bool:
-	if not value is String or value.length() != length:
-		return false
-	for c in value:
-		if not c in "0123456789abcdef":
-			return false
-	return true
+	return Identity.is_hex(value, length)
 
 func _fail(code: Error, reason: String) -> Error:
 	last_error = reason

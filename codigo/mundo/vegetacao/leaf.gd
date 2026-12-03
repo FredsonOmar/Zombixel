@@ -80,7 +80,7 @@ func _vertices(bend: float) -> PackedVector3Array:
         out.append(hinge * (CANONICAL * vertex))
     return out
 
-func _gap(bend: float, foot: Vector3, radius: float, height_: float) -> float:
+func _gap(bend: float, foot: Vector3, radius: float, height_: float, stop_below: float = -INF) -> float:
     var axis: Vector3 = Vector3(foot.x, clampf(_world_pose.origin.y, foot.y + radius, foot.y + height_ - radius), foot.z)
     var lower: float = _world_pose.origin.distance_to(axis) - radius - _support
     if lower >= MARGIN:
@@ -88,7 +88,7 @@ func _gap(bend: float, foot: Vector3, radius: float, height_: float) -> float:
     var points := PackedVector3Array()
     for vertex: Vector3 in _vertices(bend):
         points.append(_world_pose * vertex)
-    return Surface.clearance(points, _indices, foot, radius, height_)
+    return Surface.clearance(points, _indices, foot, radius, height_, stop_below)
 
 func advance(delta: float, world_pose: Transform3D, actor_foot: Vector3, radius: float, height_: float, present: bool) -> Dictionary:
     assert(delta > 0.0 and delta <= 0.1)
@@ -98,8 +98,9 @@ func advance(delta: float, world_pose: Transform3D, actor_foot: Vector3, radius:
     _prior_velocity = velocity
     _world_pose = world_pose
     var orientation: Basis = world_pose.basis.orthonormalized()
-    var local_velocity: Vector3 = CANONICAL.inverse() * (orientation.inverse() * velocity)
-    var local_acceleration: Vector3 = CANONICAL.inverse() * (orientation.inverse() * acceleration)
+    var inverse_orientation := orientation.inverse()
+    var local_velocity: Vector3 = CANONICAL.inverse() * (inverse_orientation * velocity)
+    var local_acceleration: Vector3 = CANONICAL.inverse() * (inverse_orientation * acceleration)
     var gap: float = _gap(_blade.state[0], actor_foot, radius, height_) if present else INF
     if present and gap < 0.15:
         _exposure = maxf(_exposure, clampf(1.0 - gap / 0.15, 0.0, 1.0))
@@ -121,10 +122,10 @@ func advance(delta: float, world_pose: Transform3D, actor_foot: Vector3, radius:
             var lower: float = selected
             for i in range(1, 17):
                 var upper: float = lerpf(selected, _contact_side * MAX_BEND, float(i) / 16.0)
-                if _gap(upper, actor_foot, radius, height_) >= MARGIN:
+                if _gap(upper, actor_foot, radius, height_, MARGIN) >= MARGIN:
                     for search: int in 12:
                         var middle: float = (lower + upper) * 0.5
-                        if _gap(middle, actor_foot, radius, height_) >= MARGIN:
+                        if _gap(middle, actor_foot, radius, height_, MARGIN) >= MARGIN:
                             upper = middle
                         else:
                             lower = middle
@@ -140,10 +141,10 @@ func advance(delta: float, world_pose: Transform3D, actor_foot: Vector3, radius:
                 var alternative_side: float = -_contact_side
                 for i in range(1, 17):
                     var upper: float = lerpf(selected, alternative_side * MAX_BEND, float(i) / 16.0)
-                    if _gap(upper, actor_foot, radius, height_) >= MARGIN:
+                    if _gap(upper, actor_foot, radius, height_, MARGIN) >= MARGIN:
                         for search: int in 12:
                             var middle: float = (lower + upper) * 0.5
-                            if _gap(middle, actor_foot, radius, height_) >= MARGIN:
+                            if _gap(middle, actor_foot, radius, height_, MARGIN) >= MARGIN:
                                 upper = middle
                             else:
                                 lower = middle
@@ -161,7 +162,7 @@ func advance(delta: float, world_pose: Transform3D, actor_foot: Vector3, radius:
                     for candidate: Vector2 in [Vector2(0, magnitude), Vector2(0, -magnitude), Vector2(magnitude, 0), Vector2(-magnitude, 0), Vector2(magnitude, magnitude), Vector2(magnitude, -magnitude), Vector2(-magnitude, magnitude), Vector2(-magnitude, -magnitude)]:
                         _hinge[0] = candidate.x
                         _hinge[2] = candidate.y
-                        var candidate_gap: float = _gap(selected, actor_foot, radius, height_)
+                        var candidate_gap: float = _gap(selected, actor_foot, radius, height_, MARGIN)
                         if candidate_gap >= MARGIN:
                             _hinge[1] = 0.0
                             _hinge[3] = 0.0
@@ -178,7 +179,7 @@ func advance(delta: float, world_pose: Transform3D, actor_foot: Vector3, radius:
                 # Keep bounded visible deformation, but expose true infeasibility.
                 _blade.state[0] = _contact_side * MAX_BEND
                 selected = _blade.state[0]
-        gap = _gap(selected, actor_foot, radius, height_)
+            gap = _gap(selected, actor_foot, radius, height_)
     elif settled():
         _contact_side = 0.0
     _upload(_vertices(selected))

@@ -24,7 +24,7 @@ Reconstrução. O checklist original se perdeu junto com `docs/main/`.
 |---|---|
 | Cena principal abre | OK — `res://cenas/principal/expedition_campaign.tscn` |
 | Mundo procedural 8192×8192 m, chunks de 128 m | OK |
-| Geração de mundo | v4 — v4 acrescenta marcos; v1-v3 regeneram o mundo antigo sem marcos |
+| Geração de mundo | v6 acrescenta o canal e a passarela. v1–v5 regeneram a geografia de suas versões |
 | Saves anteriores à v4 | OK — não serializam `landmarks`, então `_equivalent()` continua batendo |
 | Streaming libera e reconstrói chunks | OK |
 | Save/load com marcos preservados | OK — `to_dict()` serializa `landmarks` |
@@ -40,8 +40,8 @@ Reconstrução. O checklist original se perdeu junto com `docs/main/`.
 | Biblioteca no disco | 286 GLBs, 216 sidecars |
 | Aprovados e verificados por hash | 3 (torre, passarela, espingarda) |
 | Integrados na campanha | 1 (torre d'água) — 45 verificações, zero falhas |
-| Passarela metálica | **NÃO COLOCADA** — 9,4 m não atravessam o rio de 56 m; no vau, bloqueava a travessia a pé e reprovou `world_layout_checks` |
-| Travessias livres de marcos | OK — invariante em `_clear_landmark_site()` e `_travessias_livres()` |
+| Passarela metálica | O modelo aprovado atravessa o canal de 8 m com rampas nas duas margens |
+| Travessias livres de obstruções | Os demais marcos ficam fora das travessias. A passarela coincide com a faixa de circulação do canal |
 | Vegetação excluída do footprint dos marcos | OK — `landmark_at()`, mesmo contrato de `building_at()` |
 | `.import` de GLB no projeto fonte | **NÃO** — revertidos; runtime usa `GLTFDocument`, que não depende deles |
 | Espingarda over-under | Fora — mãos/personagem fora da entrega original |

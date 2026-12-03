@@ -157,62 +157,36 @@ qualquer asset novo adicionado ao manifesto precisa seguir a mesma rota. Se o
 bloqueio do `--import` for resolvido, vale migrar para `load()`.
 
 
-## Decisão pendente: a passarela não atravessa o rio
+## Passarela metálica sobre o canal
 
-**Este é um problema real, e já causou uma regressão de gameplay.** A passarela tem
-9,4 m de comprimento (`dimensions_m_xyz_z_up: [9.4, 2.45, 1.885]`). O rio gerado por
-`world_layout.gd` tem **56 m** de largura (`Rect2(river_x - 28, -4096, 56, SIZE)`).
+O modelo aprovado tem 9,4 m de comprimento e 8 m entre as faces internas dos
+apoios. A geração v6 reserva um lote livre na vila residencial para um canal
+de drenagem de 8 m por 48 m. Os apoios ficam nas margens e duas rampas de 4 m
+ligam o terreno ao tabuleiro a 0,80 m.
 
-**A passarela NÃO está colocada no mundo, e não deve estar enquanto isto não for
-resolvido.** A primeira implementação a colocava no centro do vau raso
-(`river_ford`), e isso reprovou `world_layout_checks.gd`: aquela suíte faz uma
-cápsula física (raio 0,3 m, altura 1,7 m) atravessar o vau em `z = 1536` de
-`rx - 42` até `rx + 42`, e a passarela com colisão bloqueava a única travessia a
-pe do rio. Não era só um problema visual — era regressão de gameplay.
+O streamer recorta o terreno sob a água e usa o tabuleiro do GLB como piso
+da travessia. A barreira do canal deixa livre somente a faixa da passarela.
+A exceção de colocação vale para o marco associado à sua própria travessia.
 
-Como 9,4 m não atravessam 56 m em nenhuma posição, não existe colocação coerente
-sobre o rio. A passarela segue aprovada e listada no manifesto, mas sem
-colocação. Opções, todas dependendo de decisão de arte:
-
-1. Produzir uma passarela mais longa, ou um conjunto de vãos modulares
-2. Estreitar o rio, ou gerar um curso d'água menor especificamente para ela
-3. Reposicionar como píer/passadiço na margem do Lago do Cedro, onde não precisa
-   atravessar nada — 9,4 m funcionam bem como trecho de margem
-
-Para impedir a reintrodução do defeito, ficaram dois invariantes:
-`_clear_landmark_site()` rejeita qualquer candidato sobre uma travessia
-(`_on_crossing()`), e `_travessias_livres()` na suíte verifica em várias sementes
-que nenhum marco intersecta o retângulo de nenhuma travessia. Precisa de
-decisão antes de qualquer aceite visual.
+O Rio das Pedras tem 56 m de largura. A tentativa anterior de colocar a
+passarela no vau em `z = 1536` bloqueava a passagem da cápsula. A regressão
+continua a percorrer a ponte e o vau originais e também testa subida, descida,
+retorno e bloqueio lateral no novo canal.
 
 ## A mercearia soviética
 
-Caso separado, e mais difícil que os dois GLBs:
+O usuário aprovou as quatro vistas no Godot em 2026-12-03. A entrega no diretório
+`assets/3d/mapas/environment_3d/soviet_grocery_store/` usa a cena nativa
+`mercearia_sovietica.scn` e o sidecar `mercearia_sovietica.asset.json`. A compressão
+sem perdas com deduplicação levou o arquivo de 258,5 MB a 121,0 MB, preservando
+geometria, shaders, pixels e mipmaps, animações da porta e o WAV da campainha.
 
-- É um `.scn` binário Godot de **258 MB**
-  (`assets/3d/mapas/environment_3d/soviet_grocery_store/mercearia.scn`), não um GLB
-- **Não tem sidecar `.asset.json`**: sem SHA-256, sem dimensões, sem registro
-- Os recibos das aprovações (corrimãos na prévia 52 em 2026-11-22, beiral na
-  prévia 99 em 2026-11-27) estavam em `output/soviet-grocery-store/…`, que foi
-  esvaziado. O mtime do `.scn` é 2026-11-28, posterior à aprovação, então
-  provavelmente contém a revisão aprovada — **mas não há como provar**
-- O tooling aponta para caminhos mortos: `ferramentas/soviet_grocery_store/build.py`
-  gera em `output/soviet-grocery-store/staging/` e `finalize_versions.py:8`
-  referencia `assets/environment_3d/soviet_grocery_store/soviet_grocery_store.glb`,
-  que não existe mais. O metadata gravado por `build.py:248` diz
-  `human_visual_acceptance: 'pending'` e `engine_gameplay_integration: 'not_authorized'`
-- Dimensões artísticas registradas no build: `[13.15, 8.20, 5.05]` m
-
-Passos necessários antes de integrar:
-
-1. **Re-confirmação visual pelo usuário** — abrir o `.scn` no Godot e confirmar
-   que é o beiral e os corrimãos aprovados. Sem isso não há base documental.
-2. **Não carregar 258 MB no mundo em streaming.** Um chunk de 128 m é liberado e
-   reconstruído conforme o jogador anda; instanciar 258 MB a cada stream-in é
-   inviável, e ainda inflaria a cópia isolada da regressão. Exportar para GLB e
-   tratar como os outros props é o caminho preferível.
-3. Gerar o sidecar `.asset.json` faltante, com SHA-256 e dimensões, e só então
-   acrescentar a entrada ao manifesto.
+A geração v5 coloca o marco em um lote livre do centro comercial. A área de
+exclusão da vegetação cobre a escada, que avança em relação ao pivô. O streamer
+verifica o SHA-256 e solicita o `.scn` em segundo plano um anel antes de o chunk
+entrar no alcance. Quando a cena está pronta, fica em cache para as próximas
+instanciações. O [cartão T09](PLANO_DE_TAREFAS.md#t09--mercearia-soviética) registra
+o aceite e a comparação das vistas.
 
 ## Verificação
 
@@ -220,8 +194,7 @@ Passos necessários antes de integrar:
 terminar em `_checks.gd`. Cobre:
 
 - manifesto lista os assets aprovados; modelos carregáveis; SHA-256 confere com o disco
-- `world_layout.generate()` produz marcos; a torre é permanente
-- a passarela existe se e somente se o rio foi gerado
+- a v4 inclui a torre, a v5 acrescenta a mercearia e a v6 acrescenta a passarela sobre o canal
 - marcos dentro dos limites do mapa e apoiados na altura do terreno
 - mesma semente reproduz os mesmos marcos (determinismo, não aleatório por execução)
 - todo marco é indexado no chunk da sua posição; chunk vazio expõe lista vazia

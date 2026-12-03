@@ -67,14 +67,40 @@ func has_map() -> bool:
 	return int(inventory.map) > 0
 
 func can_craft_map() -> bool:
-	return not permadead and health > 0.0 and inventory.paper > 0 and (inventory.pencil > 0 or inventory.pen > 0) and bag_count() - 1 <= capacity
+	return not permadead and health > 0.0 and inventory.paper > 0 and not _map_writing_tool(inventory).is_empty() and bag_count() - 1 <= capacity
+
+func _map_writing_tool(items: Dictionary) -> String:
+	if int(items.get("pencil", 0)) > 0:
+		return "pencil"
+	if int(items.get("pen", 0)) > 0:
+		return "pen"
+	return ""
+
+## Reserve room only for the missing ingredients of a complete first map recipe.
+func first_map_loot_priority(stock: Dictionary) -> Array[String]:
+	var missing: Array[String] = []
+	if has_map() or permadead or health <= 0.0:
+		return missing
+	if int(inventory.paper) == 0:
+		if int(stock.get("paper", 0)) <= 0:
+			return missing
+		missing.append("paper")
+	if _map_writing_tool(inventory).is_empty():
+		var tool: String = _map_writing_tool(stock)
+		if tool.is_empty():
+			missing.clear()
+			return missing
+		missing.append(tool)
+	if bag_count() + missing.size() > capacity:
+		missing.clear()
+	return missing
 
 ## Validate the complete net-slot recipe before changing any shared dictionary.
 ## Paper and the chosen writing tool are both consumed; pencil takes priority.
 func craft_map() -> bool:
 	if not can_craft_map():
 		return false
-	var tool: String = "pencil" if inventory.pencil > 0 else "pen"
+	var tool: String = _map_writing_tool(inventory)
 	inventory.paper -= 1
 	inventory[tool] -= 1
 	inventory.map += 1

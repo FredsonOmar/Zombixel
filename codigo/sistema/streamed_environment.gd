@@ -13,6 +13,7 @@ const GrassField = preload("res://codigo/mundo/vegetacao/grass_contact_field.gd"
 const ShrubModel = preload("res://codigo/mundo/vegetacao/campaign_shrub_model.gd")
 const LandmarkManifest = preload("res://codigo/mundo/landmark_manifest.gd")
 const StreamedMaterials = preload("res://codigo/mundo/streamed_materials.gd")
+const DadosPassarela = preload("res://dados/mundo/passarela_metalica.gd")
 
 var layout: RefCounted
 var focus: Vector3 = Vector3.ZERO
@@ -21,12 +22,20 @@ var building_nodes: Dictionary = {}
 var _materials: Dictionary = {}
 var _seed: int = -1
 var _source: int = -1
+var _focus_chunks: Array = []
 var grass_fields: Dictionary = {}
 var grass_contact_samples: Array[Dictionary] = []
 var shrub_fields: Dictionary = {}
 var _shrub_model = ShrubModel.new()
 var _shrub_clock: float = 0.0
 var _landmark_scenes: Dictionary = {}
+var _pending_landmark_paths: Dictionary = {}
+
+func _exit_tree() -> void:
+	# Godot keeps a reference for each request until load_threaded_get consumes it.
+	for model: String in _pending_landmark_paths.values():
+		ResourceLoader.load_threaded_get(model)
+	_pending_landmark_paths.clear()
 
 func refresh(position: Vector3, force: bool = false) -> void:
 	var positions: Array[Vector3] = [position]
@@ -57,13 +66,22 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 	_source = layout.get_instance_id()
 	if not positions.is_empty():
 		focus = positions[0]
-	var wanted: Dictionary = {}
+	var centers: Dictionary = {}
 	for at: Vector3 in positions:
 		var p: Vector2 = Vector2(at.x, at.z)
 		if not p.is_finite() or not layout.bounds.has_point(p):
 			push_error("Cannot stream a survivor outside campaign bounds: %s" % at)
 			continue
-		var center: Vector2i = layout.chunk_key(p)
+		centers[layout.chunk_key(p)] = true
+	var focus_chunks: Array = centers.keys()
+	if not force and focus_chunks == _focus_chunks:
+		# Position and floor can change inside the same chunk.
+		_update_cutaways()
+		return
+	_focus_chunks = focus_chunks
+	_prefetch_landmarks(centers)
+	var wanted: Dictionary = {}
+	for center: Vector2i in focus_chunks:
 		for x in range(center.x - RADIUS, center.x + RADIUS + 1):
 			for z in range(center.y - RADIUS, center.y + RADIUS + 1):
 				var key: Vector2i = Vector2i(x, z)
@@ -151,27 +169,58 @@ func _build_chunk(key: Vector2i) -> void:
 func _terrain(chunk: Node3D, rect: Rect2) -> void:
 	var surface: SurfaceTool = SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var colored: bool = layout.generation_version >= 2
+	var channel := Rect2()
+	for water: Dictionary in layout.water:
+		if water.type == "drainage_channel" and water.rect.intersects(rect):
+			channel = water.rect
+			break
+	var vertices := PackedVector3Array()
+	var colors := PackedColorArray()
+	# Sample each grid point once, then emit the original two triangles per cell.
+	for x in range(9):
+		for z in range(9):
+			var p: Vector2 = rect.position + Vector2(x, z) * 16.0
+			vertices.append(Vector3(p.x, layout.height_at(p), p.y))
+			if colored:
+				colors.append(layout.terrain_color(p))
 	for x in range(8):
 		for z in range(8):
-			var a: Vector2 = rect.position + Vector2(x, z) * 16.0
-			var b: Vector2 = a + Vector2(16, 0)
-			var c: Vector2 = a + Vector2(0, 16)
-			var d: Vector2 = a + Vector2(16, 16)
-			for p: Vector2 in [a, b, c, b, d, c]:
-				surface.set_uv(p / 8.0)
-				if layout.generation_version >= 2:
-					surface.set_color(layout.terrain_color(p))
-				surface.add_vertex(Vector3(p.x, layout.height_at(p), p.y))
+			var a: int = x * 9 + z
+			var b: int = a + 9
+			var c: int = a + 1
+			var d: int = b + 1
+			if channel.has_area():
+				var cell := Rect2(Vector2(vertices[a].x, vertices[a].z), Vector2(16.0, 16.0))
+				if cell.intersects(channel):
+					for piece: Rect2 in _subtract(cell, channel):
+						_add_bank_surface(surface, piece)
+					continue
+			for index: int in [a, b, c, b, d, c]:
+				var vertex: Vector3 = vertices[index]
+				surface.set_uv(Vector2(vertex.x, vertex.z) / 8.0)
+				if colored:
+					surface.set_color(colors[index])
+				surface.add_vertex(vertex)
 	surface.generate_normals()
 	var mesh: ArrayMesh = surface.commit()
 	var region: Dictionary = layout.region_at(rect.get_center())
 	var material: Material = _materials.forest if region.type == "forest" else _materials.field
 	if layout.city.has_point(rect.get_center()):
 		material = _materials.concrete
-	if layout.generation_version >= 2:
+	if colored:
 		material = _materials.biome
 	var ground: MeshInstance3D = _mesh(chunk, "Terrain", mesh, Vector3.ZERO, material)
 	ground.create_trimesh_collision()
+
+func _add_bank_surface(surface: SurfaceTool, bank: Rect2) -> void:
+	var a := bank.position
+	var b := Vector2(bank.end.x, a.y)
+	var c := Vector2(a.x, bank.end.y)
+	for p: Vector2 in [a, b, c, b, bank.end, c]:
+		surface.set_uv(p / 8.0)
+		surface.set_color(layout.terrain_color(p))
+		surface.add_vertex(Vector3(p.x, layout.height_at(p), p.y))
 
 func _subtract(rect: Rect2, opening: Rect2) -> Array[Rect2]:
 	var cut: Rect2 = rect.intersection(opening)
@@ -191,7 +240,10 @@ func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 		var clipped: Rect2 = water.rect.intersection(rect)
 		if not clipped.has_area():
 			continue
-		_rect_box(chunk, "WaterSurface", clipped, -0.035, 0.025, _materials.water, false)
+		if water.type == "drainage_channel":
+			_drainage_channel(chunk, clipped)
+		else:
+			_rect_box(chunk, "WaterSurface", clipped, -0.035, 0.025, _materials.water, false)
 		var barriers: Array[Rect2] = [clipped]
 		for crossing: Dictionary in layout.crossings:
 			if crossing.water != water.id:
@@ -207,6 +259,9 @@ func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 		var clipped: Rect2 = crossing.rect.intersection(rect)
 		if not clipped.has_area():
 			continue
+		if crossing.type == "footbridge":
+			_footbridge_ramps(chunk, crossing.rect.get_center())
+			continue
 		_rect_box(chunk, "BridgeDeck" if crossing.type == "bridge" else "ShallowFord", clipped, -0.1, 0.2,
 			_materials.concrete if crossing.type == "bridge" else _materials.shallow)
 		if crossing.type == "bridge":
@@ -218,6 +273,30 @@ func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 		var clipped: Rect2 = cliff.intersection(rect)
 		if clipped.has_area():
 			_rect_box(chunk, "CliffFace", clipped, 6.0, 12.0, _materials.roof)
+
+func _drainage_channel(chunk: Node3D, rect: Rect2) -> void:
+	_rect_box(chunk, "ChannelWater", rect, -0.36, 0.025, _materials.water, false)
+	_rect_box(chunk, "ChannelBed", rect, -0.71, 0.12, _materials.shallow)
+	const LINING := 0.24
+	for x: float in [rect.position.x, rect.end.x - LINING]:
+		var edge := Rect2(x, rect.position.y, LINING, rect.size.y)
+		_rect_box(chunk, "ChannelBank", edge, -0.34, 0.66, _materials.concrete, false)
+	for z: float in [rect.position.y, rect.end.y - LINING]:
+		var edge := Rect2(rect.position.x + LINING, z, rect.size.x - 2.0 * LINING, LINING)
+		_rect_box(chunk, "ChannelBank", edge, -0.34, 0.66, _materials.concrete, false)
+
+func _footbridge_ramps(chunk: Node3D, center: Vector2) -> void:
+	var rise := DadosPassarela.DECK_HEIGHT
+	var run := DadosPassarela.RAMP_RUN
+	var half_deck := DadosPassarela.DECK_HALF_LENGTH
+	const THICKNESS := 0.24
+	for side: float in [-1.0, 1.0]:
+		var slope := Basis(Vector3.FORWARD, side * atan2(rise, run))
+		var top := Vector3(center.x + side * (half_deck + run * 0.5), rise * 0.5, center.y)
+		var size := Vector3(Vector2(run, rise).length(), THICKNESS, DadosPassarela.WALK_WIDTH)
+		var ramp := _box(chunk, "FootbridgeRamp", top - slope.y * THICKNESS * 0.5, size, _materials.metal)
+		var support := ramp.get_parent() as StaticBody3D
+		support.basis = slope
 
 func _build_building(chunk: Node3D, plan: Dictionary) -> void:
 	var building: Node3D = Node3D.new()
@@ -408,7 +487,7 @@ func advance_grass(delta: float, samples: Array[Dictionary]) -> void:
 				shrub.advance_samples(0.05,samples)
 
 func _landmarks(chunk: Node3D, key: Vector2i) -> void:
-	## Approved GLB landmarks resident in the chunk, freed and rebuilt with it.
+	## Approved landmarks resident in the chunk, freed and rebuilt with it.
 	for landmark: Dictionary in layout.chunk_data(key).get("landmarks", []):
 		var scene: PackedScene = _landmark_scene(str(landmark.get("asset_id", "")), str(landmark.get("model", "")))
 		if scene == null:
@@ -421,16 +500,41 @@ func _landmarks(chunk: Node3D, key: Vector2i) -> void:
 		chunk.add_child(node)
 		_add_landmark_collision(node)
 
+func _prefetch_landmarks(centers: Dictionary) -> void:
+	for landmark: Dictionary in layout.landmarks:
+		var asset_id: String = landmark.asset_id
+		var model: String = landmark.model
+		if model.get_extension() != "scn" or _landmark_scenes.has(asset_id) or _pending_landmark_paths.has(asset_id):
+			continue
+		var at: Vector3 = landmark.position
+		var key: Vector2i = layout.chunk_key(Vector2(at.x, at.z))
+		for center: Vector2i in centers:
+			var distance: Vector2i = (key - center).abs()
+			if maxi(distance.x, distance.y) > RADIUS + 1:
+				continue
+			# The extra ring gives the loader time before the chunk needs collision.
+			if not LandmarkManifest.verify(asset_id):
+				_landmark_scenes[asset_id] = null
+				break
+			var error := ResourceLoader.load_threaded_request(model, "PackedScene")
+			if error == OK:
+				_pending_landmark_paths[asset_id] = model
+			else:
+				push_error("Falha ao iniciar carregamento do marco %s: %s" % [asset_id, error_string(error)])
+				_landmark_scenes[asset_id] = null
+			break
+
 func _landmark_scene(asset_id: String, model: String) -> PackedScene:
-	## Cached per asset: chunks are rebuilt constantly, so the SHA-256 pin and the
-	## glTF parse happen once, not on every stream-in.
-	## Parsed through GLTFDocument instead of load() because the approved library
-	## ships without .import files; same route as codigo/mundo/bank_portal_demo.gd.
+	## Verify the SHA-256 and load the scene once per asset.
 	if _landmark_scenes.has(asset_id):
 		return _landmark_scenes[asset_id]
 	var scene: PackedScene = null
-	if LandmarkManifest.verify(asset_id):
-		scene = _parse_glb(model)
+	if _pending_landmark_paths.erase(asset_id):
+		# Teleporting into the lot can reach it before the background load finishes.
+		scene = ResourceLoader.load_threaded_get(model) as PackedScene
+	elif LandmarkManifest.verify(asset_id):
+		# GLBs from the approved library also work without Godot import files.
+		scene = _parse_glb(model) if model.get_extension() == "glb" else load(model) as PackedScene
 	_landmark_scenes[asset_id] = scene
 	return scene
 
@@ -451,7 +555,7 @@ func _parse_glb(model: String) -> PackedScene:
 	return packed
 
 func _add_landmark_collision(node: Node3D) -> void:
-	## The approved GLBs ship without collision; static world geometry is layer 1.
+	## The approved scenes ship without collision; static world geometry is layer 1.
 	var pending: Array[Node] = [node]
 	while not pending.is_empty():
 		var current: Node = pending.pop_back()

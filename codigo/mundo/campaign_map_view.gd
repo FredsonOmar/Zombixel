@@ -3,6 +3,7 @@ extends Control
 ## simulation policy, observer updates and heading (Godot yaw, radians).
 
 const MapModel = preload("res://codigo/mundo/campaign_map.gd")
+const Copy = preload("res://dados/interface/textos_hud_campanha.gd")
 const INK: Color = Color("302a23")
 const MUTED: Color = Color("857767")
 const UNKNOWN: Color = Color("dfcca2")
@@ -10,6 +11,7 @@ const WALKED: Color = Color("3d6552")
 const PLAYER: Color = Color("8de9da")
 const GOLD: Color = Color("e8bd77")
 const CONFIRM_RADIUS: float = 8.0
+const CURSOR_STEP := 6.0
 
 var model: RefCounted:
 	set(value):
@@ -27,6 +29,8 @@ var has_physical_map: bool = true
 var replacement_pending: bool = false
 var _replacement_buttons: Array[Button] = []
 var _replacement_hover: int = -1
+var _controller_cursor := Vector2.ZERO
+var _controller_active := false
 var _paper_texture: Texture2D
 var _handwriting: GDScript
 var minimap: bool = false:
@@ -84,6 +88,7 @@ func _ready() -> void:
 		button.add_theme_stylebox_override("focus", hover)
 		button.size = Vector2(29, 22)
 		button.tooltip_text = "Substituir a marca destacada " + str(i + 1)
+		button.focus_mode = Control.FOCUS_NONE
 		button.visible = false
 		button.pressed.connect(replace_selected_waypoint.bind(i))
 		button.mouse_entered.connect(func(): _replacement_hover = i; refresh())
@@ -99,6 +104,7 @@ func _ready() -> void:
 func _visibility_updated() -> void:
 	_dragging = false
 	if not is_visible_in_tree():
+		_controller_active = false
 		_clear_pending()
 
 func _clear_pending() -> void:
@@ -174,6 +180,9 @@ func _gui_input(event: InputEvent) -> void:
 	if minimap or not has_physical_map or not is_visible_in_tree():
 		return
 	if event is InputEventMouseMotion:
+		if _controller_active:
+			_controller_active = false
+			refresh()
 		accept_event()
 		return
 	if not event is InputEventMouseButton:
@@ -192,6 +201,49 @@ func _gui_input(event: InputEvent) -> void:
 			model.remove_waypoint(_waypoint_at(event.position, CONFIRM_RADIUS))
 			_clear_pending()
 	refresh()
+
+func start_controller() -> void:
+	if model == null or model.layout == null:
+		return
+	_controller_cursor = _clamp_cursor(world_to_map(Vector2(player_position.x, player_position.z)))
+	_controller_active = true
+	refresh()
+
+func _clamp_cursor(point: Vector2) -> Vector2:
+	var bounds: Rect2 = model.layout.bounds
+	return point.clamp(world_to_map(bounds.position), world_to_map(bounds.end) - Vector2.ONE)
+
+func handle_controller(event: InputEventJoypadButton) -> bool:
+	if minimap or not has_physical_map or not is_visible_in_tree() or not event.pressed or model == null or model.layout == null:
+		return false
+	if event.button_index not in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_A, JOY_BUTTON_X]:
+		return false
+	if not _controller_active:
+		start_controller()
+	if replacement_pending:
+		var count: int = model.waypoints.size()
+		if count > 0:
+			if event.button_index == JOY_BUTTON_A:
+				replace_selected_waypoint(maxi(_replacement_hover, 0))
+			elif event.button_index in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_UP]:
+				_replacement_hover = posmod(maxi(_replacement_hover, 0) - 1, count)
+			elif event.button_index in [JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_DOWN]:
+				_replacement_hover = (maxi(_replacement_hover, 0) + 1) % count
+	else:
+		match event.button_index:
+			JOY_BUTTON_DPAD_LEFT: _controller_cursor = _clamp_cursor(_controller_cursor + Vector2.LEFT * CURSOR_STEP)
+			JOY_BUTTON_DPAD_RIGHT: _controller_cursor = _clamp_cursor(_controller_cursor + Vector2.RIGHT * CURSOR_STEP)
+			JOY_BUTTON_DPAD_UP: _controller_cursor = _clamp_cursor(_controller_cursor + Vector2.UP * CURSOR_STEP)
+			JOY_BUTTON_DPAD_DOWN: _controller_cursor = _clamp_cursor(_controller_cursor + Vector2.DOWN * CURSOR_STEP)
+			JOY_BUTTON_A:
+				_select_or_confirm(_controller_cursor)
+				if replacement_pending:
+					_replacement_hover = 0
+			JOY_BUTTON_X:
+				model.remove_waypoint(_waypoint_at(_controller_cursor, CONFIRM_RADIUS))
+				_clear_pending()
+	refresh()
+	return true
 
 func _clamp_center() -> void:
 	if model != null and model.layout != null:
@@ -241,7 +293,10 @@ func _draw() -> void:
 	_text(self, Vector2(24, 23), "MAPA PESSOAL", INK, 13)
 	_text(self, Vector2(210, 22), "Mundo ativo · parado e vulnerável", INK, 10)
 	_text(self, Vector2(520, 22), "N ↑", INK, 11)
-	_text(self, Vector2(24, 288), "Clique: selecionar; segundo clique: confirmar · Direito: remover marca próxima", INK, 10)
+	var instructions: String = Copy.MAP_MOUSE
+	if _controller_active:
+		instructions = Copy.MAP_CONTROLLER_REPLACE if replacement_pending else Copy.MAP_CONTROLLER
+	_text(self, Vector2(24, 288), instructions, INK, 10)
 	var message: String = navigation_notice
 	if message.is_empty():
 		message = "Seleção aguardando confirmação" if has_pending_destination else "Sem destino ativo" if model == null or not model.has_active_destination() else "Destino ativo · sem rota automática"
@@ -295,6 +350,8 @@ func _draw_cartography() -> void:
 	var tip: Vector2 = player + forward
 	_canvas.draw_line(player, tip, PLAYER, 1.5)
 	_canvas.draw_polyline(PackedVector2Array([tip - forward.normalized().rotated(-0.65) * 4, tip, tip - forward.normalized().rotated(0.65) * 4]), PLAYER, 1.5)
+	if _controller_active and not replacement_pending:
+		_canvas.draw_arc(_controller_cursor, 9.0, 0, TAU, 24, Color("386882"), 1.5, true)
 	_canvas.draw_set_transform(Vector2.ZERO)
 
 ## Fit known-place names inside both viewports, even at the minimap edges.

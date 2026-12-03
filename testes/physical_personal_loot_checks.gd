@@ -18,6 +18,7 @@ func _run() -> void:
 	create_timer(45).timeout.connect(func(): push_error("PERSONAL LOOT TIMEOUT"); quit(1))
 	var script: GDScript = load("res://codigo/sistema/campaign_state.gd")
 	_test_isolation(script)
+	_test_first_map_loot(script)
 	_test_refill(script)
 	_test_persistence(script)
 	_test_migration(script)
@@ -62,6 +63,42 @@ func _test_isolation(script: GDScript) -> void:
 	c.add_player("a")
 	var new_id: String = c.containers.keys()[0]
 	check(not c.container_for("a", new_id).open and not c.container_for("a", new_id).remaining.is_empty(), "explicit new campaign resets the personal loot lifecycle")
+
+func _test_first_map_loot(script: GDScript) -> void:
+	var c = script.new()
+	c.setup(812)
+	var id: String = ""
+	for stock: Dictionary in c.layout.containers.values():
+		if stock.contents.has("paper") and stock.contents.has("pencil") and int(stock.contents.get("scrap", 0)) >= 2:
+			id = stock.id
+			break
+	check(not id.is_empty(), "seed offers a real toolbox competing for the starter bag's three free slots")
+	if id.is_empty():
+		return
+	var start := Vector3(c.layout.returns[0])
+	var a: Dictionary = c.add_player("first")
+	var b: Dictionary = c.add_player("owner")
+	var partial: Dictionary = c.add_player("has-paper")
+	var tight: Dictionary = c.add_player("one-slot")
+	var original: Dictionary = c.container_for("first", id).remaining
+	check(c.loot("first", id).taken.is_empty() and a.position == start, "distant survivor cannot reserve map ingredients")
+	for identity: String in c.players:
+		c.set_position(identity, c.layout.containers[id].position)
+	var found: Dictionary = c.loot("first", id)
+	check(found.taken == {"paper": 1, "pencil": 1, "scrap": 1} and a.session.bag_count() == 12, "first search reserves one complete map recipe before collecting scrap")
+	check(not a.session.has_map() and a.session.craft_map() and a.session.has_map() and a.session.bag_count() == 11, "craft action consumes the found recipe and frees one slot")
+	check(int(found.remaining.get("scrap", 0)) + 1 == int(original.scrap) and c.container_for("owner", id).remaining == original, "priority preserves leftover stock and the other player's cache")
+	b.session.add_item("map")
+	b.session.add_item("food")
+	check(c.loot("owner", id).taken == {"scrap": 1}, "survivor who carries a map keeps the standard loot order")
+	partial.session.add_item("paper")
+	partial.session.add_item("food")
+	check(c.loot("has-paper", id).taken == {"pencil": 1} and partial.session.craft_map(), "last free slot goes to the one missing ingredient of a complete recipe")
+	tight.session.add_item("food", 2)
+	check(c.loot("one-slot", id).taken == {"scrap": 1} and not tight.session.can_craft_map(), "a recipe that cannot fit keeps the standard one-slot loot order")
+	c.setup(812)
+	var fresh: Dictionary = c.add_player("first")
+	check(not fresh.session.has_map() and c.container_for("first", id).remaining == original, "new campaign restores the same unclaimed toolbox and starter inventory")
 
 func _test_refill(script: GDScript) -> void:
 	var c = script.new()

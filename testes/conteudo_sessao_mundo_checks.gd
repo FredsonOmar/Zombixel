@@ -88,11 +88,11 @@ func _check_survivor(data: GDScript, full: Variant) -> void:
 	check(full.apply_dict(v4) == OK and full.to_dict().version == 5 and full.inventory.bed == 0, "historical v4 migration still adds only a zero bed count")
 
 func _check_world(data: GDScript, layout: Variant) -> void:
-	check(data.SIZE == 8192.0 and data.CHUNK == 128.0 and data.FLOOR_HEIGHT == 3.2 and data.GENERATION_VERSION == 4, "world dimensions and generation version are unchanged")
+	check(data.SIZE == 8192.0 and data.CHUNK == 128.0 and data.FLOOR_HEIGHT == 3.2, "world dimensions are unchanged")
 	check(data.FOOTPRINTS == EXPECTED_FOOTPRINTS, "authored metre footprints and order are unchanged")
 	check(data.CATALOG.keys() == ["house", "shop", "workshop", "clinic", "hospital"] and data.CATALOG.house == {"size": Vector2(22, 20), "floors": 1, "title": "Casa com quintal", "rooms": [["living", Rect2(-9, 0, 18, 8)], ["kitchen", Rect2(-9, -8, 8, 7)], ["bedroom", Rect2(1, -8, 8, 7)]]}, "catalog order and authored house plan are unchanged")
 	check(data.CATALOG.hospital == {"size": Vector2(48, 48), "floors": 3, "title": "Hospital Santa Luz", "rooms": [["west_ward", Rect2(-18, -19, 13, 14)], ["east_ward", Rect2(5, -19, 15, 14)], ["west_medical", Rect2(-18, 5, 13, 14)], ["east_lab", Rect2(5, 5, 15, 14)], ["hall", Rect2(-4, -21, 8, 42)]]}, "authored hospital rooms and floors are unchanged")
-	check(layout.bounds == Rect2(-4096, -4096, 8192, 8192) and layout.generation_version == 4, "world constructor defaults are unchanged")
+	check(layout.bounds == Rect2(-4096, -4096, 8192, 8192) and layout.generation_version == data.GENERATION_VERSION, "world constructor uses the current generation with the same bounds")
 	var golden: Dictionary = {1: "d051c2f8fbe4280a19863cd6d66d64e82db860182a2cde3330f077a2d1c8df26", 7: "2ef75b50de3be82cfe635f4d8df1c150174c2a02479e048f9987b4379046adf3", 17321: "a6c31d0bc519319f3732ad5717bfcc8251a6fdf8324ae52afb4e9dedd6151581"}
 	for seed_id: int in golden:
 		layout.generate(seed_id, 1)

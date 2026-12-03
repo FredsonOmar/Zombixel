@@ -5,6 +5,7 @@ extends RefCounted
 const LandmarkManifest = preload("res://codigo/mundo/landmark_manifest.gd")
 
 const ConteudoMundo = preload("res://dados/mundo/conteudo_mundo.gd")
+const DadosPassarela = preload("res://dados/mundo/passarela_metalica.gd")
 
 const SIZE: float = ConteudoMundo.SIZE
 const CHUNK: float = ConteudoMundo.CHUNK
@@ -336,8 +337,7 @@ func _parcel_clear(footprint: Rect2, ignored_id: String) -> bool:
 func _region(id: String, type: String, title: String, at: Vector2, radius: float, danger: int, resources: Array) -> void:
 	regions.append({"id": id, "type": type, "title": title, "position": at, "radius": radius, "danger": danger, "resources": resources})
 
-## Approved GLB landmarks. Positions come from the authored manifest, never from
-## per-frame randomness, so a replayed seed reproduces the same world.
+## Placed deterministically so a replayed seed reproduces the same world.
 func _build_landmarks() -> void:
 	var torre: Dictionary = LandmarkManifest.entry("torre_agua")
 	if not torre.is_empty():
@@ -346,10 +346,41 @@ func _build_landmarks() -> void:
 			push_error("Nenhum sitio livre para a torre de agua; marco omitido")
 		else:
 			_add_landmark("torre_agua", "LandmarkTorreAgua", site, 0.0)
-	# A passarela metalica esta aprovada mas NAO e colocada: com 9,4 m de tabuleiro
-	# ela nao atravessa o rio de 56 m, e po-la no vau raso bloqueia a unica travessia
-	# a pe (world_layout_checks.gd verifica a travessia fisica com uma capsula).
-	# Coloca-la exige decisao de arte; ver docs/main/ASSET_INTEGRATION.md.
+	if generation_version >= 5 and not LandmarkManifest.entry("mercearia_sovietica").is_empty():
+		# A fachada e a escada avançam em +Z em relação ao pivô da cena.
+		var footprint := Vector2(13.4, 11.0)
+		var commercial_center := city.get_center() + Vector2(450, 0)
+		var site := _clear_landmark_site(commercial_center, footprint)
+		if site.x == INF:
+			push_error("Nenhum sítio livre para a mercearia soviética")
+		else:
+			_add_landmark("mercearia_sovietica", "LandmarkMerceariaSovietica", site, 0.0, footprint)
+	if generation_version >= 6:
+		_build_footbridge()
+
+func _build_footbridge() -> void:
+	const ASSET_ID := "passarela_metalica"
+	const CHANNEL_ID := "canal_passarela"
+	if LandmarkManifest.entry(ASSET_ID).is_empty():
+		push_error("Passarela metálica ausente do manifesto")
+		return
+	var channel_size := DadosPassarela.CHANNEL_SIZE
+	var access_size := Vector2(
+		2.0 * (DadosPassarela.DECK_HALF_LENGTH + DadosPassarela.RAMP_RUN),
+		DadosPassarela.WALK_WIDTH)
+	var near := chunk_key(city.get_center() + Vector2(-650, 384))
+	for row in range(-2, 3):
+		for column in range(-2, 3):
+			var site := (Vector2(near + Vector2i(column, row)) + Vector2(0.5, 0.5)) * CHUNK
+			var channel := Rect2(site - channel_size * 0.5, channel_size)
+			var access := Rect2(site - access_size * 0.5, access_size)
+			if not city.encloses(channel.grow(16.0)) or not _parcel_clear(channel, "") or not _parcel_clear(access, ""):
+				continue
+			water.append({"id": CHANNEL_ID, "type": "drainage_channel", "rect": channel})
+			crossings.append({"id": ASSET_ID, "type": "footbridge", "water": CHANNEL_ID, "rect": access})
+			_add_landmark(ASSET_ID, "LandmarkPassarelaMetalica", site, 0.0, access_size)
+			return
+	push_error("Nenhum lote livre para o canal e as rampas da passarela metálica")
 
 func _industrial_anchor() -> Vector2:
 	for wanted: String in ["industrial_yard", "maintenance_shed"]:
@@ -369,11 +400,12 @@ func _clear_landmark_site(around: Vector2, footprint: Vector2) -> Vector2:
 			return candidate
 	return Vector2(INF, INF)
 
-func _add_landmark(asset_id: String, node_name: String, at: Vector2, rotation_y: float) -> void:
+func _add_landmark(asset_id: String, node_name: String, at: Vector2, rotation_y: float, footprint: Vector2 = Vector2.ZERO) -> void:
 	var dims: Variant = LandmarkManifest.entry(asset_id).get("dimensions_m_z_up", [])
-	var footprint := Vector2(6.0, 6.0)
-	if typeof(dims) == TYPE_ARRAY and dims.size() >= 2:
-		footprint = Vector2(float(dims[0]), float(dims[1]))
+	if footprint == Vector2.ZERO:
+		footprint = Vector2(6.0, 6.0)
+		if typeof(dims) == TYPE_ARRAY and dims.size() >= 2:
+			footprint = Vector2(float(dims[0]), float(dims[1]))
 	# O manifesto grava Z-up; girar 90 graus troca o comprimento pela largura no mundo X/Z.
 	if absf(sin(rotation_y)) > 0.7:
 		footprint = Vector2(footprint.y, footprint.x)

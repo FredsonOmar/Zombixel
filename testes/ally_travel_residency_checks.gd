@@ -50,7 +50,7 @@ func run() -> void:
 	check(npc.is_on_floor() and absf(npc.position.y - before.y) < 0.2 and npc.position.distance_to(before) > 0.05, "far NPC walks on its streamed collider instead of falling when human party is full")
 	game.allies.records.clear()
 	game.ally_runtime.refresh()
-	game.refresh_stream(true)
+	game.refresh_stream()
 	await physics_frame
 	check(not game.environment_stream.building_nodes.has(far_building.id) and not supported(distant), "removing NPC interest releases its distant collision without retaining stale chunks")
 	game.queue_free()

@@ -23,7 +23,9 @@
 | `codigo/prototipos/` | demonstrações que não pertencem à campanha |
 | `dados/mundo/` | manifests e layouts de composição |
 | `dados/iluminacao/` | perfis tipados de iluminação |
+| `dados/audio/` | barramentos e parâmetros locais de reprodução de voz |
 | `dados/itens/` | catálogo, receitas, progressão e protocolo de saves |
+| `dados/interface/` | textos e rótulos da interface da campanha |
 | `cenas/principal/` | entrada da campanha |
 | `cenas/prototipos/` | inspeção e demonstrações |
 | `assets/` | arte e seus metadados de aprovação |
@@ -41,6 +43,22 @@ A campanha continua dona de `campaign.minute`. O rig não escreve em sessão, pr
 A cena residencial pode sobrescrever seu preset de inspeção, mas essas decisões devem permanecer na camada de apresentação. `dados/iluminacao/residencial.tres` preserva SDFGI e sombras ortogonais; a campanha usa duas divisões de sombra com blend, distância de 80 m e fade a partir de 0,8.
 
 O ciclo continua sendo aplicado somente quando `campaign.minute` muda. Não há exposição automática: objetos claros e HUD não alteram o brilho da cena. Os perfis não escrevem em sessão, progresso ou saves.
+
+## Interface da campanha
+
+`codigo/interface/campaign_hud_layout.gd` define as regiões do HUD no canvas lógico de 640 × 360. O HUD monta e atualiza os painéis, carrega os rótulos e instruções de `dados/interface/textos_hud_campanha.gd` e delega os atalhos e as ligações de foco entre abas a `campaign_hud_navigation.gd`. As listas roláveis acompanham o foco de seus controles. [Navegação de interface no Godot](https://docs.godotengine.org/en/stable/tutorials/ui/gui_navigation.html)
+
+O HUD emite `panels_changed` e chama as ações públicas da campanha. A campanha mantém a política de pausa e os comandos de gameplay. O cursor de controle no mapa usa as mesmas ações de seleção, confirmação e substituição já usadas pela interface do mapa.
+
+## Voz e mixagem
+
+`dados/audio/mixagem.tres` define o barramento Voz, que aplica um limitador de pico e encaminha a saída ao Master. `dados/audio/perfil_voz.gd` reúne o tamanho dos buffers, a expiração dos players remotos e a distância da curva de ganho. `campaign_voice.gd` cria os players, decodifica PCM e controla a captura mediante autorização explícita. A campanha continua responsável por audiência e carga do rádio. [Barramentos de áudio no Godot](https://docs.godotengine.org/en/stable/tutorials/audio/audio_buses.html)
+
+## Rede da campanha
+
+`campaign_state.gd` mantém as regras de mapa e de audiência da voz. `campaign_replication.gd` monta o snapshot de cada destinatário e aplica a parte de modelo no cliente. `campaign_snapshot_codec.gd` mantém os formatos de mapa e de apresentação dos infectados. `campaign_identity.gd` valida a forma das identidades e dos registros privados de reconexão.
+
+`campaign_network.gd` usa ENet para autenticação, sessões e entrega dos pacotes. A cena da campanha liga os sinais ao modelo, envia os snapshots preparados e atualiza os nós visíveis no cliente.
 
 ## Dependências permitidas
 

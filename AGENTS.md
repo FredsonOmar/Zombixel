@@ -21,3 +21,12 @@
 
 - **Entrega de Assets 3D (entrega-assets-3d)**: Leia .agents/skills/entrega-assets-3d/SKILL.md sempre que finalizar, entregar ou limpar modelos 3D, peças reutilizáveis ou texturas PBR. Copie arquivos finais validados (GLB/FBX/texturas) para G:\Meu Drive\CommandDeck\Assets\ com verificação por hash, renderize/valide em Blender/Godot e só remova arquivos temporários/supersedidos via Lixeira após confirmar todas as referências em .tscn/.gd/.tres.
 - **Skills Vivas (living-skills)**: Ao implementar mecânicas reutilizáveis novas neste projeto, pergunte ao usuário se deseja salvar como Skill Viva; ao modificar scripts vinculados a uma Skill Viva existente, execute python C:\CommandDeck\tools\living-skills\living_skills.py sync <slug> --note "...".
+
+<!-- COMMANDDECK-CONTEXT:START -->
+## Contexto Compartilhado CommandDeck (jogo godot 2)
+
+Este projeto usa uma **Fonte Única de Verdade** compartilhada entre todos os provedores (Codex, Claude, Gemini, APIs, MCP Web e Antigravity):
+- **GDD / Contexto Vivo:** `docs/GDD.md` — leia antes de grandes decisões ou mudanças arquiteturais.
+- **Diário de Passagem de Bastão:** `docs/HANDOFF_LOG.md` — leia as entradas recentes ao retomar trabalho vindo de outra IA.
+- **Regra de sincronização:** ao concluir um marco importante, atualize `Estado Atual` e `Próximos Passos` em `docs/GDD.md` (ou via tool MCP `commanddeck_project_context_update`).
+<!-- COMMANDDECK-CONTEXT:END -->

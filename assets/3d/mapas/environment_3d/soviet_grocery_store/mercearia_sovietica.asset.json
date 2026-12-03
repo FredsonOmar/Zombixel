@@ -1,0 +1,32 @@
+{
+  "id": "mercearia_sovietica",
+  "label": "Mercearia soviética",
+  "format": "Godot PackedScene",
+  "model": "mercearia_sovietica.scn",
+  "sha256": "7f9b1fae4275cedc9d7b87aee5369251bbffda0d3eac4a9ed2be6904bc782668",
+  "bytes": 121046120,
+  "dimensions_xyz_m": [
+    13.23,
+    8.92,
+    5.045
+  ],
+  "meshes": 148,
+  "mesh_surfaces": 276,
+  "triangles": 79792,
+  "front_godot": "+Z",
+  "method": "Texturas integradas com compressão sem perdas e deduplicação por conteúdo",
+  "animations": [
+    "Open_Door",
+    "Close_Door"
+  ],
+  "audio_3d": "SomDaCampainha",
+  "sources": [
+    {
+      "path": "mercearia.scn",
+      "sha256": "90eccfe7845d8547e0fe37f3b3ada63b9a4bc16bb44f08bdb92dbff6e431b7eb",
+      "bytes": 258463269
+    }
+  ],
+  "approved_on": "2026-12-03",
+  "approval_evidence": "docs/main/PLANO_DE_TAREFAS.md (T09); output/validation/t09/user-approval.json"
+}
