@@ -1,0 +1,45 @@
+# Fila de Tasks Paralelas — jogo godot 2
+
+> Gerado automaticamente pelo **CommandDeck**. Para executar qualquer task, basta pedir à sua IA: *"faz uma task aberta"* (ou *"faz a TASK-001"*).
+
+| Código | Peso | Status | Título | Branch | Issue |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `TASK-001` | **Leve** | `open` | Iluminação — legibilidade ao entardecer | `task/001-ilumina-o-legibilidade-ao-entard` | — |
+
+---
+
+# TASK-001 — Iluminação — legibilidade ao entardecer
+
+- **Projeto**: `jogo godot 2`
+- **Peso / Complexidade**: **Leve**
+- **Branch**: `task/001-ilumina-o-legibilidade-ao-entard`
+
+## Objetivo
+Produzir um ajuste incremental de exposição indireta, contraste ou sombras na campanha ao entardecer, a partir dos perfis já aprovados. Usar a travessia da passarela e a frente da mercearia da semente 17321 como pontos de comparação.
+
+## Critério de Pronto (DoD)
+Entregar diferenças mínimas nos perfis com comparação lado a lado de tarde e de noite, mesma câmera, hora e semente. Confirmar a leitura do personagem e da entrada. Registrar efeito observado no frame time. Manter a API do rig.
+
+## Arquivos da Task (Escopo de Edição)
+- `dados/iluminacao/campanha.tres`
+
+## Arquivos de Contexto / Referência
+- `AGENTS.md`
+- `docs/GDD.md`
+- `docs/main/ARQUITETURA.md`
+- `docs/main/PLANO_DE_TAREFAS.md`
+- `codigo/apresentacao/iluminacao/rig_iluminacao_3d.gd`
+- `dados/iluminacao/residencial.tres`
+- `testes/lighting_profile_checks.gd`
+- `testes/lighting_runtime_checks.gd`
+
+## Comando de Verificação
+```powershell
+& 'C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe' --headless --path . --fixed-fps 60 --audio-driver Dummy --script res://testes/lighting_profile_checks.gd
+& 'C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe' --headless --path . --fixed-fps 60 --audio-driver Dummy --script res://testes/lighting_runtime_checks.gd
+```
+
+## Entrega
+1. Trabalhe na branch `task/001-ilumina-o-legibilidade-ao-entard` (sem tocar na `main`).
+2. Edite apenas os arquivos listados em **Arquivos da Task** para evitar conflito de merge.
+3. Rode o comando de verificação (se informado) e faça `git add` + `git commit` na branch.
