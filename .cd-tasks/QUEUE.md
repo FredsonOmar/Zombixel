@@ -5,6 +5,7 @@
 | Código | Peso | Status | Título | Branch | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-001` | **Leve** | `open` | Iluminação — legibilidade ao entardecer | `task/001-ilumina-o-legibilidade-ao-entard` | — |
+| `TASK-002` | **Média** | `open` | Água — material visual para o canal | `task/002-gua-material-visual-para-o-canal` | — |
 
 ---
 
@@ -41,5 +42,44 @@ Entregar diferenças mínimas nos perfis com comparação lado a lado de tarde e
 
 ## Entrega
 1. Trabalhe na branch `task/001-ilumina-o-legibilidade-ao-entard` (sem tocar na `main`).
+2. Edite apenas os arquivos listados em **Arquivos da Task** para evitar conflito de merge.
+3. Rode o comando de verificação (se informado) e faça `git add` + `git commit` na branch.
+
+---
+
+# TASK-002 — Água — material visual para o canal
+
+- **Projeto**: `jogo godot 2`
+- **Peso / Complexidade**: **Média**
+- **Branch**: `task/002-gua-material-visual-para-o-canal`
+
+## Objetivo
+Preparar um material Godot de água com movimento discreto e contraste legível junto à passarela. Entregar uma cena isolada comparável à superfície atual. A futura ligação ao streamer fica com a integração do mapa.
+
+## Critério de Pronto (DoD)
+A cena de demonstração abre no Godot e mostra o material sob iluminação de dia e à noite. Entregar capturas com câmera fixa, informar parâmetros e custos de renderização observados. Limitar a entrega à apresentação da superfície.
+
+## Arquivos da Task (Escopo de Edição)
+- `assets/shaders/canal_surface.gdshader`
+- `assets/shaders/canal_surface.gdshader.uid`
+- `assets/materials/canal_surface.tres`
+- `cenas/prototipos/agua_canal_preview.tscn`
+
+## Arquivos de Contexto / Referência
+- `AGENTS.md`
+- `docs/GDD.md`
+- `docs/main/ARQUITETURA.md`
+- `docs/main/PLANO_DE_TAREFAS.md`
+- `codigo/sistema/streamed_environment.gd`
+- `codigo/mundo/streamed_materials.gd`
+- `dados/mundo/passarela_metalica.gd`
+
+## Comando de Verificação
+```powershell
+& 'C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe' --path . res://cenas/prototipos/agua_canal_preview.tscn
+```
+
+## Entrega
+1. Trabalhe na branch `task/002-gua-material-visual-para-o-canal` (sem tocar na `main`).
 2. Edite apenas os arquivos listados em **Arquivos da Task** para evitar conflito de merge.
 3. Rode o comando de verificação (se informado) e faça `git add` + `git commit` na branch.
