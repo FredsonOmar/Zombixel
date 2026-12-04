@@ -6,6 +6,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `TASK-001` | **Leve** | `open` | Iluminação — legibilidade ao entardecer | `task/001-ilumina-o-legibilidade-ao-entard` | — |
 | `TASK-002` | **Média** | `open` | Água — material visual para o canal | `task/002-gua-material-visual-para-o-canal` | — |
+| `TASK-003` | **Pesada** | `open` | Vegetação — leitura e resposta da grama alta | `task/003-vegeta-o-leitura-e-resposta-da-g` | — |
 
 ---
 
@@ -81,5 +82,46 @@ A cena de demonstração abre no Godot e mostra o material sob iluminação de d
 
 ## Entrega
 1. Trabalhe na branch `task/002-gua-material-visual-para-o-canal` (sem tocar na `main`).
+2. Edite apenas os arquivos listados em **Arquivos da Task** para evitar conflito de merge.
+3. Rode o comando de verificação (se informado) e faça `git add` + `git commit` na branch.
+
+---
+
+# TASK-003 — Vegetação — leitura e resposta da grama alta
+
+- **Projeto**: `jogo godot 2`
+- **Peso / Complexidade**: **Pesada**
+- **Branch**: `task/003-vegeta-o-leitura-e-resposta-da-g`
+
+## Objetivo
+Refinar a resposta visual da grama alta à cápsula do personagem, com atenção à recuperação após a passagem e à estabilidade em grupos de até quatro atores. Usar a densidade atual como referência.
+
+## Critério de Pronto (DoD)
+Comparar uma passagem isolada e um grupo em cenário fixo, com o custo medido nos dois cenários. Verificar afastamento da cápsula e retorno ao repouso. Registrar os ajustes e resultados focais.
+
+## Arquivos da Task (Escopo de Edição)
+- `codigo/mundo/vegetacao/grass_contact_math.gd`
+- `codigo/mundo/vegetacao/grass_contact_field.gd`
+- `assets/shaders/grass_contact.gdshader`
+
+## Arquivos de Contexto / Referência
+- `AGENTS.md`
+- `docs/GDD.md`
+- `docs/main/ARQUITETURA.md`
+- `docs/main/PLANO_DE_TAREFAS.md`
+- `codigo/sistema/streamed_environment.gd`
+- `codigo/jogador/campaign_actor.gd`
+- `testes/grass_capsule_exclusion_checks.gd`
+- `testes/campaign_grass_contact_checks.gd`
+
+## Comando de Verificação
+```powershell
+& 'C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe' --headless --path . --fixed-fps 60 --audio-driver Dummy --script res://testes/grass_contact_math_checks.gd
+& 'C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe' --headless --path . --fixed-fps 60 --audio-driver Dummy --script res://testes/grass_capsule_exclusion_checks.gd
+& 'C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe' --headless --path . --fixed-fps 60 --audio-driver Dummy --script res://testes/campaign_grass_contact_checks.gd
+```
+
+## Entrega
+1. Trabalhe na branch `task/003-vegeta-o-leitura-e-resposta-da-g` (sem tocar na `main`).
 2. Edite apenas os arquivos listados em **Arquivos da Task** para evitar conflito de merge.
 3. Rode o comando de verificação (se informado) e faça `git add` + `git commit` na branch.
