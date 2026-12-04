@@ -8,6 +8,7 @@
 | `TASK-002` | **Média** | `open` | Água — material visual para o canal | `task/002-gua-material-visual-para-o-canal` | — |
 | `TASK-003` | **Pesada** | `open` | Vegetação — leitura e resposta da grama alta | `task/003-vegeta-o-leitura-e-resposta-da-g` | — |
 | `TASK-004` | **Média** | `open` | Personagem — leitura da caminhada do sobrevivente | `task/004-personagem-leitura-da-caminhada` | — |
+| `TASK-005` | **Pesada** | `open` | Assets do mapa — banco e jardineira para a vila | `task/005-assets-do-mapa-banco-e-jardineir` | — |
 
 ---
 
@@ -163,5 +164,42 @@ Entregar atlas ou ajuste de frames com evidência das quatro direções. O teste
 
 ## Entrega
 1. Trabalhe na branch `task/004-personagem-leitura-da-caminhada` (sem tocar na `main`).
+2. Edite apenas os arquivos listados em **Arquivos da Task** para evitar conflito de merge.
+3. Rode o comando de verificação (se informado) e faça `git add` + `git commit` na branch.
+
+---
+
+# TASK-005 — Assets do mapa — banco e jardineira para a vila
+
+- **Projeto**: `jogo godot 2`
+- **Peso / Complexidade**: **Pesada**
+- **Branch**: `task/005-assets-do-mapa-banco-e-jardineir`
+
+## Objetivo
+Criar um banco e uma jardineira originais como peças reutilizáveis da vila residencial, coerentes com a mercearia e a passarela existentes. Preparar os assets para revisão em escala real antes da colocação no mundo.
+
+## Critério de Pronto (DoD)
+Entregar dois GLBs autossuficientes, fontes editáveis, dimensões em metros e pivôs alinhados ao chão. Validar materiais, importação no Godot e proposta de colisão. Mostrar as peças juntas com um personagem como referência de escala.
+
+## Arquivos da Task (Escopo de Edição)
+- `assets/3d/mapas/environment_3d/props_praca_vila/**`
+- `ferramentas/props_praca_vila/**`
+
+## Arquivos de Contexto / Referência
+- `AGENTS.md`
+- `docs/GDD.md`
+- `docs/main/ARQUITETURA.md`
+- `docs/main/PLANO_DE_TAREFAS.md`
+- `docs/main/ASSET_INTEGRATION.md`
+- `agents/skills/entrega-assets-3d/SKILL.md`
+- `dados/mundo/landmark_manifest.json`
+
+## Comando de Verificação
+```powershell
+python .regression/run.py --godot 'C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe'
+```
+
+## Entrega
+1. Trabalhe na branch `task/005-assets-do-mapa-banco-e-jardineir` (sem tocar na `main`).
 2. Edite apenas os arquivos listados em **Arquivos da Task** para evitar conflito de merge.
 3. Rode o comando de verificação (se informado) e faça `git add` + `git commit` na branch.
