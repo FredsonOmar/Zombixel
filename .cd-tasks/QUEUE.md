@@ -7,6 +7,7 @@
 | `TASK-001` | **Leve** | `open` | Iluminação — legibilidade ao entardecer | `task/001-ilumina-o-legibilidade-ao-entard` | — |
 | `TASK-002` | **Média** | `open` | Água — material visual para o canal | `task/002-gua-material-visual-para-o-canal` | — |
 | `TASK-003` | **Pesada** | `open` | Vegetação — leitura e resposta da grama alta | `task/003-vegeta-o-leitura-e-resposta-da-g` | — |
+| `TASK-004` | **Média** | `open` | Personagem — leitura da caminhada do sobrevivente | `task/004-personagem-leitura-da-caminhada` | — |
 
 ---
 
@@ -123,5 +124,44 @@ Comparar uma passagem isolada e um grupo em cenário fixo, com o custo medido no
 
 ## Entrega
 1. Trabalhe na branch `task/003-vegeta-o-leitura-e-resposta-da-g` (sem tocar na `main`).
+2. Edite apenas os arquivos listados em **Arquivos da Task** para evitar conflito de merge.
+3. Rode o comando de verificação (se informado) e faça `git add` + `git commit` na branch.
+
+---
+
+# TASK-004 — Personagem — leitura da caminhada do sobrevivente
+
+- **Projeto**: `jogo godot 2`
+- **Peso / Complexidade**: **Média**
+- **Branch**: `task/004-personagem-leitura-da-caminhada`
+
+## Objetivo
+Ajustar a leitura das poses e das transições da caminhada do sobrevivente na câmera isométrica, comparando as quatro direções. Restringir alterações à arte e aos metadados de animação.
+
+## Critério de Pronto (DoD)
+Entregar atlas ou ajuste de frames com evidência das quatro direções. O teste de animação cobre início, movimento, interrupção e volta ao repouso. Revisar os metadados compartilhados para preservar os clipes do infectado.
+
+## Arquivos da Task (Escopo de Edição)
+- `assets/actors/survivor_atlas.png`
+- `assets/actors/survivor_atlas.png.import`
+- `assets/actors/animations.json`
+
+## Arquivos de Contexto / Referência
+- `AGENTS.md`
+- `docs/GDD.md`
+- `docs/main/ARQUITETURA.md`
+- `docs/main/PLANO_DE_TAREFAS.md`
+- `codigo/jogador/campaign_actor.gd`
+- `codigo/jogador/pixel_actor.gd`
+- `testes/actor_animation_test.gd`
+- `testes/capture_actor_motion.gd`
+
+## Comando de Verificação
+```powershell
+& 'C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe' --headless --path . --fixed-fps 60 --audio-driver Dummy --script res://testes/actor_animation_test.gd
+```
+
+## Entrega
+1. Trabalhe na branch `task/004-personagem-leitura-da-caminhada` (sem tocar na `main`).
 2. Edite apenas os arquivos listados em **Arquivos da Task** para evitar conflito de merge.
 3. Rode o comando de verificação (se informado) e faça `git add` + `git commit` na branch.
