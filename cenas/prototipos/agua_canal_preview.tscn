@@ -16,7 +16,7 @@ script = ExtResource("1")
 environment = SubResource("Environment_preview")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
-rotation_degrees = Vector3(-55, -32, 0)
+rotation_degrees = Vector3(-52, -135, 0)
 light_energy = 1.0
 shadow_enabled = true
 
@@ -34,7 +34,7 @@ anchor_right = 0.25
 offset_left = -80.0
 offset_top = 8.0
 offset_right = 80.0
-text = "V1 - ondas"
+text = "V2 - opaca"
 horizontal_alignment = 1
 
 [node name="After" type="Label" parent="Legend"]
@@ -43,5 +43,5 @@ anchor_right = 0.75
 offset_left = -80.0
 offset_top = 8.0
 offset_right = 80.0
-text = "V2 - margens e profundidade"
+text = "V3 - refracao e reflexos"
 horizontal_alignment = 1

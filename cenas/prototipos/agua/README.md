@@ -13,3 +13,9 @@ Integração pendente: o material de campanha ainda é criado em `codigo/mundo/s
 Comparativo agora usa V1 à esquerda e V2 à direita. V2 acrescenta gradiente de cor junto às margens, escurecimento de contato, cristas fragmentadas e normais animadas para resposta especular à luz. Profundidade é simulada pela cor, não por refração ou leitura do fundo. O parâmetro de instância `bank_bounds` deve receber os limites XZ do corpo d'água completo em todos os chunks; não os limites recortados. Sem limites válidos o efeito de margem fica desativado.
 
 Capturas: `output/agua_preview_project/v2_comparativo_hd.png`, `v2_frame2.png`, `v2_comparativo_640.png`. Renderização isolada Godot 4.7.2 Forward+ concluída sem erros. Integração na campanha e regressão completa continuam pendentes.
+
+## Rodada 3 — água refrativa
+
+V2 preservada em `canal_v2.gdshader`; V3 usa leitura de cor/profundidade da cena Forward+ (reverse Z), refração com rejeição de amostras acima da água, absorção exponencial por canal RGB, espalhamento aproximado, cinco componentes de onda, Fresnel (F0 0,0204), cáusticas procedurais, espuma advectada e reflexão screen-space limitada a 24 passos com céu aproximado como fallback. A direção e intensidade solar são sincronizadas na cena de comparação; na integração precisam acompanhar a iluminação da campanha. As amostras de ambos os canais têm fundo e pedras iguais. Superfície geométrica ainda plana; sem simulação hidrodinâmica, sem reflexão de objetos fora da tela e sem interação física. Forward+ é o alvo; Compatibility não validado.
+
+Evidência: `output/agua_preview_project/v3_final_hd.png` (1600 × 900), `v3_final_frame2.png`, `v3_final_640.png` (640 × 360). Godot 4.7.2 Forward+ em RX 6600, sem erros nas duas execuções. Recorte V3 de 270 × 150 px: 37.084/40.500 pixels alterados entre dois quadros. Não mede FPS ou comprova integração de gameplay. A regressão completa e a integração no streaming ainda estão pendentes, fora desta rodada visual.
