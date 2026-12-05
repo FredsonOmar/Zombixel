@@ -34,7 +34,7 @@ anchor_right = 0.25
 offset_left = -80.0
 offset_top = 8.0
 offset_right = 80.0
-text = "ANTES - material atual"
+text = "V1 - ondas"
 horizontal_alignment = 1
 
 [node name="After" type="Label" parent="Legend"]
@@ -43,5 +43,5 @@ anchor_right = 0.75
 offset_left = -80.0
 offset_top = 8.0
 offset_right = 80.0
-text = "DEPOIS - ondas"
+text = "V2 - margens e profundidade"
 horizontal_alignment = 1
