@@ -236,7 +236,7 @@ func _physics_process(delta: float) -> void:
 			footstep_remaining = 0.5 if sprinting else 0.7
 			var radius: float = 6.0 if sprinting else (0.4 if home.session.has_skill("stealth_1") else 0.8) if crouching else 1.5
 			home.emit_noise(global_position, radius)
-	var state: String = "walk" if moved else "idle"
+	var state := locomotion_state(moved, is_player and sprinting, is_player and crouching)
 	if attack_time > 0.0:
 		state = "attack"
 	if stun_time > 0.0 or knockdown_time > 0.0 or not active:

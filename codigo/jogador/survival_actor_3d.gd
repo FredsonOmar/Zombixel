@@ -278,7 +278,7 @@ func _physics_process(delta: float) -> void:
 			if home.stamina <= 0:
 				sprint_exhausted = true
 				home._show_notice("Vigor esgotado. Caminhe; solte Shift antes de correr de novo.")
-	var state := "walk" if travel_distance > 0.002 else "idle"
+	var state := locomotion_state(travel_distance > 0.002, is_player and sprinting, is_player and Input.is_key_pressed(KEY_CTRL))
 	if attack_time > 0:
 		state = "attack"
 	if stun_time > 0:

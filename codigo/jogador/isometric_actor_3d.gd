@@ -2,8 +2,8 @@ extends CharacterBody3D
 
 const ANIMATION_DATA_PATH := "res://assets/actors/animations.json"
 const PIXEL_SIZE := 0.043
-const WALK_REFERENCE_SPEED := 3.6
 const FACING_HYSTERESIS := 0.12
+const GAIT_SPEEDS := {"walk": 3.6, "run": 5.94, "crouch_walk": 1.8}
 
 var actor_kind := "survivor"
 var health := 100
@@ -102,16 +102,24 @@ func _build_weapon() -> void:
 	weapon.rotation.z = deg_to_rad(18)
 	add_child(weapon)
 
+func locomotion_state(moved: bool, running: bool, crouched: bool) -> String:
+	if crouched:
+		return "crouch_walk" if moved else "crouch_idle"
+	if not moved:
+		return "idle"
+	return "run" if running else "walk"
+
 func animate_actor(state: String, direction: Vector2, travel_speed: float = -1.0) -> void:
 	if sprite == null:
 		return
 	var previous := str(sprite.animation)
-	var previous_suffix := previous.get_slice("_", 1)
+	var previous_suffix := previous.get_slice("_", previous.get_slice_count("_") - 1)
+	var previous_state := previous.trim_suffix("_" + previous_suffix)
 	var axis := direction.normalized()
 	var horizontal := absf(axis.x) > absf(axis.y)
 	# Keep the last visual direction near diagonal boundaries during locomotion.
 	# Attack and hurt still select the exact requested facing.
-	if state in ["walk", "idle"] and previous.begins_with("walk_") and absf(absf(axis.x) - absf(axis.y)) < FACING_HYSTERESIS:
+	if (GAIT_SPEEDS.has(state) or state in ["idle", "crouch_idle"]) and GAIT_SPEEDS.has(previous_state) and absf(absf(axis.x) - absf(axis.y)) < FACING_HYSTERESIS:
 		horizontal = previous_suffix in ["east", "west"]
 	var suffix: String
 	if axis.is_zero_approx() and previous_suffix in ["east", "west", "north", "south"]:
@@ -125,10 +133,10 @@ func animate_actor(state: String, direction: Vector2, travel_speed: float = -1.0
 		return
 	# Cadence follows actual horizontal displacement, not requested input.
 	# Other clips keep their authored timing, including melee and hit reactions.
-	sprite.speed_scale = clampf(travel_speed / WALK_REFERENCE_SPEED, 0.08, 2.5) if state == "walk" and travel_speed >= 0.0 else 1.0
+	sprite.speed_scale = clampf(travel_speed / float(GAIT_SPEEDS[state]), 0.08, 2.5) if GAIT_SPEEDS.has(state) and travel_speed >= 0.0 else 1.0
 	if previous == clip:
 		return
-	var preserve_stride := state == "walk" and previous.begins_with("walk_")
+	var preserve_stride := GAIT_SPEEDS.has(state) and GAIT_SPEEDS.has(previous_state)
 	var phase := 0.0
 	if preserve_stride:
 		phase = (float(sprite.frame) + sprite.frame_progress) / float(sprite.sprite_frames.get_frame_count(previous))

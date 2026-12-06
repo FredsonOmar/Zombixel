@@ -103,6 +103,78 @@
       "frames": 3,
       "fps": 14,
       "loop": false
+    },
+    "run_south": {
+      "row": 16,
+      "frames": 8,
+      "fps": 16,
+      "loop": true
+    },
+    "run_east": {
+      "row": 17,
+      "frames": 8,
+      "fps": 16,
+      "loop": true
+    },
+    "run_north": {
+      "row": 18,
+      "frames": 8,
+      "fps": 16,
+      "loop": true
+    },
+    "run_west": {
+      "row": 19,
+      "frames": 8,
+      "fps": 16,
+      "loop": true
+    },
+    "crouch_walk_south": {
+      "row": 20,
+      "frames": 8,
+      "fps": 9,
+      "loop": true
+    },
+    "crouch_walk_east": {
+      "row": 21,
+      "frames": 8,
+      "fps": 9,
+      "loop": true
+    },
+    "crouch_walk_north": {
+      "row": 22,
+      "frames": 8,
+      "fps": 9,
+      "loop": true
+    },
+    "crouch_walk_west": {
+      "row": 23,
+      "frames": 8,
+      "fps": 9,
+      "loop": true
+    },
+    "crouch_idle_south": {
+      "row": 24,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "crouch_idle_east": {
+      "row": 25,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "crouch_idle_north": {
+      "row": 26,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "crouch_idle_west": {
+      "row": 27,
+      "frames": 4,
+      "fps": 4,
+      "loop": true
     }
   }
 }
