@@ -13,15 +13,47 @@ var incoming := 0.0
 var infiltrated := 0.0
 var discharged := 0.0
 var max_depth := 0.0
+var solid := PackedByteArray()
+var contact := PackedFloat32Array()
+var inlet_cells := PackedInt32Array()
+var blocked_faces := 0
 
-func _init() -> void:
+# Optional sampled topography and immutable impermeable obstacle mask.
+# All arrays are row-major, in metres and in the same grid datum.
+func _init(custom_bed: PackedFloat64Array = PackedFloat64Array(), obstacles: PackedByteArray = PackedByteArray()) -> void:
+	assert(custom_bed.is_empty() or custom_bed.size()==NX*NZ)
+	assert(obstacles.is_empty() or obstacles.size()==NX*NZ)
 	bed.resize(NX * NZ)
 	water.resize(NX * NZ)
 	delta.resize(NX * NZ)
+	solid.resize(NX * NZ)
+	contact.resize(NX * NZ)
 	for z in range(NZ):
 		for x in range(NX):
 			var side := (float(x) - 11.5 - 2.2 * sin(float(z)*0.19)) * DX
 			bed[z*NX+x] = 0.55 - float(z)*0.018 + 0.006*side*side - 0.09*exp(-pow((float(z)-15.0)/5.0,2.0)-pow(side/1.8,2.0))
+
+	if not custom_bed.is_empty():
+		bed=custom_bed.duplicate()
+	if not obstacles.is_empty():
+		solid=obstacles.duplicate()
+	for x in range(10,14):
+		if solid[x]==0:
+			inlet_cells.append(x)
+	# A sealed inlet is invalid: never silently lose the prescribed volume.
+	assert(not inlet_cells.is_empty())
+	for z in range(NZ):
+		for x in range(NX):
+			var i := z*NX+x
+			if solid[i]!=0:
+				continue
+			var n := 0
+			for offset in [Vector2i(-1,0),Vector2i(1,0),Vector2i(0,-1),Vector2i(0,1)]:
+				var q := Vector2i(x,z)+Vector2i(offset)
+				if q.x>=0 and q.x<NX and q.y>=0 and q.y<NZ and solid[q.y*NX+q.x]!=0:
+					n+=1
+			contact[i]=minf(float(n)*0.5,1.0)
+			blocked_faces+=n
 
 func advance(dt: float, spill_m3: float) -> void:
 	if dt <= 0.0:
@@ -34,8 +66,8 @@ func advance(dt: float, spill_m3: float) -> void:
 		_step(sub_dt,portion)
 
 func _step(dt: float, input: float) -> void:
-	for x in range(10,14):
-		water[x] += input*0.25
+	for i in inlet_cells:
+		water[i] += input/float(inlet_cells.size())
 	delta.fill(0.0)
 	for z in range(NZ):
 		for x in range(NX):
@@ -56,6 +88,8 @@ func _step(dt: float, input: float) -> void:
 		max_depth = maxf(max_depth,water[i]/AREA)
 
 func _face(a: int,b: int,dt: float) -> void:
+	if solid[a]!=0 or solid[b]!=0:
+		return
 	var dh := bed[a]+water[a]/AREA-bed[b]-water[b]/AREA
 	if is_zero_approx(dh):
 		return
@@ -74,13 +108,21 @@ func diagnostics() -> Dictionary:
 	var wet := 0
 	var min_depth := INF
 	var furthest := 0
+	var solid_volume := 0.0
+	var contact_wet := 0
+	var solid_count := 0
 	for i in range(water.size()):
+		if solid[i]!=0:
+			solid_count+=1
+			solid_volume+=water[i]
+		elif contact[i]>0.0 and water[i]/AREA>0.002:
+			contact_wet+=1
 		stored += water[i]
 		min_depth = minf(min_depth,water[i]/AREA)
 		if water[i]/AREA>0.002:
 			wet += 1
 			furthest = maxi(furthest,i/NX)
-	return {"received_m3":incoming,"stored_m3":stored,"infiltrated_m3":infiltrated,"discharged_m3":discharged,"balance_error_m3":stored+infiltrated+discharged-incoming,"wet_cells":wet,"furthest_m":float(furthest)*DX,"peak_depth_m":max_depth,"min_depth_m":min_depth}
+	return {"received_m3":incoming,"stored_m3":stored,"infiltrated_m3":infiltrated,"discharged_m3":discharged,"balance_error_m3":stored+infiltrated+discharged-incoming,"wet_cells":wet,"furthest_m":float(furthest)*DX,"peak_depth_m":max_depth,"min_depth_m":min_depth,"solid_cells":solid_count,"solid_volume_m3":solid_volume,"blocked_faces":blocked_faces,"contact_wet_cells":contact_wet}
 
 func diagnostic_image() -> Image:
 	var img := Image.create(NX,NZ,false,Image.FORMAT_RGB8)
