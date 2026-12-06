@@ -26,6 +26,12 @@ uniform vec4 sediment_tint : source_color = vec4(0.30,0.27,0.17,1.0);
 uniform float sediment_strength : hint_range(0.0, 1.0) = 0.48;
 uniform float sky_reflection_gain : hint_range(0.0, 1.0) = 0.65;
 uniform float shadow_density : hint_range(0.0,1.0) = 0.65;
+uniform bool directional_sky = false;
+uniform sampler2D geometry_reflection : repeat_disable, filter_linear;
+uniform vec4 cloud_light : source_color = vec4(0.94,0.95,0.91,1.0);
+uniform vec4 cloud_shadow : source_color = vec4(0.46,0.55,0.65,1.0);
+uniform float cloud_cover = 0.57;
+uniform float readable_ripples : hint_range(0.0,1.0) = 0.64;
 uniform vec2 current_direction = vec2(0.0, 1.0);
 uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
 uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
@@ -60,6 +66,41 @@ float noise2(vec2 p) {
 	f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
 		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0)), f.x), f.y);
+}
+// Same cloud distribution as the preview sky, evaluated along the reflected ray.
+float sky_hash(vec2 p) {
+	vec3 q=fract(vec3(p.xyx)*0.1031);
+	q+=dot(q,q.yzx+33.33);
+	return fract((q.x+q.y)*q.z);
+}
+float sky_noise(vec2 p) {
+	vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+	return mix(mix(sky_hash(i),sky_hash(i+vec2(1,0)),f.x),mix(sky_hash(i+vec2(0,1)),sky_hash(i+vec2(1,1)),f.x),f.y);
+}
+float cloud_field(vec2 p) {
+	float v=0.0,a=0.52;
+	mat2 rot=mat2(vec2(0.8,0.6),vec2(-0.6,0.8));
+	for(int i=0;i<5;i++){v+=sky_noise(p)*a;p=rot*p*2.03+vec2(13.7,7.2);a*=0.48;}
+	return v;
+}
+vec3 reflected_sky(vec3 ray, float footprint) {
+	float elevation=max(ray.y,0.0);
+	vec3 base=mix(horizon_color.rgb,sky_color.rgb,pow(elevation,0.48));
+	float sun_dot=max(dot(ray,normalize(sun_direction)),0.0);
+	base+=sun_tint.rgb*pow(sun_dot,18.0)*0.12*sun_strength;
+	if(ray.y>0.008){
+		vec2 p=ray.xz/(ray.y+0.18)*2.9+vec2(17.1,9.2);
+		float density=cloud_field(p);
+		float threshold=mix(0.74,0.30,cloud_cover);
+		float width=0.035+min(0.07,footprint*0.45);
+		float mask=smoothstep(threshold-width,threshold+0.12+width,density);
+		float neighbor=cloud_field(p+normalize(sun_direction.xz+vec2(0.001))*0.22);
+		float rim=clamp((density-neighbor)*4.5+0.48,0.0,1.0);
+		vec3 cloud=mix(cloud_shadow.rgb,cloud_light.rgb,rim);
+		cloud+=sun_tint.rgb*pow(sun_dot,24.0)*0.16*sun_strength;
+		base=mix(base,cloud,mask*smoothstep(0.008,0.18,ray.y));
+	}
+	return base;
 }
 vec3 reconstruct(vec2 uv, float depth, mat4 inverse_projection) {
 	vec4 v = inverse_projection * vec4(uv * 2.0 - 1.0, depth, 1.0);
@@ -223,6 +264,18 @@ void fragment() {
 	vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0,1.0,0.0,0.0)).xyz);
 	if (dot(NORMAL,up_view) < 0.8) { discard; }
 	vec2 slope = water_slope(p,t,detail,TIME)+rain_slope(p,TIME,footprint);
+	// Mid-scale wind wavelets remain readable in the 640x360 camera.
+	// Attenuate each frequency according to its screen-space phase change.
+	vec2 axis_mid = wave_axis();
+	vec2 qmid = spectrum_coords(p,t);
+	float meander = noise2(qmid*0.61+vec2(3.2,-t*0.12));
+	float p1 = dot(qmid,vec2(3.1,11.7))+meander*3.1-t*4.8;
+	float p2 = dot(qmid,vec2(-6.8,8.4))-meander*2.0-t*3.9;
+	float f1 = 1.0-smoothstep(0.65,2.6,fwidth(p1));
+	float f2 = 1.0-smoothstep(0.65,2.6,fwidth(p2));
+	vec2 mid = vec2(0.26,0.96)*cos(p1)*0.09*f1+vec2(-0.63,0.78)*cos(p2)*0.055*f2;
+	float patch = 0.45+0.55*noise2(qmid*0.38+vec2(7.1,-t*0.08));
+	slope += (vec2(axis_mid.y,-axis_mid.x)*mid.x+axis_mid*mid.y)*patch*readable_ripples*shore_fade(p)*(PROJECTION_MATRIX[3][3]>0.5 ? 1.0 : 0.55);
 	vec3 n_world = normalize(vec3(-slope.x,1.0,-slope.y));
 	vec3 n = normalize((VIEW_MATRIX * vec4(n_world,0.0)).xyz);
 	// Orthographic rays are parallel; perspective rays converge at the camera.
@@ -376,6 +429,7 @@ void fragment() {
 	vec3 ray = reflect(-eye,n);
 	vec3 ray_world = normalize((INV_VIEW_MATRIX * vec4(ray,0.0)).xyz);
 	vec3 reflection = mix(horizon_color.rgb,sky_color.rgb,smoothstep(0.0,0.8,ray_world.y));
+	if (directional_sky) { reflection = reflected_sky(ray_world,footprint); }
 	// Bounded screen-space ray march; off-screen/missing surfaces fall back to sky.
 	if (planar_enabled) {
 		// The reflected camera has opposite handedness along screen X.
@@ -392,7 +446,13 @@ void fragment() {
 		reflected += texture(planar_reflection,uv_safe-vec2(spread.x,0.0)).rgb*0.125;
 		reflected += texture(planar_reflection,uv_safe+vec2(0.0,spread.y)).rgb*0.125;
 		reflected += texture(planar_reflection,uv_safe-vec2(0.0,spread.y)).rgb*0.125;
-		reflection = mix(reflection,reflected,border);
+		if (directional_sky) {
+			// LDR pass supplies coverage only; use HDR planar RGB for consistent radiometry.
+			float coverage = texture(geometry_reflection,uv_safe).a;
+			reflection = mix(reflection,reflected,border*coverage);
+		} else {
+			reflection = mix(reflection,reflected,border);
+		}
 	} else if (reflections_enabled && ray_world.y > 0.0) {
 		float prev_gap = -1.0;
 		for (int i=0; i<24; i++) {
@@ -423,7 +483,7 @@ void fragment() {
 	float contact = 1.0-smoothstep(0.015,0.15,vertical_depth);
 	// Unresolved capillary facets increase the mean Fresnel at distant pixels.
 	float unresolved = smoothstep(0.045,0.22,footprint)*wind_exposure;
-	float reflection_weight = clamp(fresnel+(1.0-fresnel)*unresolved*0.055*sky_reflection_gain,0.0,1.0);
+	float reflection_weight = clamp(fresnel+(1.0-fresnel)*unresolved*0.095*sky_reflection_gain,0.0,1.0);
 	vec3 result = mix(water,reflection,reflection_weight);
 	result *= 1.0-contact*contact_darkening*(1.0-fresnel);
 	float alignment = max(0.0,dot(ray_world,normalize(sun_direction)));
