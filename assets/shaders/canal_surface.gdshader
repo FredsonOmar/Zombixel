@@ -36,6 +36,7 @@ uniform bool filtered_environment = false;
 uniform float environment_cloud_amount : hint_range(0.0,1.0) = 0.42;
 uniform float wave_optical_detail : hint_range(0.0,1.0) = 0.52;
 uniform bool physical_spectrum = false;
+uniform bool transported_foam = false;
 uniform float spectral_reference_depth : hint_range(0.08,3.0) = 0.67;
 uniform float spectral_wind : hint_range(0.0,1.0) = 0.52;
 uniform bool projected_planar = false;
@@ -659,7 +660,7 @@ void fragment() {
 
 	// Sparse, advected patches of foam only where water contacts a bank.
 	float foam = 0.0;
-	if (has_bounds) {
+	if (has_bounds && !transported_foam) {
 		vec2 inside = min(p-bank_bounds.xy,bank_bounds.zw-p);
 		float edge = max(0.0,min(inside.x,inside.y)-0.24);
 		float patch = noise2(p*vec2(3.8,2.2)+vec2(0.0,-t*0.85));
@@ -669,7 +670,7 @@ void fragment() {
 		foam = band*smoothstep(0.58,0.87,patch*0.53+lace*0.25+streaks*0.22)*foam_strength;
 	}
 	// Thin foam breaks into moving cells rather than a continuous painted edge.
-	if (obstacle.z > 0.0 && obstacle.w > 0.0) {
+	if (!transported_foam && obstacle.z > 0.0 && obstacle.w > 0.0) {
 		vec2 d = p-obstacle.xy;
 		vec2 axis = normalize(current_direction+vec2(0.00001));
 		float down = dot(d,axis);
@@ -684,6 +685,17 @@ void fragment() {
 	float flow_lace = noise2(p*vec2(12.2,8.3)-normalize(current_direction+vec2(0.00001))*t*1.35);
 	foam = max(foam, smoothstep(0.015,0.38,stored_foam) * mix(0.35,1.0,smoothstep(0.27,0.76,flow_lace))*contact_foam_strength);
 	float bubbles = noise2(p*23.0+vec2(0.0,-t*1.7));
+	if (transported_foam) {
+		// Concentration is supplied by the finite-volume tracer, not a painted wake.
+		vec2 advected=p-wave_axis()*seconds*current_velocity;
+		float cells=noise2(advected*vec2(8.5,5.7));
+		float pores=noise2(advected*vec2(19.1,16.3)+7.5);
+		float fine_filter=1.0-smoothstep(0.025,0.12,footprint);
+		float texture_mask=mix(0.78,mix(0.48,1.0,smoothstep(0.18,0.75,cells*0.7+pores*0.3)),fine_filter);
+		float visible_concentration=max(0.0,stored_foam-0.012);
+		foam=(1.0-exp(-visible_concentration*3.1))*texture_mask*contact_foam_strength;
+		bubbles=mix(0.55,pores,fine_filter);
+	}
 	foam *= mix(0.34,1.0,smoothstep(0.28,0.72,bubbles));
 	foam *= 1.0-smoothstep(0.08,0.27,footprint)*0.32;
 	vec3 foam_color = mix(vec3(0.50,0.54,0.48),vec3(0.78,0.79,0.71),smoothstep(0.18,0.88,bubbles));
@@ -691,6 +703,7 @@ void fragment() {
 	if (diagnostic_stage == 9) { result = optical_only; }
 	if (diagnostic_stage == 10) { result = optical_only+sun_glint; }
 	if (diagnostic_stage == 11) { result = mix(optical_only,foam_color,foam); }
+	if (diagnostic_stage == 12) { result=vec3(stored_foam,stored_foam*0.8,stored_foam*0.5); }
 	if (diagnostic_stage >= 1 && diagnostic_stage <= 5) { result = mix(water,reflection,fresnel); }
 	if (diagnostic_stage == 1) { result = reflection; }
 	if (diagnostic_stage == 7) { result = n_world*0.5+0.5; }

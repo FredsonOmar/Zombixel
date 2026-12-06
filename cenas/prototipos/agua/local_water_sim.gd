@@ -19,6 +19,31 @@ var _ux := PackedFloat32Array()
 var _uz := PackedFloat32Array()
 var _depth := PackedFloat32Array()
 var _variable_depth := false
+var _foam_transport := false
+var _foam_source_enabled := true
+var _foam_decay_enabled := true
+var _foam_diffusion_enabled := true
+var _foam_flux_x := PackedFloat32Array()
+var _foam_flux_z := PackedFloat32Array()
+var _foam_source := PackedFloat32Array()
+var _foam_decay_local := PackedFloat32Array()
+var _vortex_x := PackedFloat32Array()
+var _vortex_z := PackedFloat32Array()
+var _vortex_phase := PackedFloat32Array()
+var _foam_faces_x := PackedInt32Array()
+var _foam_faces_z := PackedInt32Array()
+var _face_base_x := PackedFloat32Array()
+var _face_base_z := PackedFloat32Array()
+var _face_sin_x := PackedFloat32Array()
+var _face_cos_x := PackedFloat32Array()
+var _face_sin_z := PackedFloat32Array()
+var _face_cos_z := PackedFloat32Array()
+var _phase_sin := PackedFloat32Array()
+var _phase_cos := PackedFloat32Array()
+const FOAM_DIFFUSION := 0.0025
+const FOAM_MAX_SPEED := 0.9
+const FOAM_DIFFUSION_WEIGHT := FOAM_DIFFUSION*DT/(DX*DX)
+
 var _active := PackedInt32Array()
 var _back := PackedInt32Array()
 var _fx := PackedFloat32Array()
@@ -37,7 +62,8 @@ var _bounds: Rect2
 var _obstacle: Vector2
 var _radius: float
 
-func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool = false) -> void:
+func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool = false, foam_transport: bool = false) -> void:
+	_foam_transport = foam_transport
 	_variable_depth = variable_depth
 	_bounds = bounds
 	_obstacle = obstacle
@@ -75,6 +101,8 @@ func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool
 				_ux[i] *= profile
 				_uz[i] *= profile
 	_prepare_stencil()
+	if _foam_transport:
+		_prepare_foam_transport()
 	_publish()
 	texture = ImageTexture.create_from_image(_image)
 
@@ -202,18 +230,23 @@ func _step() -> void:
 		var fz := _fz[i]
 		var v_adv := lerpf(lerpf(_velocity[b],_velocity[b+1],fx),lerpf(_velocity[b+NX],_velocity[b+NX+1],fx),fz)
 		var h_adv := lerpf(lerpf(_height[b],_height[b+1],fx),lerpf(_height[b+NX],_height[b+NX+1],fx),fz)
-		var f_adv := lerpf(lerpf(_foam[b],_foam[b+1],fx),lerpf(_foam[b+NX],_foam[b+NX+1],fx),fz)
+		var f_adv := 0.0
+		if not _foam_transport:
+			f_adv = lerpf(lerpf(_foam[b],_foam[b+1],fx),lerpf(_foam[b+NX],_foam[b+NX+1],fx),fz)
 		var pulse := sin(_time*7.0+_phase[i])*_wake[i]
 		var v := (v_adv+(acceleration+pulse*0.25)*DT)*_damp[i]
 		_next_velocity[i] = clampf(v,-0.8,0.8)
 		_next_height[i] = clampf(h_adv+v*DT,-0.12,0.12)
-		_next_foam[i] = clampf(f_adv*FOAM_DECAY+maxf(0.0,pulse)*0.34*DT,0.0,1.0)
+		if not _foam_transport:
+			_next_foam[i] = clampf(f_adv*FOAM_DECAY+maxf(0.0,pulse)*0.34*DT,0.0,1.0)
 	var old_h := _height
 	_height = _next_height
 	_next_height = old_h
 	var old_v := _velocity
 	_velocity = _next_velocity
 	_next_velocity = old_v
+	if _foam_transport:
+		_step_foam_transport()
 	var old_f := _foam
 	_foam = _next_foam
 	_next_foam = old_f
@@ -246,3 +279,120 @@ func depth_diagnostics() -> Dictionary:
 	var center := int(NZ/2)*NX+int(NX/2)
 	var shore := int(NZ/2)*NX+2
 	return {"center_depth":_depth[center],"shore_depth":_depth[shore],"center_speed":Vector2(_ux[center],_uz[center]).length(),"shore_speed":Vector2(_ux[shore],_uz[shore]).length(),"cfl":sqrt(9.81*0.6725)*DT/DX}
+
+# Finite-volume foam transport. Equal/opposite flux across shared faces ensures
+# conservation before bubble decay and explicit source terms. Impermeable solid faces.
+# Wake perturbation is prescribed, not a Navier-Stokes turbulence solution.
+func _prepare_foam_transport() -> void:
+	_foam_flux_x.resize(NX*NZ)
+	_foam_flux_z.resize(NX*NZ)
+	_foam_source.resize(NX*NZ)
+	_foam_decay_local.resize(NX*NZ)
+	_vortex_x.resize(NX*NZ)
+	_vortex_z.resize(NX*NZ)
+	_vortex_phase.resize(NX*NZ)
+	_face_base_x.resize(NX*NZ)
+	_face_base_z.resize(NX*NZ)
+	_face_sin_x.resize(NX*NZ)
+	_face_cos_x.resize(NX*NZ)
+	_face_sin_z.resize(NX*NZ)
+	_face_cos_z.resize(NX*NZ)
+	_phase_sin.resize(NX*NZ)
+	_phase_cos.resize(NX*NZ)
+	for i: int in _active:
+		var x := i%NX
+		var z := int(i/NX)
+		var p := _point(x,z)
+		var d := p-_obstacle
+		var r := maxf(_radius,0.15)
+		var downstream := maxf(0.0,d.y-r)
+		var wake_width := r+0.22*downstream
+		var across := d.x/maxf(wake_width,0.1)
+		var envelope := smoothstep(0.0,0.4,downstream)*exp(-downstream/3.3-across*across*0.75)
+		# Bounded alternating lateral wake; downstream phase follows convection.
+		_vortex_x[i] = 0.16*envelope
+		_vortex_z[i] = 0.09*envelope*clampf(across,-1.0,1.0)
+		_vortex_phase[i] = -downstream*3.4
+		_phase_sin[i] = sin(_vortex_phase[i])
+		_phase_cos[i] = cos(_vortex_phase[i])
+		var rim := absf(d.length()-r)
+		var shear := exp(-rim*rim/0.045)*smoothstep(0.0,0.7,absf(d.x)/r)
+		var bank := maxf(0.0,3.8-absf((p-_bounds.get_center()).x))
+		var boundary_shear := exp(-bank*bank/0.045)*0.009
+		_foam_source[i] = shear*0.085+envelope*0.023+boundary_shear
+		_foam_decay_local[i] = exp(-lerpf(0.48,0.85,clampf((0.67-_depth[i])/0.6,0.0,1.0))*DT)
+
+	# Face coefficients and phase offsets are invariant. Only two trig evaluations per step.
+	for i: int in _active:
+		var e := i+1
+		var n := i+NX
+		var scale := 0.5*DT/DX
+		if _solid[e] == 0:
+			_foam_faces_x.append(i)
+			_face_base_x[i] = (_ux[i]+_ux[e])*scale
+			_face_sin_x[i] = (_vortex_x[i]*_phase_cos[i]+_vortex_x[e]*_phase_cos[e])*scale
+			_face_cos_x[i] = (_vortex_x[i]*_phase_sin[i]+_vortex_x[e]*_phase_sin[e])*scale
+		if _solid[n] == 0:
+			_foam_faces_z.append(i)
+			_face_base_z[i] = (_uz[i]+_uz[n])*scale
+			_face_cos_z[i] = (_vortex_z[i]*_phase_cos[i]+_vortex_z[n]*_phase_cos[n])*scale
+			_face_sin_z[i] = -(_vortex_z[i]*_phase_sin[i]+_vortex_z[n]*_phase_sin[n])*scale
+
+func _step_foam_transport() -> void:
+	var sn := sin(_time*2.1)
+	var cs := cos(_time*2.1)
+	var limit := FOAM_MAX_SPEED*DT/DX
+	var diffusion := FOAM_DIFFUSION_WEIGHT if _foam_diffusion_enabled else 0.0
+	for i: int in _foam_faces_x:
+		var u := clampf(_face_base_x[i]+_face_sin_x[i]*sn+_face_cos_x[i]*cs,-limit,limit)
+		var f := _foam[i]
+		var other := _foam[i+1]
+		_foam_flux_x[i] = u*(f if u>=0.0 else other)+diffusion*(f-other)
+	for i: int in _foam_faces_z:
+		var u := clampf(_face_base_z[i]+_face_sin_z[i]*sn+_face_cos_z[i]*cs,-limit,limit)
+		var f := _foam[i]
+		var other := _foam[i+NX]
+		_foam_flux_z[i] = u*(f if u>=0.0 else other)+diffusion*(f-other)
+	for i: int in _active:
+		var amount := _foam[i]+_foam_flux_x[i-1]-_foam_flux_x[i]+_foam_flux_z[i-NX]-_foam_flux_z[i]
+		if _foam_source_enabled:
+			var pulse := 0.5+0.5*(sn*_phase_cos[i]+cs*_phase_sin[i])
+			var burst := 0.12+0.88*pulse*pulse*pulse
+			amount+=_foam_source[i]*burst*(1.0-clampf(amount,0.0,1.0))*DT
+		if _foam_decay_enabled:
+			amount *= _foam_decay_local[i]
+		_next_foam[i] = clampf(amount,0.0,1.0)
+
+# Test-only: pulse of passive tracer, with sources/decay disabled. Report
+# conserved mass, centroid and variance in world metres, plus solid contamination.
+func seed_foam_tracer(p: Vector2) -> void:
+	_foam.fill(0.0)
+	_next_foam.fill(0.0)
+	_foam_source_enabled = false
+	_foam_decay_enabled = false
+	for i: int in _active:
+		var d := _point(i%NX,int(i/NX))-p
+		_foam[i] = 0.35*exp(-d.length_squared()/0.18)
+
+func enable_tracer_decay() -> void:
+	_foam_decay_enabled = true
+
+func foam_diagnostics() -> Dictionary:
+	var mass := 0.0
+	var center := Vector2.ZERO
+	var solid_mass := 0.0
+	var peak := 0.0
+	for i in range(NX*NZ):
+		var f := _foam[i]
+		if _solid[i] != 0:
+			solid_mass += f
+		else:
+			mass += f
+			center += _point(i%NX,int(i/NX))*f
+			peak = maxf(peak,f)
+	center /= maxf(mass,0.000001)
+	var variance := 0.0
+	for i: int in _active:
+		var d := _point(i%NX,int(i/NX))-center
+		variance += _foam[i]*d.length_squared()
+	return {"mass":mass*DX*DX,"center":center,"variance":variance/maxf(mass,0.000001),"solid_mass":solid_mass,"peak":peak}
