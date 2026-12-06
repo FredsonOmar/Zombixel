@@ -61,6 +61,7 @@ var _time := 0.0
 var _bounds: Rect2
 var _obstacle: Vector2
 var _radius: float
+var _level_offset := 0.0
 var _rocks: Array[Vector4] = [] # x,z,equivalent radius,top elevation relative to mean water
 var _rock_cells := PackedByteArray()
 var _rock_wake := PackedFloat32Array()
@@ -86,6 +87,25 @@ func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool
 	_depth.resize(NX*NZ)
 	_solid.resize(NX*NZ)
 	_image = Image.create_empty(NX,NZ,false,Image.FORMAT_RGBAF)
+	_rebuild_grid()
+	_publish()
+	texture = ImageTexture.create_from_image(_image)
+
+# Rebuild cached geometry only when the externally prescribed water stage changes.
+func _rebuild_grid() -> void:
+	_active.clear()
+	_foam_faces_x.clear()
+	_foam_faces_z.clear()
+	_ux.fill(0.0)
+	_uz.fill(0.0)
+	_wake.fill(0.0)
+	_phase.fill(0.0)
+	_foam_flux_x.fill(0.0)
+	_foam_flux_z.fill(0.0)
+	_rock_cells.fill(0)
+	_rock_wake.fill(0.0)
+	_rock_phase.fill(0.0)
+	_rock_foam.fill(0.0)
 	for z in range(NZ):
 		for x in range(NX):
 			var i := z*NX+x
@@ -93,17 +113,18 @@ func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool
 			var local := p-_bounds.get_center()
 			var deep := smoothstep(0.0,2.25,maxf(0.0,3.85-absf(local.x)))
 			_depth[i] = lerpf(0.0825,0.6725,deep) if _variable_depth else C*C/9.81
+			_depth[i] += _level_offset
 			var d := p-_obstacle
 			var r2 := d.length_squared()
-			_solid[i] = int(r2 < radius*radius or x == 0 or x == NX-1 or z == 0 or z == NZ-1)
+			_solid[i] = int(r2 < _radius*_radius or _depth[i] < 0.025 or x == 0 or x == NX-1 or z == 0 or z == NZ-1)
 			if _solid[i] != 0:
 				continue
 			# Potential-flow approximation about a circular cylinder.
-			var factor := radius*radius/maxf(r2*r2,0.0001)
+			var factor := _radius*_radius/maxf(r2*r2,0.0001)
 			_ux[i] = -0.42*2.0*d.x*d.y*factor
 			_uz[i] = 0.42*(1.0+factor*(d.x*d.x-d.y*d.y))
 			if _variable_depth:
-				var profile := lerpf(0.22,1.0,deep)
+				var profile := clampf(lerpf(0.22,1.0,deep)*sqrt(maxf(_depth[i],0.025)/lerpf(0.0825,0.6725,deep)),0.08,1.30)
 				_ux[i] *= profile
 				_uz[i] *= profile
 	if not _rocks.is_empty():
@@ -111,8 +132,7 @@ func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool
 	_prepare_stencil()
 	if _foam_transport:
 		_prepare_foam_transport()
-	_publish()
-	texture = ImageTexture.create_from_image(_image)
+
 
 func _point(x: int,z: int) -> Vector2:
 	return _bounds.position + Vector2((x+0.5)*DX,(z+0.5)*DX)
@@ -298,7 +318,7 @@ func diagnostics() -> Dictionary:
 func depth_diagnostics() -> Dictionary:
 	var center := int(NZ/2)*NX+int(NX/2)
 	var shore := int(NZ/2)*NX+2
-	return {"center_depth":_depth[center],"shore_depth":_depth[shore],"center_speed":Vector2(_ux[center],_uz[center]).length(),"shore_speed":Vector2(_ux[shore],_uz[shore]).length(),"cfl":sqrt(9.81*0.6725)*DT/DX}
+	return {"center_depth":_depth[center],"shore_depth":_depth[shore],"center_speed":Vector2(_ux[center],_uz[center]).length(),"shore_speed":Vector2(_ux[shore],_uz[shore]).length(),"cfl":sqrt(9.81*maxf(0.025,0.6725+_level_offset))*DT/DX}
 
 # Finite-volume foam transport. Equal/opposite flux across shared faces ensures
 # conservation before bubble decay and explicit source terms. Impermeable solid faces.
@@ -452,12 +472,12 @@ func _prepare_rocks() -> void:
 				# Raised bed inside the footprint. Emergent cells become impermeable.
 				if distance < r:
 					var cap := sqrt(maxf(0.0,1.0-distance*distance/(r*r)))
-					var local_depth := h-(h+rock.w)*cap
+					var local_depth := h-(h+rock.w-_level_offset)*cap
 					_depth[i] = minf(_depth[i],maxf(0.015,local_depth))
 					if local_depth < 0.035:
 						_solid[i] = 1
 						_rock_cells[i] = 1
-				var effective := r*clampf((h+rock.w)/maxf(h,0.04),0.05,1.0)
+				var effective := r*clampf((h+rock.w-_level_offset)/maxf(h,0.04),0.05,1.0)
 				var r2 := maxf(d.length_squared(),r*r)
 				var f := effective*effective/(r2*r2)
 				change += base_speed*Vector2(-2.0*d.x*d.y*f,(d.x*d.x-d.y*d.y)*f)
@@ -540,3 +560,40 @@ func bank_wave(side: int) -> PackedFloat32Array:
 				result[z]=_height[i]
 				break
 	return result
+
+# External stage forcing, not a volume-conserving flood solver. Preserve state
+# in cells that remain wet; initialize newly wet cells and clear newly dry ones.
+func set_stage(offset: float) -> Dictionary:
+	var old := _solid.duplicate()
+	var drained_foam := 0.0
+	var newly_wet := 0
+	var newly_dry := 0
+	_level_offset=clampf(offset,-0.08,0.28)
+	_rebuild_grid()
+	for i in range(NX*NZ):
+		if old[i]!=_solid[i]:
+			if _solid[i]!=0:
+				newly_dry+=1
+				drained_foam+=_foam[i]*DX*DX
+			else:
+				newly_wet+=1
+			_height[i]=0.0
+			_velocity[i]=0.0
+			_foam[i]=0.0
+			_next_height[i]=0.0
+			_next_velocity[i]=0.0
+			_next_foam[i]=0.0
+	flush_texture()
+	return {"newly_wet":newly_wet,"newly_dry":newly_dry,"drained_foam":drained_foam}
+
+func stage_diagnostics() -> Dictionary:
+	var volume := 0.0
+	var wet := 0
+	var solid_foam := 0.0
+	for i in range(NX*NZ):
+		if _solid[i]==0:
+			volume+=_depth[i]*DX*DX
+			wet+=1
+		else:
+			solid_foam+=_foam[i]
+	return {"offset":_level_offset,"wet_cells":wet,"estimated_volume_m3":volume,"solid_foam":solid_foam,"depth":depth_diagnostics()}

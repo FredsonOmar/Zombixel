@@ -3,6 +3,10 @@ extends Node3D
 ## Surface contact is approximate: horizontal mean water plane, not a rigid-body solver.
 const MAX_DROPS := 192
 const LEVEL := -0.3475
+var _level := LEVEL
+
+func set_water_level(value: float) -> void:
+	_level=value
 var _mesh: MultiMesh
 var _position := PackedVector3Array()
 var _velocity := PackedVector3Array()
@@ -57,7 +61,7 @@ func burst(at: Vector2, strength: float, direction: Vector2 = Vector2.ZERO, coun
 		var radial := Vector2(cos(angle),sin(angle))
 		var r := _rng.randf_range(0.035,0.19)
 		var p := at+radial*r
-		_position[i] = Vector3(p.x,LEVEL+0.025,p.y)
+		_position[i] = Vector3(p.x,_level+0.025,p.y)
 		var lateral := radial*_rng.randf_range(0.35,1.25)*strength+direction*0.24
 		_velocity[i] = Vector3(lateral.x,_rng.randf_range(1.1,2.8)*strength,lateral.y)
 		_size[i] = _rng.randf_range(0.012,0.036)*clampf(strength,0.6,1.5)
@@ -83,8 +87,8 @@ func step(delta: float) -> Array[Vector2]:
 				_life[i] = 0.0
 				_hide(i)
 				continue
-		if _position[i].y <= LEVEL or _life[i] <= 0.0:
-			if _position[i].y <= LEVEL:
+		if _position[i].y <= _level or _life[i] <= 0.0:
+			if _position[i].y <= _level:
 				hits.append(Vector2(_position[i].x,_position[i].z))
 				_landed += 1
 			_life[i] = 0.0
@@ -114,7 +118,7 @@ func diagnostics() -> Dictionary:
 	for i in range(MAX_DROPS):
 		if _life[i] > 0.0:
 			active += 1
-			peak = maxf(peak,_position[i].y-LEVEL)
+			peak = maxf(peak,_position[i].y-_level)
 	return {"spawned":_spawned,"landed":_landed,"active":active,"peak":peak,"bank_hits":_bank_hits}
 
 # Segment intersection with the inner concrete walls and adjacent horizontal shore.
@@ -126,7 +130,7 @@ func _bank_intersection(a: Vector3,b: Vector3) -> Variant:
 		if (a.x-plane_x)*side<=0.0 and (b.x-plane_x)*side>0.0:
 			var t := (plane_x-a.x)/(b.x-a.x)
 			var p := a.lerp(b,t)
-			if p.y>=LEVEL and p.y<=-0.01 and absf(p.z-_bank_center.y)<=8.0 and t<best:
+			if p.y>=_level and p.y<=-0.01 and absf(p.z-_bank_center.y)<=8.0 and t<best:
 				best=t
 				hit=p
 	if a.y>=0.0 and b.y<0.0:

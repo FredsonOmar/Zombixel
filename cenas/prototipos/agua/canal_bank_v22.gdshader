@@ -10,7 +10,7 @@ uniform bool wetness_debug=false;
 varying vec3 wp;
 vec2 moisture_at(vec3 p){
 	float side=step(channel_origin.x,p.x);
-	float h=clamp((p.y-water_level+0.12)/0.72,0.5/24.0,23.5/24.0);
+	float h=clamp((p.y+0.3475+0.12)/0.72,0.5/24.0,23.5/24.0);
 	float z=clamp((p.z-channel_origin.y+8.0)/16.0,0.5/80.0,79.5/80.0);
 	return texture(wetness_field,vec2(z,(side+h)*0.5)).rg;
 }
