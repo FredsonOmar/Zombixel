@@ -45,7 +45,7 @@ anchor_right = 0.25
 offset_left = -80.0
 offset_top = 8.0
 offset_right = 80.0
-text = "V9 - refracao por raios"
+text = "V10 - profundidade e chuva"
 horizontal_alignment = 1
 
 [node name="After" type="Label" parent="Legend"]
@@ -54,5 +54,5 @@ anchor_right = 0.75
 offset_left = -80.0
 offset_top = 8.0
 offset_right = 80.0
-text = "V10 - profundidade e chuva"
+text = "V11 - superficie refinada"
 horizontal_alignment = 1

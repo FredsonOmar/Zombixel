@@ -19,6 +19,18 @@ var _ux := PackedFloat32Array()
 var _uz := PackedFloat32Array()
 var _depth := PackedFloat32Array()
 var _variable_depth := false
+var _active := PackedInt32Array()
+var _back := PackedInt32Array()
+var _fx := PackedFloat32Array()
+var _fz := PackedFloat32Array()
+var _west := PackedFloat32Array()
+var _east := PackedFloat32Array()
+var _north := PackedFloat32Array()
+var _south := PackedFloat32Array()
+var _damp := PackedFloat32Array()
+var _wake := PackedFloat32Array()
+var _phase := PackedFloat32Array()
+const FOAM_DECAY := 0.9841273200552851
 var _accum := 0.0
 var _time := 0.0
 var _bounds: Rect2
@@ -62,6 +74,7 @@ func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool
 				var profile := lerpf(0.22,1.0,deep)
 				_ux[i] *= profile
 				_uz[i] *= profile
+	_prepare_stencil()
 	_publish()
 	texture = ImageTexture.create_from_image(_image)
 
@@ -125,53 +138,76 @@ func moving_contact(p: Vector2, velocity: Vector2, radius: float, dt: float) -> 
 			var foam := exp(-rim*rim/0.022)*minf(speed,2.5)*dt*0.62
 			_foam[i] = clampf(_foam[i]+foam,0.0,1.0)
 
-func advance(delta: float) -> void:
+func advance(delta: float, publish: bool = true) -> void:
 	_accum = minf(_accum+delta,DT*4.0)
 	var changed := false
 	while _accum >= DT:
 		_step()
 		_accum -= DT
 		changed = true
-	if changed:
-		_publish()
-		texture.update(_image)
+	if changed and publish:
+		flush_texture()
 
-func _step() -> void:
-	_time += DT
+func flush_texture() -> void:
+	_publish()
+	texture.update(_image)
+
+# Static bathymetry, obstacle and current: cache all per-cell constants once.
+func _prepare_stencil() -> void:
+	_back.resize(NX*NZ)
+	_fx.resize(NX*NZ)
+	_fz.resize(NX*NZ)
+	_west.resize(NX*NZ)
+	_east.resize(NX*NZ)
+	_north.resize(NX*NZ)
+	_south.resize(NX*NZ)
+	_damp.resize(NX*NZ)
+	_wake.resize(NX*NZ)
+	_phase.resize(NX*NZ)
 	for z in range(1,NZ-1):
 		for x in range(1,NX-1):
 			var i := z*NX+x
 			if _solid[i] != 0:
-				_next_height[i] = 0.0
-				_next_velocity[i] = 0.0
-				_next_foam[i] = 0.0
 				continue
-			var h := _height[i]
-			var lap := (_neighbor(_height,i,i-1)+_neighbor(_height,i,i+1)+_neighbor(_height,i,i-NX)+_neighbor(_height,i,i+NX)-4.0*h)/(DX*DX)
-			var acceleration := C*C*lap
-			if _variable_depth:
-				# Conservative face flux div(g*h*grad eta), no flux through solids.
-				acceleration = 0.0
-				for j: int in [i-1,i+1,i-NX,i+NX]:
-					if _solid[j] == 0:
-						acceleration += 9.81*0.5*(_depth[i]+_depth[j])*(_height[j]-h)/(DX*DX)
-			var back_x := x-_ux[i]*DT/DX
-			var back_z := z-_uz[i]*DT/DX
+			_active.append(i)
+			var bx := clampf(x-_ux[i]*DT/DX,0.0,NX-1.001)
+			var bz := clampf(z-_uz[i]*DT/DX,0.0,NZ-1.001)
+			_back[i] = int(bz)*NX+int(bx)
+			_fx[i] = bx-int(bx)
+			_fz[i] = bz-int(bz)
+			_west[i] = _face(i,i-1)
+			_east[i] = _face(i,i+1)
+			_north[i] = _face(i,i-NX)
+			_south[i] = _face(i,i+NX)
 			var d := _point(x,z)-_obstacle
-			var wake := 0.0
-			var foam_source := 0.0
 			if d.y > 0.0 and d.y < 3.8:
 				var offset := absf(d.x)-(_radius+0.19*d.y)
-				var band := exp(-offset*offset/0.09-d.y*0.57)
-				var pulse := sin(_time*7.0-d.y*5.0+signf(d.x)*1.8)
-				wake = band*pulse*0.25
-				foam_source = band*maxf(0.0,pulse)*0.34
+				_wake[i] = exp(-offset*offset/0.09-d.y*0.57)
+				_phase[i] = -d.y*5.0+signf(d.x)*1.8
 			var edge := minf(minf(x,NX-1-x),minf(z,NZ-1-z))
-			var damping := 0.8+3.5*(1.0-smoothstep(1.0,6.0,edge))
-			var v := (_sample(_velocity,back_x,back_z)+(acceleration+wake)*DT)*exp(-damping*DT)
-			_next_velocity[i] = clampf(v,-0.8,0.8)
-			_next_height[i] = clampf(_sample(_height,back_x,back_z)+v*DT,-0.12,0.12)
-			_next_foam[i] = clampf(_sample(_foam,back_x,back_z)*exp(-0.48*DT)+foam_source*DT,0.0,1.0)
+			_damp[i] = exp(-(0.8+3.5*(1.0-smoothstep(1.0,6.0,edge)))*DT)
+
+func _face(i: int,j: int) -> float:
+	if _solid[j] != 0:
+		return 0.0
+	return (9.81*0.5*(_depth[i]+_depth[j]) if _variable_depth else C*C)/(DX*DX)
+
+func _step() -> void:
+	_time += DT
+	for i: int in _active:
+		var h := _height[i]
+		var acceleration := _west[i]*(_height[i-1]-h)+_east[i]*(_height[i+1]-h)+_north[i]*(_height[i-NX]-h)+_south[i]*(_height[i+NX]-h)
+		var b := _back[i]
+		var fx := _fx[i]
+		var fz := _fz[i]
+		var v_adv := lerpf(lerpf(_velocity[b],_velocity[b+1],fx),lerpf(_velocity[b+NX],_velocity[b+NX+1],fx),fz)
+		var h_adv := lerpf(lerpf(_height[b],_height[b+1],fx),lerpf(_height[b+NX],_height[b+NX+1],fx),fz)
+		var f_adv := lerpf(lerpf(_foam[b],_foam[b+1],fx),lerpf(_foam[b+NX],_foam[b+NX+1],fx),fz)
+		var pulse := sin(_time*7.0+_phase[i])*_wake[i]
+		var v := (v_adv+(acceleration+pulse*0.25)*DT)*_damp[i]
+		_next_velocity[i] = clampf(v,-0.8,0.8)
+		_next_height[i] = clampf(h_adv+v*DT,-0.12,0.12)
+		_next_foam[i] = clampf(f_adv*FOAM_DECAY+maxf(0.0,pulse)*0.34*DT,0.0,1.0)
 	var old_h := _height
 	_height = _next_height
 	_next_height = old_h

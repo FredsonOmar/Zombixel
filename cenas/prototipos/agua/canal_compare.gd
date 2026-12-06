@@ -1,16 +1,17 @@
 extends Node3D
 ## Isolated visual comparison; no campaign state or gameplay changes.
 const WATER := preload("res://assets/materials/canal_surface.tres")
-const WATER_V9 := preload("res://cenas/prototipos/agua/canal_v9.gdshader")
+const WATER_V10 := preload("res://cenas/prototipos/agua/canal_v10.gdshader")
 const BED_SHADER := preload("res://cenas/prototipos/agua/canal_bed.gdshader")
-var _v10_surfaces: Array[MeshInstance3D] = []
-var _v10_origin := Vector3.ZERO
+var _v11_surfaces: Array[MeshInstance3D] = []
+var _v11_origin := Vector3.ZERO
 var _impact_pos := Vector2.ZERO
 var _impact_age := -1.0
 const BANK_SHADER := preload("res://cenas/prototipos/agua/canal_bank.gdshader")
 var _reflection: SubViewport
 var _mirror_camera: Camera3D
 const FLOW_SIM := preload("res://cenas/prototipos/agua/local_water_sim.gd")
+const FLOW_LEGACY := preload("res://cenas/prototipos/agua/local_water_sim_v10.gd")
 var _sim: RefCounted
 var _old_water: ShaderMaterial
 var _old_sim: RefCounted
@@ -23,9 +24,15 @@ var _moving := true
 var _motion_time := 0.0
 var _motion_accum := 0.0
 var _last_contact := Vector2.ZERO
+var _reflection_frame := 0
+var _reflection_interval := 1
+var _reflection_scale := 0.75
+var _legacy_solver := false
 const CONTACT_DT := 1.0/30.0
 
 func _ready() -> void:
+	_legacy_solver = "--legacy-runtime" in OS.get_cmdline_user_args()
+	var solver: GDScript = FLOW_LEGACY if _legacy_solver else FLOW_SIM
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	var concrete := ShaderMaterial.new()
@@ -34,7 +41,7 @@ func _ready() -> void:
 	WATER.set_shader_parameter("sun_direction", $Sun.global_basis.z.normalized())
 	WATER.set_shader_parameter("sun_strength", $Sun.light_energy * 0.9)
 	var old_water := ShaderMaterial.new()
-	old_water.shader = WATER_V9
+	old_water.shader = WATER_V10
 	old_water.set_shader_parameter("scatter_color", Color(0.065,0.205,0.215,1.0))
 	old_water.set_shader_parameter("turbidity", 0.40)
 	old_water.set_shader_parameter("suspended_sediment", 0.34)
@@ -45,14 +52,14 @@ func _ready() -> void:
 	var right := Vector3(1.0, 0.0, -1.0).normalized()
 	_left_origin = -right * 8.5
 	_build_channel(_left_origin, old_water, concrete, ground)
-	_v10_origin = right * 8.5
-	_build_channel(_v10_origin, WATER, concrete, ground)
-	var center := Vector2(_v10_origin.x, _v10_origin.z)
-	_sim = FLOW_SIM.new(Rect2(center-Vector2(4,8), Vector2(8,16)), center+Vector2(-0.55,-1.6), 0.42,true)
+	_v11_origin = right * 8.5
+	_build_channel(_v11_origin, WATER, concrete, ground)
+	var center := Vector2(_v11_origin.x, _v11_origin.z)
+	_sim = solver.new(Rect2(center-Vector2(4,8), Vector2(8,16)), center+Vector2(-0.55,-1.6), 0.42,true)
 	WATER.set_shader_parameter("flow_field", _sim.texture)
 	WATER.set_shader_parameter("flow_simulation_enabled", true)
 	var left_center := Vector2(_left_origin.x, _left_origin.z)
-	_old_sim = FLOW_SIM.new(Rect2(left_center-Vector2(4,8), Vector2(8,16)), left_center+Vector2(-0.55,-1.6), 0.42)
+	_old_sim = solver.new(Rect2(left_center-Vector2(4,8), Vector2(8,16)), left_center+Vector2(-0.55,-1.6), 0.42,true)
 	old_water.set_shader_parameter("flow_field", _old_sim.texture)
 	old_water.set_shader_parameter("flow_simulation_enabled", true)
 	_splashes = SPLASHES.new()
@@ -61,6 +68,11 @@ func _ready() -> void:
 	add_child(_left_splashes)
 	$Camera.look_at(Vector3.ZERO, Vector3.UP)
 	var args := OS.get_cmdline_user_args()
+	if "--balanced" in args:
+		_reflection_interval = 2
+		_reflection_scale = 0.55
+		WATER.set_shader_parameter("refraction_steps",5)
+		args.erase("--balanced")
 	var capture_delay := 1.0
 	if "--quick" in args:
 		capture_delay = 0.22
@@ -69,7 +81,7 @@ func _ready() -> void:
 		ground.albedo_texture = load("res://assets/residential_quality/textures/grass_path_2/grass_path_2_diff_1k.jpg")
 		ground.uv1_scale = Vector3(3.0,3.0,3.0)
 		ground.albedo_color = Color(0.74,0.78,0.63)
-		if not _build_landscape(_left_origin) or not _build_landscape(_v10_origin):
+		if not _build_landscape(_left_origin) or not _build_landscape(_v11_origin):
 			push_error("Landscape asset missing")
 			get_tree().quit(1)
 			return
@@ -77,6 +89,7 @@ func _ready() -> void:
 	if "--rain" in args:
 		_set_weather(true)
 		WATER.set_shader_parameter("rain_intensity",0.85)
+		_old_water.set_shader_parameter("rain_intensity",0.85)
 		args.erase("--rain")
 	if "--overcast" in args:
 		_set_weather(true)
@@ -94,7 +107,7 @@ func _ready() -> void:
 			push_error("Could not load campaign footbridge")
 			get_tree().quit(1)
 			return
-		for origin: Vector3 in [-right * 8.5, _v10_origin]:
+		for origin: Vector3 in [-right * 8.5, _v11_origin]:
 			var bridge := bridge_scene.instantiate() as Node3D
 			add_child(bridge)
 			bridge.position = origin + Vector3(0.0, 0.0, 2.8)
@@ -103,14 +116,14 @@ func _ready() -> void:
 		args.erase("--bridge")
 	if "--lowangle" in args:
 		$Camera.projection = Camera3D.PROJECTION_PERSPECTIVE
-		$Camera.position = _v10_origin + Vector3(2.2, 1.6, 8.9)
-		$Camera.look_at(_v10_origin + Vector3(0, -0.18, -2.2), Vector3.UP)
+		$Camera.position = _v11_origin + Vector3(2.2, 1.6, 8.9)
+		$Camera.look_at(_v11_origin + Vector3(0, -0.18, -2.2), Vector3.UP)
 		$Camera.fov = 52.0
 		$Legend.hide()
 		args.erase("--lowangle")
 	if "--closeup" in args:
-		$Camera.position = _v10_origin + Vector3(10, 16, 10)
-		$Camera.look_at(_v10_origin, Vector3.UP)
+		$Camera.position = _v11_origin + Vector3(10, 16, 10)
+		$Camera.look_at(_v11_origin, Vector3.UP)
 		$Camera.size = 12.5
 		$Legend.hide()
 		args.erase("--closeup")
@@ -148,19 +161,19 @@ func _ready() -> void:
 		return
 	_setup_reflection()
 	if "--benchmark" in args:
-		if "--v9-only" in args:
-			for surface in _v10_surfaces:
+		if "--v10-only" in args:
+			for surface in _v11_surfaces:
 				surface.material_override = _old_water
 			# Keep the right domain's actual data independent from the left domain.
 			var baseline := _old_water.duplicate() as ShaderMaterial
 			baseline.set_shader_parameter("flow_field",_sim.texture)
-			for surface in _v10_surfaces:
+			for surface in _v11_surfaces:
 				surface.material_override = baseline
-		for i in range(20):
+		for i in range(30):
 			await RenderingServer.frame_post_draw
 		var times: Array[float] = []
 		var previous := Time.get_ticks_usec()
-		for i in range(60):
+		for i in range(120):
 			await RenderingServer.frame_post_draw
 			var now := Time.get_ticks_usec()
 			times.append(float(now-previous)/1000.0)
@@ -169,11 +182,11 @@ func _ready() -> void:
 		var sum := 0.0
 		for ms in times:
 			sum += ms
-		print("BENCH wall frame ms mean=",sum/60.0," median=",times[30]," p95=",times[56]," frames=60")
+		print("BENCH wall frame ms mean=",sum/120.0," median=",times[60]," p95=",times[113]," frames=120")
 		get_tree().quit(0)
 		return
 	if "--impact" in args:
-		_trigger_impact(Vector2(_v10_origin.x, _v10_origin.z))
+		_trigger_impact(Vector2(_v11_origin.x, _v11_origin.z))
 		args.erase("--impact")
 	if args.size() >= 2 and args[0] == "--capture":
 		for path: String in args.slice(1):
@@ -194,9 +207,9 @@ func _ready() -> void:
 
 func _setup_reflection() -> void:
 	_reflection = SubViewport.new()
-	_reflection.size = Vector2i(get_viewport().get_visible_rect().size * 0.75)
+	_reflection.size = Vector2i(get_viewport().get_visible_rect().size * _reflection_scale)
 	_reflection.world_3d = get_world_3d()
-	_reflection.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_reflection.render_target_update_mode = SubViewport.UPDATE_ALWAYS if _reflection_interval == 1 else SubViewport.UPDATE_ONCE
 	_reflection.use_hdr_2d = true
 	_reflection.msaa_3d = Viewport.MSAA_2X
 	add_child(_reflection)
@@ -214,7 +227,7 @@ func _sync_reflection() -> void:
 	if not is_instance_valid(_mirror_camera):
 		return
 	var camera: Camera3D = $Camera
-	var target_size := Vector2i(get_viewport().get_visible_rect().size * 0.75)
+	var target_size := Vector2i(get_viewport().get_visible_rect().size * _reflection_scale)
 	if _reflection.size != target_size:
 		_reflection.size = target_size
 	var pos := camera.global_position
@@ -236,24 +249,36 @@ func _trigger_impact(at: Vector2) -> void:
 	_impact_age = 0.0
 	if _sim != null:
 		_sim.impact(at)
-		var corresponding := at+Vector2(_left_origin.x-_v10_origin.x,_left_origin.z-_v10_origin.z)
+		var corresponding := at+Vector2(_left_origin.x-_v11_origin.x,_left_origin.z-_v11_origin.z)
 		_old_sim.impact(corresponding)
 		_splashes.burst(at,1.25,Vector2.ZERO,48)
 		_left_splashes.burst(corresponding,1.25,Vector2.ZERO,48)
 
 func _process(delta: float) -> void:
+	_reflection_frame += 1
 	_sync_reflection()
+	if is_instance_valid(_reflection) and _reflection_interval > 1 and _reflection_frame % _reflection_interval == 0:
+		_reflection.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_motion_accum = minf(_motion_accum+delta,CONTACT_DT*4.0)
+	var stepped := false
 	while _motion_accum >= CONTACT_DT:
 		_step_interaction(CONTACT_DT)
 		if _sim != null:
-			_sim.advance(CONTACT_DT)
-			_old_sim.advance(CONTACT_DT)
+			if _legacy_solver:
+				_sim.advance(CONTACT_DT)
+				_old_sim.advance(CONTACT_DT)
+			else:
+				_sim.advance(CONTACT_DT,false)
+				_old_sim.advance(CONTACT_DT,false)
+				stepped = true
 		_motion_accum -= CONTACT_DT
+	if stepped:
+		_sim.flush_texture()
+		_old_sim.flush_texture()
 	if _impact_age < 0.0:
 		return
 	_impact_age += delta
-	for surface in _v10_surfaces:
+	for surface in _v11_surfaces:
 		surface.set_instance_shader_parameter("ripple_event", Vector4(_impact_pos.x, _impact_pos.y, _impact_age, 1.0))
 	if _impact_age > 5.0:
 		_impact_age = -1.0
@@ -261,7 +286,7 @@ func _process(delta: float) -> void:
 func _build_logs() -> void:
 	var wood := _material(Color("604535"))
 	wood.roughness = 0.88
-	for origin: Vector3 in [_left_origin,_v10_origin]:
+	for origin: Vector3 in [_left_origin,_v11_origin]:
 		var body := MeshInstance3D.new()
 		var log_mesh := CylinderMesh.new()
 		log_mesh.top_radius = 0.17
@@ -275,7 +300,7 @@ func _build_logs() -> void:
 		body.layers = 3
 		add_child(body)
 		_logs.append(body)
-	_last_contact = Vector2(_v10_origin.x+1.4,_v10_origin.z-3.7)
+	_last_contact = Vector2(_v11_origin.x+1.4,_v11_origin.z-3.7)
 
 func _step_interaction(dt: float) -> void:
 	_motion_time += dt
@@ -284,23 +309,23 @@ func _step_interaction(dt: float) -> void:
 		var z := -3.7+3.4*(1.0-cos(_motion_time*0.54))
 		var x := 1.4+0.22*sin(_motion_time*0.86)
 		for i in range(2):
-			var origin := _left_origin if i == 0 else _v10_origin
+			var origin := _left_origin if i == 0 else _v11_origin
 			_logs[i].position = origin+Vector3(x,-0.28+sin(_motion_time*3.5)*0.013,z)
 			_logs[i].rotation.x = sin(_motion_time*2.3)*0.045
-		var contact := Vector2(_v10_origin.x+x,_v10_origin.z+z)
+		var contact := Vector2(_v11_origin.x+x,_v11_origin.z+z)
 		var velocity := (contact-_last_contact)/dt
 		_sim.moving_contact(contact,velocity,0.35,dt)
-		_old_sim.moving_contact(contact+Vector2(_left_origin.x-_v10_origin.x,_left_origin.z-_v10_origin.z),velocity,0.35,dt)
+		_old_sim.moving_contact(contact+Vector2(_left_origin.x-_v11_origin.x,_left_origin.z-_v11_origin.z),velocity,0.35,dt)
 		if velocity.length() > 0.7 and int(_motion_time*30.0)%5 == 0:
 			_splashes.burst(contact+velocity.normalized()*0.25,0.55,velocity,5)
-			_left_splashes.burst(contact+velocity.normalized()*0.25+Vector2(_left_origin.x-_v10_origin.x,_left_origin.z-_v10_origin.z),0.55,velocity,5)
+			_left_splashes.burst(contact+velocity.normalized()*0.25+Vector2(_left_origin.x-_v11_origin.x,_left_origin.z-_v11_origin.z),0.55,velocity,5)
 		_last_contact = contact
 	var hits: Array[Vector2] = _splashes.step(dt)
 	_left_splashes.step(dt)
 	# Secondary surface impacts are deliberately capped per step.
 	for i in range(mini(hits.size(),6)):
 		_sim.impact(hits[i],0.045)
-		_old_sim.impact(hits[i]+Vector2(_left_origin.x-_v10_origin.x,_left_origin.z-_v10_origin.z),0.045)
+		_old_sim.impact(hits[i]+Vector2(_left_origin.x-_v11_origin.x,_left_origin.z-_v11_origin.z),0.045)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -308,7 +333,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var ray_origin := camera.project_ray_origin(event.position)
 		var ray_dir := camera.project_ray_normal(event.position)
 		var hit: Variant = Plane(Vector3.UP, -0.3475).intersects_ray(ray_origin, ray_dir)
-		if hit is Vector3 and abs(hit.x - _v10_origin.x) < 3.7 and abs(hit.z - _v10_origin.z) < 7.7:
+		if hit is Vector3 and abs(hit.x - _v11_origin.x) < 3.7 and abs(hit.z - _v11_origin.z) < 7.7:
 			_trigger_impact(Vector2(hit.x, hit.z))
 
 func _material(color: Color) -> StandardMaterial3D:
@@ -341,7 +366,7 @@ func _build_channel(origin: Vector3, water: Material, concrete: Material, ground
 		surface.extra_cull_margin = 0.15
 		surface.set_instance_shader_parameter("bank_bounds", bounds)
 		if water == WATER:
-			_v10_surfaces.append(surface)
+			_v11_surfaces.append(surface)
 		surface.set_instance_shader_parameter("obstacle", Vector4(origin.x - 0.55, origin.z - 1.6, 0.42, 1.0))
 	# Identical pier/obstacles and above-water structures in both samples.
 	var pier := _box(origin + Vector3(-0.55, 0.05, -1.6), Vector3(0.7, 1.4, 0.7), concrete)

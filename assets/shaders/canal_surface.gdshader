@@ -19,6 +19,8 @@ uniform float wind_exposure : hint_range(0.0, 1.0) = 0.55;
 uniform bool trace_refraction = true;
 uniform float rain_intensity : hint_range(0.0, 1.0) = 0.0;
 uniform int refraction_steps : hint_range(4, 10) = 8;
+uniform float contact_darkening : hint_range(0.0, 0.5) = 0.18;
+uniform float surface_chop : hint_range(0.0, 1.0) = 0.44;
 uniform vec2 current_direction = vec2(0.0, 1.0);
 uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
 uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
@@ -132,9 +134,29 @@ float analytic_height(vec2 p,float t,float detail,float now) {
 	return wave_height(p,t,detail)+(flow_simulation_enabled ? 0.0 : impact_height(p,now)+wake_height(p,t));
 }
 vec2 water_slope(vec2 p,float t,float detail,float now) {
-	float e = 0.035;
-	float hx = analytic_height(p+vec2(e,0.0),t,detail,now)-analytic_height(p-vec2(e,0.0),t,detail,now);
-	float hz = analytic_height(p+vec2(0.0,e),t,detail,now)-analytic_height(p-vec2(0.0,e),t,detail,now);
+	// Closed-form spectral slope, using the same phases as the geometric displacement.
+	// The slowly varying warp/envelope derivatives are neglected; near the bank use the
+	// original finite difference to retain the derivative of the shoreline fade.
+	vec2 axis = wave_axis();
+	vec2 q0 = spectrum_coords(p,t);
+	float envelope = 0.75+0.48*noise2(q0*0.29+vec2(4.2,-t*0.11));
+	vec2 warp0 = vec2(noise2(q0*0.31),noise2(q0*0.34+17.0))-0.5;
+	vec2 c = q0+warp0*0.45;
+	float seconds = t*1.25;
+	vec2 k1=vec2(0.62,2.11), k2=vec2(-1.21,3.68), k3=vec2(2.74,1.33);
+	vec2 k4=vec2(-4.22,2.73), k5=vec2(6.13,5.92), k6=vec2(-8.39,7.63);
+	vec2 g = k1*cos(dot(c,k1)-seconds*4.64)*0.38;
+	g += k2*cos(dot(c,k2)-seconds*6.16)*0.24;
+	g += k3*cos(dot(c,k3)-seconds*5.46)*0.16;
+	g += k4*cos(dot(c,k4)-seconds*7.02)*0.10;
+	g += (k5*cos(dot(c,k5)-seconds*9.15)*0.075+k6*cos(dot(c,k6)-seconds*10.55)*0.045)*detail;
+	vec2 gradient = (vec2(axis.y,-axis.x)*g.x+axis*g.y)*geometric_amplitude*envelope*shore_fade(p);
+	if (!flow_simulation_enabled || shore_fade(p)<0.999) {
+		float e = 0.035;
+		float hx = analytic_height(p+vec2(e,0.0),t,detail,now)-analytic_height(p-vec2(e,0.0),t,detail,now);
+		float hz = analytic_height(p+vec2(0.0,e),t,detail,now)-analytic_height(p-vec2(0.0,e),t,detail,now);
+		gradient = vec2(hx,hz)/(2.0*e);
+	}
 	vec2 q = p + vec2(noise2(p*0.81-t*0.17),noise2(p*0.67+t*0.11))*0.95;
 	vec2 fine = vec2(0.7,-0.4)*sin(dot(q,vec2(8.7,-5.1))-t*5.7)*0.055;
 	fine += vec2(-0.3,0.9)*sin(dot(q,vec2(4.3,10.9))-t*6.9)*0.042;
@@ -148,7 +170,7 @@ vec2 water_slope(vec2 p,float t,float detail,float now) {
 	vec2 capillary = vec2(0.68,0.44)*m1+vec2(-0.38,0.79)*m2*0.66+vec2(0.91,-0.26)*m3*0.33;
 	float gust = mix(0.28,1.0,smoothstep(0.18,0.82,noise2(ad*0.35+vec2(t*0.08,4.5)))) * wind_exposure;
 	float micro_filter = detail*detail*detail;
-	return (vec2(hx,hz)/(2.0*e)*1.25+fine*detail*(0.55+gust*0.45)+capillary*0.045*micro_strength*micro_filter*gust)*wave_strength+sample_flow(p).gb;
+	return (gradient*(1.0+surface_chop*0.24)+fine*detail*(0.55+gust*0.45)+capillary*0.045*micro_strength*micro_filter*gust)*wave_strength+sample_flow(p).gb;
 }
 // Randomized rainfall in world coordinates; overlapping rings with independent ages.
 vec2 rain_slope(vec2 p,float seconds,float footprint) {
@@ -221,6 +243,7 @@ void fragment() {
 		float reach = clamp(max(travel,length(surface-bottom))*1.9+0.12,0.12,4.0);
 		float previous = 0.02;
 		int steps = clamp(refraction_steps,4,10);
+		if (footprint > 0.055) { steps = min(steps,5); }
 		for (int step=1; step<=10; step++) {
 			if (step>steps) { break; }
 			float distance = reach*float(step)/float(steps);
@@ -262,6 +285,11 @@ void fragment() {
 	vec2 edge_dist = min(SCREEN_UV,vec2(1.0)-SCREEN_UV);
 	vec2 sample_dist = min(refracted_uv,vec2(1.0)-refracted_uv);
 	float edge_weight = smoothstep(0.005,0.075,min(min(edge_dist.x,edge_dist.y),min(sample_dist.x,sample_dist.y)));
+	// Reject highly elongated samples at grazing angles; the screen buffer lacks hidden geometry.
+	float shift_magnitude = length(refracted_uv-SCREEN_UV);
+	float depth_jump = abs(shifted.z-bottom.z);
+	float confidence = (1.0-smoothstep(0.055,0.14,shift_magnitude))*(1.0-0.7*smoothstep(0.32,1.15,depth_jump));
+	edge_weight *= confidence;
 	if (edge_weight < 0.999) {
 		vec2 safe_uv = mix(SCREEN_UV,refracted_uv,edge_weight);
 		vec3 safe_hit = reconstruct(safe_uv,textureLod(scene_depth,safe_uv,0.0).r,INV_PROJECTION_MATRIX);
@@ -365,7 +393,10 @@ void fragment() {
 	float rs = (cos_i-water_ior*cos_t)/(cos_i+water_ior*cos_t);
 	float rp = (water_ior*cos_i-cos_t)/(water_ior*cos_i+cos_t);
 	float fresnel = 0.5*(rs*rs+rp*rp);
+	// Contact attenuation derived from the unshifted depth sample, not the distorted image.
+	float contact = 1.0-smoothstep(0.015,0.15,vertical_depth);
 	vec3 result = mix(water,reflection,fresnel);
+	result *= 1.0-contact*contact_darkening*(1.0-fresnel);
 	float alignment = max(0.0,dot(ray_world,normalize(sun_direction)));
 	float alpha = max(0.035,roughness+0.018*noise2(p*0.67-t*0.14)+rain_intensity*0.035);
 	// GGX lobe, with footprint-based roughness broadening to suppress sparkles.
@@ -412,6 +443,7 @@ void fragment() {
 	foam = max(foam, smoothstep(0.015,0.38,stored_foam) * mix(0.35,1.0,smoothstep(0.27,0.76,flow_lace))*contact_foam_strength);
 	float bubbles = noise2(p*23.0+vec2(0.0,-t*1.7));
 	foam *= mix(0.52,1.0,smoothstep(0.28,0.72,bubbles));
+	foam *= 1.0-smoothstep(0.08,0.27,footprint)*0.32;
 	result = mix(result,vec3(0.72,0.77,0.73)*(0.78+0.22*smoothstep(0.2,0.8,bubbles)),foam);
 	ALBEDO = max(result,vec3(0.0));
 	ALPHA = 1.0;
