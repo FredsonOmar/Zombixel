@@ -1,7 +1,13 @@
 shader_type spatial;
 render_mode unshaded, cull_back, depth_draw_never, shadows_disabled;
 
-uniform sampler2D scene_color : hint_screen_texture, repeat_disable, filter_linear;
+uniform sampler2D scene_color : hint_screen_texture, repeat_disable, filter_linear_mipmap;
+uniform sampler2D planar_reflection : repeat_disable, filter_linear;
+uniform bool planar_enabled = false;
+uniform vec2 current_direction = vec2(0.0, 1.0);
+uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
+uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
+instance uniform vec4 obstacle = vec4(0.0); // XZ, radius, wake strength
 uniform sampler2D scene_depth : hint_depth_texture, repeat_disable, filter_nearest;
 uniform vec3 absorption = vec3(3.2, 1.35, 0.82);
 uniform vec4 scatter_color : source_color = vec4(0.08, 0.25, 0.28, 1.0);
@@ -52,7 +58,7 @@ float shore_fade(vec2 p) {
 	return smoothstep(0.24,0.72,min(d.x,d.y));
 }
 float wave_height(vec2 p,float t,float detail) {
-	vec2 adv = p-vec2(0.0,t*0.24);
+	vec2 adv = p-normalize(current_direction+vec2(0.00001))*t*current_velocity;
 	vec2 q = p+vec2(noise2(adv*0.51),noise2(adv*0.47+17.0))*1.25;
 	float h = sin(dot(q,vec2(0.82,2.63))-t*1.8)*0.46
 		+ sin(dot(q,vec2(-2.17,1.41))-t*2.13)*0.28
@@ -68,8 +74,23 @@ float impact_height(vec2 p,float now) {
 	float ring = d-age*1.25;
 	return sin(ring*15.0)*exp(-ring*ring*3.0-age*0.9)*ripple_event.w*0.025*shore_fade(p);
 }
+float wake_height(vec2 p,float t) {
+	if (obstacle.z <= 0.0 || obstacle.w <= 0.0) { return 0.0; }
+	vec2 d = p-obstacle.xy;
+	vec2 axis = normalize(current_direction+vec2(0.00001));
+	float down = dot(d,axis);
+	float across = abs(dot(d,vec2(-axis.y,axis.x)));
+	float spread = obstacle.z + max(0.0,down)*0.24;
+	float offset = (across-spread)/0.20;
+	float arms = exp(-offset*offset);
+	float tail = smoothstep(0.0,obstacle.z,down)*exp(-max(0.0,down)*0.42);
+	float bow_offset = (length(d)-obstacle.z-0.10)/0.23;
+	float bow = exp(-bow_offset*bow_offset)*(1.0-smoothstep(-0.3,0.15,down));
+	float waves = sin(down*11.0-t*6.0+across*5.0);
+	return (arms*tail*waves*0.022+bow*0.010)*obstacle.w*shore_fade(p);
+}
 float surface_height(vec2 p,float t,float detail,float now) {
-	return wave_height(p,t,detail)+impact_height(p,now);
+	return wave_height(p,t,detail)+impact_height(p,now)+wake_height(p,t);
 }
 vec2 water_slope(vec2 p,float t,float detail,float now) {
 	float e = 0.035;
@@ -122,7 +143,8 @@ void fragment() {
 	if (!valid) { refracted_uv = SCREEN_UV; shifted = bottom; }
 	thickness = clamp(length(surface-shifted),0.0,12.0);
 	vec3 floor_world = (INV_VIEW_MATRIX * vec4(shifted,1.0)).xyz;
-	vec3 transmitted = textureLod(scene_color,refracted_uv,0.0).rgb;
+	float blur = clamp(thickness*turbidity*2.0,0.0,2.0);
+	vec3 transmitted = textureLod(scene_color,refracted_uv,blur).rgb;
 	// Approximate focused light on shallow submerged surfaces, attenuated with depth.
 	vec2 cp = floor_world.xz * 4.2;
 	vec2 warp = vec2(noise2(cp*0.43+t*0.24),noise2(cp*0.37-t*0.21))*2.3;
@@ -137,7 +159,15 @@ void fragment() {
 	vec3 ray_world = normalize((INV_VIEW_MATRIX * vec4(ray,0.0)).xyz);
 	vec3 reflection = mix(horizon_color.rgb,sky_color.rgb,smoothstep(0.0,0.8,ray_world.y));
 	// Bounded screen-space ray march; off-screen/missing surfaces fall back to sky.
-	if (reflections_enabled && ray_world.y > 0.0) {
+	if (planar_enabled) {
+		// The reflected camera has opposite handedness along screen X.
+		vec2 uv = vec2(1.0-SCREEN_UV.x,SCREEN_UV.y);
+		vec2 perturb = n.xy-up_view.xy;
+		uv += vec2(-perturb.x,perturb.y)*0.085;
+		vec2 uv_safe = clamp(uv,vec2(0.003),vec2(0.997));
+		float border = smoothstep(0.0,0.055,min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y)));
+		reflection = mix(reflection,texture(planar_reflection,uv_safe).rgb,border);
+	} else if (reflections_enabled && ray_world.y > 0.0) {
 		float prev_gap = -1.0;
 		for (int i=0; i<24; i++) {
 			float distance = 0.10 + float(i)*reflection_distance/24.0;
@@ -157,7 +187,12 @@ void fragment() {
 			prev_gap = gap;
 		}
 	}
-	float fresnel = 0.0204 + 0.9796 * pow(1.0-clamp(dot(n,eye),0.0,1.0),5.0);
+	// Exact dielectric Fresnel for an air-water boundary.
+	float cos_i = clamp(dot(n,eye),0.001,1.0);
+	float cos_t = sqrt(max(0.0,1.0-(1.0-cos_i*cos_i)/(water_ior*water_ior)));
+	float rs = (cos_i-water_ior*cos_t)/(cos_i+water_ior*cos_t);
+	float rp = (water_ior*cos_i-cos_t)/(water_ior*cos_i+cos_t);
+	float fresnel = 0.5*(rs*rs+rp*rp);
 	vec3 result = mix(water,reflection,fresnel);
 	float alignment = max(0.0,dot(ray_world,normalize(sun_direction)));
 	float alpha = max(0.035,roughness);
@@ -175,6 +210,17 @@ void fragment() {
 		foam = band*smoothstep(0.52,0.84,patch*0.68+lace*0.32)*foam_strength;
 	}
 	// Thin foam breaks into moving cells rather than a continuous painted edge.
+	if (obstacle.z > 0.0 && obstacle.w > 0.0) {
+		vec2 d = p-obstacle.xy;
+		vec2 axis = normalize(current_direction+vec2(0.00001));
+		float down = dot(d,axis);
+		float across = abs(dot(d,vec2(-axis.y,axis.x)));
+		float tail = smoothstep(0.05,0.45,down)*exp(-max(down,0.0)*0.65);
+		float offset = (across-obstacle.z-max(down,0.0)*0.24)/0.12;
+		float arms = exp(-offset*offset);
+		float streak = smoothstep(0.48,0.83,noise2(p*vec2(6.0,3.0)-axis*t*1.6));
+		foam = max(foam,tail*arms*streak*0.72*obstacle.w);
+	}
 	float bubbles = noise2(p*23.0+vec2(0.0,-t*1.7));
 	foam *= mix(0.52,1.0,smoothstep(0.28,0.72,bubbles));
 	result = mix(result,vec3(0.65,0.71,0.66),foam);
