@@ -17,6 +17,8 @@ uniform vec4 sun_tint : source_color = vec4(1.0,0.94,0.83,1.0);
 uniform float reflection_softness : hint_range(0.0, 2.0) = 0.75;
 uniform float wind_exposure : hint_range(0.0, 1.0) = 0.55;
 uniform bool trace_refraction = true;
+uniform float rain_intensity : hint_range(0.0, 1.0) = 0.0;
+uniform int refraction_steps : hint_range(4, 10) = 8;
 uniform vec2 current_direction = vec2(0.0, 1.0);
 uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
 uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
@@ -148,6 +150,30 @@ vec2 water_slope(vec2 p,float t,float detail,float now) {
 	float micro_filter = detail*detail*detail;
 	return (vec2(hx,hz)/(2.0*e)*1.25+fine*detail*(0.55+gust*0.45)+capillary*0.045*micro_strength*micro_filter*gust)*wave_strength+sample_flow(p).gb;
 }
+// Randomized rainfall in world coordinates; overlapping rings with independent ages.
+vec2 rain_slope(vec2 p,float seconds,float footprint) {
+	vec2 result = vec2(0.0);
+	if (rain_intensity <= 0.001 || footprint > 0.22) { return result; }
+	vec2 q = p*2.4;
+	vec2 cell = floor(q);
+	for (int y=-1;y<=1;y++) {
+		for (int x=-1;x<=1;x++) {
+			vec2 id = cell+vec2(float(x),float(y));
+			float seed = hash21(id+19.7);
+			float clock = seconds*mix(0.7,1.4,seed)+hash21(id+7.4);
+			float cycle = floor(clock);
+			float age = fract(clock);
+			vec2 center = id+vec2(hash21(id+cycle*1.71),hash21(id+cycle*2.43+21.3));
+			vec2 v = (q-center)/2.4;
+			float r = length(v);
+			float ring = r-age*0.33;
+			float envelope = exp(-ring*ring*1250.0)*sin(age*3.14159265)*exp(-age*1.8);
+			float enabled = step(seed,rain_intensity);
+			result += v/max(r,0.01)*sin(ring*95.0)*envelope*enabled;
+		}
+	}
+	return result*0.14*(1.0-smoothstep(0.04,0.18,footprint));
+}
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
 	if (NORMAL.y > 0.8) {
@@ -162,7 +188,7 @@ void fragment() {
 	float detail = 1.0 - smoothstep(0.06, 0.30, footprint);
 	vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0,1.0,0.0,0.0)).xyz);
 	if (dot(NORMAL,up_view) < 0.8) { discard; }
-	vec2 slope = water_slope(p,t,detail,TIME);
+	vec2 slope = water_slope(p,t,detail,TIME)+rain_slope(p,TIME,footprint);
 	vec3 n_world = normalize(vec3(-slope.x,1.0,-slope.y));
 	vec3 n = normalize((VIEW_MATRIX * vec4(n_world,0.0)).xyz);
 	// Orthographic rays are parallel; perspective rays converge at the camera.
@@ -194,8 +220,10 @@ void fragment() {
 		vec3 optical_ray = normalize(mix(-eye,refracted_ray,refraction_strength));
 		float reach = clamp(max(travel,length(surface-bottom))*1.9+0.12,0.12,4.0);
 		float previous = 0.02;
+		int steps = clamp(refraction_steps,4,10);
 		for (int step=1; step<=10; step++) {
-			float distance = reach*float(step)/10.0;
+			if (step>steps) { break; }
+			float distance = reach*float(step)/float(steps);
 			vec3 probe = surface+optical_ray*distance;
 			vec2 uv = project_uv(probe,PROJECTION_MATRIX);
 			if (!in_screen(uv)) { break; }
@@ -249,6 +277,12 @@ void fragment() {
 	thickness = clamp(length(surface-shifted),0.0,12.0);
 	vec3 floor_world = (INV_VIEW_MATRIX * vec4(shifted,1.0)).xyz;
 	float blur = clamp(thickness*turbidity*2.0,0.0,2.5);
+	// Guard filtered color near discontinuities: mipmaps can mix dry silhouettes with water.
+	vec2 pixel = 1.0/VIEWPORT_SIZE;
+	float other_depth = textureLod(scene_depth,clamp(refracted_uv+pixel*2.0,vec2(0.002),vec2(0.998)),0.0).r;
+	vec3 neighbor_hit = reconstruct(clamp(refracted_uv+pixel*2.0,vec2(0.002),vec2(0.998)),other_depth,INV_PROJECTION_MATRIX);
+	float discontinuity = smoothstep(0.035,0.19,abs(neighbor_hit.z-shifted.z));
+	blur *= 1.0-discontinuity*0.85;
 	vec3 transmitted = textureLod(scene_color,refracted_uv,blur).rgb;
 	// Light focusing from the Jacobian of a refracted sun-ray map.
 	// A small independent optical spectrum avoids repeating bright painted lines.
@@ -333,7 +367,7 @@ void fragment() {
 	float fresnel = 0.5*(rs*rs+rp*rp);
 	vec3 result = mix(water,reflection,fresnel);
 	float alignment = max(0.0,dot(ray_world,normalize(sun_direction)));
-	float alpha = max(0.035,roughness+0.018*noise2(p*0.67-t*0.14));
+	float alpha = max(0.035,roughness+0.018*noise2(p*0.67-t*0.14)+rain_intensity*0.035);
 	// GGX lobe, with footprint-based roughness broadening to suppress sparkles.
 	vec3 light_view = normalize((VIEW_MATRIX*vec4(normalize(sun_direction),0.0)).xyz);
 	vec3 h = normalize(light_view+eye);

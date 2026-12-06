@@ -17,13 +17,16 @@ var _next_foam := PackedFloat32Array()
 var _solid := PackedByteArray()
 var _ux := PackedFloat32Array()
 var _uz := PackedFloat32Array()
+var _depth := PackedFloat32Array()
+var _variable_depth := false
 var _accum := 0.0
 var _time := 0.0
 var _bounds: Rect2
 var _obstacle: Vector2
 var _radius: float
 
-func _init(bounds: Rect2, obstacle: Vector2, radius: float) -> void:
+func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool = false) -> void:
+	_variable_depth = variable_depth
 	_bounds = bounds
 	_obstacle = obstacle
 	_radius = radius
@@ -36,12 +39,16 @@ func _init(bounds: Rect2, obstacle: Vector2, radius: float) -> void:
 	_next_foam.resize(NX*NZ)
 	_ux.resize(NX*NZ)
 	_uz.resize(NX*NZ)
+	_depth.resize(NX*NZ)
 	_solid.resize(NX*NZ)
 	_image = Image.create_empty(NX,NZ,false,Image.FORMAT_RGBAF)
 	for z in range(NZ):
 		for x in range(NX):
 			var i := z*NX+x
 			var p := _point(x,z)
+			var local := p-_bounds.get_center()
+			var deep := smoothstep(0.0,2.25,maxf(0.0,3.85-absf(local.x)))
+			_depth[i] = lerpf(0.0825,0.6725,deep) if _variable_depth else C*C/9.81
 			var d := p-_obstacle
 			var r2 := d.length_squared()
 			_solid[i] = int(r2 < radius*radius or x == 0 or x == NX-1 or z == 0 or z == NZ-1)
@@ -51,6 +58,10 @@ func _init(bounds: Rect2, obstacle: Vector2, radius: float) -> void:
 			var factor := radius*radius/maxf(r2*r2,0.0001)
 			_ux[i] = -0.42*2.0*d.x*d.y*factor
 			_uz[i] = 0.42*(1.0+factor*(d.x*d.x-d.y*d.y))
+			if _variable_depth:
+				var profile := lerpf(0.22,1.0,deep)
+				_ux[i] *= profile
+				_uz[i] *= profile
 	_publish()
 	texture = ImageTexture.create_from_image(_image)
 
@@ -137,6 +148,13 @@ func _step() -> void:
 				continue
 			var h := _height[i]
 			var lap := (_neighbor(_height,i,i-1)+_neighbor(_height,i,i+1)+_neighbor(_height,i,i-NX)+_neighbor(_height,i,i+NX)-4.0*h)/(DX*DX)
+			var acceleration := C*C*lap
+			if _variable_depth:
+				# Conservative face flux div(g*h*grad eta), no flux through solids.
+				acceleration = 0.0
+				for j: int in [i-1,i+1,i-NX,i+NX]:
+					if _solid[j] == 0:
+						acceleration += 9.81*0.5*(_depth[i]+_depth[j])*(_height[j]-h)/(DX*DX)
 			var back_x := x-_ux[i]*DT/DX
 			var back_z := z-_uz[i]*DT/DX
 			var d := _point(x,z)-_obstacle
@@ -150,7 +168,7 @@ func _step() -> void:
 				foam_source = band*maxf(0.0,pulse)*0.34
 			var edge := minf(minf(x,NX-1-x),minf(z,NZ-1-z))
 			var damping := 0.8+3.5*(1.0-smoothstep(1.0,6.0,edge))
-			var v := (_sample(_velocity,back_x,back_z)+(C*C*lap+wake)*DT)*exp(-damping*DT)
+			var v := (_sample(_velocity,back_x,back_z)+(acceleration+wake)*DT)*exp(-damping*DT)
 			_next_velocity[i] = clampf(v,-0.8,0.8)
 			_next_height[i] = clampf(_sample(_height,back_x,back_z)+v*DT,-0.12,0.12)
 			_next_foam[i] = clampf(_sample(_foam,back_x,back_z)*exp(-0.48*DT)+foam_source*DT,0.0,1.0)
@@ -187,3 +205,8 @@ func diagnostics() -> Dictionary:
 		if _solid[i] != 0:
 			solid_peak = maxf(solid_peak,absf(_height[i]))
 	return {"peak":peak,"energy":energy,"foam":foam,"solid_peak":solid_peak}
+
+func depth_diagnostics() -> Dictionary:
+	var center := int(NZ/2)*NX+int(NX/2)
+	var shore := int(NZ/2)*NX+2
+	return {"center_depth":_depth[center],"shore_depth":_depth[shore],"center_speed":Vector2(_ux[center],_uz[center]).length(),"shore_speed":Vector2(_ux[shore],_uz[shore]).length(),"cfl":sqrt(9.81*0.6725)*DT/DX}
