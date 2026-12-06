@@ -21,6 +21,9 @@ uniform float rain_intensity : hint_range(0.0, 1.0) = 0.0;
 uniform int refraction_steps : hint_range(4, 10) = 8;
 uniform float contact_darkening : hint_range(0.0, 0.5) = 0.18;
 uniform float surface_chop : hint_range(0.0, 1.0) = 0.44;
+uniform vec3 sediment_extinction = vec3(0.48,0.56,0.85);
+uniform vec4 sediment_tint : source_color = vec4(0.30,0.27,0.17,1.0);
+uniform float sediment_strength : hint_range(0.0, 1.0) = 0.48;
 uniform vec2 current_direction = vec2(0.0, 1.0);
 uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
 uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
@@ -170,6 +173,13 @@ vec2 water_slope(vec2 p,float t,float detail,float now) {
 	vec2 capillary = vec2(0.68,0.44)*m1+vec2(-0.38,0.79)*m2*0.66+vec2(0.91,-0.26)*m3*0.33;
 	float gust = mix(0.28,1.0,smoothstep(0.18,0.82,noise2(ad*0.35+vec2(t*0.08,4.5)))) * wind_exposure;
 	float micro_filter = detail*detail*detail;
+	// Wind-aligned short ripples, independently advected from the gravity waves.
+	vec2 small = spectrum_coords(p,t*1.8);
+	float w = noise2(small*0.83+vec2(1.7,-t*0.2));
+	float short_phase = dot(small,vec2(8.4,23.1))+w*2.8-t*8.7;
+	float short_cross = dot(small,vec2(-17.4,14.3))-w*1.6-t*10.4;
+	vec2 wind_ripples = vec2(0.36,0.93)*cos(short_phase)*0.052+vec2(-0.78,0.63)*cos(short_cross)*0.029;
+	capillary += wind_ripples/0.045*0.65;
 	return (gradient*(1.0+surface_chop*0.24)+fine*detail*(0.55+gust*0.45)+capillary*0.045*micro_strength*micro_filter*gust)*wave_strength+sample_flow(p).gb;
 }
 // Randomized rainfall in world coordinates; overlapping rings with independent ages.
@@ -288,7 +298,7 @@ void fragment() {
 	// Reject highly elongated samples at grazing angles; the screen buffer lacks hidden geometry.
 	float shift_magnitude = length(refracted_uv-SCREEN_UV);
 	float depth_jump = abs(shifted.z-bottom.z);
-	float confidence = (1.0-smoothstep(0.055,0.14,shift_magnitude))*(1.0-0.7*smoothstep(0.32,1.15,depth_jump));
+	float confidence = (1.0-smoothstep(0.035,0.105,shift_magnitude))*(1.0-0.82*smoothstep(0.22,0.85,depth_jump));
 	edge_weight *= confidence;
 	if (edge_weight < 0.999) {
 		vec2 safe_uv = mix(SCREEN_UV,refracted_uv,edge_weight);
@@ -337,13 +347,18 @@ void fragment() {
 	// Depth-dependent suspended particles and a gradual transition from transparent shallows.
 	vec2 sediment_uv = floor_world.xz*0.72-vec2(0.0,t*0.12);
 	float sediment = noise2(sediment_uv)*0.6+noise2(sediment_uv*2.13+9.0)*0.4;
-	vec3 extinction = absorption * (0.88+sediment*suspended_sediment);
+	// Separate clear-water extinction from suspended mineral matter.
+	// Near-bed material is concentrated in shallow water and disturbed wakes.
+	float shallow = 1.0-smoothstep(0.08,0.65,depth_at_hit);
+	float disturbed = smoothstep(0.025,0.38,sample_flow(p).a);
+	float suspended = sediment_strength*(0.18+0.50*sediment+0.32*shallow+0.45*disturbed);
+	vec3 extinction = absorption*(0.9+sediment*suspended_sediment*0.25)+sediment_extinction*suspended;
 	vec3 transmission = exp(-extinction*thickness);
 	// The opaque scene already contains its shadows; attenuate in-scattered light in dark regions.
 	float bottom_luma = dot(transmitted,vec3(0.2126,0.7152,0.0722));
 	float ambient_scatter = mix(0.48,1.0,smoothstep(0.025,0.28,bottom_luma));
 	// Single-scattering approximation integrated over the water segment.
-	vec3 scatter = scatter_color.rgb*(vec3(1.0)-transmission)*ambient_scatter;
+	vec3 scatter = mix(scatter_color.rgb,sediment_tint.rgb,clamp(suspended*0.65,0.0,0.65))*(vec3(1.0)-transmission)*ambient_scatter;
 	float sun_phase = 0.65+0.35*max(0.0,dot(-ray_world_down,sun_dir));
 	vec3 water = transmitted*transmission+scatter*sun_phase;
 
@@ -423,8 +438,9 @@ void fragment() {
 		float edge = max(0.0,min(inside.x,inside.y)-0.24);
 		float patch = noise2(p*vec2(3.8,2.2)+vec2(0.0,-t*0.85));
 		float lace = noise2(p*8.5+vec2(t*0.18,-t*1.5));
-		float band = 1.0-smoothstep(0.06,0.25+patch*0.15,edge);
-		foam = band*smoothstep(0.52,0.84,patch*0.68+lace*0.32)*foam_strength;
+		float band = 1.0-smoothstep(0.025,0.12+patch*0.13,edge);
+		float streaks = noise2(p*vec2(7.3,1.1)-wave_axis()*t*1.5);
+		foam = band*smoothstep(0.58,0.87,patch*0.53+lace*0.25+streaks*0.22)*foam_strength;
 	}
 	// Thin foam breaks into moving cells rather than a continuous painted edge.
 	if (obstacle.z > 0.0 && obstacle.w > 0.0) {
@@ -442,9 +458,9 @@ void fragment() {
 	float flow_lace = noise2(p*vec2(12.2,8.3)-normalize(current_direction+vec2(0.00001))*t*1.35);
 	foam = max(foam, smoothstep(0.015,0.38,stored_foam) * mix(0.35,1.0,smoothstep(0.27,0.76,flow_lace))*contact_foam_strength);
 	float bubbles = noise2(p*23.0+vec2(0.0,-t*1.7));
-	foam *= mix(0.52,1.0,smoothstep(0.28,0.72,bubbles));
+	foam *= mix(0.34,1.0,smoothstep(0.28,0.72,bubbles));
 	foam *= 1.0-smoothstep(0.08,0.27,footprint)*0.32;
-	result = mix(result,vec3(0.72,0.77,0.73)*(0.78+0.22*smoothstep(0.2,0.8,bubbles)),foam);
+	result = mix(result,mix(vec3(0.50,0.54,0.48),vec3(0.78,0.79,0.71),smoothstep(0.18,0.88,bubbles)),foam);
 	ALBEDO = max(result,vec3(0.0));
 	ALPHA = 1.0;
 }
