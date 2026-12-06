@@ -37,6 +37,13 @@ uniform float environment_cloud_amount : hint_range(0.0,1.0) = 0.42;
 uniform float wave_optical_detail : hint_range(0.0,1.0) = 0.52;
 uniform bool physical_spectrum = false;
 uniform bool transported_foam = false;
+uniform bool integrated_underwater_light = false;
+uniform float underwater_sun_fraction : hint_range(0.0,1.0) = 0.38;
+uniform float underwater_ambient_fraction : hint_range(0.0,1.0) = 0.72;
+uniform float particle_anisotropy : hint_range(0.0,0.8) = 0.36;
+// Known preview pier bounds; analytic occlusion, not a general shadow map.
+instance uniform vec4 optical_pier = vec4(0.0); // half width, half length, bottom Y, top Y
+uniform float optical_bank_top = -0.01;
 uniform float spectral_reference_depth : hint_range(0.08,3.0) = 0.67;
 uniform float spectral_wind : hint_range(0.0,1.0) = 0.52;
 uniform bool projected_planar = false;
@@ -346,6 +353,61 @@ vec2 rain_slope(vec2 p,float seconds,float footprint) {
 	}
 	return result*0.14*(1.0-smoothstep(0.04,0.18,footprint));
 }
+// Ray/box intersection, with a finite segment and safe parallel-axis handling.
+float optical_box_hit(vec3 origin,vec3 direction,vec3 lo,vec3 hi,float max_dist) {
+	vec3 sign_dir=mix(vec3(-1.0),vec3(1.0),greaterThanEqual(direction,vec3(0.0)));
+	vec3 inv=sign_dir/max(abs(direction),vec3(0.0001));
+	vec3 a=(lo-origin)*inv;
+	vec3 b=(hi-origin)*inv;
+	vec3 near_t=min(a,b),far_t=max(a,b);
+	float enter=max(max(near_t.x,near_t.y),max(near_t.z,0.005));
+	float leave=min(min(far_t.x,far_t.y),min(far_t.z,max_dist));
+	return step(enter,leave);
+}
+float optical_occlusion(vec3 point,vec3 dir,float distance,float pad) {
+	float hit=0.0;
+	if (optical_pier.x>0.0 && obstacle.z>0.0) {
+		vec3 lo=vec3(obstacle.x-optical_pier.x+pad,optical_pier.z,obstacle.y-optical_pier.y+pad);
+		vec3 hi=vec3(obstacle.x+optical_pier.x-pad,optical_pier.w,obstacle.y+optical_pier.y-pad);
+		hit=optical_box_hit(point,dir,lo,hi,distance);
+	}
+	if (bank_bounds.z>bank_bounds.x && bank_bounds.w>bank_bounds.y) {
+		vec3 lo=vec3(bank_bounds.x+pad,mean_water_level-0.40,bank_bounds.y);
+		vec3 hi=vec3(bank_bounds.x+0.24-pad,optical_bank_top,bank_bounds.w);
+		hit=max(hit,optical_box_hit(point,dir,lo,hi,distance));
+		lo.x=bank_bounds.z-0.24+pad;hi.x=bank_bounds.z-pad;
+		hit=max(hit,optical_box_hit(point,dir,lo,hi,distance));
+	}
+	return hit;
+}
+// Trace light toward the surface through water, then toward the sun through air.
+// Expanded and contracted boxes approximate a penumbra without screen-space noise.
+float optical_sun_visibility(vec3 p,vec3 to_surface,vec3 sun,float water_distance,float footprint) {
+	float pad=min(0.065,0.025+footprint*0.24);
+	vec3 entry=p+to_surface*water_distance;
+	float wide=max(optical_occlusion(p,to_surface,water_distance,-pad),optical_occlusion(entry,sun,4.0,-pad));
+	float narrow=max(optical_occlusion(p,to_surface,water_distance,pad),optical_occlusion(entry,sun,4.0,pad));
+	return 1.0-0.94*(wide*0.38+narrow*0.62);
+}
+vec3 integrated_scatter(vec3 sigma,vec3 albedo,vec3 start,vec3 end,vec3 sun,vec3 to_surface,float footprint,float sunlight) {
+	float distance=min(length(end-start),12.0);
+	vec3 total=vec3(0.0);
+	vec3 view_ray=normalize(end-start+vec3(0.000001));
+	float mu=clamp(dot(view_ray,to_surface),-1.0,1.0);
+	float g=particle_anisotropy;
+	// HG relative to isotropic, bounded for this single-scatter approximation.
+	float phase=clamp((1.0-g*g)/pow(max(0.05,1.0+g*g-2.0*g*mu),1.5),0.35,2.0);
+	for(int i=0;i<3;i++){
+		float a=float(i)/3.0,b=float(i+1)/3.0;
+		vec3 point=start+view_ray*distance*((a+b)*0.5);
+		float sun_path=max(0.0,mean_water_level-point.y)/max(to_surface.y,0.1);
+		float visibility=sunlight>0.001 ? optical_sun_visibility(point,to_surface,sun,sun_path,footprint) : 0.0;
+		vec3 incident=vec3(underwater_ambient_fraction)+sun_tint.rgb*exp(-sigma*sun_path)*visibility*sunlight*phase*0.42;
+		vec3 weight=exp(-sigma*distance*a)-exp(-sigma*distance*b);
+		total+=weight*albedo*incident;
+	}
+	return total;
+}
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
 	if (NORMAL.y > 0.8) {
@@ -539,6 +601,13 @@ void fragment() {
 	float shallow = 1.0-smoothstep(0.08,0.65,depth_at_hit);
 	float disturbed = smoothstep(0.025,0.38,sample_flow(p).a);
 	float suspended = sediment_strength*(0.18+0.50*sediment+0.32*shallow+0.45*disturbed);
+	if (integrated_underwater_light) {
+		// Average a near-bed exponential concentration through the vertical column.
+		// This is a settling profile, not a transported sediment simulation.
+		float column=max(depth_at_hit,0.001)/0.24;
+		float bed_average=(1.0-exp(-column))/column;
+		suspended=sediment_strength*(0.18+0.38*sediment+0.48*bed_average+0.34*disturbed);
+	}
 	vec3 extinction = absorption*(0.9+sediment*suspended_sediment*0.25)+sediment_extinction*suspended;
 	vec3 transmission = exp(-extinction*thickness);
 	// The opaque scene already contains its shadows; attenuate in-scattered light in dark regions.
@@ -548,6 +617,28 @@ void fragment() {
 	vec3 scatter = mix(scatter_color.rgb,sediment_tint.rgb,clamp(suspended*0.65,0.0,0.65))*(vec3(1.0)-transmission)*ambient_scatter;
 	float sun_phase = 0.65+0.35*max(0.0,dot(-ray_world_down,sun_dir));
 	vec3 water = transmitted*transmission+scatter*sun_phase;
+	float bottom_visibility=1.0;
+	if (integrated_underwater_light) {
+		vec3 to_surface=-flat_ray;
+		float sun_path=depth_at_hit/max(to_surface.y,0.1);
+		float sunlight=max(0.0,sun_dir.y)*clamp(sun_strength,0.0,1.5);
+		bottom_visibility=optical_sun_visibility(floor_world,to_surface,sun_dir,sun_path,footprint);
+		// The opaque color already includes terrestrial shadows. Only attenuate
+		// the estimated direct fraction for the additional underwater sun path.
+		vec3 down_transmission=exp(-extinction*sun_path);
+		float direct_fraction=underwater_sun_fraction*clamp(sunlight,0.0,1.0);
+		// Only submerged occlusion is applied to the direct fraction here;
+		// the air-side shadow is already represented by the opaque scene.
+		float water_hit=optical_occlusion(floor_world,to_surface,sun_path,0.0);
+		vec3 floor_light=mix(vec3(1.0),down_transmission*(1.0-0.45*water_hit),direct_fraction);
+		// Remove old caustic multiplier before applying the refracted shadow-aware term.
+		float old_focus=1.0+focusing*caustic_weight*sun_access*exp(-depth_at_hit*1.6)*detail;
+		vec3 base_floor=transmitted/max(old_focus,0.1);
+		float caustic=1.0+focusing*caustic_weight*bottom_visibility*sunlight*exp(-depth_at_hit*1.6)*detail;
+		vec3 scatter_albedo=mix(scatter_color.rgb,sediment_tint.rgb,clamp(suspended*0.65,0.0,0.65));
+		vec3 volume=integrated_scatter(extinction,scatter_albedo,world_position,floor_world,sun_dir,to_surface,footprint,sunlight);
+		water=base_floor*floor_light*caustic*transmission+volume;
+	}
 
 	vec3 ray = reflect(-eye,n);
 	vec3 ray_world = normalize((INV_VIEW_MATRIX * vec4(ray,0.0)).xyz);
@@ -704,6 +795,8 @@ void fragment() {
 	if (diagnostic_stage == 10) { result = optical_only+sun_glint; }
 	if (diagnostic_stage == 11) { result = mix(optical_only,foam_color,foam); }
 	if (diagnostic_stage == 12) { result=vec3(stored_foam,stored_foam*0.8,stored_foam*0.5); }
+	if (diagnostic_stage == 13) { result=transmission; }
+	if (diagnostic_stage == 14) { result=vec3(bottom_visibility); }
 	if (diagnostic_stage >= 1 && diagnostic_stage <= 5) { result = mix(water,reflection,fresnel); }
 	if (diagnostic_stage == 1) { result = reflection; }
 	if (diagnostic_stage == 7) { result = n_world*0.5+0.5; }
