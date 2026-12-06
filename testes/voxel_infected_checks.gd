@@ -86,6 +86,33 @@ func _run() -> void:
 		enemy.sprite.play("idle_south")
 		rig.apply_infected_pose("idle",0.0,0.0,1.0)
 		check(absf(rig.shoulders[lead_index].rotation.x-(-1.10 if kind=="crawler" else -0.65 if lead_index==0 else -0.29))<0.001,kind+" idle returns after attack")
+		# Check recoil and recovery without the hit changing the actor position.
+		var origin: Vector3 = enemy.global_position
+		var neutral_elbow: float = rig.forearms[0].rotation.x
+		rig.apply_infected_pose("hurt",0.20,0.0,1.0)
+		check(rig.forearms[0].rotation.x<neutral_elbow-0.25,kind+" hurt braces arms at impact")
+		rig.apply_infected_pose("hurt",1.0,0.0,1.0)
+		check(absf(rig.forearms[0].rotation.x-neutral_elbow)<0.001,kind+" hurt releases into recovery")
+		var fall_grounded := true
+		var fall_monotonic := true
+		var previous_angle := 0.0
+		for tick in range(18):
+			rig.apply_infected_pose("hurt",0.2,0.0,1.0/60.0,true)
+			fall_grounded = fall_grounded and absf(lowest_mesh(rig)-0.003)<0.008
+			fall_monotonic = fall_monotonic and rig.pelvis.rotation.z<=previous_angle+0.0001
+			previous_angle = rig.pelvis.rotation.z
+			if tick==0:
+				check(previous_angle<0.0 and previous_angle>-0.3,kind+" fall starts smoothly")
+		check(fall_grounded and fall_monotonic and previous_angle < -1.5,kind+" progressive fall stays grounded")
+		var rise_grounded := true
+		var rise_monotonic := true
+		for tick in range(18):
+			rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0,false)
+			rise_grounded = rise_grounded and absf(lowest_mesh(rig)-0.003)<0.008
+			rise_monotonic = rise_monotonic and rig.pelvis.rotation.z>=previous_angle-0.0001
+			previous_angle = rig.pelvis.rotation.z
+		check(rise_grounded and rise_monotonic and absf(previous_angle)<0.001,kind+" progressive recovery stays grounded")
+		check(enemy.global_position.is_equal_approx(origin),kind+" reaction preserves actor position")
 		rig.apply_infected_pose("hurt",0.2,0.0,1.0,true)
 		check(rig.pelvis.rotation.z < -1.5 and absf(lowest_mesh(rig)-0.003)<0.008,kind+" fallen model rests at floor")
 		rig.apply_infected_pose("idle",0.0,0.0,1.0,false)
