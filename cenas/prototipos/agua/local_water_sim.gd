@@ -61,8 +61,14 @@ var _time := 0.0
 var _bounds: Rect2
 var _obstacle: Vector2
 var _radius: float
+var _rocks: Array[Vector4] = [] # x,z,equivalent radius,top elevation relative to mean water
+var _rock_cells := PackedByteArray()
+var _rock_wake := PackedFloat32Array()
+var _rock_phase := PackedFloat32Array()
+var _rock_foam := PackedFloat32Array()
 
-func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool = false, foam_transport: bool = false) -> void:
+func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool = false, foam_transport: bool = false, rocks: Array[Vector4] = []) -> void:
+	_rocks = rocks.duplicate()
 	_foam_transport = foam_transport
 	_variable_depth = variable_depth
 	_bounds = bounds
@@ -100,6 +106,8 @@ func _init(bounds: Rect2, obstacle: Vector2, radius: float, variable_depth: bool
 				var profile := lerpf(0.22,1.0,deep)
 				_ux[i] *= profile
 				_uz[i] *= profile
+	if not _rocks.is_empty():
+		_prepare_rocks()
 	_prepare_stencil()
 	if _foam_transport:
 		_prepare_foam_transport()
@@ -212,6 +220,18 @@ func _prepare_stencil() -> void:
 				var offset := absf(d.x)-(_radius+0.19*d.y)
 				_wake[i] = exp(-offset*offset/0.09-d.y*0.57)
 				_phase[i] = -d.y*5.0+signf(d.x)*1.8
+			if not _rocks.is_empty():
+				# Add wave forcing as complex amplitudes at the existing frequency.
+				var a := Vector2(cos(_phase[i]),sin(_phase[i]))*_wake[i]
+				a += Vector2(cos(_rock_phase[i]),sin(_rock_phase[i]))*_rock_wake[i]
+				_wake[i] = minf(a.length(),1.2)
+				_phase[i] = a.angle()
+				# No interpolation into a solid on the upstream path.
+				var back := _back[i]
+				if _solid[back] or _solid[back+1] or _solid[back+NX] or _solid[back+NX+1]:
+					_back[i] = i
+					_fx[i] = 0.0
+					_fz[i] = 0.0
 			var edge := minf(minf(x,NX-1-x),minf(z,NZ-1-z))
 			_damp[i] = exp(-(0.8+3.5*(1.0-smoothstep(1.0,6.0,edge)))*DT)
 
@@ -320,6 +340,14 @@ func _prepare_foam_transport() -> void:
 		var bank := maxf(0.0,3.8-absf((p-_bounds.get_center()).x))
 		var boundary_shear := exp(-bank*bank/0.045)*0.009
 		_foam_source[i] = shear*0.085+envelope*0.023+boundary_shear
+		if not _rocks.is_empty():
+			_foam_source[i] += _rock_foam[i]
+			var a := Vector2(_phase_cos[i],_phase_sin[i])*_vortex_x[i]
+			a += Vector2(cos(_rock_phase[i]),sin(_rock_phase[i]))*_rock_wake[i]*0.12
+			_vortex_x[i] = minf(a.length(),0.18)
+			_vortex_phase[i] = a.angle()
+			_phase_sin[i] = sin(_vortex_phase[i])
+			_phase_cos[i] = cos(_vortex_phase[i])
 		_foam_decay_local[i] = exp(-lerpf(0.48,0.85,clampf((0.67-_depth[i])/0.6,0.0,1.0))*DT)
 
 	# Face coefficients and phase offsets are invariant. Only two trig evaluations per step.
@@ -396,3 +424,106 @@ func foam_diagnostics() -> Dictionary:
 		var d := _point(i%NX,int(i/NX))-center
 		variance += _foam[i]*d.length_squared()
 	return {"mass":mass*DX*DX,"center":center,"variance":variance/maxf(mass,0.000001),"solid_mass":solid_mass,"peak":peak}
+
+# Rasterize the actual preview rocks into the depth/current field once.
+# A rounded footprint is a sub-grid approximation, not a resolved mesh CFD.
+func _prepare_rocks() -> void:
+	_rock_cells.resize(NX*NZ)
+	_rock_wake.resize(NX*NZ)
+	_rock_phase.resize(NX*NZ)
+	_rock_foam.resize(NX*NZ)
+	for z in range(1,NZ-1):
+		for x in range(1,NX-1):
+			var i := z*NX+x
+			if _solid[i] != 0:
+				continue
+			var p := _point(x,z)
+			var h := _depth[i]
+			var base_speed := maxf(0.06,_uz[i])
+			var change := Vector2.ZERO
+			var wave := Vector2.ZERO
+			var source := 0.0
+			for rock: Vector4 in _rocks:
+				var d := p-Vector2(rock.x,rock.y)
+				var r := maxf(rock.z,0.07)
+				var distance := d.length()
+				if distance > 2.0:
+					continue
+				# Raised bed inside the footprint. Emergent cells become impermeable.
+				if distance < r:
+					var cap := sqrt(maxf(0.0,1.0-distance*distance/(r*r)))
+					var local_depth := h-(h+rock.w)*cap
+					_depth[i] = minf(_depth[i],maxf(0.015,local_depth))
+					if local_depth < 0.035:
+						_solid[i] = 1
+						_rock_cells[i] = 1
+				var effective := r*clampf((h+rock.w)/maxf(h,0.04),0.05,1.0)
+				var r2 := maxf(d.length_squared(),r*r)
+				var f := effective*effective/(r2*r2)
+				change += base_speed*Vector2(-2.0*d.x*d.y*f,(d.x*d.x-d.y*d.y)*f)
+				var downstream := d.y-r
+				if downstream > 0.0 and downstream < 1.65:
+					var width := r+0.24*downstream
+					var across := d.x/maxf(width,0.1)
+					var strength := smoothstep(0.0,0.20,downstream)*exp(-downstream/0.72-across*across)
+					var phase := -downstream*7.0+rock.x*2.7+rock.y*1.1
+					var amplitude := strength*clampf(base_speed/0.20,0.25,1.0)*0.42
+					wave += Vector2(cos(phase),sin(phase))*amplitude
+					source += strength*0.055
+				var rim := exp(-((distance-r)/0.15)*((distance-r)/0.15))
+				source += rim*clampf(base_speed/0.25,0.0,1.0)*0.072
+			if _solid[i] != 0:
+				_ux[i]=0.0
+				_uz[i]=0.0
+				continue
+			var flow := Vector2(_ux[i],_uz[i])+change.limit_length(0.26)
+			flow *= clampf(_depth[i]/maxf(h,0.04),0.28,1.0)
+			flow=flow.limit_length(0.85)
+			_ux[i]=flow.x
+			_uz[i]=flow.y
+			_rock_wake[i]=minf(wave.length(),0.7)
+			_rock_phase[i]=wave.angle()
+			_rock_foam[i]=minf(source,0.12)
+
+func rock_diagnostics(regions: Array[Vector4] = []) -> Dictionary:
+	var probes := _rocks if regions.is_empty() else regions
+	var solid_rocks := 0
+	var foam_near := 0.0
+	var peak_near := 0.0
+	var speed := 0.0
+	var lateral := 0.0
+	var count := 0
+	var solid_faces := 0
+	for i in range(NX*NZ):
+		if not _rock_cells.is_empty() and _rock_cells[i] != 0:
+			solid_rocks += 1
+		if _solid[i] != 0:
+			continue
+		var p := _point(i%NX,int(i/NX))
+		for rock: Vector4 in probes:
+			if p.distance_to(Vector2(rock.x,rock.y)) < 0.8:
+				foam_near += _foam[i]
+				peak_near = maxf(peak_near,absf(_height[i]))
+				speed = maxf(speed,Vector2(_ux[i],_uz[i]).length())
+				lateral = maxf(lateral,absf(_ux[i]))
+				count += 1
+				break
+	for i: int in _foam_faces_x:
+		if _solid[i] or _solid[i+1]:
+			solid_faces += 1
+	for i: int in _foam_faces_z:
+		if _solid[i] or _solid[i+NX]:
+			solid_faces += 1
+	return {"rocks":_rocks.size(),"rock_solid_cells":solid_rocks,"near_cells":count,"near_foam":foam_near,"near_peak_m":peak_near,"near_max_speed":speed,"near_max_lateral":lateral,"invalid_faces":solid_faces}
+
+func export_current(path: String) -> Error:
+	var img := Image.create_empty(NX,NZ,false,Image.FORMAT_RGB8)
+	for z in range(NZ):
+		for x in range(NX):
+			var i := z*NX+x
+			var c := Color(0.06,0.06,0.06) if _solid[i] != 0 else Color(clampf(0.5+_ux[i]*1.8,0,1),clampf(_uz[i]/0.65,0,1),clampf(_depth[i]/0.67,0,1))
+			if not _rock_cells.is_empty() and _rock_cells[i] != 0:
+				c=Color(1.0,0.25,0.05)
+			img.set_pixel(x,z,c)
+	img.resize(NX*12,NZ*12,Image.INTERPOLATE_NEAREST)
+	return img.save_png(path)
