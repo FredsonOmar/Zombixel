@@ -191,6 +191,8 @@ func _run() -> void:
 	make_ground(group,Vector3(5.09,0.04,0),Vector3(0.16,0.08,1.0))
 	var pitch := 0.22
 	make_ground(group,Vector3(10,-0.10*cos(pitch),-0.10*sin(pitch)),Vector3(3,0.20,3),pitch)
+	make_ground(group,Vector3(15,-0.10,0),Vector3(3,0.20,3))
+	make_ground(group,Vector3(15.25,0.035,0.4),Vector3(0.25,0.07,0.8))
 	await physics_frame
 	await physics_frame
 	for kind: String in kinds:
@@ -202,6 +204,37 @@ func _run() -> void:
 			rig._update_infected_contact(1.0/60.0,"idle",false)
 		if kind=="crawler":
 			check(not rig.contact_valid.has(true) and rig.pelvis.rotation.x>1.2,"crawler bypasses standing terrain IK")
+			enemy.position = Vector3(15,0,0)
+			for tick in range(40):
+				rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0)
+				rig._update_infected_contact(1.0/60.0,"idle",false)
+			var palm_left: Vector3 = rig.hands[0].to_global(rig.PALM_CENTER)
+			var palm_right: Vector3 = rig.hands[1].to_global(rig.PALM_CENTER)
+			check(rig.palm_valid[0] and rig.palm_valid[1],"crawler probes both palms independently")
+			check(absf(palm_left.y-0.004)<0.018 and absf(palm_right.y-0.074)<0.018,"crawler palms follow separate step heights")
+			check(enemy.position.is_equal_approx(Vector3(15,0,0)),"crawler contact does not move gameplay actor")
+			enemy.position = Vector3(10,0,0)
+			rig._reset_palm_contact()
+			for tick in range(40):
+				rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0)
+				rig._update_infected_contact(1.0/60.0,"idle",false)
+			var palm_normal: Vector3 = rig.hands[0].global_basis.z.normalized()
+			check(rig.palm_valid[0] and palm_normal.dot(Vector3(0,cos(pitch),sin(pitch)))>0.995,"crawler palm aligns to ramp")
+			var supported := true
+			var lengths := true
+			for tick in range(60):
+				rig.apply_infected_pose("walk",float(tick)/60.0,0.0,1.0/60.0)
+				rig._update_infected_contact(1.0/60.0,"walk",false)
+				supported = supported and rig.palm_valid.has(true) and maxf(rig.palm_support[0],rig.palm_support[1])>=0.49
+				for i in range(2):
+					lengths = lengths and absf(rig.shoulders[i].global_position.distance_to(rig.forearms[i].global_position)-0.18*rig.scale.y)<0.001
+					lengths = lengths and absf(rig.forearms[i].global_position.distance_to(rig.hands[i].global_position)-0.16*rig.scale.y)<0.001
+			check(supported and lengths,"crawler alternates support without stretching arms")
+			rig._update_infected_contact(1.0/60.0,"attack",false)
+			check(not rig.palm_valid.has(true) and not rig.palm_planted.has(true),"crawler attack releases hand support")
+			enemy.position.y = 0.8
+			rig._update_infected_contact(1.0/60.0,"walk",false)
+			check(not rig.palm_valid.has(true),"airborne crawler does not plant hands")
 			continue
 		var sole_left: Vector3 = rig.feet[0].to_global(Vector3(0,-rig.SOLE_DEPTH,rig.SOLE_CENTER))
 		var sole_right: Vector3 = rig.feet[1].to_global(Vector3(0,-rig.SOLE_DEPTH,rig.SOLE_CENTER))

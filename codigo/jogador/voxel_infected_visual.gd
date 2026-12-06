@@ -5,6 +5,13 @@ var infected_kind := "walker"
 var appearance_variant := 0
 var enemy_initialized := false
 var collapse_progress := 0.0
+const PALM_CENTER := Vector3(0,-0.034,-0.0525)
+var palm_support: Array[float] = [1.0,1.0]
+var palm_anchors: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
+var palm_planted: Array[bool] = [false,false]
+var palm_valid: Array[bool] = [false,false]
+var authored_shoulders: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
+var authored_elbows: Array[float] = [0.0,0.0]
 var flash_active := false
 var enemy_meshes: Array[MeshInstance3D] = []
 static var flash_material: StandardMaterial3D
@@ -107,9 +114,9 @@ func _physics_process(delta: float) -> void:
 	set_hit_flash(sprite.modulate.r>0.95 and sprite.modulate.g<0.7)
 
 func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
-	# Crawlers have a different support envelope; never straighten their legs with standing IK.
-	if infected_kind == "crawler" or downed or collapse_progress > 0.0 or state not in ["idle","walk","run","crouch_walk"]:
+	if downed or collapse_progress > 0.0 or state not in ["idle","walk","run","crouch_walk"]:
 		reset_terrain_contact()
+		_reset_palm_contact()
 		return
 	if not actor.is_on_floor():
 		# Replicas receive position snapshots rather than calling move_and_slide().
@@ -117,8 +124,101 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 		var floor_hit := _ground_probe(actor.global_position)
 		if floor_hit.is_empty() or absf(float(floor_hit.position.y)-actor.global_position.y)>0.045:
 			reset_terrain_contact()
+			_reset_palm_contact()
 			return
-	_apply_terrain_contact(delta,state)
+	if infected_kind == "crawler":
+		reset_terrain_contact()
+		_apply_crawler_contact(state)
+	else:
+		_apply_terrain_contact(delta,state)
+
+func _reset_palm_contact() -> void:
+	for i in range(2):
+		palm_valid[i] = false
+		palm_planted[i] = false
+
+func _apply_crawler_contact(state: String) -> void:
+	var wrist_targets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
+	var wrist_bases: Array[Basis] = [Basis.IDENTITY,Basis.IDENTITY]
+	var weights: Array[float] = [0.0,0.0]
+	var unit := scale.y
+	var arm_length := 0.34*unit-0.001
+	var drop := 0.0
+	var moving := state != "idle"
+	for i in range(2):
+		var forward := body.global_basis.z.normalized()
+		var wrist := hands[i].global_position
+		var at := wrist+forward*0.034*unit
+		var weight := palm_support[i]
+		if moving and weight>0.8:
+			if not palm_planted[i] or Vector2(at.x-palm_anchors[i].x,at.z-palm_anchors[i].z).length()>0.12:
+				palm_anchors[i] = at
+				palm_planted[i] = true
+			var drift := palm_anchors[i]-at
+			drift.y = 0.0
+			var release := 1.0-smoothstep(0.07,0.12,drift.length())
+			at += drift.limit_length(0.07)*weight*release
+		else:
+			palm_planted[i] = false
+		var hit := _ground_probe(at)
+		palm_valid[i] = not hit.is_empty()
+		if not palm_valid[i]:
+			palm_planted[i] = false
+			continue
+		var normal: Vector3 = hit.normal
+		var along := (forward-normal*forward.dot(normal)).normalized()
+		var right := normal.cross(along).normalized()
+		var palm_basis := Basis(right,-along,normal)
+		var target: Vector3 = hit.position+normal*0.004-palm_basis*PALM_CENTER*unit
+		target = wrist.lerp(target,weight)
+		wrist_targets[i] = target
+		wrist_bases[i] = palm_basis
+		weights[i] = weight
+		var offset := target-shoulders[i].global_position
+		var horizontal := Vector2(offset.x,offset.z).length()
+		var vertical := sqrt(maxf(0.0,arm_length*arm_length-horizontal*horizontal))
+		drop = maxf(drop,maxf(0.0,-offset.y-vertical)*weight)
+	# Preserve the low trailing body; limit any downward compensation to clearance
+	# available under non-arm geometry on the actor's reference plane.
+	var clearance := INF
+	for part: MeshInstance3D in enemy_meshes:
+		if part.name in ["Sleeve","Forearm","Glove"]:
+			continue
+		clearance = minf(clearance,(part.global_transform*part.mesh.get_aabb()).position.y-global_position.y)
+	pelvis.position.y -= minf(drop,minf(0.075,maxf(0.0,clearance-0.003)))/unit
+	for i in range(2):
+		if palm_valid[i] and weights[i]>0.001:
+			_solve_crawler_arm(i,wrist_targets[i],wrist_bases[i],weights[i])
+
+func _solve_crawler_arm(i: int,target: Vector3,palm_basis: Basis,weight: float) -> void:
+	var shoulder := shoulders[i]
+	var elbow := forearms[i]
+	var wrist := hands[i]
+	var origin := shoulder.global_position
+	var upper := 0.18*scale.y
+	var lower := 0.16*scale.y
+	var delta := target-origin
+	if delta.length_squared()<0.000001:
+		return
+	var direction := delta.normalized()
+	var distance := clampf(delta.length(),absf(upper-lower)+0.001,upper+lower-0.001)
+	var pole := elbow.global_position-origin
+	pole -= direction*pole.dot(direction)
+	if pole.length_squared()<0.000001:
+		pole = body.global_basis.z.normalized().cross(direction)
+	if pole.length_squared()<0.000001:
+		pole = body.global_basis.x.normalized().cross(direction)
+	var along := (upper*upper-lower*lower+distance*distance)/(2.0*distance)
+	var bend := sqrt(maxf(0.0,upper*upper-along*along))
+	var upper_direction := (direction*along+pole.normalized()*bend).normalized()
+	var lower_direction := (direction*distance-upper_direction*upper).normalized()
+	var axis := lower_direction.cross(upper_direction).normalized()
+	var upper_basis := Basis(axis,-upper_direction,axis.cross(-upper_direction))
+	var lower_basis := Basis(axis,-lower_direction,axis.cross(-lower_direction))
+	shoulder.basis = (shoulder.get_parent().global_basis.inverse()*upper_basis).orthonormalized()
+	elbow.basis = (shoulder.global_basis.inverse()*lower_basis).orthonormalized()
+	var hand_local := (elbow.global_basis.inverse()*palm_basis).orthonormalized()
+	wrist.basis = Basis.IDENTITY.slerp(hand_local,weight)
 
 func set_hit_flash(enabled: bool) -> void:
 	if enabled == flash_active:
@@ -242,8 +342,13 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		shins[i].rotation = Vector3(gait_knees[i],0,0)
 		feet[i].rotation = Vector3(-thighs[i].rotation.x-shins[i].rotation.x,0,0)
 		reach = maxf(reach,THIGH_LENGTH*cos(thighs[i].rotation.x)+SHIN_LENGTH*cos(thighs[i].rotation.x+shins[i].rotation.x)+SOLE_DEPTH)
-		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*spread),blend)
-		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,blend)
+		authored_shoulders[i] = authored_shoulders[i].lerp(Vector3(arm,0,side*spread),blend)
+		authored_elbows[i] = lerpf(authored_elbows[i],elbow,blend)
+		shoulders[i].rotation = authored_shoulders[i]
+		forearms[i].rotation = Vector3(authored_elbows[i],0,0)
+		hands[i].rotation = Vector3.ZERO
+		if crawler:
+			palm_support[i] = smoothstep(-0.35,0.35,-cos(t+PI*i)) if moving else 1.0
 	var target_height := lerpf(0.21+0.013*absf(swing) if crawler else reach,0.20,collapse)
 	# The joint angles are already blended; applying a second height lag makes boots float or sink.
 	pelvis.position.y = lerpf(pelvis.position.y,target_height,blend) if crawler or collapse_progress > 0.0 else target_height
