@@ -58,6 +58,34 @@ func _run() -> void:
 				rig.apply_infected_pose("walk",float(i)/24.0,0.0,1.0)
 				supported = supported and absf(lowest_mesh(rig)-0.003)<0.008
 			check(rig.pelvis.rotation.x>1.2 and supported,"crawler stays close to floor through cycle")
+		# Exercise the actual timer-driven presentation at 60 Hz, including recovery.
+		var duration: float = rig.ATTACK_DURATION[kind]
+		var lead_index := 0 if rig.appearance_variant%2==0 else 1
+		enemy.sprite.play("attack_south")
+		var prep_arm := 0.0
+		var prep_lean := 0.0
+		var impact_arm := 0.0
+		var impact_lean := 0.0
+		var grounded := true
+		var ticks := int(ceil(duration*60.0))
+		for tick in range(ticks+1):
+			enemy.attack_time = maxf(0.0,duration-float(tick)/60.0)
+			rig._physics_process(1.0/60.0)
+			if tick == int(duration*0.44*60.0):
+				prep_arm = rig.shoulders[lead_index].rotation.x
+				prep_lean = rig.torso.rotation.x
+			if tick == int(ceil((duration-0.12)*60.0)):
+				impact_arm = rig.shoulders[lead_index].rotation.x
+				impact_lean = rig.torso.rotation.x
+			if kind=="crawler":
+				grounded = grounded and absf(lowest_mesh(rig)-0.003)<0.008
+		check(impact_arm < prep_arm-0.45 and impact_lean > prep_lean+0.20,kind+" strike extends at authoritative impact after anticipation")
+		check(rig.shoulders[lead_index].rotation.x > impact_arm+0.10,kind+" strike follows through into recovery")
+		if kind=="crawler":
+			check(grounded,"crawler remains grounded during attack")
+		enemy.sprite.play("idle_south")
+		rig.apply_infected_pose("idle",0.0,0.0,1.0)
+		check(absf(rig.shoulders[lead_index].rotation.x-(-1.10 if kind=="crawler" else -0.65 if lead_index==0 else -0.29))<0.001,kind+" idle returns after attack")
 		rig.apply_infected_pose("hurt",0.2,0.0,1.0,true)
 		check(rig.pelvis.rotation.z < -1.5 and absf(lowest_mesh(rig)-0.003)<0.008,kind+" fallen model rests at floor")
 		rig.apply_infected_pose("idle",0.0,0.0,1.0,false)

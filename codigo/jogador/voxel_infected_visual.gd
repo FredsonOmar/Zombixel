@@ -7,6 +7,9 @@ var enemy_initialized := false
 var flash_active := false
 var enemy_meshes: Array[MeshInstance3D] = []
 static var flash_material: StandardMaterial3D
+const ATTACK_DURATION := {"walker":0.7,"runner":0.6,"crawler":0.85,"special":0.75}
+# Campaign damage is resolved when the remaining windup reaches 0.12 s.
+const IMPACT_REMAINING := 0.12
 const PALETTES := {
 	"walker": ["#656b58","#828673","#414a42","#555950","#383e39","#9ca184","#b4b99b","#757c68"],
 	"runner": ["#82534d","#a57468","#563b39","#4b5057","#363940","#a79b7e","#bfb094","#796e60"],
@@ -95,7 +98,7 @@ func _physics_process(delta: float) -> void:
 	var yaw := atan2(direction.x,direction.z) if direction.length_squared()>0.001 else body.rotation.y
 	var downed: bool = not actor.active or actor.knockdown_time>0.0
 	if state == "attack":
-		var duration: float = {"walker":0.7,"runner":0.6,"crawler":0.85,"special":0.75}[infected_kind]
+		var duration: float = ATTACK_DURATION[infected_kind]
 		phase = clampf(1.0-actor.attack_time/duration,0.0,1.0)
 	apply_infected_pose(state,phase,yaw,delta,downed)
 	# Preserve the authoritative hit feedback without duplicating sprite art.
@@ -109,7 +112,9 @@ func set_hit_flash(enabled: bool) -> void:
 		part.material_overlay = flash_material if enabled else null
 
 func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false) -> void:
-	var blend := 1.0 if not enemy_initialized else 1.0-exp(-maxf(delta,0.0)*13.0)
+	var attacking := state == "attack" and not downed
+	# Faster response during the strike keeps the silhouette close to the hit timer.
+	var blend := 1.0 if not enemy_initialized else 1.0-exp(-maxf(delta,0.0)*(28.0 if attacking else 13.0))
 	enemy_initialized = true
 	var moving := state in ["walk","run","crouch_walk"]
 	var runner := infected_kind == "runner"
@@ -120,15 +125,25 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var stagger := sin(t*2.0+0.5) if moving else sin(t)*0.35
 	var lean := 0.33 if runner else 0.24 if special else 0.16
 	var reach := 0.0
-	var attack := sin(clampf(phase,0.0,1.0)*PI) if state=="attack" else 0.0
+	var impact := 1.0-IMPACT_REMAINING/float(ATTACK_DURATION[infected_kind])
+	var windup := 0.0
+	var strike := 0.0
+	var lead := -1.0 if appearance_variant%2==0 else 1.0
+	if attacking:
+		# Prepare, accelerate, then follow through; no damage or root-motion changes.
+		windup = smoothstep(0.0,0.43,phase)*(1.0-smoothstep(0.48,impact-0.07,phase))
+		strike = smoothstep(0.48,impact-0.06,phase)*(1.0-smoothstep(impact,1.0,phase))
+		stagger = 0.0
 	if state == "hurt":
 		lean = -0.22*sin(phase*PI)
 	body.rotation.y = lerp_angle(body.rotation.y,yaw,blend)
 	body.rotation.x = 0.0
 	body.rotation.z = 0.0
 	pelvis.rotation = pelvis.rotation.lerp(Vector3(1.38 if crawler and not downed else 0.0,0,-PI*0.5 if downed else 0.0),blend)
-	torso.rotation = torso.rotation.lerp(Vector3(0.05 if crawler else lean+0.10*attack,0.10*stagger,0.06*stagger),blend)
-	head.rotation = head.rotation.lerp(Vector3(-0.87 if crawler and not downed else -lean*0.35,0.08*stagger,0.09+0.04*stagger),blend)
+	var attack_lean := -0.20*windup+(0.36 if special else 0.24)*strike
+	var twist := lead*(0.25*windup-0.22*strike)*(0.35 if special or crawler else 1.0)
+	torso.rotation = torso.rotation.lerp(Vector3((0.05 if crawler else lean)+attack_lean,0.10*stagger+twist,0.06*stagger),blend)
+	head.rotation = head.rotation.lerp(Vector3((-0.87 if crawler and not downed else -lean*0.35)-attack_lean*0.4,0.08*stagger-twist*0.6,0.09+0.04*stagger),blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
 		var gait := sin(t+PI*i+0.18*i) if moving else 0.0
@@ -141,9 +156,19 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 			knee = 0.18+0.15*maxf(0.0,-gait)
 			arm = -1.10-0.52*gait
 			elbow = -0.35-0.48*maxf(0.0,gait)
-		if state=="attack":
-			arm = lerpf(arm,-1.75 if special else -1.40,attack)
-			elbow = lerpf(elbow,-0.15,attack)
+		var spread := 0.28 if special else 0.15
+		if attacking:
+			var primary := side == lead or special
+			var pull := 0.35 if crawler else 0.28 if primary else -0.12
+			var extension := -1.80 if special else -1.58 if runner else -1.37 if crawler else -1.48
+			arm = lerpf(arm,pull,windup*(0.7 if crawler else 1.0))
+			arm = lerpf(arm,extension if primary or crawler else extension+0.38,strike)
+			elbow = lerpf(elbow,-1.12 if primary else -0.82,windup)
+			elbow = lerpf(elbow,-0.10 if primary else -0.32,strike)
+			spread += (0.43 if special else 0.18)*windup-0.08*strike
+			if not crawler:
+				hip += side*lead*(-0.12*windup+0.14*strike)
+				knee += 0.14*windup+0.07*strike
 		if downed:
 			hip = -0.14+0.18*i
 			knee = 0.28+0.13*i
@@ -153,7 +178,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		shins[i].rotation = shins[i].rotation.lerp(Vector3(knee,0,0),blend)
 		feet[i].rotation = Vector3(-thighs[i].rotation.x-shins[i].rotation.x,0,0)
 		reach = maxf(reach,THIGH_LENGTH*cos(thighs[i].rotation.x)+SHIN_LENGTH*cos(thighs[i].rotation.x+shins[i].rotation.x)+SOLE_DEPTH)
-		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*(0.28 if special else 0.15)),blend)
+		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*spread),blend)
 		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,blend)
 	var target_height := 0.20 if downed else 0.21+0.013*absf(swing) if crawler else reach
 	pelvis.position.y = lerpf(pelvis.position.y,target_height,blend)
