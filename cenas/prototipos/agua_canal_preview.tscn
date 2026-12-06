@@ -45,7 +45,7 @@ anchor_right = 0.25
 offset_left = -80.0
 offset_top = 8.0
 offset_right = 80.0
-text = "V7 - agua interativa"
+text = "V8 - espectro e optica"
 horizontal_alignment = 1
 
 [node name="After" type="Label" parent="Legend"]
@@ -54,5 +54,5 @@ anchor_right = 0.75
 offset_left = -80.0
 offset_top = 8.0
 offset_right = 80.0
-text = "V8 - espectro e optica"
+text = "V9 - refracao por raios"
 horizontal_alignment = 1

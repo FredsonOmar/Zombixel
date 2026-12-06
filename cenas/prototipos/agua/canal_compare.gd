@@ -1,10 +1,10 @@
 extends Node3D
 ## Isolated visual comparison; no campaign state or gameplay changes.
 const WATER := preload("res://assets/materials/canal_surface.tres")
-const WATER_V7 := preload("res://cenas/prototipos/agua/canal_v7.gdshader")
+const WATER_V8 := preload("res://cenas/prototipos/agua/canal_v8.gdshader")
 const BED_SHADER := preload("res://cenas/prototipos/agua/canal_bed.gdshader")
-var _v8_surfaces: Array[MeshInstance3D] = []
-var _v8_origin := Vector3.ZERO
+var _v9_surfaces: Array[MeshInstance3D] = []
+var _v9_origin := Vector3.ZERO
 var _impact_pos := Vector2.ZERO
 var _impact_age := -1.0
 const BANK_SHADER := preload("res://cenas/prototipos/agua/canal_bank.gdshader")
@@ -26,13 +26,14 @@ var _last_contact := Vector2.ZERO
 const CONTACT_DT := 1.0/30.0
 
 func _ready() -> void:
+	get_viewport().msaa_3d = Viewport.MSAA_2X
 	var concrete := ShaderMaterial.new()
 	concrete.shader = BANK_SHADER
 	var ground := _material(Color("73774d"))
 	WATER.set_shader_parameter("sun_direction", $Sun.global_basis.z.normalized())
 	WATER.set_shader_parameter("sun_strength", $Sun.light_energy * 0.9)
 	var old_water := ShaderMaterial.new()
-	old_water.shader = WATER_V7
+	old_water.shader = WATER_V8
 	old_water.set_shader_parameter("scatter_color", Color(0.065,0.205,0.215,1.0))
 	old_water.set_shader_parameter("turbidity", 0.40)
 	old_water.set_shader_parameter("suspended_sediment", 0.34)
@@ -43,9 +44,9 @@ func _ready() -> void:
 	var right := Vector3(1.0, 0.0, -1.0).normalized()
 	_left_origin = -right * 8.5
 	_build_channel(_left_origin, old_water, concrete, ground)
-	_v8_origin = right * 8.5
-	_build_channel(_v8_origin, WATER, concrete, ground)
-	var center := Vector2(_v8_origin.x, _v8_origin.z)
+	_v9_origin = right * 8.5
+	_build_channel(_v9_origin, WATER, concrete, ground)
+	var center := Vector2(_v9_origin.x, _v9_origin.z)
 	_sim = FLOW_SIM.new(Rect2(center-Vector2(4,8), Vector2(8,16)), center+Vector2(-0.55,-1.6), 0.42)
 	WATER.set_shader_parameter("flow_field", _sim.texture)
 	WATER.set_shader_parameter("flow_simulation_enabled", true)
@@ -63,6 +64,21 @@ func _ready() -> void:
 	if "--quick" in args:
 		capture_delay = 0.22
 		args.erase("--quick")
+	if "--landscape" in args:
+		ground.albedo_texture = load("res://assets/residential_quality/textures/grass_path_2/grass_path_2_diff_1k.jpg")
+		ground.uv1_scale = Vector3(3.0,3.0,3.0)
+		ground.albedo_color = Color(0.74,0.78,0.63)
+		if not _build_landscape(_left_origin) or not _build_landscape(_v9_origin):
+			push_error("Landscape asset missing")
+			get_tree().quit(1)
+			return
+		args.erase("--landscape")
+	if "--overcast" in args:
+		_set_weather(true)
+		args.erase("--overcast")
+	elif "--sunset" in args:
+		_set_weather(false)
+		args.erase("--sunset")
 	_moving = not "--static" in args
 	args.erase("--static")
 	if _moving:
@@ -73,7 +89,7 @@ func _ready() -> void:
 			push_error("Could not load campaign footbridge")
 			get_tree().quit(1)
 			return
-		for origin: Vector3 in [-right * 8.5, _v8_origin]:
+		for origin: Vector3 in [-right * 8.5, _v9_origin]:
 			var bridge := bridge_scene.instantiate() as Node3D
 			add_child(bridge)
 			bridge.position = origin + Vector3(0.0, 0.0, 2.8)
@@ -82,14 +98,14 @@ func _ready() -> void:
 		args.erase("--bridge")
 	if "--lowangle" in args:
 		$Camera.projection = Camera3D.PROJECTION_PERSPECTIVE
-		$Camera.position = _v8_origin + Vector3(2.2, 1.6, 8.9)
-		$Camera.look_at(_v8_origin + Vector3(0, -0.18, -2.2), Vector3.UP)
+		$Camera.position = _v9_origin + Vector3(2.2, 1.6, 8.9)
+		$Camera.look_at(_v9_origin + Vector3(0, -0.18, -2.2), Vector3.UP)
 		$Camera.fov = 52.0
 		$Legend.hide()
 		args.erase("--lowangle")
 	if "--closeup" in args:
-		$Camera.position = _v8_origin + Vector3(10, 16, 10)
-		$Camera.look_at(_v8_origin, Vector3.UP)
+		$Camera.position = _v9_origin + Vector3(10, 16, 10)
+		$Camera.look_at(_v9_origin, Vector3.UP)
 		$Camera.size = 12.5
 		$Legend.hide()
 		args.erase("--closeup")
@@ -120,7 +136,7 @@ func _ready() -> void:
 		return
 	_setup_reflection()
 	if "--impact" in args:
-		_trigger_impact(Vector2(_v8_origin.x, _v8_origin.z))
+		_trigger_impact(Vector2(_v9_origin.x, _v9_origin.z))
 		args.erase("--impact")
 	if args.size() >= 2 and args[0] == "--capture":
 		for path: String in args.slice(1):
@@ -145,6 +161,7 @@ func _setup_reflection() -> void:
 	_reflection.world_3d = get_world_3d()
 	_reflection.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_reflection.use_hdr_2d = true
+	_reflection.msaa_3d = Viewport.MSAA_2X
 	add_child(_reflection)
 	_mirror_camera = Camera3D.new()
 	_mirror_camera.cull_mask = 2
@@ -182,7 +199,7 @@ func _trigger_impact(at: Vector2) -> void:
 	_impact_age = 0.0
 	if _sim != null:
 		_sim.impact(at)
-		var corresponding := at+Vector2(_left_origin.x-_v8_origin.x,_left_origin.z-_v8_origin.z)
+		var corresponding := at+Vector2(_left_origin.x-_v9_origin.x,_left_origin.z-_v9_origin.z)
 		_old_sim.impact(corresponding)
 		_splashes.burst(at,1.25,Vector2.ZERO,48)
 		_left_splashes.burst(corresponding,1.25,Vector2.ZERO,48)
@@ -199,7 +216,7 @@ func _process(delta: float) -> void:
 	if _impact_age < 0.0:
 		return
 	_impact_age += delta
-	for surface in _v8_surfaces:
+	for surface in _v9_surfaces:
 		surface.set_instance_shader_parameter("ripple_event", Vector4(_impact_pos.x, _impact_pos.y, _impact_age, 1.0))
 	if _impact_age > 5.0:
 		_impact_age = -1.0
@@ -207,7 +224,7 @@ func _process(delta: float) -> void:
 func _build_logs() -> void:
 	var wood := _material(Color("604535"))
 	wood.roughness = 0.88
-	for origin: Vector3 in [_left_origin,_v8_origin]:
+	for origin: Vector3 in [_left_origin,_v9_origin]:
 		var body := MeshInstance3D.new()
 		var log_mesh := CylinderMesh.new()
 		log_mesh.top_radius = 0.17
@@ -221,7 +238,7 @@ func _build_logs() -> void:
 		body.layers = 3
 		add_child(body)
 		_logs.append(body)
-	_last_contact = Vector2(_v8_origin.x+1.4,_v8_origin.z-3.7)
+	_last_contact = Vector2(_v9_origin.x+1.4,_v9_origin.z-3.7)
 
 func _step_interaction(dt: float) -> void:
 	_motion_time += dt
@@ -230,23 +247,23 @@ func _step_interaction(dt: float) -> void:
 		var z := -3.7+3.4*(1.0-cos(_motion_time*0.54))
 		var x := 1.4+0.22*sin(_motion_time*0.86)
 		for i in range(2):
-			var origin := _left_origin if i == 0 else _v8_origin
+			var origin := _left_origin if i == 0 else _v9_origin
 			_logs[i].position = origin+Vector3(x,-0.28+sin(_motion_time*3.5)*0.013,z)
 			_logs[i].rotation.x = sin(_motion_time*2.3)*0.045
-		var contact := Vector2(_v8_origin.x+x,_v8_origin.z+z)
+		var contact := Vector2(_v9_origin.x+x,_v9_origin.z+z)
 		var velocity := (contact-_last_contact)/dt
 		_sim.moving_contact(contact,velocity,0.35,dt)
-		_old_sim.moving_contact(contact+Vector2(_left_origin.x-_v8_origin.x,_left_origin.z-_v8_origin.z),velocity,0.35,dt)
+		_old_sim.moving_contact(contact+Vector2(_left_origin.x-_v9_origin.x,_left_origin.z-_v9_origin.z),velocity,0.35,dt)
 		if velocity.length() > 0.7 and int(_motion_time*30.0)%5 == 0:
 			_splashes.burst(contact+velocity.normalized()*0.25,0.55,velocity,5)
-			_left_splashes.burst(contact+velocity.normalized()*0.25+Vector2(_left_origin.x-_v8_origin.x,_left_origin.z-_v8_origin.z),0.55,velocity,5)
+			_left_splashes.burst(contact+velocity.normalized()*0.25+Vector2(_left_origin.x-_v9_origin.x,_left_origin.z-_v9_origin.z),0.55,velocity,5)
 		_last_contact = contact
 	var hits: Array[Vector2] = _splashes.step(dt)
 	_left_splashes.step(dt)
 	# Secondary surface impacts are deliberately capped per step.
 	for i in range(mini(hits.size(),6)):
 		_sim.impact(hits[i],0.045)
-		_old_sim.impact(hits[i]+Vector2(_left_origin.x-_v8_origin.x,_left_origin.z-_v8_origin.z),0.045)
+		_old_sim.impact(hits[i]+Vector2(_left_origin.x-_v9_origin.x,_left_origin.z-_v9_origin.z),0.045)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -254,7 +271,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var ray_origin := camera.project_ray_origin(event.position)
 		var ray_dir := camera.project_ray_normal(event.position)
 		var hit: Variant = Plane(Vector3.UP, -0.3475).intersects_ray(ray_origin, ray_dir)
-		if hit is Vector3 and abs(hit.x - _v8_origin.x) < 3.7 and abs(hit.z - _v8_origin.z) < 7.7:
+		if hit is Vector3 and abs(hit.x - _v9_origin.x) < 3.7 and abs(hit.z - _v9_origin.z) < 7.7:
 			_trigger_impact(Vector2(hit.x, hit.z))
 
 func _material(color: Color) -> StandardMaterial3D:
@@ -287,7 +304,7 @@ func _build_channel(origin: Vector3, water: Material, concrete: Material, ground
 		surface.extra_cull_margin = 0.15
 		surface.set_instance_shader_parameter("bank_bounds", bounds)
 		if water == WATER:
-			_v8_surfaces.append(surface)
+			_v9_surfaces.append(surface)
 		surface.set_instance_shader_parameter("obstacle", Vector4(origin.x - 0.55, origin.z - 1.6, 0.42, 1.0))
 	# Identical pier/obstacles and above-water structures in both samples.
 	var pier := _box(origin + Vector3(-0.55, 0.05, -1.6), Vector3(0.7, 1.4, 0.7), concrete)
@@ -350,3 +367,107 @@ func _build_bed(origin: Vector3,material: Material) -> void:
 	bed.material_override = material
 	bed.position = origin
 	add_child(bed)
+
+func _set_weather(overcast: bool) -> void:
+	var sky_mat: ProceduralSkyMaterial = $WorldEnvironment.environment.sky.sky_material
+	if overcast:
+		$Sun.light_energy = 0.22
+		$Sun.light_color = Color(0.82,0.88,1.0)
+		sky_mat.sky_top_color = Color(0.46,0.50,0.54)
+		sky_mat.sky_horizon_color = Color(0.68,0.70,0.72)
+		$WorldEnvironment.environment.ambient_light_energy = 0.85
+	else:
+		$Sun.rotation_degrees = Vector3(-18,-135,0)
+		$Sun.light_energy = 1.15
+		$Sun.light_color = Color(1.0,0.67,0.37)
+		sky_mat.sky_top_color = Color(0.20,0.32,0.55)
+		sky_mat.sky_horizon_color = Color(0.90,0.58,0.34)
+		$WorldEnvironment.environment.ambient_light_energy = 0.48
+	for material: ShaderMaterial in [WATER,_old_water]:
+		material.set_shader_parameter("sun_direction",$Sun.global_basis.z.normalized())
+		material.set_shader_parameter("sun_strength",$Sun.light_energy*0.9)
+		material.set_shader_parameter("sky_color",sky_mat.sky_top_color)
+		material.set_shader_parameter("horizon_color",sky_mat.sky_horizon_color)
+	WATER.set_shader_parameter("sun_tint",$Sun.light_color)
+	WATER.set_shader_parameter("wind_exposure",0.85 if overcast else 0.36)
+
+func _build_landscape(origin: Vector3) -> bool:
+	var base := "res://assets/residential_quality/plants/"
+	var shrubs := load(base+"shrub_02/shrub_02_1k.gltf") as PackedScene
+	var grass := load(base+"grass_medium_02/grass_medium_02_1k.gltf") as PackedScene
+	var rocks := load("res://assets/3d/mapas/environment_3d/nature_rocks/rock_rounded.glb") as PackedScene
+	var trees := load(base+"searsia_lucida/searsia_lucida_1k.gltf") as PackedScene
+	if shrubs == null or grass == null or rocks == null or trees == null:
+		return false
+	var shrub_mat := _plant_material("shrub_02")
+	var grass_mat := _plant_material("grass_medium_02")
+	var tree_mat := _plant_material("searsia_lucida")
+	var rock_mat := _material(Color(0.62,0.60,0.54))
+	rock_mat.vertex_color_use_as_albedo = true
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9402
+	var terrain := StandardMaterial3D.new()
+	terrain.albedo_color = Color(0.58,0.61,0.42)
+	terrain.roughness = 0.94
+	var tex := load("res://assets/residential_quality/textures/grass_path_2/grass_path_2_diff_1k.jpg") as Texture2D
+	if tex != null:
+		terrain.albedo_texture = tex
+		terrain.uv1_scale = Vector3(3.0,3.0,3.0)
+	for side: float in [-1.0,1.0]:
+		var strip := _box(origin+Vector3(side*6.1,-0.24,0.0),Vector3(4.0,0.22,17.0),terrain)
+		strip.layers = 3
+		for j in range(9):
+			var z := -7.5+j*1.8+rng.randf_range(-0.36,0.36)
+			_place_nature(shrubs,origin+Vector3(side*rng.randf_range(5.1,6.8),0.015,z),rng.randf_range(0.85,1.65),rng.randf_range(0.0,TAU),shrub_mat)
+		for j in range(20):
+			_place_nature(grass,origin+Vector3(side*rng.randf_range(4.2,5.8),0.015,rng.randf_range(-7.6,7.6)),rng.randf_range(0.20,0.46),rng.randf_range(0.0,TAU),grass_mat)
+		for j in range(4):
+			_place_nature(rocks,origin+Vector3(side*rng.randf_range(4.4,5.5),0.015,rng.randf_range(-7.3,7.3)),rng.randf_range(0.25,0.65),rng.randf_range(0.0,TAU),rock_mat)
+		for j in range(3):
+			_place_nature(trees,origin+Vector3(side*7.2,0.0,-6.0+j*5.9),rng.randf_range(2.4,3.6),rng.randf_range(0.0,TAU),tree_mat,3)
+	return true
+
+func _plant_material(species: String) -> StandardMaterial3D:
+	var base := "res://assets/residential_quality/plants/"+species+"/textures/"+species
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = load(base+"_albedo_alpha_1k.png")
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.alpha_scissor_threshold = 0.10 if species == "grass_medium_02" else 0.42
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 0.88
+	mat.metallic_specular = 0.24
+	mat.normal_enabled = true
+	mat.normal_texture = load(base+"_nor_gl_1k.jpg")
+	mat.vertex_color_use_as_albedo = true
+	mat.backlight_enabled = true
+	mat.backlight = Color(0.12,0.16,0.07)
+	return mat
+
+func _place_nature(scene: PackedScene, at: Vector3, height: float, angle: float, material: Material, first_variant: int = 0) -> void:
+	# Original plant scenes contain multiple showroom variants. Use one mesh, not the entire showroom.
+	var source := scene.instantiate() as Node3D
+	var variants := source.find_children("*","MeshInstance3D",true,false)
+	if variants.is_empty():
+		source.free()
+		return
+	var start := mini(first_variant,variants.size()-1)
+	var index := start+int(angle*100.0)%(variants.size()-start)
+	var variant := variants[index] as MeshInstance3D
+	var holder := Node3D.new()
+	var instance := MeshInstance3D.new()
+	instance.mesh = variant.mesh
+	instance.basis = variant.basis
+	instance.material_override = material
+	instance.layers = 3
+	var bounds := Transform3D(instance.basis,Vector3.ZERO)*instance.mesh.get_aabb()
+	source.free()
+	if bounds.size.y < 0.001:
+		instance.free()
+		holder.free()
+		return
+	add_child(holder)
+	holder.add_child(instance)
+	instance.position = -Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
+	holder.scale = Vector3.ONE*(height/bounds.size.y)
+	holder.rotation.y = angle
+	holder.position = at

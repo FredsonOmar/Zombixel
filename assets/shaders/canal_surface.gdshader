@@ -13,6 +13,10 @@ uniform float contact_foam_strength : hint_range(0.0, 1.0) = 0.65;
 uniform float caustic_strength : hint_range(0.0, 1.0) = 0.42;
 uniform float solar_glint_strength : hint_range(0.0, 1.0) = 0.45;
 uniform float mean_water_level = -0.3475;
+uniform vec4 sun_tint : source_color = vec4(1.0,0.94,0.83,1.0);
+uniform float reflection_softness : hint_range(0.0, 2.0) = 0.75;
+uniform float wind_exposure : hint_range(0.0, 1.0) = 0.55;
+uniform bool trace_refraction = true;
 uniform vec2 current_direction = vec2(0.0, 1.0);
 uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
 uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
@@ -140,8 +144,9 @@ vec2 water_slope(vec2 p,float t,float detail,float now) {
 	float m2 = sin(dot(q2,vec2(-13.4,27.6))-t*12.7);
 	float m3 = sin(dot(q2,vec2(35.2,-9.8))-t*15.1);
 	vec2 capillary = vec2(0.68,0.44)*m1+vec2(-0.38,0.79)*m2*0.66+vec2(0.91,-0.26)*m3*0.33;
+	float gust = mix(0.28,1.0,smoothstep(0.18,0.82,noise2(ad*0.35+vec2(t*0.08,4.5)))) * wind_exposure;
 	float micro_filter = detail*detail*detail;
-	return (vec2(hx,hz)/(2.0*e)*1.25+fine*detail+capillary*0.045*micro_strength*micro_filter)*wave_strength+sample_flow(p).gb;
+	return (vec2(hx,hz)/(2.0*e)*1.25+fine*detail*(0.55+gust*0.45)+capillary*0.045*micro_strength*micro_filter*gust)*wave_strength+sample_flow(p).gb;
 }
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
@@ -183,6 +188,64 @@ void fragment() {
 			&& all(lessThan(shifted_world.xz,bank_bounds.zw));
 	}
 	if (!valid) { refracted_uv = SCREEN_UV; shifted = bottom; }
+	// Search the actual depth buffer along the refracted ray, rather than assuming a flat bed.
+	// Keep the guarded single-sample fallback when the ray leaves the visible opaque geometry.
+	if (trace_refraction && raw > 0.000001 && vertical_depth > 0.025) {
+		vec3 optical_ray = normalize(mix(-eye,refracted_ray,refraction_strength));
+		float reach = clamp(max(travel,length(surface-bottom))*1.9+0.12,0.12,4.0);
+		float previous = 0.02;
+		for (int step=1; step<=10; step++) {
+			float distance = reach*float(step)/10.0;
+			vec3 probe = surface+optical_ray*distance;
+			vec2 uv = project_uv(probe,PROJECTION_MATRIX);
+			if (!in_screen(uv)) { break; }
+			float z_sample = textureLod(scene_depth,uv,0.0).r;
+			if (z_sample <= 0.000001) { break; }
+			vec3 hit = reconstruct(uv,z_sample,INV_PROJECTION_MATRIX);
+			vec3 hit_world = (INV_VIEW_MATRIX*vec4(hit,1.0)).xyz;
+			bool submerged = hit_world.y < mean_water_level+0.012;
+			if (has_bounds) {
+				submerged = submerged && all(greaterThan(hit_world.xz,bank_bounds.xy)) && all(lessThan(hit_world.xz,bank_bounds.zw));
+			}
+			if (!submerged) { break; }
+			if (probe.z <= hit.z && hit.z < surface.z-0.006) {
+				float lo = previous;
+				float hi = distance;
+				for (int refine=0; refine<3; refine++) {
+					float mid = (lo+hi)*0.5;
+					vec3 candidate = surface+optical_ray*mid;
+					vec2 cuv = project_uv(candidate,PROJECTION_MATRIX);
+					vec3 ch = reconstruct(cuv,textureLod(scene_depth,cuv,0.0).r,INV_PROJECTION_MATRIX);
+					if (candidate.z <= ch.z) { hi = mid; } else { lo = mid; }
+				}
+				vec2 uv_hit = project_uv(surface+optical_ray*hi,PROJECTION_MATRIX);
+				vec3 final_hit = reconstruct(uv_hit,textureLod(scene_depth,uv_hit,0.0).r,INV_PROJECTION_MATRIX);
+				vec3 final_world = (INV_VIEW_MATRIX*vec4(final_hit,1.0)).xyz;
+				bool final_valid = final_hit.z < surface.z-0.006 && final_world.y < mean_water_level+0.012;
+				if (has_bounds) { final_valid = final_valid && all(greaterThan(final_world.xz,bank_bounds.xy)) && all(lessThan(final_world.xz,bank_bounds.zw)); }
+				if (final_valid) { refracted_uv = uv_hit; shifted = final_hit; }
+				break;
+			}
+			previous = distance;
+		}
+	}
+	// Refraction cannot reconstruct opaque geometry outside the screen.
+	// Fade the displacement near the viewport boundary to avoid stretched edge pixels.
+	vec2 edge_dist = min(SCREEN_UV,vec2(1.0)-SCREEN_UV);
+	vec2 sample_dist = min(refracted_uv,vec2(1.0)-refracted_uv);
+	float edge_weight = smoothstep(0.005,0.075,min(min(edge_dist.x,edge_dist.y),min(sample_dist.x,sample_dist.y)));
+	if (edge_weight < 0.999) {
+		vec2 safe_uv = mix(SCREEN_UV,refracted_uv,edge_weight);
+		vec3 safe_hit = reconstruct(safe_uv,textureLod(scene_depth,safe_uv,0.0).r,INV_PROJECTION_MATRIX);
+		vec3 safe_world = (INV_VIEW_MATRIX*vec4(safe_hit,1.0)).xyz;
+		if (safe_hit.z < surface.z-0.006 && safe_world.y < mean_water_level+0.012) {
+			refracted_uv = safe_uv;
+			shifted = safe_hit;
+		} else {
+			refracted_uv = SCREEN_UV;
+			shifted = bottom;
+		}
+	}
 	thickness = clamp(length(surface-shifted),0.0,12.0);
 	vec3 floor_world = (INV_VIEW_MATRIX * vec4(shifted,1.0)).xyz;
 	float blur = clamp(thickness*turbidity*2.0,0.0,2.5);
@@ -207,7 +270,7 @@ void fragment() {
 	float determinant = jxx*jzz-jxz*jxz;
 	float focusing = clamp(1.0/max(0.42,abs(determinant))-1.0,-0.45,1.35);
 	float incident_luma = dot(transmitted,vec3(0.2126,0.7152,0.0722));
-	float sun_access = smoothstep(0.035,0.23,incident_luma)*max(0.0,sun_dir.y);
+	float sun_access = smoothstep(0.035,0.23,incident_luma)*max(0.0,sun_dir.y)*clamp(sun_strength,0.0,1.0);
 	transmitted *= 1.0+focusing*caustic_strength*sun_access*exp(-depth_at_hit*1.6)*detail;
 	// Depth-dependent suspended particles and a gradual transition from transparent shallows.
 	vec2 sediment_uv = floor_world.xz*0.72-vec2(0.0,t*0.12);
@@ -234,7 +297,14 @@ void fragment() {
 		uv += vec2(-perturb.x,perturb.y)*reflection_distortion*(0.65+grazing*0.7);
 		vec2 uv_safe = clamp(uv,vec2(0.003),vec2(0.997));
 		float border = smoothstep(0.0,0.055,min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y)));
-		reflection = mix(reflection,texture(planar_reflection,uv_safe).rgb,border);
+		vec2 texel = 1.0/vec2(textureSize(planar_reflection,0));
+		vec2 spread = texel*reflection_softness*(0.5+wind_exposure+grazing*0.7);
+		vec3 reflected = texture(planar_reflection,uv_safe).rgb*0.5;
+		reflected += texture(planar_reflection,uv_safe+vec2(spread.x,0.0)).rgb*0.125;
+		reflected += texture(planar_reflection,uv_safe-vec2(spread.x,0.0)).rgb*0.125;
+		reflected += texture(planar_reflection,uv_safe+vec2(0.0,spread.y)).rgb*0.125;
+		reflected += texture(planar_reflection,uv_safe-vec2(0.0,spread.y)).rgb*0.125;
+		reflection = mix(reflection,reflected,border);
 	} else if (reflections_enabled && ray_world.y > 0.0) {
 		float prev_gap = -1.0;
 		for (int i=0; i<24; i++) {
@@ -279,7 +349,7 @@ void fragment() {
 	float f = 0.0204+0.9796*pow(1.0-vh,5.0);
 	float radiance = d*g*f/(4.0*nv+0.0001);
 	float glint = (0.16*radiance/(0.16+radiance))*nl;
-	result += vec3(1.0,0.94,0.83)*(glint*0.72+pow(alignment,220.0)*0.022)*sun_strength*solar_glint_strength;
+	result += sun_tint.rgb*(glint*0.72+pow(alignment,220.0)*0.022)*sun_strength*solar_glint_strength;
 
 	// Sparse, advected patches of foam only where water contacts a bank.
 	float foam = 0.0;
