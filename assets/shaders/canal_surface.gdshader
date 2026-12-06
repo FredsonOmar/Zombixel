@@ -24,6 +24,8 @@ uniform float surface_chop : hint_range(0.0, 1.0) = 0.44;
 uniform vec3 sediment_extinction = vec3(0.48,0.56,0.85);
 uniform vec4 sediment_tint : source_color = vec4(0.30,0.27,0.17,1.0);
 uniform float sediment_strength : hint_range(0.0, 1.0) = 0.48;
+uniform float sky_reflection_gain : hint_range(0.0, 1.0) = 0.65;
+uniform float shadow_density : hint_range(0.0,1.0) = 0.65;
 uniform vec2 current_direction = vec2(0.0, 1.0);
 uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
 uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
@@ -342,7 +344,16 @@ void fragment() {
 	float determinant = jxx*jzz-jxz*jxz;
 	float focusing = clamp(1.0/max(0.42,abs(determinant))-1.0,-0.45,1.35);
 	float incident_luma = dot(transmitted,vec3(0.2126,0.7152,0.0722));
-	float sun_access = smoothstep(0.035,0.23,incident_luma)*max(0.0,sun_dir.y)*clamp(sun_strength,0.0,1.0);
+	// Approximate occlusion from the known cylindrical obstruction along the refracted sun ray.
+	float blocker = 0.0;
+	if (obstacle.z > 0.0 && sun_dir.y > 0.04) {
+		vec2 delta = entry-obstacle.xy;
+		vec2 axis_shadow = sun_dir.xz/max(0.1,sun_dir.y);
+		float along = clamp(dot(-delta,axis_shadow)/max(dot(axis_shadow,axis_shadow),0.001),0.0,0.75);
+		float distance = length(delta+axis_shadow*along);
+		blocker = (1.0-smoothstep(obstacle.z*0.70,obstacle.z+0.09,distance))*shadow_density;
+	}
+	float sun_access = smoothstep(0.035,0.23,incident_luma)*max(0.0,sun_dir.y)*clamp(sun_strength,0.0,1.0)*(1.0-blocker);
 	transmitted *= 1.0+focusing*caustic_strength*sun_access*exp(-depth_at_hit*1.6)*detail;
 	// Depth-dependent suspended particles and a gradual transition from transparent shallows.
 	vec2 sediment_uv = floor_world.xz*0.72-vec2(0.0,t*0.12);
@@ -356,7 +367,7 @@ void fragment() {
 	vec3 transmission = exp(-extinction*thickness);
 	// The opaque scene already contains its shadows; attenuate in-scattered light in dark regions.
 	float bottom_luma = dot(transmitted,vec3(0.2126,0.7152,0.0722));
-	float ambient_scatter = mix(0.48,1.0,smoothstep(0.025,0.28,bottom_luma));
+	float ambient_scatter = mix(0.48,1.0,smoothstep(0.025,0.28,bottom_luma))*(1.0-blocker*0.42);
 	// Single-scattering approximation integrated over the water segment.
 	vec3 scatter = mix(scatter_color.rgb,sediment_tint.rgb,clamp(suspended*0.65,0.0,0.65))*(vec3(1.0)-transmission)*ambient_scatter;
 	float sun_phase = 0.65+0.35*max(0.0,dot(-ray_world_down,sun_dir));
@@ -410,7 +421,10 @@ void fragment() {
 	float fresnel = 0.5*(rs*rs+rp*rp);
 	// Contact attenuation derived from the unshifted depth sample, not the distorted image.
 	float contact = 1.0-smoothstep(0.015,0.15,vertical_depth);
-	vec3 result = mix(water,reflection,fresnel);
+	// Unresolved capillary facets increase the mean Fresnel at distant pixels.
+	float unresolved = smoothstep(0.045,0.22,footprint)*wind_exposure;
+	float reflection_weight = clamp(fresnel+(1.0-fresnel)*unresolved*0.055*sky_reflection_gain,0.0,1.0);
+	vec3 result = mix(water,reflection,reflection_weight);
 	result *= 1.0-contact*contact_darkening*(1.0-fresnel);
 	float alignment = max(0.0,dot(ray_world,normalize(sun_direction)));
 	float alpha = max(0.035,roughness+0.018*noise2(p*0.67-t*0.14)+rain_intensity*0.035);
