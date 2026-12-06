@@ -1,0 +1,101 @@
+extends SceneTree
+
+const Codec = preload("res://codigo/sistema/campaign_snapshot_codec.gd")
+const Actor = preload("res://codigo/jogador/campaign_actor.gd")
+var failures: Array[String] = []
+var checks := 0
+
+class Context extends Node3D:
+	var authoritative := false
+	func simulation_paused() -> bool: return true
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func check(ok: bool,label: String) -> void:
+	checks += 1
+	print(("PASS " if ok else "FAIL ")+label)
+	if not ok: failures.append(label)
+
+func make_enemy(group: Node3D,kind: String,id: String) -> CharacterBody3D:
+	var enemy := Actor.new()
+	enemy.actor_kind = "infected"
+	enemy.is_player = false
+	enemy.infected_type = kind
+	enemy.set_meta("id",id)
+	group.add_child(enemy)
+	enemy.set_physics_process(false)
+	enemy.voxel_visual.set_physics_process(false)
+	return enemy
+
+func lowest_mesh(rig: Node3D) -> float:
+	var lowest := INF
+	for part: MeshInstance3D in rig.enemy_meshes:
+		var bounds: AABB = part.global_transform*part.mesh.get_aabb()
+		lowest = minf(lowest,bounds.position.y)
+	return lowest-rig.global_position.y
+
+func _run() -> void:
+	var context := Context.new()
+	root.add_child(context)
+	var group := Node3D.new()
+	context.add_child(group)
+	var enemies: Array[CharacterBody3D] = []
+	var kinds := ["walker","runner","crawler","special"]
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"test-"+kind)
+		enemies.append(enemy)
+		var rig = enemy.voxel_visual
+		check(rig != null and rig.visible and not enemy.sprite.visible,kind+" campaign model replaces sprite")
+		check(rig.infected_kind==kind and not rig.torso.has_node("Harness") and not rig.torso.has_node("PackPivot") and not rig.head.has_node("FaceAndCap"),kind+" has distinct civilian geometry")
+		check(rig.enemy_meshes.size()==(19 if kind=="special" else 15),kind+" expected mesh count")
+		check(enemy.get_node("AwarenessFeedback")==enemy.status,kind+" existing gameplay feedback retained")
+		rig.apply_infected_pose("walk",0.25,0.0,1.0)
+		check(absf(rig.shoulders[0].rotation.x-rig.shoulders[1].rotation.x)>0.08,kind+" asymmetric arms")
+		if kind=="crawler":
+			var supported := true
+			for i in range(24):
+				rig.apply_infected_pose("walk",float(i)/24.0,0.0,1.0)
+				supported = supported and absf(lowest_mesh(rig)-0.003)<0.008
+			check(rig.pelvis.rotation.x>1.2 and supported,"crawler stays close to floor through cycle")
+		rig.apply_infected_pose("hurt",0.2,0.0,1.0,true)
+		check(rig.pelvis.rotation.z < -1.5 and absf(lowest_mesh(rig)-0.003)<0.008,kind+" fallen model rests at floor")
+		rig.apply_infected_pose("idle",0.0,0.0,1.0,false)
+		check(absf(rig.pelvis.rotation.z)<0.001,kind+" recovers from knockdown")
+		enemy.set_voxel_visual(false)
+		var extras_visible := true
+		for extra in enemy.legacy_infected_extras:
+			extras_visible = extras_visible and extra.visible
+		check(enemy.sprite.visible and not rig.visible and extras_visible,kind+" legacy fallback")
+		enemy.set_voxel_visual(true)
+		rig.set_physics_process(false)
+		var extras_hidden := true
+		for extra in enemy.legacy_infected_extras:
+			extras_hidden = extras_hidden and not extra.visible
+		check(not enemy.sprite.visible and rig.visible and extras_hidden,kind+" no duplicate billboards")
+	var walker = enemies[0]
+	var runner = enemies[1]
+	var special = enemies[3]
+	check(special.voxel_visual.scale.y>walker.voxel_visual.scale.y and runner.voxel_visual.scale.x<walker.voxel_visual.scale.x,"different enemy silhouettes")
+	check(special.legacy_infected_extras.size()==2 and special.voxel_visual.hands[0].has_node("Claws"),"special replaces both pixel claws with 3D claws")
+	var replica := make_enemy(group,"walker","test-walker")
+	check(replica.voxel_visual.appearance_variant==walker.voxel_visual.appearance_variant,"stable appearance derived from replicated id")
+	check(replica.voxel_visual.enemy_meshes[0].mesh==walker.voxel_visual.enemy_meshes[0].mesh,"same variant shares meshes")
+	walker.facing = Vector2.RIGHT
+	walker.sprite.play("attack_east")
+	walker.attack_time = 0.35
+	walker.sprite.modulate = Color("#ff8d88")
+	walker.status.text = "attack"
+	var packet := Codec.enemy_snapshot(walker)
+	Codec.apply_enemy_snapshot(replica,packet)
+	walker.voxel_visual._physics_process(1.0)
+	replica.voxel_visual._physics_process(1.0)
+	check(replica.voxel_visual.body.rotation.is_equal_approx(walker.voxel_visual.body.rotation) and replica.voxel_visual.shoulders[0].rotation.is_equal_approx(walker.voxel_visual.shoulders[0].rotation),"snapshot reproduces facing and attack pose")
+	check(replica.voxel_visual.flash_active and replica.voxel_visual.enemy_meshes[0].material_overlay!=null,"replicated hit tint reaches mesh")
+	check(not runner.voxel_visual.flash_active and runner.voxel_visual.enemy_meshes[0].material_overlay==null,"hit flash isolated per enemy")
+	walker.active = false
+	Codec.apply_enemy_snapshot(replica,Codec.enemy_snapshot(walker))
+	replica.voxel_visual._physics_process(1.0)
+	check(replica.voxel_visual.pelvis.rotation.z < -1.5 and not replica.active,"replicated death triggers fallen pose")
+	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
+	quit(0 if failures.is_empty() else 1)

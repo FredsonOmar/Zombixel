@@ -1,0 +1,168 @@
+extends "res://codigo/jogador/voxel_survivor_visual.gd"
+## Lightweight enemy rig. Reads the replicated sprite clock and combat state.
+## No AI, collision, damage or network schema changes.
+var infected_kind := "walker"
+var appearance_variant := 0
+var enemy_initialized := false
+var flash_active := false
+var enemy_meshes: Array[MeshInstance3D] = []
+static var flash_material: StandardMaterial3D
+const PALETTES := {
+	"walker": ["#656b58","#828673","#414a42","#555950","#383e39","#9ca184","#b4b99b","#757c68"],
+	"runner": ["#82534d","#a57468","#563b39","#4b5057","#363940","#a79b7e","#bfb094","#796e60"],
+	"crawler": ["#465761","#657680","#35434d","#54595e","#393f46","#8d9b9b","#a7b4b2","#627578"],
+	"special": ["#4d424b","#695766","#352f39","#4c464e","#302d35","#9a8c81","#b8a698","#74635f"]
+}
+
+func _ready() -> void:
+	if not PALETTES.has(infected_kind):
+		infected_kind = "walker"
+	appearance_variant = posmod(appearance_variant,3)
+	super._ready()
+	# Infected are civilians, not copies of the equipped survivor.
+	for node: Node3D in [backpack,torso.get_node("Harness"),crowbar,head.get_node("FaceAndCap")]:
+		node.get_parent().remove_child(node)
+		node.queue_free()
+	var palette: Array = PALETTES[infected_kind]
+	var flesh := Color(palette[5])
+	var pale := Color(palette[6])
+	var shade := Color(palette[7])
+	var hair := Color(["#393832","#51473f","#292e30"][appearance_variant])
+	var eyes := Color("#c2bdb0")
+	_part(head,"InfectedFace",[
+		_raw_box(Vector3(0,0.15,0),Vector3(0.32,0.285,0.28),flesh,"skin",0.03),
+		_raw_box(Vector3(0,0.06,0.025),Vector3(0.255,0.09,0.24),shade,"skin"),
+		_raw_box(Vector3(-0.078,0.144,0.137),Vector3(0.105,0.10,0.035),shade,"skin"),
+		_raw_box(Vector3(0.078,0.144,0.137),Vector3(0.105,0.10,0.035),pale,"skin"),
+		_raw_box(Vector3(-0.077,0.185,0.158),Vector3(0.045,0.025,0.012),eyes,"skin"),
+		_raw_box(Vector3(0.077,0.175,0.158),Vector3(0.045,0.025,0.012),eyes,"skin"),
+		_raw_box(Vector3(0,0.125,0.166),Vector3(0.045,0.064,0.037),flesh,"skin"),
+		_raw_box(Vector3(0.015,0.071,0.147),Vector3(0.085,0.022,0.018),Color("#514b43"),"skin"),
+		_raw_box(Vector3(-0.164,0.13,0),Vector3(0.038,0.082,0.09),shade,"skin"),
+		_raw_box(Vector3(0.164,0.13,0),Vector3(0.038,0.082,0.09),shade,"skin"),
+		_raw_box(Vector3(0,0.286,-0.025),Vector3(0.33,0.07,0.25),hair,"cloth"),
+		_raw_box(Vector3(-0.13,0.242,-0.065),Vector3(0.065,0.10,0.18),hair,"cloth"),
+		_raw_box(Vector3(0.08,0.268,0.111),Vector3(0.14,0.055,0.06),hair,"cloth")])
+	match infected_kind:
+		"runner":
+			scale = Vector3(0.90,1.04,0.92)
+			head.scale *= Vector3(0.97,1.0,0.95)
+		"crawler":
+			scale = Vector3(0.94,0.94,0.94)
+		"special":
+			scale = Vector3(1.18,1.34,1.12)
+			head.scale *= Vector3(0.88,0.88,0.90)
+			for i in range(2):
+				var side := -1.0 if i==0 else 1.0
+				_part(shoulders[i],"Mutation",[
+					_raw_box(Vector3(side*0.045,-0.04,0),Vector3(0.17,0.17,0.19),shade,"skin",0.025)])
+				_part(hands[i],"Claws",[
+					_raw_box(Vector3(-0.032,-0.10,0.018),Vector3(0.032,0.15,0.042),shade,"skin"),
+					_raw_box(Vector3(0,-0.12,0.02),Vector3(0.029,0.18,0.037),pale,"skin"),
+					_raw_box(Vector3(0.031,-0.10,0.02),Vector3(0.03,0.14,0.037),shade,"skin")])
+	# Cache node references once; flash never mutates shared mesh materials.
+	for part: MeshInstance3D in find_children("*","MeshInstance3D",true,false):
+		enemy_meshes.append(part)
+	if flash_material == null:
+		flash_material = StandardMaterial3D.new()
+		flash_material.albedo_color = Color(0.9,0.16,0.12,0.26)
+		flash_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		flash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		flash_material.disable_receive_shadows = true
+
+func _raw_box(at: Vector3,size: Vector3,tint: Color,finish: String,bevel: float=-1.0) -> Array:
+	return [at,size,tint,finish,bevel]
+
+func _box(at: Vector3,size: Vector3,tint: Color,finish: String="",bevel: float=-1.0) -> Array:
+	var original := [JACKET,JACKET_LIGHT,JACKET_DARK,PANTS,PANTS_DARK,SKIN,SKIN_LIGHT,SKIN_DARK]
+	var index := original.find(tint)
+	var mapped := tint
+	if index >= 0:
+		mapped = Color(PALETTES[infected_kind][index])
+		if index < 5:
+			mapped = mapped.darkened(appearance_variant*0.045)
+	return _raw_box(at,size,mapped,_finish(tint) if finish.is_empty() else finish,bevel)
+
+func _physics_process(delta: float) -> void:
+	if not is_instance_valid(actor) or not is_instance_valid(actor.sprite):
+		return
+	var sprite: AnimatedSprite3D = actor.sprite
+	var clip := str(sprite.animation)
+	var state := clip.trim_suffix("_"+clip.get_slice("_",clip.get_slice_count("_")-1))
+	var count := maxi(sprite.sprite_frames.get_frame_count(clip),1)
+	var phase := (float(sprite.frame)+sprite.frame_progress)/float(count)
+	var direction: Vector3 = actor.world_to_walk(actor.facing)
+	var yaw := atan2(direction.x,direction.z) if direction.length_squared()>0.001 else body.rotation.y
+	var downed: bool = not actor.active or actor.knockdown_time>0.0
+	if state == "attack":
+		var duration: float = {"walker":0.7,"runner":0.6,"crawler":0.85,"special":0.75}[infected_kind]
+		phase = clampf(1.0-actor.attack_time/duration,0.0,1.0)
+	apply_infected_pose(state,phase,yaw,delta,downed)
+	# Preserve the authoritative hit feedback without duplicating sprite art.
+	set_hit_flash(sprite.modulate.r>0.95 and sprite.modulate.g<0.7)
+
+func set_hit_flash(enabled: bool) -> void:
+	if enabled == flash_active:
+		return
+	flash_active = enabled
+	for part: MeshInstance3D in enemy_meshes:
+		part.material_overlay = flash_material if enabled else null
+
+func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false) -> void:
+	var blend := 1.0 if not enemy_initialized else 1.0-exp(-maxf(delta,0.0)*13.0)
+	enemy_initialized = true
+	var moving := state in ["walk","run","crouch_walk"]
+	var runner := infected_kind == "runner"
+	var crawler := infected_kind == "crawler"
+	var special := infected_kind == "special"
+	var t := (phase+appearance_variant*0.117)*TAU
+	var swing := sin(t) if moving else 0.0
+	var stagger := sin(t*2.0+0.5) if moving else sin(t)*0.35
+	var lean := 0.33 if runner else 0.24 if special else 0.16
+	var reach := 0.0
+	var attack := sin(clampf(phase,0.0,1.0)*PI) if state=="attack" else 0.0
+	if state == "hurt":
+		lean = -0.22*sin(phase*PI)
+	body.rotation.y = lerp_angle(body.rotation.y,yaw,blend)
+	body.rotation.x = 0.0
+	body.rotation.z = 0.0
+	pelvis.rotation = pelvis.rotation.lerp(Vector3(1.38 if crawler and not downed else 0.0,0,-PI*0.5 if downed else 0.0),blend)
+	torso.rotation = torso.rotation.lerp(Vector3(0.05 if crawler else lean+0.10*attack,0.10*stagger,0.06*stagger),blend)
+	head.rotation = head.rotation.lerp(Vector3(-0.87 if crawler and not downed else -lean*0.35,0.08*stagger,0.09+0.04*stagger),blend)
+	for i in range(2):
+		var side := -1.0 if i==0 else 1.0
+		var gait := sin(t+PI*i+0.18*i) if moving else 0.0
+		var hip := gait*(0.83 if runner else 0.52 if special else 0.34)*(1.0 if i==0 else 0.68)
+		var knee := 0.07+maxf(0.0,-gait)*(0.82 if runner else 0.40)
+		var arm := (-0.65 if i==0 else -0.29)-gait*(0.72 if runner else 0.28)
+		var elbow := -0.62 if runner else -0.23
+		if crawler:
+			hip = -0.12+0.13*gait
+			knee = 0.18+0.15*maxf(0.0,-gait)
+			arm = -1.10-0.52*gait
+			elbow = -0.35-0.48*maxf(0.0,gait)
+		if state=="attack":
+			arm = lerpf(arm,-1.75 if special else -1.40,attack)
+			elbow = lerpf(elbow,-0.15,attack)
+		if downed:
+			hip = -0.14+0.18*i
+			knee = 0.28+0.13*i
+			arm = -0.24-0.32*i
+			elbow = -0.52
+		thighs[i].rotation = thighs[i].rotation.lerp(Vector3(hip,0,0),blend)
+		shins[i].rotation = shins[i].rotation.lerp(Vector3(knee,0,0),blend)
+		feet[i].rotation = Vector3(-thighs[i].rotation.x-shins[i].rotation.x,0,0)
+		reach = maxf(reach,THIGH_LENGTH*cos(thighs[i].rotation.x)+SHIN_LENGTH*cos(thighs[i].rotation.x+shins[i].rotation.x)+SOLE_DEPTH)
+		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*(0.28 if special else 0.15)),blend)
+		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,blend)
+	var target_height := 0.20 if downed else 0.21+0.013*absf(swing) if crawler else reach
+	pelvis.position.y = lerpf(pelvis.position.y,target_height,blend)
+	# Bound the actual transformed mesh envelope when lying down or crawling.
+	# Only low postures need this; standing locomotion uses the analytic legs.
+	if crawler or downed or absf(pelvis.rotation.z)>0.05:
+		var lowest := INF
+		for part: MeshInstance3D in enemy_meshes:
+			var bounds: AABB = part.global_transform*part.mesh.get_aabb()
+			lowest = minf(lowest,bounds.position.y)
+		if is_finite(lowest):
+			pelvis.position.y += clampf((global_position.y-lowest+0.003)/scale.y,-0.25,0.25)

@@ -20,7 +20,9 @@ var charge_direction: Vector3 = Vector3.ZERO
 var investigation_arrived: bool = false
 const STEP_HEIGHT: float = 0.28
 const VoxelSurvivorVisual = preload("res://codigo/jogador/voxel_survivor_visual.gd")
+const VoxelInfectedVisual = preload("res://codigo/jogador/voxel_infected_visual.gd")
 var voxel_visual: Node3D
+var legacy_infected_extras: Array[Sprite3D] = []
 var legacy_weapon_layers := 1
 var legacy_weapon_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
@@ -30,15 +32,26 @@ func _ready() -> void:
 	floor_constant_speed = true
 	if is_player:
 		health = int(ceil(home.session.health))
-		set_voxel_visual(true)
+	else:
+		# Special infected have two legacy claw billboards.
+		for child in get_children():
+			if child is Sprite3D:
+				legacy_infected_extras.append(child)
+	set_voxel_visual(true)
 
 func set_voxel_visual(enabled: bool) -> void:
 	# The same sprite remains the animation clock and fallback presentation.
-	if not is_player or sprite == null:
+	if sprite == null:
 		return
 	if enabled and voxel_visual == null:
-		voxel_visual = VoxelSurvivorVisual.new()
-		voxel_visual.name = "VoxelSurvivor"
+		if is_player:
+			voxel_visual = VoxelSurvivorVisual.new()
+			voxel_visual.name = "VoxelSurvivor"
+		else:
+			voxel_visual = VoxelInfectedVisual.new()
+			voxel_visual.name = "VoxelInfected"
+			voxel_visual.infected_kind = infected_type
+			voxel_visual.appearance_variant = posmod(str(get_meta("id","")).hash(),3)
 		voxel_visual.actor = self
 		add_child(voxel_visual)
 		if weapon != null:
@@ -51,6 +64,8 @@ func set_voxel_visual(enabled: bool) -> void:
 			voxel_visual.reset_terrain_contact()
 			voxel_visual.reset_secondary_motion()
 	sprite.visible = not enabled
+	for extra in legacy_infected_extras:
+		extra.visible = not enabled
 	var contact_shadow := get_node_or_null("GroundingShadow") as Node3D
 	if contact_shadow != null:
 		contact_shadow.visible = not enabled
