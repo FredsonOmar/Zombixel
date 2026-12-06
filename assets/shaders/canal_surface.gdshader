@@ -4,6 +4,10 @@ render_mode unshaded, cull_back, depth_draw_never, shadows_disabled;
 uniform sampler2D scene_color : hint_screen_texture, repeat_disable, filter_linear_mipmap;
 uniform sampler2D planar_reflection : repeat_disable, filter_linear;
 uniform bool planar_enabled = false;
+uniform sampler2D flow_field : repeat_disable, filter_linear;
+uniform bool flow_simulation_enabled = false;
+uniform float micro_strength : hint_range(0.0, 1.0) = 0.52;
+uniform float reflection_distortion : hint_range(0.0, 0.15) = 0.045;
 uniform vec2 current_direction = vec2(0.0, 1.0);
 uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
 uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
@@ -89,17 +93,35 @@ float wake_height(vec2 p,float t) {
 	float waves = sin(down*11.0-t*6.0+across*5.0);
 	return (arms*tail*waves*0.022+bow*0.010)*obstacle.w*shore_fade(p);
 }
+vec4 sample_flow(vec2 p) {
+	if (!flow_simulation_enabled) { return vec4(0.0); }
+	vec2 size = max(bank_bounds.zw-bank_bounds.xy,vec2(0.01));
+	vec2 uv = clamp((p-bank_bounds.xy)/size,vec2(0.0),vec2(1.0));
+	return textureLod(flow_field,uv,0.0);
+}
 float surface_height(vec2 p,float t,float detail,float now) {
-	return wave_height(p,t,detail)+impact_height(p,now)+wake_height(p,t);
+	return wave_height(p,t,detail)+ (flow_simulation_enabled ? sample_flow(p).r : impact_height(p,now)+wake_height(p,t));
+}
+float analytic_height(vec2 p,float t,float detail,float now) {
+	return wave_height(p,t,detail)+(flow_simulation_enabled ? 0.0 : impact_height(p,now)+wake_height(p,t));
 }
 vec2 water_slope(vec2 p,float t,float detail,float now) {
 	float e = 0.035;
-	float hx = surface_height(p+vec2(e,0.0),t,detail,now)-surface_height(p-vec2(e,0.0),t,detail,now);
-	float hz = surface_height(p+vec2(0.0,e),t,detail,now)-surface_height(p-vec2(0.0,e),t,detail,now);
+	float hx = analytic_height(p+vec2(e,0.0),t,detail,now)-analytic_height(p-vec2(e,0.0),t,detail,now);
+	float hz = analytic_height(p+vec2(0.0,e),t,detail,now)-analytic_height(p-vec2(0.0,e),t,detail,now);
 	vec2 q = p + vec2(noise2(p*0.81-t*0.17),noise2(p*0.67+t*0.11))*0.95;
 	vec2 fine = vec2(0.7,-0.4)*sin(dot(q,vec2(8.7,-5.1))-t*5.7)*0.055;
 	fine += vec2(-0.3,0.9)*sin(dot(q,vec2(4.3,10.9))-t*6.9)*0.042;
-	return (vec2(hx,hz)/(2.0*e)*1.5+fine*detail)*wave_strength;
+	// Advected capillary waves at two rotated scales. Filter as the pixel footprint grows.
+	vec2 ad = p-normalize(current_direction+vec2(0.00001))*t*current_velocity;
+	vec2 warp = vec2(noise2(ad*1.47),noise2(ad*1.89+11.0));
+	vec2 q2 = ad+warp*0.38;
+	float m1 = sin(dot(q2,vec2(19.7,12.4))-t*9.3);
+	float m2 = sin(dot(q2,vec2(-13.4,27.6))-t*12.7);
+	float m3 = sin(dot(q2,vec2(35.2,-9.8))-t*15.1);
+	vec2 capillary = vec2(0.68,0.44)*m1+vec2(-0.38,0.79)*m2*0.66+vec2(0.91,-0.26)*m3*0.33;
+	float micro_filter = detail*detail*detail;
+	return (vec2(hx,hz)/(2.0*e)*1.25+fine*detail+capillary*0.045*micro_strength*micro_filter)*wave_strength+sample_flow(p).gb;
 }
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
@@ -163,7 +185,8 @@ void fragment() {
 		// The reflected camera has opposite handedness along screen X.
 		vec2 uv = vec2(1.0-SCREEN_UV.x,SCREEN_UV.y);
 		vec2 perturb = n.xy-up_view.xy;
-		uv += vec2(-perturb.x,perturb.y)*0.085;
+		float grazing = 1.0-clamp(dot(eye,up_view),0.0,1.0);
+		uv += vec2(-perturb.x,perturb.y)*reflection_distortion*(0.65+grazing*0.7);
 		vec2 uv_safe = clamp(uv,vec2(0.003),vec2(0.997));
 		float border = smoothstep(0.0,0.055,min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y)));
 		reflection = mix(reflection,texture(planar_reflection,uv_safe).rgb,border);
@@ -196,8 +219,22 @@ void fragment() {
 	vec3 result = mix(water,reflection,fresnel);
 	float alignment = max(0.0,dot(ray_world,normalize(sun_direction)));
 	float alpha = max(0.035,roughness);
-	float glint = pow(alignment,1.5/(alpha*alpha))*0.15 + pow(alignment,110.0)*0.014;
-	result += vec3(1.0,0.91,0.73)*glint*sun_strength;
+	// GGX lobe, with footprint-based roughness broadening to suppress sparkles.
+	vec3 light_view = normalize((VIEW_MATRIX*vec4(normalize(sun_direction),0.0)).xyz);
+	vec3 h = normalize(light_view+eye);
+	float nl = max(dot(n,light_view),0.0);
+	float nv = max(dot(n,eye),0.001);
+	float nh = max(dot(n,h),0.0);
+	float vh = max(dot(eye,h),0.0);
+	float a2 = max(0.00004,pow(alpha+footprint*0.18,4.0));
+	float denom = nh*nh*(a2-1.0)+1.0;
+	float d = a2/(3.14159265*denom*denom);
+	float k = (alpha+1.0)*(alpha+1.0)*0.125;
+	float g = (nl/(nl*(1.0-k)+k))*(nv/(nv*(1.0-k)+k));
+	float f = 0.0204+0.9796*pow(1.0-vh,5.0);
+	float radiance = d*g*f/(4.0*nv+0.0001);
+	float glint = (0.16*radiance/(0.16+radiance))*nl;
+	result += vec3(1.0,0.91,0.73)*(glint*0.72+pow(alignment,220.0)*0.022)*sun_strength;
 
 	// Sparse, advected patches of foam only where water contacts a bank.
 	float foam = 0.0;
@@ -221,6 +258,7 @@ void fragment() {
 		float streak = smoothstep(0.48,0.83,noise2(p*vec2(6.0,3.0)-axis*t*1.6));
 		foam = max(foam,tail*arms*streak*0.72*obstacle.w);
 	}
+	foam = max(foam, sample_flow(p).a * 0.85);
 	float bubbles = noise2(p*23.0+vec2(0.0,-t*1.7));
 	foam *= mix(0.52,1.0,smoothstep(0.28,0.72,bubbles));
 	result = mix(result,vec3(0.65,0.71,0.66),foam);
