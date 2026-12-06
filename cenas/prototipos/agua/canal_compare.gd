@@ -57,6 +57,12 @@ var _clip_sources: Array[MeshInstance3D] = []
 var _clip_proxies: Array[MeshInstance3D] = []
 var _stage_demo := false
 var _stage_receded := false
+const BUDGET := preload("res://cenas/prototipos/agua/channel_budget.gd")
+var _budget: RefCounted
+var _budget_demo := false
+var _budget_rain := 0.0
+var _hydraulic_offset := 0.0
+var _stage_materials: Array[ShaderMaterial] = []
 const CONTACT_DT := 1.0/30.0
 
 func _ready() -> void:
@@ -124,6 +130,8 @@ func _ready() -> void:
 	_wet_demo = "--wet-demo" in args
 	args.erase("--wet-demo")
 	args.erase("--wetness-debug")
+	_budget_demo = "--hydrology-demo" in args
+	args.erase("--hydrology-demo")
 	_stage_demo = "--recede-demo" in args
 	args.erase("--recede-demo")
 	var requested_stage := 0.28 if _stage_demo else 0.0
@@ -154,6 +162,7 @@ func _ready() -> void:
 			return
 		args.erase("--landscape")
 	if "--rain" in args:
+		_budget_rain=60.0
 		_wetness.set_rain(0.85)
 		_set_weather(true)
 		WATER.set_shader_parameter("rain_intensity",0.85)
@@ -324,15 +333,115 @@ func _ready() -> void:
 		_old_water.set_shader_parameter("flow_simulation_enabled",false)
 	$Camera.cull_mask = 1 # Reflection-only clipped proxies must not be drawn twice in the main camera.
 	_clip_preview_boxes()
+	for node in get_children():
+		if node is MeshInstance3D and node.material_override is ShaderMaterial:
+			var mat := node.material_override as ShaderMaterial
+			if mat.shader in [BANK_V20,BANK_V22,STONE_V20,BED_V20] and not _stage_materials.has(mat):
+				_stage_materials.append(mat)
 	if not is_zero_approx(requested_stage) and not _legacy_solver:
 		_apply_stage(requested_stage)
 	_setup_reflection()
+	if (_budget_demo or "--check-budget" in args or "--budget-csv" in args or "--budget-sequence" in args) and not _legacy_solver:
+		_budget=_build_budget(center,coupled_rocks,requested_stage)
 	# Orthographic sky projection stretches cloud directions; keep the mirrored sky intact.
 	if $Camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
 		var camera_environment := $WorldEnvironment.environment.duplicate() as Environment
 		camera_environment.background_mode = Environment.BG_COLOR
 		camera_environment.background_color = Color(0.20,0.24,0.25)
 		$Camera.environment = camera_environment
+	if "--budget-sequence" in args:
+		var idx := args.find("--budget-sequence")
+		if idx+1>=args.size() or _budget==null:
+			get_tree().quit(1)
+			return
+		_diagnostic=true
+		_budget_demo=true
+		$Legend.hide()
+		var directory := args[idx+1]
+		var max_lag := 0.0
+		var max_delta := 0.0
+		var max_storage_error := 0.0
+		var prior := _water_level
+		var previous_hydraulic := _hydraulic_offset
+		var rebuilds := 0
+		var stamps := {0:"normal",60:"subida",150:"cheia",360:"recuo"}
+		for i in range(361):
+			if i>0:
+				_step_interaction(CONTACT_DT)
+				_sim.advance(CONTACT_DT,false)
+				_old_sim.advance(CONTACT_DT,false)
+				max_lag=maxf(max_lag,absf(_water_level-WATER_LEVEL-_hydraulic_offset))
+				max_delta=maxf(max_delta,absf(_water_level-prior))
+				prior=_water_level
+				if not is_equal_approx(previous_hydraulic,_hydraulic_offset):
+					rebuilds+=1
+					previous_hydraulic=_hydraulic_offset
+					max_storage_error=maxf(max_storage_error,absf(_sim.stage_diagnostics().estimated_volume_m3-_budget.diagnostics().volume_m3))
+			if stamps.has(i):
+				_sim.flush_texture()
+				_old_sim.flush_texture()
+				_wetness.flush_texture()
+				_sync_reflection()
+				for frame in range(4):
+					await RenderingServer.frame_post_draw
+				var path := directory.path_join("v24_"+str(stamps[i])+"_hd.png")
+				var err := get_viewport().get_texture().get_image().save_png(path)
+				if err!=OK:
+					get_tree().quit(err)
+					return
+				print("BUDGET CAPTURE ",stamps[i]," ",_budget.diagnostics())
+		var final: Dictionary = _budget.diagnostics()
+		var valid: bool = max_lag<=0.02001 and max_delta<0.012 and final.stage_m<0.15 and absf(final.balance_error_m3)<0.000001 and _sim.diagnostics().solid_peak==0.0
+		print("BUDGET RENDER CHECK ","PASS" if valid else "FAIL"," max_lag_m=",max_lag," max_step_m=",max_delta," rebuilds=",rebuilds," max_storage_error_m3=",max_storage_error," final=",final)
+		get_tree().quit(0 if valid else 1)
+		return
+	if "--check-budget" in args:
+		if _budget==null:
+			get_tree().quit(1)
+			return
+		var initial: Dictionary = _budget.diagnostics()
+		var peak := 0.0
+		var max_step := 0.0
+		var previous: float = _budget.stage()
+		var max_balance := 0.0
+		var samples := 0
+		# Simulated rainfall/flow sequence, real units; no rendering in this loop.
+		for i in range(1800):
+			var inflow := 0.85 if i<600 else 0.0
+			_budget.advance(0.5,inflow,60.0 if i<600 else 0.0,1.0)
+			var h: float = _budget.stage()
+			max_step=maxf(max_step,absf(h-previous))
+			previous=h
+			peak=maxf(peak,h)
+			max_balance=maxf(max_balance,absf(_budget.diagnostics().balance_error_m3))
+			samples+=1
+		var result: Dictionary = _budget.diagnostics()
+		# Independently verify rain-only depth gain with the outlet closed.
+		var rain_test = BUDGET.new(_budget.stages,_budget.volumes,0.0)
+		rain_test.advance(600.0,0.0,60.0,0.0)
+		var rain: Dictionary = rain_test.diagnostics()
+		var ok: bool = peak>0.27 and result.stage_m<0.03 and result.overflow_m3>0.0 and max_balance<0.000001 and max_step<0.01 and absf(rain.rain_m3-1.17)<0.000001
+		print("BUDGET CHECK ","PASS" if ok else "FAIL"," initial=",initial," final=",result," peak=",peak," max_step=",max_step," max_balance=",max_balance," samples=",samples," rain_test=",rain)
+		get_tree().quit(0 if ok else 1)
+		return
+	if "--budget-csv" in args:
+		var idx := args.find("--budget-csv")
+		if idx+1>=args.size() or _budget==null:
+			get_tree().quit(1)
+			return
+		var file := FileAccess.open(args[idx+1],FileAccess.WRITE)
+		if file==null:
+			get_tree().quit(1)
+			return
+		file.store_line("time_s,stage_m,volume_m3,inlet_m3,rain_m3,outlet_m3,overflow_m3,balance_error_m3")
+		for i in range(1801):
+			var d: Dictionary=_budget.diagnostics()
+			file.store_line("%.3f,%.9f,%.9f,%.9f,%.9f,%.9f,%.9f,%.12f" % [d.time_s,d.stage_m,d.volume_m3,d.inlet_m3,d.rain_m3,d.outlet_m3,d.overflow_m3,d.balance_error_m3])
+			if i<1800:
+				_budget.advance(0.5,0.85 if i<600 else 0.0,60.0 if i<600 else 0.0)
+		file.close()
+		get_tree().quit(0)
+		return
 	if "--check-stage" in args:
 		var base: Dictionary = _sim.stage_diagnostics()
 		var rise: Dictionary = _apply_stage(0.28)
@@ -628,6 +737,20 @@ func _build_logs() -> void:
 
 func _step_interaction(dt: float) -> void:
 	_motion_time += dt
+	if _budget_demo and _budget!=null:
+		# 30x hydrological time for the visual demo, normal wave/particle time.
+		var raining := _budget_rain>0.0 and _motion_time<5.0
+		_budget.advance(dt*30.0,0.85 if _motion_time<5.0 else 0.0,_budget_rain if raining else 0.0,1.0)
+		var rain_visual := 0.85 if raining else 0.0
+		_wetness.set_rain(rain_visual)
+		WATER.set_shader_parameter("rain_intensity",rain_visual)
+		_old_water.set_shader_parameter("rain_intensity",rain_visual)
+		var target: float = _budget.stage()
+		# Refresh the expensive stencil at 2 cm intervals; draw the exact stage.
+		if absf(target-_hydraulic_offset)>=0.02:
+			_apply_stage(target)
+		elif absf(target-(_water_level-WATER_LEVEL))>0.00001:
+			_set_visual_stage(target)
 	if _stage_demo and not _stage_receded and _motion_time>=1.5 and not _legacy_solver:
 		_stage_receded=true
 		_apply_stage(-0.08)
@@ -1148,9 +1271,14 @@ func _on_bank_contact(at: Vector3,strength: float) -> void:
 # Fixed spectral reference avoids phase jumps when the stage changes.
 func _apply_stage(offset: float) -> Dictionary:
 	offset=clampf(offset,-0.08,0.28)
-	_water_level=WATER_LEVEL+offset
+	_hydraulic_offset=offset
 	var change: Dictionary = _sim.set_stage(offset)
 	_old_sim.set_stage(offset)
+	_set_visual_stage(offset)
+	return change
+
+func _set_visual_stage(offset: float) -> void:
+	_water_level=WATER_LEVEL+offset
 	_wetness.set_level(_water_level)
 	_splashes.set_water_level(_water_level)
 	_left_splashes.set_water_level(_water_level)
@@ -1158,11 +1286,8 @@ func _apply_stage(offset: float) -> Dictionary:
 		surface.position.y=_water_level
 	for material: ShaderMaterial in [WATER,_old_water]:
 		material.set_shader_parameter("mean_water_level",_water_level)
-	for node in get_children():
-		if node is MeshInstance3D and node.material_override is ShaderMaterial:
-			var mat := node.material_override as ShaderMaterial
-			if mat.shader in [BANK_V20,BANK_V22,STONE_V20,BED_V20]:
-				mat.set_shader_parameter("water_level",_water_level)
+	for mat: ShaderMaterial in _stage_materials:
+		mat.set_shader_parameter("water_level",_water_level)
 	for log_node in _logs:
 		log_node.position.y=_water_level+0.0675
 	_update_clip_boxes()
@@ -1171,4 +1296,15 @@ func _apply_stage(offset: float) -> Dictionary:
 		_reflection.render_target_update_mode=SubViewport.UPDATE_ONCE
 		if is_instance_valid(_geometry_reflection):
 			_geometry_reflection.render_target_update_mode=SubViewport.UPDATE_ONCE
-	return change
+
+# Sample storage on an isolated solver, leaving live wave and foam state intact.
+func _build_budget(center: Vector2,rocks: Array[Vector4],offset: float) -> RefCounted:
+	var probe = FLOW_SIM.new(Rect2(center-Vector2(4,8),Vector2(8,16)),center+Vector2(-0.55,-1.6),0.42,true,false,rocks)
+	var levels:=PackedFloat64Array()
+	var volumes:=PackedFloat64Array()
+	for i in range(19):
+		var h: float = -0.08+float(i)*0.02
+		probe.set_stage(h)
+		levels.append(h)
+		volumes.append(float(probe.stage_diagnostics().estimated_volume_m3))
+	return BUDGET.new(levels,volumes,offset)
