@@ -58,6 +58,29 @@ func _run() -> void:
 				rig.apply_infected_pose("walk",float(i)/24.0,0.0,1.0)
 				supported = supported and absf(lowest_mesh(rig)-0.003)<0.008
 			check(rig.pelvis.rotation.x>1.2 and supported,"crawler stays close to floor through cycle")
+		# Sample an entire cycle and its wrap, not just a single attractive pose.
+		var peak_knees := Vector2.ZERO
+		var supported_cycle := true
+		rig.apply_infected_pose("walk",0.0,0.0,1.0)
+		var first_pose: Vector3 = rig.thighs[0].rotation
+		var first_torso: Vector3 = rig.torso.rotation
+		for tick in range(1,121):
+			rig.apply_infected_pose("walk",float(tick)/120.0,0.0,1.0)
+			peak_knees.x = maxf(peak_knees.x,rig.shins[0].rotation.x)
+			peak_knees.y = maxf(peak_knees.y,rig.shins[1].rotation.x)
+			supported_cycle = supported_cycle and absf(lowest_mesh(rig))<0.012
+		check(supported_cycle,kind+" full stride remains supported")
+		check(first_pose.distance_to(rig.thighs[0].rotation)<0.001 and first_torso.distance_to(rig.torso.rotation)<0.001,kind+" stride loops seamlessly")
+		if kind=="walker":
+			var weak_knee := peak_knees.x if rig.appearance_variant%2==0 else peak_knees.y
+			var strong_knee := peak_knees.y if rig.appearance_variant%2==0 else peak_knees.x
+			check(strong_knee-weak_knee>0.25,"walker limps on deterministic side")
+		elif kind=="runner":
+			check(minf(peak_knees.x,peak_knees.y)>0.85 and absf(peak_knees.x-peak_knees.y)<0.03,"runner high bilateral knee lift")
+		elif kind=="special":
+			check(peak_knees.x>0.40 and peak_knees.x<0.60,"special heavy low knee lift")
+		else:
+			check(maxf(peak_knees.x,peak_knees.y)<0.35,"crawler legs trail with limited lift")
 		# Exercise the actual timer-driven presentation at 60 Hz, including recovery.
 		var duration: float = rig.ATTACK_DURATION[kind]
 		var lead_index := 0 if rig.appearance_variant%2==0 else 1

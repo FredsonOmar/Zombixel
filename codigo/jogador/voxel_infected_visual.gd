@@ -112,6 +112,14 @@ func set_hit_flash(enabled: bool) -> void:
 	for part: MeshInstance3D in enemy_meshes:
 		part.material_overlay = flash_material if enabled else null
 
+## x = fore/aft stride, y = knee lift. A full cycle closes continuously.
+func _stride(cycle: float,stance: float) -> Vector2:
+	var p := fposmod(cycle,1.0)
+	if p < stance:
+		return Vector2(-cos(PI*p/stance),0.0)
+	var recovery := (p-stance)/(1.0-stance)
+	return Vector2(cos(PI*recovery),sin(PI*recovery))
+
 func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false) -> void:
 	var attacking := state == "attack" and not downed
 	# Faster response during the strike keeps the silhouette close to the hit timer.
@@ -121,9 +129,16 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var runner := infected_kind == "runner"
 	var crawler := infected_kind == "crawler"
 	var special := infected_kind == "special"
-	var t := (phase+appearance_variant*0.117)*TAU
+	var cycle := phase+appearance_variant*0.117
+	var t := cycle*TAU
+	# Deterministic rhythm distortion, periodic at the replicated animation boundary.
+	if moving and infected_kind == "walker":
+		cycle += sin(t)*0.055+sin(2.0*t+0.4)*0.018
+		t = cycle*TAU
 	var swing := sin(t) if moving else 0.0
 	var stagger := sin(t*2.0+0.5) if moving else sin(t)*0.35
+	var sway := (sin(t)*0.8+sin(2.0*t+0.4)*0.2) if moving else 0.0
+	var sway_scale := 0.14 if infected_kind == "walker" else 0.055 if runner else 0.09 if special else 0.045
 	var lean := 0.33 if runner else 0.24 if special else 0.16
 	var reach := 0.0
 	var impact := 1.0-IMPACT_REMAINING/float(ATTACK_DURATION[infected_kind])
@@ -154,19 +169,29 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var attack_lean := -0.20*windup+(0.36 if special else 0.24)*strike
 	var twist := lead*(0.25*windup-0.22*strike)*(0.35 if special or crawler else 1.0)
 	twist += lead*recoil*(0.10 if special else 0.23)
-	var torso_pitch := lerpf((0.05 if crawler else lean)+attack_lean,0.08,collapse)+0.20*brace
-	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace,0.06*stagger-0.10*brace),blend)
-	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4,0.08*stagger-twist*0.6,0.09+0.04*stagger),blend)
+	var gait_pitch := stagger*(0.025 if runner else 0.075 if special else 0.045)*(1.0 if moving else 0.0)
+	var torso_pitch := lerpf((0.05 if crawler else lean)+attack_lean+gait_pitch,0.08,collapse)+0.20*brace
+	var weight_shift := sway*sway_scale*(1.0-collapse)
+	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift),blend)
+	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6),blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
-		var gait := sin(t+PI*i+0.18*i) if moving else 0.0
-		var hip := gait*(0.83 if runner else 0.52 if special else 0.34)*(1.0 if i==0 else 0.68)
-		var knee := 0.07+maxf(0.0,-gait)*(0.82 if runner else 0.40)
-		var arm := (-0.65 if i==0 else -0.29)-gait*(0.72 if runner else 0.28)
+		var limping := infected_kind == "walker" and side == lead
+		var stance := 0.52 if runner else 0.67 if special else 0.72 if limping else 0.60
+		var stride := _stride(cycle+0.5*i,stance) if moving else Vector2.ZERO
+		var gait := stride.x
+		var hip := gait*(0.76 if runner else 0.48 if special else 0.24 if limping else 0.40)
+		var knee := 0.07+stride.y*(0.90 if runner else 0.44 if special else 0.19 if limping else 0.52)
+		var arm := (-0.65 if i==0 else -0.29)-gait*(0.72 if runner else 0.13 if special else 0.28)
 		var elbow := -0.62 if runner else -0.23
+		if moving:
+			elbow -= stride.y*(0.22 if runner else 0.10)
 		if crawler:
-			hip = -0.12+0.13*gait
-			knee = 0.18+0.15*maxf(0.0,-gait)
+			# Arms pull while the legs trail; offset the dragging cycle from the arm reach.
+			gait = sin(t+PI*i+0.18*i) if moving else 0.0
+			var drag := sin(t+PI*i-0.55) if moving else 0.0
+			hip = -0.12+0.13*drag
+			knee = 0.18+0.15*maxf(0.0,-drag)
 			arm = -1.10-0.52*gait
 			elbow = -0.35-0.48*maxf(0.0,gait)
 		var spread := 0.28 if special else 0.15
@@ -202,7 +227,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*spread),blend)
 		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,blend)
 	var target_height := lerpf(0.21+0.013*absf(swing) if crawler else reach,0.20,collapse)
-	pelvis.position.y = lerpf(pelvis.position.y,target_height,blend)
+	# The joint angles are already blended; applying a second height lag makes boots float or sink.
+	pelvis.position.y = lerpf(pelvis.position.y,target_height,blend) if crawler or collapse_progress > 0.0 else target_height
 	# Bound the actual transformed mesh envelope when lying down or crawling.
 	# Only low postures need this; standing locomotion uses the analytic legs.
 	if crawler or collapse_progress > 0.0 or was_collapsing:
