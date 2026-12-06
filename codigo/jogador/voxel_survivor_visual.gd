@@ -1,6 +1,6 @@
 extends Node3D
 ## Native, lit 3D presentation. Gameplay capsule and legacy sprite clock are unchanged.
-## Local +Z is forward. Each articulated segment has one vertex-colored mesh.
+## Local +Z is forward. Each articulated segment uses shared, textured mesh surfaces.
 var actor: CharacterBody3D
 var body: Node3D
 var pelvis: Node3D
@@ -13,7 +13,8 @@ var shoulders: Array[Node3D] = []
 var forearms: Array[Node3D] = []
 var hands: Array[Node3D] = []
 var crowbar: Node3D
-var material: StandardMaterial3D
+static var materials: Dictionary = {}
+static var mesh_cache: Dictionary = {}
 var initial_pose := true
 const JACKET := Color("#466873")
 const JACKET_LIGHT := Color("#65828a")
@@ -33,9 +34,8 @@ const METAL := Color("#9c9c91")
 
 func _ready() -> void:
 	process_priority = 10
-	material = StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.roughness = 0.88
+	if materials.is_empty():
+		_build_materials()
 	body = _joint(self, "Body", Vector3.ZERO)
 	pelvis = _joint(body, "Pelvis", Vector3(0, 0.52, 0))
 	_part(pelvis, "BeltAndHips", [
@@ -52,6 +52,11 @@ func _ready() -> void:
 		_box(Vector3(0.085,0.22,0.124), Vector3(0.115,0.095,0.02), JACKET_LIGHT),
 		_box(Vector3(-0.085,0.272,0.14), Vector3(0.12,0.022,0.024), JACKET_DARK),
 		_box(Vector3(0.085,0.272,0.14), Vector3(0.12,0.022,0.024), JACKET_DARK),
+		_box(Vector3(-0.075,0.09,0.119), Vector3(0.10,0.048,0.022), JACKET_DARK),
+		_box(Vector3(0.075,0.09,0.119), Vector3(0.10,0.048,0.022), JACKET_DARK),
+		_box(Vector3(0,0.31,0.135), Vector3(0.025,0.035,0.016), METAL),
+		_box(Vector3(-0.068,0.355,0.087), Vector3(0.085,0.055,0.08), JACKET_DARK),
+		_box(Vector3(0.068,0.355,0.087), Vector3(0.085,0.055,0.08), JACKET_DARK),
 		_box(Vector3(0,0.38,0), Vector3(0.13,0.09,0.14), SKIN_DARK)])
 	_part(torso, "Backpack", [
 		_box(Vector3(0,0.195,-0.165), Vector3(0.29,0.34,0.16), BAG),
@@ -61,17 +66,25 @@ func _ready() -> void:
 		_box(Vector3(0.085,0.17,-0.285), Vector3(0.024,0.23,0.012), STRAP),
 		_box(Vector3(-0.105,0.19,0.143), Vector3(0.032,0.33,0.019), STRAP),
 		_box(Vector3(0.105,0.19,0.143), Vector3(0.032,0.33,0.019), STRAP),
+		_box(Vector3(-0.105,0.22,0.158), Vector3(0.043,0.055,0.016), METAL),
+		_box(Vector3(0.105,0.22,0.158), Vector3(0.043,0.055,0.016), METAL),
+		_box(Vector3(-0.152,0.115,-0.165), Vector3(0.04,0.15,0.13), BAG_DARK),
+		_box(Vector3(0.152,0.115,-0.165), Vector3(0.04,0.15,0.13), BAG_DARK),
 		_box(Vector3(0,0.39,-0.16), Vector3(0.12,0.045,0.075), BAG_DARK)])
 	head = _joint(torso, "Neck", Vector3(0,0.40,0))
+	head.scale = Vector3(0.92,0.94,0.94)
 	_part(head, "FaceAndCap", [
-		_box(Vector3(0,0.15,0), Vector3(0.335,0.28,0.29), SKIN),
+		_box(Vector3(0,0.15,0), Vector3(0.335,0.28,0.29), SKIN, "skin", 0.034),
 		_box(Vector3(0,0.065,0.04), Vector3(0.285,0.10,0.23), SKIN_DARK),
-		_box(Vector3(0,0.12,0.14), Vector3(0.28,0.14,0.035), SKIN_LIGHT),
+		_box(Vector3(-0.087,0.12,0.132), Vector3(0.106,0.098,0.040), SKIN_LIGHT),
+		_box(Vector3(0.087,0.12,0.132), Vector3(0.106,0.098,0.040), SKIN_LIGHT),
 		_box(Vector3(0,0.18,-0.13), Vector3(0.34,0.20,0.045), CAP_DARK),
 		_box(Vector3(-0.175,0.13,0), Vector3(0.04,0.085,0.09), SKIN_DARK),
 		_box(Vector3(0.175,0.13,0), Vector3(0.04,0.085,0.09), SKIN_DARK),
 		_box(Vector3(-0.078,0.165,0.163), Vector3(0.035,0.035,0.012), Color("#30332d")),
 		_box(Vector3(0.078,0.165,0.163), Vector3(0.035,0.035,0.012), Color("#30332d")),
+		_box(Vector3(-0.078,0.193,0.148), Vector3(0.063,0.016,0.027), CAP_DARK),
+		_box(Vector3(0.078,0.193,0.148), Vector3(0.063,0.016,0.027), CAP_DARK),
 		_box(Vector3(0,0.12,0.18), Vector3(0.048,0.058,0.035), SKIN),
 		_box(Vector3(0,0.072,0.165), Vector3(0.078,0.012,0.012), SKIN_DARK),
 		_box(Vector3(0,0.28,0), Vector3(0.37,0.115,0.32), CAP),
@@ -97,7 +110,10 @@ func _ready() -> void:
 		_part(foot,"Boot",[
 			_box(Vector3(0,-0.023,0.045),Vector3(0.14,0.09,0.23),BOOT),
 			_box(Vector3(0,-0.06,0.045),Vector3(0.15,0.025,0.24),Color("#262b28")),
-			_box(Vector3(0,0.018,0.057),Vector3(0.075,0.02,0.095),STRAP)])
+			_box(Vector3(0,0.018,0.057),Vector3(0.075,0.02,0.095),BOOT),
+			_box(Vector3(0,0.031,0.028),Vector3(0.070,0.009,0.012),STRAP),
+			_box(Vector3(0,0.031,0.056),Vector3(0.070,0.009,0.012),STRAP),
+			_box(Vector3(0,0.031,0.084),Vector3(0.070,0.009,0.012),STRAP)])
 		var shoulder := _joint(torso,"Shoulder",Vector3(side*0.205,0.315,0))
 		shoulders.append(shoulder)
 		_part(shoulder,"Sleeve",[
@@ -114,7 +130,8 @@ func _ready() -> void:
 		hands.append(hand)
 		_part(hand,"Glove",[
 			_box(Vector3(0,-0.034,0),Vector3(0.095,0.085,0.105),SKIN),
-			_box(Vector3(-side*0.043,-0.015,0.018),Vector3(0.028,0.05,0.055),SKIN_DARK)])
+			_box(Vector3(-side*0.043,-0.015,0.018),Vector3(0.028,0.05,0.055),SKIN_DARK),
+			_box(Vector3(0,-0.035,0.053),Vector3(0.070,0.012,0.009),SKIN_DARK)])
 	crowbar = _joint(hands[1],"Crowbar",Vector3(0,-0.04,0.05))
 	_part(crowbar,"Steel",[
 		_box(Vector3(0,-0.05,0.16),Vector3(0.025,0.027,0.44),METAL),
@@ -130,32 +147,136 @@ func _joint(parent: Node3D, label: String, at: Vector3) -> Node3D:
 	parent.add_child(result, true)
 	return result
 
-func _box(at: Vector3, size: Vector3, tint: Color) -> Array:
-	return [at, size, tint]
+func _box(at: Vector3, size: Vector3, tint: Color, finish: String = "", bevel: float = -1.0) -> Array:
+	return [at, size, tint, finish, bevel]
+
+func _build_materials() -> void:
+	# Subtle neutral textures multiply the existing palette. Generate once, with
+	# mipmaps so the isometric camera does not shimmer on the fine fabric pattern.
+	for finish: String in ["cloth", "leather", "skin", "metal"]:
+		var mat := StandardMaterial3D.new()
+		mat.resource_name = finish
+		mat.vertex_color_use_as_albedo = true
+		mat.roughness = {"cloth":0.93,"leather":0.72,"skin":0.81,"metal":0.38}[finish]
+		mat.metallic = 0.78 if finish == "metal" else 0.0
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		var tex := Image.create(64,64,false,Image.FORMAT_RGB8)
+		for y in range(64):
+			for x in range(64):
+				var noise := float(posmod(x*37+y*73+x*y*17,29))/28.0
+				var v := 0.98
+				match finish:
+					"cloth": v = 0.91 + 0.04*noise + 0.045*float((x+y)%2)
+					"leather": v = 0.92 + 0.07*noise
+					"skin": v = 0.96 + 0.035*noise
+					"metal": v = 0.90 + 0.06*float(y%4)/3.0 + 0.025*noise
+				tex.set_pixel(x,y,Color(v,v,v))
+		tex.generate_mipmaps()
+		mat.albedo_texture = ImageTexture.create_from_image(tex)
+		materials[finish] = mat
+
+func _finish(tint: Color) -> String:
+	if tint == METAL:
+		return "metal"
+	if tint in [SKIN,SKIN_LIGHT,SKIN_DARK]:
+		return "skin"
+	if tint in [BOOT,STRAP,CAP_DARK,BAG_DARK,Color("#262b28")]:
+		return "leather"
+	return "cloth"
 
 func _part(parent: Node3D, label: String, boxes: Array) -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for spec: Array in boxes:
-		var center: Vector3 = spec[0]
-		var size: Vector3 = spec[1]
-		var tint: Color = spec[2]
-		var box := BoxMesh.new()
-		box.size = size
-		var arrays := box.get_mesh_arrays()
-		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-		for index: int in indices:
-			st.set_normal(normals[index])
-			st.set_color(tint)
-			st.add_vertex(verts[index] + center)
-	var mesh := st.commit()
+	# Identical parts across avatars share geometry and materials.
+	var key := str(boxes)
+	var mesh: ArrayMesh = mesh_cache.get(key)
+	if mesh == null:
+		var surfaces: Dictionary = {}
+		for spec: Array in boxes:
+			var tint: Color = spec[2]
+			var finish: String = spec[3] if not str(spec[3]).is_empty() else _finish(tint)
+			if not surfaces.has(finish):
+				var st := SurfaceTool.new()
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				surfaces[finish] = st
+			_chamfer_box(surfaces[finish],spec)
+		mesh = ArrayMesh.new()
+		for finish: String in surfaces:
+			var st: SurfaceTool = surfaces[finish]
+			st.index()
+			st.commit(mesh)
+			mesh.surface_set_material(mesh.get_surface_count()-1,materials[finish])
+		mesh_cache[key] = mesh
 	var instance := MeshInstance3D.new()
 	instance.name = label
 	instance.mesh = mesh
-	instance.material_override = material
 	parent.add_child(instance)
+
+func _face(st: SurfaceTool, points: Array[Vector3], normal: Vector3, tint: Color) -> void:
+	var n := normal.normalized()
+	# Godot front faces use clockwise winding. Keep all faces outward-facing.
+	if (points[1]-points[0]).cross(points[2]-points[0]).dot(n) > 0.0:
+		points.reverse()
+	for i in range(1,points.size()-1):
+		for p: Vector3 in [points[0],points[i],points[i+1]]:
+			var uv := Vector2(p.x,p.y)
+			if absf(n.y) >= maxf(absf(n.x),absf(n.z)):
+				uv = Vector2(p.x,p.z)
+			elif absf(n.x) > absf(n.z):
+				uv = Vector2(p.z,p.y)
+			st.set_uv(uv*6.0)
+			st.set_normal(n)
+			# Authored hex colors are sRGB; vertex colors and glTF COLOR_0 are linear.
+			st.set_color(tint.srgb_to_linear())
+			st.add_vertex(p)
+
+func _chamfer_box(st: SurfaceTool, spec: Array) -> void:
+	var center: Vector3 = spec[0]
+	var half: Vector3 = spec[1]*0.5
+	var tint: Color = spec[2]
+	var requested: float = spec[4]
+	var small := minf(half.x,minf(half.y,half.z))
+	var bevel := minf(small*0.48,requested if requested >= 0.0 else minf(0.018,small*0.22))
+	var inner := half-Vector3.ONE*bevel
+	# Six planar faces, twelve bevel strips and eight corner facets.
+	for axis in range(3):
+		var u := (axis+1)%3
+		var v := (axis+2)%3
+		for sign_value: float in [-1.0,1.0]:
+			var n := Vector3.ZERO
+			n[axis] = sign_value
+			var points: Array[Vector3] = []
+			for uv: Vector2 in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+				var p := Vector3.ZERO
+				p[axis] = half[axis]*sign_value
+				p[u] = inner[u]*uv.x
+				p[v] = inner[v]*uv.y
+				points.append(center+p)
+			_face(st,points,n,tint)
+	for a in range(3):
+		var b := (a+1)%3
+		var c := (a+2)%3
+		for sa: float in [-1.0,1.0]:
+			for sb: float in [-1.0,1.0]:
+				var n := Vector3.ZERO
+				n[a] = sa
+				n[b] = sb
+				var points: Array[Vector3] = []
+				for edge: Vector2 in [Vector2(0,-1),Vector2(1,-1),Vector2(1,1),Vector2(0,1)]:
+					var p := Vector3.ZERO
+					p[a] = (half[a] if edge.x == 0.0 else inner[a])*sa
+					p[b] = (inner[b] if edge.x == 0.0 else half[b])*sb
+					p[c] = inner[c]*edge.y
+					points.append(center+p)
+				_face(st,points,n,tint)
+	for sx: float in [-1.0,1.0]:
+		for sy: float in [-1.0,1.0]:
+			for sz: float in [-1.0,1.0]:
+				var signs := Vector3(sx,sy,sz)
+				var points: Array[Vector3] = []
+				for axis in range(3):
+					var p := inner*signs
+					p[axis] = half[axis]*signs[axis]
+					points.append(center+p)
+				_face(st,points,signs,tint)
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(actor) or not is_instance_valid(actor.sprite):
@@ -167,8 +288,12 @@ func _process(delta: float) -> void:
 	var phase := (float(sprite.frame) + sprite.frame_progress) / float(count)
 	var direction: Vector3 = actor.world_to_walk(actor.facing)
 	var yaw := atan2(direction.x,direction.z) if direction.length_squared() > 0.001 else body.rotation.y
+	if state == "attack" and actor.has_method("voxel_attack_phase"):
+		phase = actor.voxel_attack_phase(phase)
 	apply_pose(state,phase,yaw,delta,actor.active)
-	crowbar.visible = is_instance_valid(actor.weapon) and actor.weapon.visible and actor.active
+	# The old sprite hid the separate rod while attacking. The articulated
+	# weapon must instead remain in the hand during a real equipped melee swing.
+	crowbar.visible = actor.active and actor.has_method("voxel_melee_equipped") and actor.voxel_melee_equipped()
 
 func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bool = true) -> void:
 	var blend := 1.0 if initial_pose else 1.0 - exp(-maxf(delta,0.0)*16.0)
@@ -187,11 +312,14 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	body.position.y = lerpf(body.position.y,0.19 if not alive else 0.0,blend)
 	var lean := 0.32 if crouched else 0.17 if running else 0.06 if moving else 0.0
 	var twist := swing * (0.13 if running else 0.08) if moving else 0.0
+	if state == "idle" or state == "crouch_idle":
+		lean += sin(t)*0.012
+		twist += sin(t+0.9)*0.012
 	if state == "hurt":
 		lean = -0.23 * sin(phase*PI)
 	if state == "attack":
-		twist = sin(phase*TAU)*0.55
-		lean = 0.12
+		twist = lerpf(-0.52,0.65,smoothstep(0.30,0.65,phase))*(1.0-smoothstep(0.70,1.0,phase))
+		lean = 0.10 + 0.13*sin(phase*PI)
 	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*swing),blend)
 	head.rotation = head.rotation.lerp(Vector3(-lean*0.55,-twist*0.40,0),blend)
 	for i in range(2):
@@ -207,8 +335,9 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		var arm := -gait * (0.78 if running else 0.37) - (0.27 if crouched else 0.08)
 		var elbow := -0.95 if running else -0.65 if crouched else -0.20
 		if state == "attack" and i == 1:
-			arm = -0.25 - 1.65*sin(phase*PI)
-			elbow = -0.8 * (1.0-phase)
+			arm = lerpf(0.35,-1.45,smoothstep(0.18,0.52,phase))
+			arm = lerpf(arm,-0.08,smoothstep(0.65,1.0,phase))
+			elbow = lerpf(-1.05,-0.15,smoothstep(0.25,0.60,phase))
 		if state == "hurt":
 			arm = -0.45*sin(phase*PI)
 		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*0.12),blend)

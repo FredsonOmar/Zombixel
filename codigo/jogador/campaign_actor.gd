@@ -55,6 +55,17 @@ func set_voxel_visual(enabled: bool) -> void:
 		weapon.layers = 0 if enabled else legacy_weapon_layers
 		weapon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else legacy_weapon_shadow
 
+func voxel_melee_equipped() -> bool:
+	return home != null and home.session.has_weapon("melee")
+
+func voxel_attack_phase(fallback: float) -> float:
+	if home != null and home.combat.swing_remaining > 0.0:
+		# Presentation follows the existing combat timer and does not change it.
+		return clampf(1.0-home.combat.swing_remaining/0.38,0.0,1.0)
+	if home != null and home.combat.mode == "charge":
+		return 0.22
+	return fallback
+
 func is_crouching() -> bool:
 	return Input.is_key_pressed(KEY_CTRL) if controlled_locally else network_input.get("crouch", false) == true
 
