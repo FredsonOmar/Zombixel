@@ -5,8 +5,12 @@
 [resource]
 shader = ExtResource("1")
 shader_parameter/absorption = Vector3(3.2, 1.35, 0.82)
-shader_parameter/scatter_color = Color(0.08, 0.25, 0.28, 1)
+shader_parameter/scatter_color = Color(0.065, 0.205, 0.215, 1)
 shader_parameter/flow_speed = 0.45
 shader_parameter/wave_strength = 0.65
 shader_parameter/refraction_strength = 0.55
 shader_parameter/foam_strength = 0.45
+
+shader_parameter/turbidity = 0.40
+shader_parameter/suspended_sediment = 0.34
+shader_parameter/contact_foam_strength = 0.66

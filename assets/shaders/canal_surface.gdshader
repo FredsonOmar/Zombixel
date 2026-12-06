@@ -7,7 +7,9 @@ uniform bool planar_enabled = false;
 uniform sampler2D flow_field : repeat_disable, filter_linear;
 uniform bool flow_simulation_enabled = false;
 uniform float micro_strength : hint_range(0.0, 1.0) = 0.52;
-uniform float reflection_distortion : hint_range(0.0, 0.15) = 0.045;
+uniform float reflection_distortion : hint_range(0.0, 0.15) = 0.032;
+uniform float suspended_sediment : hint_range(0.0, 1.0) = 0.28;
+uniform float contact_foam_strength : hint_range(0.0, 1.0) = 0.65;
 uniform vec2 current_direction = vec2(0.0, 1.0);
 uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
 uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
@@ -165,7 +167,7 @@ void fragment() {
 	if (!valid) { refracted_uv = SCREEN_UV; shifted = bottom; }
 	thickness = clamp(length(surface-shifted),0.0,12.0);
 	vec3 floor_world = (INV_VIEW_MATRIX * vec4(shifted,1.0)).xyz;
-	float blur = clamp(thickness*turbidity*2.0,0.0,2.0);
+	float blur = clamp(thickness*turbidity*2.0,0.0,2.5);
 	vec3 transmitted = textureLod(scene_color,refracted_uv,blur).rgb;
 	// Approximate focused light on shallow submerged surfaces, attenuated with depth.
 	vec2 cp = floor_world.xz * 4.2;
@@ -174,8 +176,15 @@ void fragment() {
 	float c2 = sin(cp.y+warp.y+sin(cp.x*0.59+t)*1.7);
 	float caustic = pow(clamp(1.0-abs(c1+c2)*0.82,0.0,1.0),11.0);
 	transmitted *= 1.0 + caustic * 0.32 * exp(-thickness*2.2) * detail;
-	vec3 transmission = exp(-absorption * thickness);
-	vec3 water = transmitted * transmission + scatter_color.rgb * (vec3(1.0)-transmission);
+	// Depth-dependent suspended particles and a gradual transition from transparent shallows.
+	vec2 sediment_uv = floor_world.xz*0.72-vec2(0.0,t*0.12);
+	float sediment = noise2(sediment_uv)*0.6+noise2(sediment_uv*2.13+9.0)*0.4;
+	vec3 extinction = absorption * (0.88+sediment*suspended_sediment);
+	vec3 transmission = exp(-extinction*thickness);
+	// The opaque scene already contains its shadows; attenuate in-scattered light in dark regions.
+	float bottom_luma = dot(transmitted,vec3(0.2126,0.7152,0.0722));
+	float ambient_scatter = mix(0.68,1.0,smoothstep(0.025,0.28,bottom_luma));
+	vec3 water = transmitted * transmission + scatter_color.rgb * (vec3(1.0)-transmission)*ambient_scatter;
 
 	vec3 ray = reflect(-eye,n);
 	vec3 ray_world = normalize((INV_VIEW_MATRIX * vec4(ray,0.0)).xyz);
@@ -258,10 +267,12 @@ void fragment() {
 		float streak = smoothstep(0.48,0.83,noise2(p*vec2(6.0,3.0)-axis*t*1.6));
 		foam = max(foam,tail*arms*streak*0.72*obstacle.w);
 	}
-	foam = max(foam, sample_flow(p).a * 0.85);
+	float stored_foam = sample_flow(p).a;
+	float flow_lace = noise2(p*vec2(12.2,8.3)-normalize(current_direction+vec2(0.00001))*t*1.35);
+	foam = max(foam, smoothstep(0.015,0.38,stored_foam) * mix(0.35,1.0,smoothstep(0.27,0.76,flow_lace))*contact_foam_strength);
 	float bubbles = noise2(p*23.0+vec2(0.0,-t*1.7));
 	foam *= mix(0.52,1.0,smoothstep(0.28,0.72,bubbles));
-	result = mix(result,vec3(0.65,0.71,0.66),foam);
+	result = mix(result,vec3(0.72,0.77,0.73)*(0.78+0.22*smoothstep(0.2,0.8,bubbles)),foam);
 	ALBEDO = max(result,vec3(0.0));
 	ALPHA = 1.0;
 }

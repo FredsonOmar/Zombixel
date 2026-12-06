@@ -71,8 +71,12 @@ func _neighbor(a: PackedFloat32Array,i: int,j: int) -> float:
 	return a[i] if _solid[j] != 0 else a[j]
 
 func impact(p: Vector2,strength: float = 1.0) -> void:
-	for z in range(1,NZ-1):
-		for x in range(1,NX-1):
+	var center := (p-_bounds.position)/DX
+	var r := int(ceil(0.9/DX))+1
+	var cx := int(center.x)
+	var cz := int(center.y)
+	for z in range(maxi(1,cz-r),mini(NZ-1,cz+r+1)):
+		for x in range(maxi(1,cx-r),mini(NX-1,cx+r+1)):
 			var i := z*NX+x
 			if _solid[i] != 0:
 				continue
@@ -80,6 +84,35 @@ func impact(p: Vector2,strength: float = 1.0) -> void:
 			if d < 0.9:
 				_velocity[i] += exp(-d*d/0.095)*0.55*strength
 				_foam[i] = minf(1.0,_foam[i]+exp(-d*d/0.065)*0.22*strength)
+
+## Continuous moving contact, sampled at a fixed cadence by the caller.
+## A pressure dipole displaces water forward and leaves a trough behind.
+func moving_contact(p: Vector2, velocity: Vector2, radius: float, dt: float) -> void:
+	var speed := velocity.length()
+	if speed < 0.05 or radius <= 0.0:
+		return
+	var direction := velocity / speed
+	var radius_cells := int(ceil((radius+0.75)/DX))
+	var center := (p-_bounds.position)/DX
+	var cx := int(center.x)
+	var cz := int(center.y)
+	for z in range(maxi(1,cz-radius_cells),mini(NZ-1,cz+radius_cells+1)):
+		for x in range(maxi(1,cx-radius_cells),mini(NX-1,cx+radius_cells+1)):
+			var i := z*NX+x
+			if _solid[i] != 0:
+				continue
+			var offset := _point(x,z)-p
+			var along := offset.dot(direction)
+			var across := absf(offset.cross(direction))
+			var front := along-radius*0.7
+			var back := along+radius*0.7
+			var spread := maxf(radius*radius*0.9,0.018)
+			var push := exp(-(front*front+across*across)/spread)
+			var pull := exp(-(back*back+across*across)/spread)
+			_velocity[i] = clampf(_velocity[i]+(push-pull)*minf(speed,2.5)*1.1*dt,-0.8,0.8)
+			var rim := offset.length()-radius
+			var foam := exp(-rim*rim/0.022)*minf(speed,2.5)*dt*0.62
+			_foam[i] = clampf(_foam[i]+foam,0.0,1.0)
 
 func advance(delta: float) -> void:
 	_accum = minf(_accum+delta,DT*4.0)
