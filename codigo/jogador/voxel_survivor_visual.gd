@@ -488,7 +488,10 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 	var target_bases: Array[Basis] = []
 	var offsets_sum := 0.0
 	var supported_weight := 0.0
-	var body_forward := body.global_basis.z.normalized()
+	var body_basis := body.global_basis
+	var body_forward := body_basis.z.normalized()
+	var sole_forward := body_basis.z * SOLE_CENTER
+	var vertical_scale := body_basis.y.length()
 	var lowest := minf(feet[0].global_position.y,feet[1].global_position.y)
 	for i in range(2):
 		var at := feet[i].global_position
@@ -496,7 +499,7 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 		var support := 1.0-smoothstep(0.015,0.065,clearance)
 		# Keep a planted foot approximately still along the stride direction.
 		# Release before the short stylized legs would overextend.
-		var sole_at := at + body_forward*SOLE_CENTER
+		var sole_at := at + sole_forward
 		if moving and support > 0.8:
 			if not anchored[i] or sole_at.distance_to(foot_anchors[i]) > 0.13:
 				foot_anchors[i] = sole_at
@@ -507,7 +510,7 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 			at += body_forward*clampf(drift,-0.07,0.07)*support*release
 		else:
 			anchored[i] = false
-		sole_at = at + body_forward*SOLE_CENTER
+		sole_at = at + sole_forward
 		var hit := _ground_probe(sole_at)
 		contact_valid[i] = not hit.is_empty()
 		var offset := 0.0
@@ -519,8 +522,12 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 		# Lift immediately enough to prevent sinking, relax downward smoothly.
 		ground_offsets[i] = maxf(offset,lerpf(ground_offsets[i],offset,blend)) if contact_valid[i] else lerpf(ground_offsets[i],0.0,blend)
 		ground_normals[i] = ground_normals[i].lerp(normal,blend).normalized()
-		var ankle_basis := _foot_basis(Vector3.UP.lerp(ground_normals[i],support).normalized())
-		var sole_adjust := SOLE_DEPTH*(ankle_basis.y.y-1.0)-SOLE_CENTER*ankle_basis.z.y
+		# Work in the rig's local metric, including nonuniformly scaled variants.
+		var normal_local := (body_basis.transposed()*Vector3.UP.lerp(ground_normals[i],support)).normalized()
+		var forward_local := (Vector3.BACK-normal_local*normal_local.z).normalized()
+		var ankle_basis := Basis(normal_local.cross(forward_local).normalized(),normal_local,forward_local)
+		var sole_local := Vector3(0,-SOLE_DEPTH,SOLE_CENTER)
+		var sole_adjust := -(body_basis*(ankle_basis*sole_local-sole_local)).y
 		at.y += ground_offsets[i]+sole_adjust
 		targets.append(body.to_local(at))
 		target_bases.append(ankle_basis)
@@ -530,7 +537,7 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 			supported_weight += support
 	if supported_weight <= 0.001 and not contact_valid.has(true):
 		return
-	var desired_pelvis := nominal_pelvis + (offsets_sum/maxf(supported_weight,0.001) if supported_weight > 0.001 else 0.0)
+	var desired_pelvis := nominal_pelvis + (offsets_sum/maxf(supported_weight,0.001)/vertical_scale if supported_weight > 0.001 else 0.0)
 	# Cap the pelvis by each ankle's reachable vertical extent.
 	var max_reach := THIGH_LENGTH+SHIN_LENGTH-0.0005
 	for i in range(2):
@@ -551,4 +558,5 @@ func _solve_leg(index: int, target: Vector3, ankle_basis: Basis) -> void:
 	var hip := atan2(-forward,down)-atan2(SHIN_LENGTH*sin(knee),THIGH_LENGTH+SHIN_LENGTH*cos(knee))
 	thighs[index].rotation = Vector3(hip,0,0)
 	shins[index].rotation = Vector3(knee,0,0)
-	feet[index].basis = (shins[index].global_basis.inverse()*ankle_basis).orthonormalized()
+	var shin_local := (body.global_basis.inverse()*shins[index].global_basis).orthonormalized()
+	feet[index].basis = (shin_local.inverse()*ankle_basis).orthonormalized()

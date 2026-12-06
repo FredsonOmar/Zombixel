@@ -102,8 +102,23 @@ func _physics_process(delta: float) -> void:
 		var duration: float = ATTACK_DURATION[infected_kind]
 		phase = clampf(1.0-actor.attack_time/duration,0.0,1.0)
 	apply_infected_pose(state,phase,yaw,delta,downed)
+	_update_infected_contact(delta,state,downed)
 	# Preserve the authoritative hit feedback without duplicating sprite art.
 	set_hit_flash(sprite.modulate.r>0.95 and sprite.modulate.g<0.7)
+
+func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
+	# Crawlers have a different support envelope; never straighten their legs with standing IK.
+	if infected_kind == "crawler" or downed or collapse_progress > 0.0 or state not in ["idle","walk","run","crouch_walk"]:
+		reset_terrain_contact()
+		return
+	if not actor.is_on_floor():
+		# Replicas receive position snapshots rather than calling move_and_slide().
+		# Require nearby ground before using local presentation-only foot probes.
+		var floor_hit := _ground_probe(actor.global_position)
+		if floor_hit.is_empty() or absf(float(floor_hit.position.y)-actor.global_position.y)>0.045:
+			reset_terrain_contact()
+			return
+	_apply_terrain_contact(delta,state)
 
 func set_hit_flash(enabled: bool) -> void:
 	if enabled == flash_active:
@@ -220,8 +235,11 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 			arm = lerpf(arm,-0.24-0.32*i,collapse)-brace*(0.60 if i==0 else 0.25)
 			elbow = lerpf(elbow,-0.52,collapse)-0.26*brace
 			spread += 0.22*brace
-		thighs[i].rotation = thighs[i].rotation.lerp(Vector3(hip,0,0),blend)
-		shins[i].rotation = shins[i].rotation.lerp(Vector3(knee,0,0),blend)
+		# Keep the authored joint history separate from last frame's IK solution.
+		gait_hips[i] = lerpf(gait_hips[i],hip,blend)
+		gait_knees[i] = lerpf(gait_knees[i],knee,blend)
+		thighs[i].rotation = Vector3(gait_hips[i],0,0)
+		shins[i].rotation = Vector3(gait_knees[i],0,0)
 		feet[i].rotation = Vector3(-thighs[i].rotation.x-shins[i].rotation.x,0,0)
 		reach = maxf(reach,THIGH_LENGTH*cos(thighs[i].rotation.x)+SHIN_LENGTH*cos(thighs[i].rotation.x+shins[i].rotation.x)+SOLE_DEPTH)
 		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*spread),blend)

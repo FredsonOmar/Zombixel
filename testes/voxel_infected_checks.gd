@@ -35,6 +35,17 @@ func lowest_mesh(rig: Node3D) -> float:
 		lowest = minf(lowest,bounds.position.y)
 	return lowest-rig.global_position.y
 
+func make_ground(parent: Node3D, at: Vector3, dimensions: Vector3, pitch: float=0.0) -> void:
+	var ground := StaticBody3D.new()
+	var collision := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = dimensions
+	collision.shape = box
+	ground.add_child(collision)
+	parent.add_child(ground)
+	ground.position = at
+	ground.rotation.x = pitch
+
 func _run() -> void:
 	var context := Context.new()
 	root.add_child(context)
@@ -175,5 +186,44 @@ func _run() -> void:
 	Codec.apply_enemy_snapshot(replica,Codec.enemy_snapshot(walker))
 	replica.voxel_visual._physics_process(1.0)
 	check(replica.voxel_visual.pelvis.rotation.z < -1.5 and not replica.active,"replicated death triggers fallen pose")
+	# Real collision geometry, including nonuniformly scaled runner/special rigs.
+	make_ground(group,Vector3(5,-0.10,0),Vector3(3,0.20,3))
+	make_ground(group,Vector3(5.09,0.04,0),Vector3(0.16,0.08,1.0))
+	var pitch := 0.22
+	make_ground(group,Vector3(10,-0.10*cos(pitch),-0.10*sin(pitch)),Vector3(3,0.20,3),pitch)
+	await physics_frame
+	await physics_frame
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"terrain-"+kind)
+		var rig = enemy.voxel_visual
+		enemy.position = Vector3(5,0,0)
+		for tick in range(30):
+			rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0)
+			rig._update_infected_contact(1.0/60.0,"idle",false)
+		if kind=="crawler":
+			check(not rig.contact_valid.has(true) and rig.pelvis.rotation.x>1.2,"crawler bypasses standing terrain IK")
+			continue
+		var sole_left: Vector3 = rig.feet[0].to_global(Vector3(0,-rig.SOLE_DEPTH,rig.SOLE_CENTER))
+		var sole_right: Vector3 = rig.feet[1].to_global(Vector3(0,-rig.SOLE_DEPTH,rig.SOLE_CENTER))
+		check(rig.contact_valid[0] and rig.contact_valid[1],kind+" probes both feet on step")
+		check(absf(sole_left.y)<0.012 and absf(sole_right.y-0.08)<0.012,kind+" soles follow different step heights")
+		check(enemy.position.is_equal_approx(Vector3(5,0,0)),kind+" IK never moves gameplay actor")
+		rig.reset_terrain_contact()
+		enemy.position = Vector3(10,0,0)
+		for tick in range(40):
+			rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0)
+			rig._update_infected_contact(1.0/60.0,"idle",false)
+		var normal: Vector3 = Vector3(0,cos(pitch),sin(pitch))
+		var foot_normal: Vector3 = rig.feet[0].global_basis.inverse().transposed().y.normalized()
+		check(rig.contact_valid[0] and foot_normal.dot(normal)>0.995,kind+" sole aligns to ramp normal")
+		# Anchors are held during support then released on attack/airborne state.
+		rig.apply_infected_pose("walk",0.0,0.0,1.0)
+		rig._update_infected_contact(1.0/60.0,"walk",false)
+		check(rig.anchored.has(true),kind+" walking acquires planted foot anchor")
+		rig._update_infected_contact(1.0/60.0,"attack",false)
+		check(not rig.anchored.has(true) and not rig.contact_valid.has(true),kind+" attack clears terrain history")
+		enemy.position.y = 0.8
+		rig._update_infected_contact(1.0/60.0,"walk",false)
+		check(not rig.contact_valid.has(true),kind+" airborne replica does not plant feet")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
