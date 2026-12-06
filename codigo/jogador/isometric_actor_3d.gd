@@ -2,6 +2,8 @@ extends CharacterBody3D
 
 const ANIMATION_DATA_PATH := "res://assets/actors/animations.json"
 const PIXEL_SIZE := 0.043
+const WALK_REFERENCE_SPEED := 3.6
+const FACING_HYSTERESIS := 0.12
 
 var actor_kind := "survivor"
 var health := 100
@@ -100,15 +102,40 @@ func _build_weapon() -> void:
 	weapon.rotation.z = deg_to_rad(18)
 	add_child(weapon)
 
-func animate_actor(state: String, direction: Vector2) -> void:
+func animate_actor(state: String, direction: Vector2, travel_speed: float = -1.0) -> void:
+	if sprite == null:
+		return
+	var previous := str(sprite.animation)
+	var previous_suffix := previous.get_slice("_", 1)
+	var axis := direction.normalized()
+	var horizontal := absf(axis.x) > absf(axis.y)
+	# Keep the last visual direction near diagonal boundaries during locomotion.
+	# Attack and hurt still select the exact requested facing.
+	if state in ["walk", "idle"] and previous.begins_with("walk_") and absf(absf(axis.x) - absf(axis.y)) < FACING_HYSTERESIS:
+		horizontal = previous_suffix in ["east", "west"]
 	var suffix: String
-	if absf(direction.x) > absf(direction.y):
-		suffix = "east" if direction.x > 0 else "west"
+	if axis.is_zero_approx() and previous_suffix in ["east", "west", "north", "south"]:
+		suffix = previous_suffix
+	elif horizontal:
+		suffix = "east" if axis.x > 0 else "west"
 	else:
-		suffix = "south" if direction.y >= 0 else "north"
+		suffix = "south" if axis.y >= 0 else "north"
 	var clip := state + "_" + suffix
-	if sprite != null and sprite.sprite_frames.has_animation(clip) and sprite.animation != clip:
-		sprite.play(clip)
+	if not sprite.sprite_frames.has_animation(clip):
+		return
+	# Cadence follows actual horizontal displacement, not requested input.
+	# Other clips keep their authored timing, including melee and hit reactions.
+	sprite.speed_scale = clampf(travel_speed / WALK_REFERENCE_SPEED, 0.08, 2.5) if state == "walk" and travel_speed >= 0.0 else 1.0
+	if previous == clip:
+		return
+	var preserve_stride := state == "walk" and previous.begins_with("walk_")
+	var phase := 0.0
+	if preserve_stride:
+		phase = (float(sprite.frame) + sprite.frame_progress) / float(sprite.sprite_frames.get_frame_count(previous))
+	sprite.play(clip)
+	if preserve_stride:
+		var target_frame := phase * float(sprite.sprite_frames.get_frame_count(clip))
+		sprite.set_frame_and_progress(floori(target_frame), fposmod(target_frame, 1.0))
 
 func take_damage(amount: int) -> void:
 	if not active:
@@ -152,13 +179,15 @@ func _physics_process(delta: float) -> void:
 	if stun_time > 0.0:
 		desired = Vector3.ZERO
 	velocity = desired * walk_speed
+	var before := global_position
 	move_and_slide()
-	var state := "walk" if desired.length() > 0.05 else "idle"
+	var travel_speed := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.000001)
+	var state := "walk" if travel_speed > 0.12 else "idle"
 	if attack_time > 0.0 and is_player:
 		state = "attack"
 	if stun_time > 0.0:
 		state = "hurt"
-	animate_actor(state, facing)
+	animate_actor(state, facing, travel_speed)
 	if weapon != null:
 		weapon.visible = attack_time <= 0.0
 

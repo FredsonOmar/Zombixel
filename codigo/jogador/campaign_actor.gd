@@ -241,7 +241,7 @@ func _physics_process(delta: float) -> void:
 		state = "attack"
 	if stun_time > 0.0 or knockdown_time > 0.0 or not active:
 		state = "hurt"
-	animate_actor(state, facing)
+	animate_actor(state, facing, Vector2(movement.x, movement.z).length() / maxf(delta, 0.000001))
 	if not is_player:
 		sprite.rotation.z = PI / 2.0 if knockdown_time > 0.0 or not active else 0.0
 		sprite.position.y = 0.28 if knockdown_time > 0.0 or not active else 0.9 if infected_type == "special" else 0.31 if infected_type == "crawler" else 0.61

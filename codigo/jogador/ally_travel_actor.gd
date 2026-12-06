@@ -46,7 +46,8 @@ func drive(delta: float, direction: Vector3, speed: float) -> void:
 	var clip := "walk" if moved else "idle"
 	if attack_time > 0: clip = "attack"
 	if stun_time > 0 or knockdown_time > 0 or not active: clip = "hurt"
-	animate_actor(clip, facing)
+	var travel_speed := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.000001)
+	animate_actor(clip, facing, travel_speed)
 	sprite.rotation.z = PI / 2 if knockdown_time > 0 or not active else 0.0
 	sprite.position.y = 0.25 if knockdown_time > 0 or not active else 0.61
 
