@@ -1,13 +1,13 @@
 extends Node3D
 ## Isolated visual comparison; no campaign state or gameplay changes.
 const WATER := preload("res://assets/materials/canal_surface.tres")
-const WATER_V14 := preload("res://cenas/prototipos/agua/canal_v14.gdshader")
+const WATER_V15 := preload("res://cenas/prototipos/agua/canal_v15.gdshader")
 const ATMOSPHERE := preload("res://cenas/prototipos/agua/canal_atmosphere.gdshader")
 const BED_SHADER := preload("res://cenas/prototipos/agua/canal_bed.gdshader")
 const GRAVEL_ALBEDO := preload("res://assets/residential_quality/textures/gravel/gravel_diff_1k.jpg")
 const GRAVEL_NORMAL := preload("res://assets/residential_quality/textures/gravel/gravel_nor_gl_1k.jpg")
-var _v15_surfaces: Array[MeshInstance3D] = []
-var _v15_origin := Vector3.ZERO
+var _v16_surfaces: Array[MeshInstance3D] = []
+var _v16_origin := Vector3.ZERO
 var _impact_pos := Vector2.ZERO
 var _impact_age := -1.0
 const BANK_SHADER := preload("res://cenas/prototipos/agua/canal_bank.gdshader")
@@ -32,6 +32,10 @@ var _last_contact := Vector2.ZERO
 var _reflection_frame := 0
 var _reflection_interval := 1
 var _reflection_scale := 0.75
+var _last_reflection_transform := Transform3D.IDENTITY
+var _last_reflection_projection := Vector4.ZERO
+var _last_reflection_size := Vector2i.ZERO
+var _last_reflection_offset := Vector2.ZERO
 var _legacy_solver := false
 var _diagnostic := false
 const WATER_LEVEL := -0.3475
@@ -48,8 +52,8 @@ func _ready() -> void:
 	WATER.set_shader_parameter("sun_direction", $Sun.global_basis.z.normalized())
 	WATER.set_shader_parameter("sun_strength", $Sun.light_energy * 0.9)
 	var old_water := ShaderMaterial.new()
-	old_water.shader = WATER_V14
-	# Preserve V14 defaults and shared base material overrides.
+	old_water.shader = WATER_V15
+	# Preserve V15 defaults and shared base material overrides.
 	for key: String in ["absorption","scatter_color","flow_speed","wave_strength","refraction_strength","foam_strength","turbidity","suspended_sediment","contact_foam_strength","caustic_strength","roughness","reflection_softness","reflection_distortion","geometric_amplitude","sediment_strength","micro_strength"]:
 		old_water.set_shader_parameter(key,WATER.get_shader_parameter(key))
 	_old_water = old_water
@@ -58,9 +62,9 @@ func _ready() -> void:
 	var right := Vector3(1.0, 0.0, -1.0).normalized()
 	_left_origin = -right * 8.5
 	_build_channel(_left_origin, old_water, concrete, ground)
-	_v15_origin = right * 8.5
-	_build_channel(_v15_origin, WATER, concrete, ground)
-	var center := Vector2(_v15_origin.x, _v15_origin.z)
+	_v16_origin = right * 8.5
+	_build_channel(_v16_origin, WATER, concrete, ground)
+	var center := Vector2(_v16_origin.x, _v16_origin.z)
 	_sim = solver.new(Rect2(center-Vector2(4,8), Vector2(8,16)), center+Vector2(-0.55,-1.6), 0.42,true)
 	WATER.set_shader_parameter("flow_field", _sim.texture)
 	WATER.set_shader_parameter("flow_simulation_enabled", true)
@@ -87,7 +91,7 @@ func _ready() -> void:
 		ground.albedo_texture = load("res://assets/residential_quality/textures/grass_path_2/grass_path_2_diff_1k.jpg")
 		ground.uv1_scale = Vector3(3.0,3.0,3.0)
 		ground.albedo_color = Color(0.74,0.78,0.63)
-		if not _build_landscape(_left_origin) or not _build_landscape(_v15_origin):
+		if not _build_landscape(_left_origin) or not _build_landscape(_v16_origin):
 			push_error("Landscape asset missing")
 			get_tree().quit(1)
 			return
@@ -106,7 +110,7 @@ func _ready() -> void:
 	if not "--plain-sky" in args:
 		_install_atmosphere()
 	args.erase("--plain-sky")
-	_diagnostic = "--ablation" in args or "--mirror-check" in args
+	_diagnostic = "--ablation" in args or "--mirror-check" in args or "--temporal-check" in args
 	_moving = not "--static" in args and not _diagnostic
 	args.erase("--static")
 	if _moving:
@@ -117,7 +121,7 @@ func _ready() -> void:
 			push_error("Could not load campaign footbridge")
 			get_tree().quit(1)
 			return
-		for origin: Vector3 in [-right * 8.5, _v15_origin]:
+		for origin: Vector3 in [-right * 8.5, _v16_origin]:
 			var bridge := bridge_scene.instantiate() as Node3D
 			add_child(bridge)
 			bridge.position = origin + Vector3(0.0, 0.0, 2.8)
@@ -126,14 +130,14 @@ func _ready() -> void:
 		args.erase("--bridge")
 	if "--lowangle" in args:
 		$Camera.projection = Camera3D.PROJECTION_PERSPECTIVE
-		$Camera.position = _v15_origin + Vector3(2.2, 1.6, 8.9)
-		$Camera.look_at(_v15_origin + Vector3(0, -0.18, -2.2), Vector3.UP)
+		$Camera.position = _v16_origin + Vector3(2.2, 1.6, 8.9)
+		$Camera.look_at(_v16_origin + Vector3(0, -0.18, -2.2), Vector3.UP)
 		$Camera.fov = 52.0
 		$Legend.hide()
 		args.erase("--lowangle")
 	if "--closeup" in args:
-		$Camera.position = _v15_origin + Vector3(10, 16, 10)
-		$Camera.look_at(_v15_origin, Vector3.UP)
+		$Camera.position = _v16_origin + Vector3(10, 16, 10)
+		$Camera.look_at(_v16_origin, Vector3.UP)
 		$Camera.size = 12.5
 		$Legend.hide()
 		args.erase("--closeup")
@@ -174,8 +178,10 @@ func _ready() -> void:
 		$WorldEnvironment.environment.ssr_enabled = false
 		WATER.set_shader_parameter("diagnostic_time",2.0)
 		WATER.set_shader_parameter("flow_simulation_enabled",false)
-		for surface in _v15_surfaces:
+		for surface in _v16_surfaces:
 			surface.set_instance_shader_parameter("obstacle",Vector4.ZERO)
+		_old_water.set_shader_parameter("diagnostic_time",2.0)
+		_old_water.set_shader_parameter("flow_simulation_enabled",false)
 	$Camera.cull_mask = 1 # Reflection-only clipped proxies must not be drawn twice in the main camera.
 	_clip_preview_boxes()
 	_setup_reflection()
@@ -210,14 +216,21 @@ func _ready() -> void:
 				return
 		get_tree().quit(0)
 		return
+	if "--temporal-check" in args:
+		var idx := args.find("--temporal-check")
+		if idx+1 >= args.size():
+			get_tree().quit(1)
+			return
+		await _temporal_check(args[idx+1], "--baseline" in args)
+		return
 	if "--benchmark" in args:
-		if "--v14-only" in args:
-			for surface in _v15_surfaces:
+		if "--v15-only" in args:
+			for surface in _v16_surfaces:
 				surface.material_override = _old_water
 			# Keep the right domain's actual data independent from the left domain.
 			var baseline := _old_water.duplicate() as ShaderMaterial
 			baseline.set_shader_parameter("flow_field",_sim.texture)
-			for surface in _v15_surfaces:
+			for surface in _v16_surfaces:
 				surface.material_override = baseline
 		for i in range(30):
 			await RenderingServer.frame_post_draw
@@ -236,7 +249,7 @@ func _ready() -> void:
 		get_tree().quit(0)
 		return
 	if "--impact" in args:
-		_trigger_impact(Vector2(_v15_origin.x, _v15_origin.z))
+		_trigger_impact(Vector2(_v16_origin.x, _v16_origin.z))
 		args.erase("--impact")
 	if args.size() >= 2 and args[0] == "--capture":
 		for path: String in args.slice(1):
@@ -278,6 +291,7 @@ func _setup_reflection() -> void:
 	WATER.set_shader_parameter("planar_reflection", _reflection.get_texture())
 	WATER.set_shader_parameter("planar_enabled", true)
 	WATER.set_shader_parameter("projected_planar", true)
+	_old_water.set_shader_parameter("projected_planar", true)
 	_old_water.set_shader_parameter("planar_reflection", _reflection.get_texture())
 	_old_water.set_shader_parameter("planar_enabled", true)
 	# Perspective already has a coherent planar sky. Isolate geometry only for orthographic views.
@@ -289,7 +303,7 @@ func _setup_reflection() -> void:
 	_geometry_reflection.world_3d = get_world_3d()
 	_geometry_reflection.transparent_bg = true
 	_geometry_reflection.use_hdr_2d = false
-	_geometry_reflection.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_geometry_reflection.render_target_update_mode = SubViewport.UPDATE_ALWAYS if _reflection_interval == 1 else SubViewport.UPDATE_ONCE
 	add_child(_geometry_reflection)
 	_geometry_camera = Camera3D.new()
 	_geometry_camera.cull_mask = 2
@@ -304,7 +318,9 @@ func _setup_reflection() -> void:
 	WATER.set_shader_parameter("directional_sky",false)
 	WATER.set_shader_parameter("geometry_mask_enabled",true)
 	_old_water.set_shader_parameter("geometry_reflection",_geometry_reflection.get_texture())
-	_old_water.set_shader_parameter("directional_sky",true)
+	_old_water.set_shader_parameter("directional_sky",false)
+	_old_water.set_shader_parameter("geometry_mask_enabled",true)
+	WATER.set_shader_parameter("filtered_environment",true)
 	var sky_mat = $WorldEnvironment.environment.sky.sky_material
 	if sky_mat is ShaderMaterial:
 		for material: ShaderMaterial in [WATER,_old_water]:
@@ -339,9 +355,12 @@ func _sync_reflection() -> void:
 	_mirror_camera.keep_aspect = camera.keep_aspect
 	_mirror_camera.h_offset = -camera.h_offset
 	_mirror_camera.v_offset = camera.v_offset
-	WATER.set_shader_parameter("mirror_view_projection",_mirror_camera.get_camera_projection()*Projection(_mirror_camera.get_camera_transform().affine_inverse()))
+	var mirror_vp := _mirror_camera.get_camera_projection()*Projection(_mirror_camera.get_camera_transform().affine_inverse())
+	WATER.set_shader_parameter("mirror_view_projection",mirror_vp)
+	_old_water.set_shader_parameter("mirror_view_projection",mirror_vp)
 	if is_instance_valid(_geometry_camera):
-		_geometry_reflection.size = target_size
+		if _geometry_reflection.size != target_size:
+			_geometry_reflection.size = target_size
 		_geometry_camera.global_transform = _mirror_camera.global_transform
 		_geometry_camera.projection = camera.projection
 		_geometry_camera.size = camera.size
@@ -357,18 +376,31 @@ func _trigger_impact(at: Vector2) -> void:
 	_impact_age = 0.0
 	if _sim != null:
 		_sim.impact(at)
-		var corresponding := at+Vector2(_left_origin.x-_v15_origin.x,_left_origin.z-_v15_origin.z)
+		var corresponding := at+Vector2(_left_origin.x-_v16_origin.x,_left_origin.z-_v16_origin.z)
 		_old_sim.impact(corresponding)
 		_splashes.burst(at,1.25,Vector2.ZERO,48)
 		_left_splashes.burst(corresponding,1.25,Vector2.ZERO,48)
 
 func _process(delta: float) -> void:
 	_reflection_frame += 1
-	_sync_reflection()
+	if is_instance_valid(_reflection):
+		var camera: Camera3D = $Camera
+		var projection_state := Vector4(camera.projection,camera.size,camera.fov,camera.keep_aspect)
+		var offset := Vector2(camera.h_offset,camera.v_offset)
+		var size := Vector2i(get_viewport().get_visible_rect().size * _reflection_scale)
+		var camera_changed := not camera.global_transform.is_equal_approx(_last_reflection_transform) or projection_state != _last_reflection_projection or offset != _last_reflection_offset or size != _last_reflection_size
+		_sync_reflection()
+		_last_reflection_transform = camera.global_transform
+		_last_reflection_projection = projection_state
+		_last_reflection_offset = offset
+		_last_reflection_size = size
+		if _reflection_interval > 1 and (camera_changed or _reflection_frame % _reflection_interval == 0):
+			# The color and coverage textures must correspond to the same camera and frame.
+			_reflection.render_target_update_mode = SubViewport.UPDATE_ONCE
+			if is_instance_valid(_geometry_reflection):
+				_geometry_reflection.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if _diagnostic:
 		return
-	if is_instance_valid(_reflection) and _reflection_interval > 1 and _reflection_frame % _reflection_interval == 0:
-		_reflection.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_motion_accum = minf(_motion_accum+delta,CONTACT_DT*4.0)
 	var stepped := false
 	while _motion_accum >= CONTACT_DT:
@@ -388,7 +420,7 @@ func _process(delta: float) -> void:
 	if _impact_age < 0.0:
 		return
 	_impact_age += delta
-	for surface in _v15_surfaces:
+	for surface in _v16_surfaces:
 		surface.set_instance_shader_parameter("ripple_event", Vector4(_impact_pos.x, _impact_pos.y, _impact_age, 1.0))
 	if _impact_age > 5.0:
 		_impact_age = -1.0
@@ -396,7 +428,7 @@ func _process(delta: float) -> void:
 func _build_logs() -> void:
 	var wood := _material(Color("604535"))
 	wood.roughness = 0.88
-	for origin: Vector3 in [_left_origin,_v15_origin]:
+	for origin: Vector3 in [_left_origin,_v16_origin]:
 		var body := MeshInstance3D.new()
 		var log_mesh := CylinderMesh.new()
 		log_mesh.top_radius = 0.17
@@ -410,7 +442,7 @@ func _build_logs() -> void:
 		body.layers = 3
 		add_child(body)
 		_logs.append(body)
-	_last_contact = Vector2(_v15_origin.x+1.4,_v15_origin.z-3.7)
+	_last_contact = Vector2(_v16_origin.x+1.4,_v16_origin.z-3.7)
 
 func _step_interaction(dt: float) -> void:
 	_motion_time += dt
@@ -419,23 +451,23 @@ func _step_interaction(dt: float) -> void:
 		var z := -3.7+3.4*(1.0-cos(_motion_time*0.54))
 		var x := 1.4+0.22*sin(_motion_time*0.86)
 		for i in range(2):
-			var origin := _left_origin if i == 0 else _v15_origin
+			var origin := _left_origin if i == 0 else _v16_origin
 			_logs[i].position = origin+Vector3(x,-0.28+sin(_motion_time*3.5)*0.013,z)
 			_logs[i].rotation.x = sin(_motion_time*2.3)*0.045
-		var contact := Vector2(_v15_origin.x+x,_v15_origin.z+z)
+		var contact := Vector2(_v16_origin.x+x,_v16_origin.z+z)
 		var velocity := (contact-_last_contact)/dt
 		_sim.moving_contact(contact,velocity,0.35,dt)
-		_old_sim.moving_contact(contact+Vector2(_left_origin.x-_v15_origin.x,_left_origin.z-_v15_origin.z),velocity,0.35,dt)
+		_old_sim.moving_contact(contact+Vector2(_left_origin.x-_v16_origin.x,_left_origin.z-_v16_origin.z),velocity,0.35,dt)
 		if velocity.length() > 0.7 and int(_motion_time*30.0)%5 == 0:
 			_splashes.burst(contact+velocity.normalized()*0.25,0.55,velocity,5)
-			_left_splashes.burst(contact+velocity.normalized()*0.25+Vector2(_left_origin.x-_v15_origin.x,_left_origin.z-_v15_origin.z),0.55,velocity,5)
+			_left_splashes.burst(contact+velocity.normalized()*0.25+Vector2(_left_origin.x-_v16_origin.x,_left_origin.z-_v16_origin.z),0.55,velocity,5)
 		_last_contact = contact
 	var hits: Array[Vector2] = _splashes.step(dt)
 	_left_splashes.step(dt)
 	# Secondary surface impacts are deliberately capped per step.
 	for i in range(mini(hits.size(),6)):
 		_sim.impact(hits[i],0.045)
-		_old_sim.impact(hits[i]+Vector2(_left_origin.x-_v15_origin.x,_left_origin.z-_v15_origin.z),0.045)
+		_old_sim.impact(hits[i]+Vector2(_left_origin.x-_v16_origin.x,_left_origin.z-_v16_origin.z),0.045)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -443,7 +475,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var ray_origin := camera.project_ray_origin(event.position)
 		var ray_dir := camera.project_ray_normal(event.position)
 		var hit: Variant = Plane(Vector3.UP, -0.3475).intersects_ray(ray_origin, ray_dir)
-		if hit is Vector3 and abs(hit.x - _v15_origin.x) < 3.7 and abs(hit.z - _v15_origin.z) < 7.7:
+		if hit is Vector3 and abs(hit.x - _v16_origin.x) < 3.7 and abs(hit.z - _v16_origin.z) < 7.7:
 			_trigger_impact(Vector2(hit.x, hit.z))
 
 func _material(color: Color) -> StandardMaterial3D:
@@ -476,7 +508,7 @@ func _build_channel(origin: Vector3, water: Material, concrete: Material, ground
 		surface.extra_cull_margin = 0.15
 		surface.set_instance_shader_parameter("bank_bounds", bounds)
 		if water == WATER:
-			_v15_surfaces.append(surface)
+			_v16_surfaces.append(surface)
 		surface.set_instance_shader_parameter("obstacle", Vector4(origin.x - 0.55, origin.z - 1.6, 0.42, 1.0))
 	# Identical pier/obstacles and above-water structures in both samples.
 	var pier := _box(origin + Vector3(-0.55, 0.05, -1.6), Vector3(0.7, 1.4, 0.7), concrete)
@@ -693,7 +725,7 @@ func _check_mirror_projection() -> bool:
 			var main_size := get_viewport().get_visible_rect().size
 			var mirror_size := Vector2(_reflection.size)
 			for p: Vector3 in [Vector3(0,1.2,0),Vector3(1,0.1,-2),Vector3(-1,2,2),Vector3(3,WATER_LEVEL,1),Vector3(12,3,-3)]:
-				p += Vector3(_v15_origin.x,0,_v15_origin.z)
+				p += Vector3(_v16_origin.x,0,_v16_origin.z)
 				var reflected := Vector3(p.x,2.0*WATER_LEVEL-p.y,p.z)
 				var a := camera.unproject_position(reflected)/main_size
 				var b := _mirror_camera.unproject_position(p)/mirror_size
@@ -737,3 +769,51 @@ func _clip_preview_boxes() -> void:
 		proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		proxy.position = Vector3(mesh_instance.position.x,(top+WATER_LEVEL)*0.5,mesh_instance.position.z)
 		add_child(proxy)
+
+# Fixed camera, same domain/material overrides, exact shader time at 30 Hz.
+# Read a fixed rectangular ROI of the actual rendered viewport. No image files per frame.
+func _temporal_check(path: String, baseline: bool) -> void:
+	$Legend.hide()
+	var active: ShaderMaterial = WATER
+	if baseline:
+		active = _old_water.duplicate() as ShaderMaterial
+		active.set_shader_parameter("flow_field",_sim.texture)
+		for surface in _v16_surfaces:
+			surface.material_override = active
+	var file := FileAccess.open(path,FileAccess.WRITE)
+	if file == null:
+		push_error("Cannot open temporal metrics path")
+		get_tree().quit(1)
+		return
+	file.store_line("frame,mean_abs_luma,p95_abs_luma,max_abs_luma")
+	var previous := PackedFloat32Array()
+	var sample_count := 0
+	for frame in range(300):
+		active.set_shader_parameter("diagnostic_time",float(frame)/30.0)
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		var img := get_viewport().get_texture().get_image()
+		var size := img.get_size()
+		# Central water ROI of --closeup; avoid banks and pillar.
+		var roi := Rect2i(int(size.x*0.48),int(size.y*0.55),int(size.x*0.16),int(size.y*0.10))
+		var luma := PackedFloat32Array()
+		for y in range(roi.position.y,roi.end.y,3):
+			for x in range(roi.position.x,roi.end.x,3):
+				var col := img.get_pixel(x,y)
+				luma.append(col.r*0.2126+col.g*0.7152+col.b*0.0722)
+		if not previous.is_empty():
+			var changes := PackedFloat32Array()
+			var sum := 0.0
+			var maximum := 0.0
+			for j in range(luma.size()):
+				var delta := absf(luma[j]-previous[j])
+				changes.append(delta)
+				sum += delta
+				maximum = maxf(maximum,delta)
+			changes.sort()
+			file.store_line("%d,%.8f,%.8f,%.8f" % [frame,sum/luma.size(),changes[int((changes.size()-1)*0.95)],maximum])
+		previous = luma
+		sample_count = luma.size()
+	file.close()
+	print("TEMPORAL CHECK frames=300 samples_per_frame=",sample_count," baseline=",baseline)
+	get_tree().quit(0)

@@ -32,6 +32,9 @@ uniform vec4 cloud_light : source_color = vec4(0.94,0.95,0.91,1.0);
 uniform vec4 cloud_shadow : source_color = vec4(0.46,0.55,0.65,1.0);
 uniform float cloud_cover = 0.57;
 uniform float readable_ripples : hint_range(0.0,1.0) = 0.20;
+uniform bool filtered_environment = false;
+uniform float environment_cloud_amount : hint_range(0.0,1.0) = 0.42;
+uniform float wave_optical_detail : hint_range(0.0,1.0) = 0.52;
 uniform bool projected_planar = false;
 uniform mat4 mirror_view_projection;
 uniform bool geometry_mask_enabled = false;
@@ -108,6 +111,25 @@ vec3 reflected_sky(vec3 ray, float footprint) {
 		base=mix(base,cloud,mask*smoothstep(0.008,0.18,ray.y));
 	}
 	return base;
+}
+// Band-limited environmental radiance. Only low frequencies of the cloud field
+// are retained; the lobe is intentionally broad rather than a sharp texture warp.
+float cloud_lowpass(vec2 p) {
+	float v=0.0,a=0.52;
+	mat2 rot=mat2(vec2(0.8,0.6),vec2(-0.6,0.8));
+	for(int i=0;i<3;i++){v+=sky_noise(p)*a;p=rot*p*2.03+vec2(13.7,7.2);a*=0.48;}
+	return v/0.889408;
+}
+vec3 environmental_radiance(vec3 d,float lod) {
+	float elevation=max(d.y,0.0);
+	vec3 base=mix(horizon_color.rgb,sky_color.rgb,pow(elevation,0.48));
+	vec2 p=d.xz/(elevation+0.32)*2.9+vec2(17.1,9.2);
+	float radius=0.18+lod*0.75;
+	float c=cloud_lowpass(p)*0.40;
+	c+=0.15*(cloud_lowpass(p+vec2(radius,0))+cloud_lowpass(p-vec2(radius,0))+cloud_lowpass(p+vec2(0,radius))+cloud_lowpass(p-vec2(0,radius)));
+	float mask=smoothstep(mix(0.70,0.27,cloud_cover)-0.14,mix(0.70,0.27,cloud_cover)+0.24,c);
+	vec3 cloud=mix(cloud_shadow.rgb,cloud_light.rgb,clamp(c*0.9+0.10,0.0,1.0));
+	return mix(base,cloud,mask*environment_cloud_amount*smoothstep(0.02,0.25,elevation));
 }
 vec3 reconstruct(vec2 uv, float depth, mat4 inverse_projection) {
 	vec4 v = inverse_projection * vec4(uv * 2.0 - 1.0, depth, 1.0);
@@ -454,6 +476,12 @@ void fragment() {
 	vec3 ray = reflect(-eye,n);
 	vec3 ray_world = normalize((INV_VIEW_MATRIX * vec4(ray,0.0)).xyz);
 	vec3 reflection = mix(horizon_color.rgb,sky_color.rgb,smoothstep(0.0,0.8,ray_world.y));
+	if (filtered_environment && diagnostic_stage != 1) {
+		vec3 env_normal = normalize(vec3(-slope.x*0.55,1.0,-slope.y*0.55));
+		vec3 eye_world = normalize((INV_VIEW_MATRIX*vec4(eye,0.0)).xyz);
+		vec3 env_ray = reflect(-eye_world,env_normal);
+		reflection = environmental_radiance(env_ray,clamp(footprint*3.0+roughness,0.0,1.0));
+	}
 	if (directional_sky) { reflection = reflected_sky(ray_world,footprint); }
 	// Bounded screen-space ray march; off-screen/missing surfaces fall back to sky.
 	if (planar_enabled) {
@@ -517,6 +545,12 @@ void fragment() {
 	// Unresolved capillary facets increase the mean Fresnel at distant pixels.
 	float unresolved = smoothstep(0.045,0.22,footprint)*wind_exposure;
 	float reflection_weight = fresnel; // Exact dielectric energy partition; unresolved facets are filtered in the normal.
+	// Gentle resolved slope modulation of transmission, using broad incident sky
+	// illumination rather than adding a second narrow solar highlight.
+	float broad_slope = dot(slope,normalize(sun_direction.xz+vec2(0.001)));
+	float slope_filter = 1.0-smoothstep(0.05,0.22,footprint);
+	float surface_variation = clamp(broad_slope*0.20,-0.045,0.045)*wave_optical_detail*slope_filter;
+	if (diagnostic_stage == 0 || diagnostic_stage == 6) { water *= 1.0+surface_variation; }
 	vec3 result = mix(water,reflection,reflection_weight);
 	vec3 optical_only = result;
 	result *= 1.0-contact*contact_darkening*(1.0-fresnel);
