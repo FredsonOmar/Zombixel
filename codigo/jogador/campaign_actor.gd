@@ -19,6 +19,10 @@ var attack_windup: float = 0.7
 var charge_direction: Vector3 = Vector3.ZERO
 var investigation_arrived: bool = false
 const STEP_HEIGHT: float = 0.28
+const VoxelSurvivorVisual = preload("res://codigo/jogador/voxel_survivor_visual.gd")
+var voxel_visual: Node3D
+var legacy_weapon_layers := 1
+var legacy_weapon_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 func _ready() -> void:
 	super._ready()
@@ -26,6 +30,30 @@ func _ready() -> void:
 	floor_constant_speed = true
 	if is_player:
 		health = int(ceil(home.session.health))
+		set_voxel_visual(true)
+
+func set_voxel_visual(enabled: bool) -> void:
+	# The same sprite remains the animation clock and fallback presentation.
+	if not is_player or sprite == null:
+		return
+	if enabled and voxel_visual == null:
+		voxel_visual = VoxelSurvivorVisual.new()
+		voxel_visual.name = "VoxelSurvivor"
+		voxel_visual.actor = self
+		add_child(voxel_visual)
+		if weapon != null:
+			legacy_weapon_layers = weapon.layers
+			legacy_weapon_shadow = weapon.cast_shadow
+	if voxel_visual != null:
+		voxel_visual.visible = enabled
+		voxel_visual.set_process(enabled)
+	sprite.visible = not enabled
+	var contact_shadow := get_node_or_null("GroundingShadow") as Node3D
+	if contact_shadow != null:
+		contact_shadow.visible = not enabled
+	if weapon != null:
+		weapon.layers = 0 if enabled else legacy_weapon_layers
+		weapon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else legacy_weapon_shadow
 
 func is_crouching() -> bool:
 	return Input.is_key_pressed(KEY_CTRL) if controlled_locally else network_input.get("crouch", false) == true
