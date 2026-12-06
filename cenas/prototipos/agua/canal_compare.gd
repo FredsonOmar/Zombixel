@@ -58,6 +58,7 @@ var _clip_proxies: Array[MeshInstance3D] = []
 var _stage_demo := false
 var _stage_receded := false
 const BUDGET := preload("res://cenas/prototipos/agua/channel_budget.gd")
+const OVERFLOW := preload("res://cenas/prototipos/agua/overflow_domain.gd")
 var _budget: RefCounted
 var _budget_demo := false
 var _budget_rain := 0.0
@@ -341,7 +342,7 @@ func _ready() -> void:
 	if not is_zero_approx(requested_stage) and not _legacy_solver:
 		_apply_stage(requested_stage)
 	_setup_reflection()
-	if (_budget_demo or "--check-budget" in args or "--budget-csv" in args or "--budget-sequence" in args) and not _legacy_solver:
+	if (_budget_demo or "--check-budget" in args or "--budget-csv" in args or "--budget-sequence" in args or "--check-overflow" in args) and not _legacy_solver:
 		_budget=_build_budget(center,coupled_rocks,requested_stage)
 	# Orthographic sky projection stretches cloud directions; keep the mirrored sky intact.
 	if $Camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
@@ -349,6 +350,45 @@ func _ready() -> void:
 		camera_environment.background_mode = Environment.BG_COLOR
 		camera_environment.background_color = Color(0.20,0.24,0.25)
 		$Camera.environment = camera_environment
+	if "--check-overflow" in args:
+		if _budget==null:
+			get_tree().quit(1)
+			return
+		var domain = OVERFLOW.new()
+		var previous_spill := 0.0
+		var max_error := 0.0
+		var peak_wet := 0
+		var initial: Dictionary = _budget.diagnostics()
+		var prefix := ""
+		var map_index := args.find("--overflow-map")
+		if map_index>=0 and map_index+1<args.size():
+			prefix=args[map_index+1]
+		var at_peak: Dictionary = {}
+		for i in range(720):
+			_budget.advance(0.5,0.85 if i<300 else 0.0,60.0 if i<300 else 0.0)
+			var canal: Dictionary = _budget.diagnostics()
+			var spill: float = canal.overflow_m3-previous_spill
+			previous_spill=canal.overflow_m3
+			domain.advance(0.5,spill)
+			var d: Dictionary = domain.diagnostics()
+			var combined: float = canal.volume_m3+d.stored_m3+d.infiltrated_m3+d.discharged_m3+canal.outlet_m3-initial.volume_m3-canal.inlet_m3-canal.rain_m3
+			max_error=maxf(max_error,absf(combined))
+			peak_wet=maxi(peak_wet,d.wet_cells)
+			if i==299:
+				at_peak=d
+				if not prefix.is_empty():
+					if domain.diagnostic_image().save_png(prefix+"_cheia.png")!=OK:
+						get_tree().quit(1)
+						return
+		var final: Dictionary = domain.diagnostics()
+		if not prefix.is_empty():
+			if domain.diagnostic_image().save_png(prefix+"_recuo.png")!=OK:
+				get_tree().quit(1)
+				return
+		var valid: bool = previous_spill>1.0 and max_error<0.000001 and absf(final.balance_error_m3)<0.000001 and final.min_depth_m>=-0.000000001 and peak_wet>30 and final.furthest_m>5.0 and final.infiltrated_m3>0.0 and final.discharged_m3>0.0
+		print("OVERFLOW CHECK ","PASS" if valid else "FAIL"," spill_m3=",previous_spill," max_combined_error_m3=",max_error," peak_wet=",peak_wet," at_peak=",at_peak," final=",final)
+		get_tree().quit(0 if valid else 1)
+		return
 	if "--budget-sequence" in args:
 		var idx := args.find("--budget-sequence")
 		if idx+1>=args.size() or _budget==null:
