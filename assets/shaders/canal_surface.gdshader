@@ -35,6 +35,9 @@ uniform float readable_ripples : hint_range(0.0,1.0) = 0.20;
 uniform bool filtered_environment = false;
 uniform float environment_cloud_amount : hint_range(0.0,1.0) = 0.42;
 uniform float wave_optical_detail : hint_range(0.0,1.0) = 0.52;
+uniform bool physical_spectrum = false;
+uniform float spectral_reference_depth : hint_range(0.08,3.0) = 0.67;
+uniform float spectral_wind : hint_range(0.0,1.0) = 0.52;
 uniform bool projected_planar = false;
 uniform mat4 mirror_view_projection;
 uniform bool geometry_mask_enabled = false;
@@ -159,6 +162,70 @@ vec2 spectrum_coords(vec2 p,float t) {
 	vec2 q = vec2(dot(p,vec2(axis.y,-axis.x)),dot(p,axis));
 	return q-vec2(0.0,t*current_velocity);
 }
+// Linear finite-depth gravity-capillary dispersion, SI units (m, s).
+// Reference depth is constant per water body: varying omega by pixel would
+// accumulate artificial phase gradients. The local solver handles bathymetry.
+float physical_omega(float k) {
+	return sqrt((9.81*k+0.000072*k*k*k)*tanh(k*max(0.08,spectral_reference_depth)));
+}
+// Returns height, derivative in cross-stream direction, derivative downstream.
+vec3 physical_band(vec2 q,vec2 k,float amplitude,float phase,float seconds,float footprint) {
+	float kn=length(k);
+	float omega=physical_omega(kn);
+	float angle=dot(q,k)-(omega+k.y*current_velocity)*seconds+phase;
+	float filter_weight=1.0-smoothstep(0.65,2.5,kn*footprint);
+	float a=amplitude*filter_weight;
+	return vec3(a*sin(angle),a*k*cos(angle));
+}
+vec3 physical_spectrum_sample(vec2 p,float seconds,float footprint,bool optical) {
+	vec2 axis=wave_axis();
+	vec2 q=vec2(dot(p,vec2(axis.y,-axis.x)),dot(p,axis));
+	vec3 h=physical_band(q,vec2(0.62,2.11),0.31,0.4,seconds,footprint);
+	h+=physical_band(q,vec2(-1.21,3.68),0.21,2.1,seconds,footprint);
+	h+=physical_band(q,vec2(2.74,1.33),0.16,4.5,seconds,footprint);
+	h+=physical_band(q,vec2(-4.22,2.73),0.11,1.6,seconds,footprint);
+	h+=physical_band(q,vec2(2.43,5.81),0.075,5.7,seconds,footprint);
+	h+=physical_band(q,vec2(-5.12,5.42),0.055,3.2,seconds,footprint);
+	if(optical){
+		// Short wind waves are optical normals only, not sub-grid displacement.
+		vec3 short_waves=physical_band(q,vec2(4.8,11.6),0.045,0.9,seconds,footprint);
+		short_waves+=physical_band(q,vec2(-8.2,14.3),0.028,2.8,seconds,footprint);
+		short_waves+=physical_band(q,vec2(12.9,22.4),0.012,4.8,seconds,footprint);
+		short_waves+=physical_band(q,vec2(-22.3,31.1),0.006,1.7,seconds,footprint);
+		h+=short_waves*mix(0.35,1.15,spectral_wind)*micro_strength;
+	}
+	// Exact smooth shoreline derivative for the rectangular domain.
+	float fade=shore_fade(p);
+	vec2 fade_grad=vec2(0.0);
+	if(bank_bounds.z>bank_bounds.x && bank_bounds.w>bank_bounds.y){
+		vec2 lo=p-bank_bounds.xy, hi=bank_bounds.zw-p, d=min(lo,hi);
+		float r=clamp((min(d.x,d.y)-0.24)/0.48,0.0,1.0);
+		float df=6.0*r*(1.0-r)/0.48;
+		fade_grad=d.x<d.y ? vec2(lo.x<hi.x ? df : -df,0.0) : vec2(0.0,lo.y<hi.y ? df : -df);
+	}
+	vec2 grad=(vec2(axis.y,-axis.x)*h.y+axis*h.z)*fade+h.x*fade_grad;
+	return vec3(h.x*fade,grad)*geometric_amplitude;
+}
+// Hessian of the four dominant gravity modes. World-axis rotation does not
+// change the determinant of the local sun-ray Jacobian.
+vec3 physical_curvature_band(vec2 q,vec2 k,float amplitude,float phase,float seconds,float footprint) {
+	float kn=length(k);
+	float theta=dot(q,k)-(physical_omega(kn)+k.y*current_velocity)*seconds+phase;
+	float a=-amplitude*sin(theta)*(1.0-smoothstep(0.65,2.5,kn*footprint));
+	return a*vec3(k.x*k.x,k.y*k.y,k.x*k.y);
+}
+float physical_focusing(vec2 p,float seconds,float depth,float footprint) {
+	vec2 axis=wave_axis();
+	vec2 q=vec2(dot(p,vec2(axis.y,-axis.x)),dot(p,axis));
+	vec3 curvature=physical_curvature_band(q,vec2(0.62,2.11),0.31,0.4,seconds,footprint);
+	curvature+=physical_curvature_band(q,vec2(-1.21,3.68),0.21,2.1,seconds,footprint);
+	curvature+=physical_curvature_band(q,vec2(2.74,1.33),0.16,4.5,seconds,footprint);
+	curvature+=physical_curvature_band(q,vec2(-4.22,2.73),0.11,1.6,seconds,footprint);
+	curvature*=geometric_amplitude*shore_fade(p);
+	float scale=depth*(1.0-1.0/water_ior);
+	float det=(1.0+scale*curvature.x)*(1.0+scale*curvature.y)-(scale*curvature.z)*(scale*curvature.z);
+	return clamp(1.0/max(0.65,det)-1.0,-0.25,0.42);
+}
 float spectral_height(vec2 q,float seconds,float detail) {
 	float h = sin(dot(q,vec2(0.62,2.11))-seconds*4.64)*0.38;
 	h += sin(dot(q,vec2(-1.21,3.68))-seconds*6.16)*0.24;
@@ -282,7 +349,7 @@ void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
 	if (NORMAL.y > 0.8) {
 		float seconds = diagnostic_time >= 0.0 ? diagnostic_time : TIME;
-		if (diagnostic_stage < 1 || diagnostic_stage > 3) { VERTEX.y += surface_height(wp.xz,seconds*flow_speed,0.0,seconds); }
+		if (diagnostic_stage < 1 || diagnostic_stage > 3) { VERTEX.y += physical_spectrum ? physical_spectrum_sample(wp.xz,seconds,0.0,false).x+(flow_simulation_enabled ? sample_flow(wp.xz).r : impact_height(wp.xz,seconds)+wake_height(wp.xz,seconds*flow_speed)) : surface_height(wp.xz,seconds*flow_speed,0.0,seconds); }
 	}
 	world_position = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
 }
@@ -294,7 +361,13 @@ void fragment() {
 	float detail = 1.0 - smoothstep(0.06, 0.30, footprint);
 	vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0,1.0,0.0,0.0)).xyz);
 	if (dot(NORMAL,up_view) < 0.8) { discard; }
-	vec2 slope = water_slope(p,t,detail,seconds)+rain_slope(p,seconds,footprint);
+	vec2 slope = physical_spectrum ? physical_spectrum_sample(p,seconds,footprint,true).yz+sample_flow(p).gb : water_slope(p,t,detail,seconds);
+	if (physical_spectrum && !flow_simulation_enabled) {
+		float e=0.035;
+		vec2 dx=vec2(e,0.0), dz=vec2(0.0,e);
+		slope+=vec2(impact_height(p+dx,seconds)+wake_height(p+dx,t)-impact_height(p-dx,seconds)-wake_height(p-dx,t),impact_height(p+dz,seconds)+wake_height(p+dz,t)-impact_height(p-dz,seconds)-wake_height(p-dz,t))/(2.0*e);
+	}
+	slope+=rain_slope(p,seconds,footprint);
 	// Mid-scale wind wavelets remain readable in the 640x360 camera.
 	// Attenuate each frequency according to its screen-space phase change.
 	vec2 axis_mid = wave_axis();
@@ -306,11 +379,12 @@ void fragment() {
 	float f2 = 1.0-smoothstep(0.65,2.6,fwidth(p2));
 	vec2 mid = vec2(0.26,0.96)*cos(p1)*0.09*f1+vec2(-0.63,0.78)*cos(p2)*0.055*f2;
 	float patch = 0.45+0.55*noise2(qmid*0.38+vec2(7.1,-t*0.08));
-	slope += (vec2(axis_mid.y,-axis_mid.x)*mid.x+axis_mid*mid.y)*patch*readable_ripples*shore_fade(p)*(PROJECTION_MATRIX[3][3]>0.5 ? 1.0 : 0.55);
+	if (!physical_spectrum) { slope += (vec2(axis_mid.y,-axis_mid.x)*mid.x+axis_mid*mid.y)*patch*readable_ripples*shore_fade(p)*(PROJECTION_MATRIX[3][3]>0.5 ? 1.0 : 0.55); }
 	if (diagnostic_stage >= 1 && diagnostic_stage <= 3) { slope = vec2(0.0); }
 	if (diagnostic_stage == 4) {
 		float e=0.045;
 		slope=vec2(wave_height(p+vec2(e,0),t,0.0)-wave_height(p-vec2(e,0),t,0.0),wave_height(p+vec2(0,e),t,0.0)-wave_height(p-vec2(0,e),t,0.0))/(2.0*e)*wave_strength;
+		if (physical_spectrum) { slope=physical_spectrum_sample(p,seconds,footprint,false).yz; }
 	}
 	vec3 n_world = normalize(vec3(-slope.x,1.0,-slope.y));
 	vec3 n = normalize((VIEW_MATRIX * vec4(n_world,0.0)).xyz);
@@ -439,6 +513,7 @@ void fragment() {
 	float jxz = focus_depth*(a*13.02-b*11.7-cc*11.13);
 	float determinant = jxx*jzz-jxz*jxz;
 	float focusing = clamp(1.0/max(0.42,abs(determinant))-1.0,-0.45,1.35);
+	if (physical_spectrum) { focusing=physical_focusing(entry,seconds,depth_at_hit,footprint); }
 	float incident_luma = dot(transmitted,vec3(0.2126,0.7152,0.0722));
 	// Approximate occlusion from the known cylindrical obstruction along the refracted sun ray.
 	float blocker = 0.0;
