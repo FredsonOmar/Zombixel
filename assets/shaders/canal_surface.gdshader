@@ -10,6 +10,9 @@ uniform float micro_strength : hint_range(0.0, 1.0) = 0.52;
 uniform float reflection_distortion : hint_range(0.0, 0.15) = 0.032;
 uniform float suspended_sediment : hint_range(0.0, 1.0) = 0.28;
 uniform float contact_foam_strength : hint_range(0.0, 1.0) = 0.65;
+uniform float caustic_strength : hint_range(0.0, 1.0) = 0.42;
+uniform float solar_glint_strength : hint_range(0.0, 1.0) = 0.45;
+uniform float mean_water_level = -0.3475;
 uniform vec2 current_direction = vec2(0.0, 1.0);
 uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
 uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
@@ -63,15 +66,30 @@ float shore_fade(vec2 p) {
 	vec2 d = min(p-bank_bounds.xy,bank_bounds.zw-p);
 	return smoothstep(0.24,0.72,min(d.x,d.y));
 }
+// Directional gravity-wave spectrum. Frequencies approximate sqrt(g*k),
+// with the shared artistic time scale applied by the caller.
+vec2 wave_axis() {
+	return normalize(current_direction+vec2(0.00001));
+}
+vec2 spectrum_coords(vec2 p,float t) {
+	vec2 axis = wave_axis();
+	vec2 q = vec2(dot(p,vec2(axis.y,-axis.x)),dot(p,axis));
+	return q-vec2(0.0,t*current_velocity);
+}
+float spectral_height(vec2 q,float seconds,float detail) {
+	float h = sin(dot(q,vec2(0.62,2.11))-seconds*4.64)*0.38;
+	h += sin(dot(q,vec2(-1.21,3.68))-seconds*6.16)*0.24;
+	h += sin(dot(q,vec2(2.74,1.33))-seconds*5.46)*0.16;
+	h += sin(dot(q,vec2(-4.22,2.73))-seconds*7.02)*0.10;
+	h += sin(dot(q,vec2(6.13,5.92))-seconds*9.15)*0.075*detail;
+	h += sin(dot(q,vec2(-8.39,7.63))-seconds*10.55)*0.045*detail;
+	return h;
+}
 float wave_height(vec2 p,float t,float detail) {
-	vec2 adv = p-normalize(current_direction+vec2(0.00001))*t*current_velocity;
-	vec2 q = p+vec2(noise2(adv*0.51),noise2(adv*0.47+17.0))*1.25;
-	float h = sin(dot(q,vec2(0.82,2.63))-t*1.8)*0.46
-		+ sin(dot(q,vec2(-2.17,1.41))-t*2.13)*0.28
-		+ sin(dot(q,vec2(3.83,4.91))-t*3.7)*0.16
-		+ sin(dot(q,vec2(-6.32,7.77))-t*4.8)*0.07*detail
-		+ sin(dot(q,vec2(9.13,3.71))-t*5.31)*0.03*detail;
-	return h * geometric_amplitude * shore_fade(p);
+	vec2 q = spectrum_coords(p,t);
+	float envelope = 0.75+0.48*noise2(q*0.29+vec2(4.2,-t*0.11));
+	vec2 warp = vec2(noise2(q*0.31),noise2(q*0.34+17.0))-0.5;
+	return spectral_height(q+warp*0.45,t*1.25,detail)*geometric_amplitude*envelope*shore_fade(p);
 }
 float impact_height(vec2 p,float now) {
 	float age = ripple_event.z;
@@ -169,13 +187,28 @@ void fragment() {
 	vec3 floor_world = (INV_VIEW_MATRIX * vec4(shifted,1.0)).xyz;
 	float blur = clamp(thickness*turbidity*2.0,0.0,2.5);
 	vec3 transmitted = textureLod(scene_color,refracted_uv,blur).rgb;
-	// Approximate focused light on shallow submerged surfaces, attenuated with depth.
-	vec2 cp = floor_world.xz * 4.2;
-	vec2 warp = vec2(noise2(cp*0.43+t*0.24),noise2(cp*0.37-t*0.21))*2.3;
-	float c1 = sin(cp.x+warp.x+sin(cp.y*0.73-t)*1.5);
-	float c2 = sin(cp.y+warp.y+sin(cp.x*0.59+t)*1.7);
-	float caustic = pow(clamp(1.0-abs(c1+c2)*0.82,0.0,1.0),11.0);
-	transmitted *= 1.0 + caustic * 0.32 * exp(-thickness*2.2) * detail;
+	// Light focusing from the Jacobian of a refracted sun-ray map.
+	// A small independent optical spectrum avoids repeating bright painted lines.
+	float depth_at_hit = clamp(mean_water_level-floor_world.y,0.0,2.0);
+	vec3 sun_dir = normalize(sun_direction);
+	vec3 flat_ray = refract(-sun_dir,vec3(0.0,1.0,0.0),1.0/water_ior);
+	vec2 entry = floor_world.xz-flat_ray.xz*depth_at_hit/max(0.2,-flat_ray.y);
+	vec2 c = spectrum_coords(entry,t);
+	float focus_depth = depth_at_hit*0.58;
+	float ph1 = dot(c,vec2(3.1,4.2))-t*3.9;
+	float ph2 = dot(c,vec2(-4.5,2.6))-t*4.5;
+	float ph3 = dot(c,vec2(2.1,-5.3))-t*4.1;
+	float a = sin(ph1)*0.018;
+	float b = sin(ph2)*0.014;
+	float cc = sin(ph3)*0.009;
+	float jxx = 1.0+focus_depth*(a*9.61+b*20.25+cc*4.41);
+	float jzz = 1.0+focus_depth*(a*17.64+b*6.76+cc*28.09);
+	float jxz = focus_depth*(a*13.02-b*11.7-cc*11.13);
+	float determinant = jxx*jzz-jxz*jxz;
+	float focusing = clamp(1.0/max(0.42,abs(determinant))-1.0,-0.45,1.35);
+	float incident_luma = dot(transmitted,vec3(0.2126,0.7152,0.0722));
+	float sun_access = smoothstep(0.035,0.23,incident_luma)*max(0.0,sun_dir.y);
+	transmitted *= 1.0+focusing*caustic_strength*sun_access*exp(-depth_at_hit*1.6)*detail;
 	// Depth-dependent suspended particles and a gradual transition from transparent shallows.
 	vec2 sediment_uv = floor_world.xz*0.72-vec2(0.0,t*0.12);
 	float sediment = noise2(sediment_uv)*0.6+noise2(sediment_uv*2.13+9.0)*0.4;
@@ -183,8 +216,11 @@ void fragment() {
 	vec3 transmission = exp(-extinction*thickness);
 	// The opaque scene already contains its shadows; attenuate in-scattered light in dark regions.
 	float bottom_luma = dot(transmitted,vec3(0.2126,0.7152,0.0722));
-	float ambient_scatter = mix(0.68,1.0,smoothstep(0.025,0.28,bottom_luma));
-	vec3 water = transmitted * transmission + scatter_color.rgb * (vec3(1.0)-transmission)*ambient_scatter;
+	float ambient_scatter = mix(0.48,1.0,smoothstep(0.025,0.28,bottom_luma));
+	// Single-scattering approximation integrated over the water segment.
+	vec3 scatter = scatter_color.rgb*(vec3(1.0)-transmission)*ambient_scatter;
+	float sun_phase = 0.65+0.35*max(0.0,dot(-ray_world_down,sun_dir));
+	vec3 water = transmitted*transmission+scatter*sun_phase;
 
 	vec3 ray = reflect(-eye,n);
 	vec3 ray_world = normalize((INV_VIEW_MATRIX * vec4(ray,0.0)).xyz);
@@ -227,7 +263,7 @@ void fragment() {
 	float fresnel = 0.5*(rs*rs+rp*rp);
 	vec3 result = mix(water,reflection,fresnel);
 	float alignment = max(0.0,dot(ray_world,normalize(sun_direction)));
-	float alpha = max(0.035,roughness);
+	float alpha = max(0.035,roughness+0.018*noise2(p*0.67-t*0.14));
 	// GGX lobe, with footprint-based roughness broadening to suppress sparkles.
 	vec3 light_view = normalize((VIEW_MATRIX*vec4(normalize(sun_direction),0.0)).xyz);
 	vec3 h = normalize(light_view+eye);
@@ -243,7 +279,7 @@ void fragment() {
 	float f = 0.0204+0.9796*pow(1.0-vh,5.0);
 	float radiance = d*g*f/(4.0*nv+0.0001);
 	float glint = (0.16*radiance/(0.16+radiance))*nl;
-	result += vec3(1.0,0.91,0.73)*(glint*0.72+pow(alignment,220.0)*0.022)*sun_strength;
+	result += vec3(1.0,0.94,0.83)*(glint*0.72+pow(alignment,220.0)*0.022)*sun_strength*solar_glint_strength;
 
 	// Sparse, advected patches of foam only where water contacts a bank.
 	float foam = 0.0;
