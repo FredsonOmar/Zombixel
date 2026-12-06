@@ -45,7 +45,7 @@ anchor_right = 0.25
 offset_left = -80.0
 offset_top = 8.0
 offset_right = 80.0
-text = "V18 - espuma transportada"
+text = "V19 - luz subaquatica"
 horizontal_alignment = 1
 
 [node name="After" type="Label" parent="Legend"]
@@ -54,5 +54,5 @@ anchor_right = 0.75
 offset_left = -80.0
 offset_top = 8.0
 offset_right = 80.0
-text = "V19 - luz subaquatica"
+text = "V20 - leito e margens"
 horizontal_alignment = 1

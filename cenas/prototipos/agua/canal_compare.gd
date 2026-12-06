@@ -1,13 +1,17 @@
 extends Node3D
 ## Isolated visual comparison; no campaign state or gameplay changes.
 const WATER := preload("res://assets/materials/canal_surface.tres")
-const WATER_V18 := preload("res://cenas/prototipos/agua/canal_v18.gdshader")
+const WATER_V19 := preload("res://cenas/prototipos/agua/canal_v19.gdshader")
+const BANK_V20 := preload("res://cenas/prototipos/agua/canal_bank_v20.gdshader")
+const BED_V20 := preload("res://cenas/prototipos/agua/canal_bed_v20.gdshader")
+const STONE_V20 := preload("res://cenas/prototipos/agua/canal_stone_v20.gdshader")
+const SHORE_V20 := preload("res://cenas/prototipos/agua/canal_shore_v20.gdshader")
 const ATMOSPHERE := preload("res://cenas/prototipos/agua/canal_atmosphere.gdshader")
 const BED_SHADER := preload("res://cenas/prototipos/agua/canal_bed.gdshader")
 const GRAVEL_ALBEDO := preload("res://assets/residential_quality/textures/gravel/gravel_diff_1k.jpg")
 const GRAVEL_NORMAL := preload("res://assets/residential_quality/textures/gravel/gravel_nor_gl_1k.jpg")
-var _v19_surfaces: Array[MeshInstance3D] = []
-var _v19_origin := Vector3.ZERO
+var _v20_surfaces: Array[MeshInstance3D] = []
+var _v20_origin := Vector3.ZERO
 var _impact_pos := Vector2.ZERO
 var _impact_age := -1.0
 const BANK_SHADER := preload("res://cenas/prototipos/agua/canal_bank.gdshader")
@@ -56,12 +60,13 @@ func _ready() -> void:
 	WATER.set_shader_parameter("sun_direction", $Sun.global_basis.z.normalized())
 	WATER.set_shader_parameter("sun_strength", $Sun.light_energy * 0.9)
 	var old_water := ShaderMaterial.new()
-	old_water.shader = WATER_V18
-	# Preserve V18 defaults and shared base material overrides.
+	old_water.shader = WATER_V19
+	# Preserve V19 water optics and shared base material overrides.
 	for key: String in ["absorption","scatter_color","flow_speed","wave_strength","refraction_strength","foam_strength","turbidity","suspended_sediment","contact_foam_strength","caustic_strength","roughness","reflection_softness","reflection_distortion","geometric_amplitude","sediment_strength","micro_strength"]:
 		old_water.set_shader_parameter(key,WATER.get_shader_parameter(key))
 	_old_water = old_water
 	old_water.set_shader_parameter("physical_spectrum",true)
+	old_water.set_shader_parameter("integrated_underwater_light",true)
 	old_water.set_shader_parameter("transported_foam",not _legacy_solver)
 	old_water.set_shader_parameter("spectral_reference_depth",0.6725)
 	old_water.set_shader_parameter("sun_direction", $Sun.global_basis.z.normalized())
@@ -69,9 +74,15 @@ func _ready() -> void:
 	var right := Vector3(1.0, 0.0, -1.0).normalized()
 	_left_origin = -right * 8.5
 	_build_channel(_left_origin, old_water, concrete, ground)
-	_v19_origin = right * 8.5
-	_build_channel(_v19_origin, WATER, concrete, ground)
-	var center := Vector2(_v19_origin.x, _v19_origin.z)
+	_v20_origin = right * 8.5
+	var detailed_bank := ShaderMaterial.new()
+	detailed_bank.shader = BANK_V20
+	var texture_root := "res://assets/residential_quality/textures/dirty_concrete/dirty_concrete"
+	detailed_bank.set_shader_parameter("concrete_albedo",load(texture_root+"_diff_1k.jpg"))
+	detailed_bank.set_shader_parameter("concrete_normal",load(texture_root+"_nor_gl_1k.jpg"))
+	detailed_bank.set_shader_parameter("concrete_roughness",load(texture_root+"_rough_1k.jpg"))
+	_build_channel(_v20_origin, WATER, detailed_bank, ground)
+	var center := Vector2(_v20_origin.x, _v20_origin.z)
 	_sim = solver.new(Rect2(center-Vector2(4,8), Vector2(8,16)), center+Vector2(-0.55,-1.6), 0.42,true) if _legacy_solver else FLOW_SIM.new(Rect2(center-Vector2(4,8), Vector2(8,16)), center+Vector2(-0.55,-1.6), 0.42,true,true)
 	WATER.set_shader_parameter("spectral_reference_depth",float(_sim.depth_diagnostics().center_depth))
 	WATER.set_shader_parameter("flow_field", _sim.texture)
@@ -102,7 +113,7 @@ func _ready() -> void:
 		ground.albedo_texture = load("res://assets/residential_quality/textures/grass_path_2/grass_path_2_diff_1k.jpg")
 		ground.uv1_scale = Vector3(3.0,3.0,3.0)
 		ground.albedo_color = Color(0.74,0.78,0.63)
-		if not _build_landscape(_left_origin) or not _build_landscape(_v19_origin):
+		if not _build_landscape(_left_origin) or not _build_landscape(_v20_origin):
 			push_error("Landscape asset missing")
 			get_tree().quit(1)
 			return
@@ -132,7 +143,7 @@ func _ready() -> void:
 			push_error("Could not load campaign footbridge")
 			get_tree().quit(1)
 			return
-		for origin: Vector3 in [-right * 8.5, _v19_origin]:
+		for origin: Vector3 in [-right * 8.5, _v20_origin]:
 			var bridge := bridge_scene.instantiate() as Node3D
 			add_child(bridge)
 			bridge.position = origin + Vector3(0.0, 0.0, 2.8)
@@ -141,14 +152,14 @@ func _ready() -> void:
 		args.erase("--bridge")
 	if "--lowangle" in args:
 		$Camera.projection = Camera3D.PROJECTION_PERSPECTIVE
-		$Camera.position = _v19_origin + Vector3(2.2, 1.6, 8.9)
-		$Camera.look_at(_v19_origin + Vector3(0, -0.18, -2.2), Vector3.UP)
+		$Camera.position = _v20_origin + Vector3(2.2, 1.6, 8.9)
+		$Camera.look_at(_v20_origin + Vector3(0, -0.18, -2.2), Vector3.UP)
 		$Camera.fov = 52.0
 		$Legend.hide()
 		args.erase("--lowangle")
 	if "--closeup" in args:
-		$Camera.position = _v19_origin + Vector3(10, 16, 10)
-		$Camera.look_at(_v19_origin, Vector3.UP)
+		$Camera.position = _v20_origin + Vector3(10, 16, 10)
+		$Camera.look_at(_v20_origin, Vector3.UP)
 		$Camera.size = 12.5
 		$Legend.hide()
 		args.erase("--closeup")
@@ -208,7 +219,7 @@ func _ready() -> void:
 		$WorldEnvironment.environment.ssr_enabled = false
 		WATER.set_shader_parameter("diagnostic_time",2.0)
 		WATER.set_shader_parameter("flow_simulation_enabled",false)
-		for surface in _v19_surfaces:
+		for surface in _v20_surfaces:
 			surface.set_instance_shader_parameter("obstacle",Vector4.ZERO)
 		_old_water.set_shader_parameter("diagnostic_time",2.0)
 		_old_water.set_shader_parameter("flow_simulation_enabled",false)
@@ -254,13 +265,13 @@ func _ready() -> void:
 		await _temporal_check(args[idx+1], "--baseline" in args, "--moving-camera" in args)
 		return
 	if "--benchmark" in args:
-		if "--v18-only" in args:
-			for surface in _v19_surfaces:
+		if "--v19-only" in args:
+			for surface in _v20_surfaces:
 				surface.material_override = _old_water
 			# Keep the right domain's actual data independent from the left domain.
 			var baseline := _old_water.duplicate() as ShaderMaterial
 			baseline.set_shader_parameter("flow_field",_sim.texture)
-			for surface in _v19_surfaces:
+			for surface in _v20_surfaces:
 				surface.material_override = baseline
 		for i in range(30):
 			await RenderingServer.frame_post_draw
@@ -288,7 +299,7 @@ func _ready() -> void:
 		WATER.set_shader_parameter("diagnostic_stage",12)
 		args.erase("--foam-field")
 	if "--impact" in args:
-		_trigger_impact(Vector2(_v19_origin.x, _v19_origin.z))
+		_trigger_impact(Vector2(_v20_origin.x, _v20_origin.z))
 		args.erase("--impact")
 	if args.size() >= 2 and args[0] == "--capture":
 		for path: String in args.slice(1):
@@ -416,7 +427,7 @@ func _trigger_impact(at: Vector2) -> void:
 	_impact_age = 0.0
 	if _sim != null:
 		_sim.impact(at)
-		var corresponding := at+Vector2(_left_origin.x-_v19_origin.x,_left_origin.z-_v19_origin.z)
+		var corresponding := at+Vector2(_left_origin.x-_v20_origin.x,_left_origin.z-_v20_origin.z)
 		_old_sim.impact(corresponding)
 		_splashes.burst(at,1.25,Vector2.ZERO,48)
 		_left_splashes.burst(corresponding,1.25,Vector2.ZERO,48)
@@ -460,7 +471,7 @@ func _process(delta: float) -> void:
 	if _impact_age < 0.0:
 		return
 	_impact_age += delta
-	for surface in _v19_surfaces:
+	for surface in _v20_surfaces:
 		surface.set_instance_shader_parameter("ripple_event", Vector4(_impact_pos.x, _impact_pos.y, _impact_age, 1.0))
 	if _impact_age > 5.0:
 		_impact_age = -1.0
@@ -468,7 +479,7 @@ func _process(delta: float) -> void:
 func _build_logs() -> void:
 	var wood := _material(Color("604535"))
 	wood.roughness = 0.88
-	for origin: Vector3 in [_left_origin,_v19_origin]:
+	for origin: Vector3 in [_left_origin,_v20_origin]:
 		var body := MeshInstance3D.new()
 		var log_mesh := CylinderMesh.new()
 		log_mesh.top_radius = 0.17
@@ -482,7 +493,7 @@ func _build_logs() -> void:
 		body.layers = 3
 		add_child(body)
 		_logs.append(body)
-	_last_contact = Vector2(_v19_origin.x+1.4,_v19_origin.z-3.7)
+	_last_contact = Vector2(_v20_origin.x+1.4,_v20_origin.z-3.7)
 
 func _step_interaction(dt: float) -> void:
 	_motion_time += dt
@@ -491,23 +502,23 @@ func _step_interaction(dt: float) -> void:
 		var z := -3.7+3.4*(1.0-cos(_motion_time*0.54))
 		var x := 1.4+0.22*sin(_motion_time*0.86)
 		for i in range(2):
-			var origin := _left_origin if i == 0 else _v19_origin
+			var origin := _left_origin if i == 0 else _v20_origin
 			_logs[i].position = origin+Vector3(x,-0.28+sin(_motion_time*3.5)*0.013,z)
 			_logs[i].rotation.x = sin(_motion_time*2.3)*0.045
-		var contact := Vector2(_v19_origin.x+x,_v19_origin.z+z)
+		var contact := Vector2(_v20_origin.x+x,_v20_origin.z+z)
 		var velocity := (contact-_last_contact)/dt
 		_sim.moving_contact(contact,velocity,0.35,dt)
-		_old_sim.moving_contact(contact+Vector2(_left_origin.x-_v19_origin.x,_left_origin.z-_v19_origin.z),velocity,0.35,dt)
+		_old_sim.moving_contact(contact+Vector2(_left_origin.x-_v20_origin.x,_left_origin.z-_v20_origin.z),velocity,0.35,dt)
 		if velocity.length() > 0.7 and int(_motion_time*30.0)%5 == 0:
 			_splashes.burst(contact+velocity.normalized()*0.25,0.55,velocity,5)
-			_left_splashes.burst(contact+velocity.normalized()*0.25+Vector2(_left_origin.x-_v19_origin.x,_left_origin.z-_v19_origin.z),0.55,velocity,5)
+			_left_splashes.burst(contact+velocity.normalized()*0.25+Vector2(_left_origin.x-_v20_origin.x,_left_origin.z-_v20_origin.z),0.55,velocity,5)
 		_last_contact = contact
 	var hits: Array[Vector2] = _splashes.step(dt)
 	_left_splashes.step(dt)
 	# Secondary surface impacts are deliberately capped per step.
 	for i in range(mini(hits.size(),6)):
 		_sim.impact(hits[i],0.045)
-		_old_sim.impact(hits[i]+Vector2(_left_origin.x-_v19_origin.x,_left_origin.z-_v19_origin.z),0.045)
+		_old_sim.impact(hits[i]+Vector2(_left_origin.x-_v20_origin.x,_left_origin.z-_v20_origin.z),0.045)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -515,7 +526,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var ray_origin := camera.project_ray_origin(event.position)
 		var ray_dir := camera.project_ray_normal(event.position)
 		var hit: Variant = Plane(Vector3.UP, -0.3475).intersects_ray(ray_origin, ray_dir)
-		if hit is Vector3 and abs(hit.x - _v19_origin.x) < 3.7 and abs(hit.z - _v19_origin.z) < 7.7:
+		if hit is Vector3 and abs(hit.x - _v20_origin.x) < 3.7 and abs(hit.z - _v20_origin.z) < 7.7:
 			_trigger_impact(Vector2(hit.x, hit.z))
 
 func _material(color: Color) -> StandardMaterial3D:
@@ -548,8 +559,8 @@ func _build_channel(origin: Vector3, water: Material, concrete: Material, ground
 		surface.extra_cull_margin = 0.15
 		surface.set_instance_shader_parameter("bank_bounds", bounds)
 		if water == WATER:
-			_v19_surfaces.append(surface)
-			surface.set_instance_shader_parameter("optical_pier",Vector4(0.35,0.35,-0.65,0.75))
+			_v20_surfaces.append(surface)
+		surface.set_instance_shader_parameter("optical_pier",Vector4(0.35,0.35,-0.65,0.75))
 		surface.set_instance_shader_parameter("obstacle", Vector4(origin.x - 0.55, origin.z - 1.6, 0.42, 1.0))
 	# Identical pier/obstacles and above-water structures in both samples.
 	var pier := _box(origin + Vector3(-0.55, 0.05, -1.6), Vector3(0.7, 1.4, 0.7), concrete)
@@ -561,10 +572,21 @@ func _build_channel(origin: Vector3, water: Material, concrete: Material, ground
 	var rail := _box(origin + Vector3(-4.65, 0.98, 0.0), Vector3(0.12, 0.12, 9.0), post_mat)
 	rail.layers = 3
 	var sediment := ShaderMaterial.new()
-	sediment.shader = BED_SHADER
+	var enhanced := water == WATER
+	sediment.shader = BED_V20 if enhanced else BED_SHADER
+	if enhanced:
+		sediment.set_shader_parameter("gravel_rough",load("res://assets/residential_quality/textures/gravel/gravel_rough_1k.jpg"))
 	sediment.set_shader_parameter("gravel_albedo",GRAVEL_ALBEDO)
 	sediment.set_shader_parameter("gravel_normal",GRAVEL_NORMAL)
-	_build_bed(origin,sediment)
+	_build_bed(origin,sediment,enhanced)
+	var wet_stone := ShaderMaterial.new()
+	wet_stone.shader = STONE_V20
+	wet_stone.set_shader_parameter("stone_albedo",GRAVEL_ALBEDO)
+	wet_stone.set_shader_parameter("stone_normal",GRAVEL_NORMAL)
+	var variants: Array[ArrayMesh] = []
+	if enhanced:
+		for variant in range(6):
+			variants.append(_irregular_stone(variant))
 	# Identical submerged gravel and shallows in both specimens.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2203
@@ -585,10 +607,43 @@ func _build_channel(origin: Vector3, water: Material, concrete: Material, ground
 		pebble.mesh = rounded
 		pebble.scale = Vector3(rng.randf_range(0.7,1.35),rng.randf_range(0.30,0.58),rng.randf_range(0.65,1.4))
 		pebble.rotation.y = rng.randf_range(0.0, TAU)
+		if enhanced:
+			pebble.mesh = variants[i%variants.size()]
+			pebble.scale *= Vector3(s, s*1.12, s)
+			pebble.material_override = wet_stone
+			pebble.set_instance_shader_parameter("stone_tint",stone.albedo_color)
+			# Bury the base into the lecho rather than floating above it.
+			pebble.position.y = _bed_height(x,z)+s*0.035
+			if pebble.position.y+pebble.scale.y*0.63 > WATER_LEVEL:
+				_add_stone_reflection(pebble)
+	var shore: Material = ground
+	if enhanced:
+		var shore_material := ShaderMaterial.new()
+		shore_material.shader = SHORE_V20
+		shore_material.set_shader_parameter("grass_albedo",load("res://assets/residential_quality/textures/grass_path_2/grass_path_2_diff_1k.jpg"))
+		shore_material.set_shader_parameter("gravel_albedo",GRAVEL_ALBEDO)
+		shore = shore_material
+		# A few larger embedded stones rise through the waterline in the shallow shelf.
+		for j in range(12):
+			var side := -1.0 if j%2==0 else 1.0
+			var x := side*rng.randf_range(3.36,3.55)
+			var z := -6.7+float(j/2)*2.45+rng.randf_range(-0.25,0.25)
+			var rock := MeshInstance3D.new()
+			rock.mesh = variants[j%variants.size()]
+			rock.material_override = wet_stone
+			rock.position = origin+Vector3(x,_bed_height(x,z)+0.045,z)
+			rock.scale = Vector3(rng.randf_range(0.28,0.44),rng.randf_range(0.25,0.38),rng.randf_range(0.26,0.48))
+			rock.rotation.y = rng.randf_range(0.0,TAU)
+			add_child(rock)
+			rock.set_instance_shader_parameter("stone_tint",Color("867a65").lerp(Color("514f47"),rng.randf()))
+			_add_stone_reflection(rock)
 	for side: float in [-1.0, 1.0]:
 		var bank := _box(origin + Vector3(side * 3.88, -0.34, 0.0), Vector3(0.24, 0.66, 16.0), concrete)
 		bank.layers = 3
-		_box(origin + Vector3(side * 4.9, -0.12, 0.0), Vector3(1.8, 0.24, 16.0), ground)
+		var strip := _box(origin + Vector3(side * 4.9, -0.12, 0.0), Vector3(1.8, 0.24, 16.0), shore)
+		if enhanced:
+			strip.set_instance_shader_parameter("channel_center_x",origin.x)
+			strip.layers = 3
 
 func _bed_height(x: float,z: float) -> float:
 	# Continuous shelf, no hard step at the edge. Both specimens share this relief.
@@ -597,7 +652,7 @@ func _bed_height(x: float,z: float) -> float:
 	var ripples := sin(x*2.5+sin(z*0.7))*0.028+sin(z*1.91+x*0.8)*0.018
 	return lerpf(-0.43,-1.02,deep)+ripples*deep
 
-func _build_bed(origin: Vector3,material: Material) -> void:
+func _build_bed(origin: Vector3,material: Material, enhanced: bool = false) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for iz in range(80):
@@ -618,6 +673,8 @@ func _build_bed(origin: Vector3,material: Material) -> void:
 	bed.mesh = st.commit()
 	bed.material_override = material
 	bed.position = origin
+	if enhanced:
+		bed.set_instance_shader_parameter("bed_origin",Vector2(origin.x,origin.z))
 	add_child(bed)
 
 func _set_weather(overcast: bool) -> void:
@@ -766,7 +823,7 @@ func _check_mirror_projection() -> bool:
 			var main_size := get_viewport().get_visible_rect().size
 			var mirror_size := Vector2(_reflection.size)
 			for p: Vector3 in [Vector3(0,1.2,0),Vector3(1,0.1,-2),Vector3(-1,2,2),Vector3(3,WATER_LEVEL,1),Vector3(12,3,-3)]:
-				p += Vector3(_v19_origin.x,0,_v19_origin.z)
+				p += Vector3(_v20_origin.x,0,_v20_origin.z)
 				var reflected := Vector3(p.x,2.0*WATER_LEVEL-p.y,p.z)
 				var a := camera.unproject_position(reflected)/main_size
 				var b := _mirror_camera.unproject_position(p)/mirror_size
@@ -819,7 +876,7 @@ func _temporal_check(path: String, baseline: bool, moving_camera: bool = false) 
 	if baseline:
 		active = _old_water.duplicate() as ShaderMaterial
 		active.set_shader_parameter("flow_field",_sim.texture)
-		for surface in _v19_surfaces:
+		for surface in _v20_surfaces:
 			surface.material_override = active
 	var file := FileAccess.open(path,FileAccess.WRITE)
 	if file == null:
@@ -865,3 +922,40 @@ func _temporal_check(path: String, baseline: bool, moving_camera: bool = false) 
 	file.close()
 	print("TEMPORAL CHECK frames=300 samples_per_frame=",sample_count," baseline=",baseline," moving_camera=",moving_camera)
 	get_tree().quit(0)
+
+# Six reusable irregular rock meshes: deform a unit sphere, recompute normals.
+# All original placements, sizes, rotations and random sequence remain identical.
+func _irregular_stone(variant: int) -> ArrayMesh:
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.5
+	sphere.height = 1.0
+	sphere.radial_segments = 16
+	sphere.rings = 8
+	var arrays := sphere.get_mesh_arrays()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	for i in range(vertices.size()):
+		var p := vertices[i]
+		var d := p.normalized()
+		var phase := float(variant)*1.73
+		var shape := 1.0+0.13*sin(d.x*5.1+d.y*3.3+phase)*sin(d.z*4.7-phase)+0.08*cos(d.z*8.4-d.x*3.7+phase)
+		vertices[i] = p*shape
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	var st := SurfaceTool.new()
+	st.create_from(mesh,0)
+	st.generate_normals()
+	return st.commit()
+
+# Only the reflected camera sees this proxy; the stone shader discards submerged
+# fragments in that pass, including when a mesh straddles the waterline.
+func _add_stone_reflection(stone: MeshInstance3D) -> void:
+	var proxy := MeshInstance3D.new()
+	proxy.mesh = stone.mesh
+	proxy.material_override = stone.material_override
+	proxy.layers = 2
+	proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(proxy)
+	proxy.transform = stone.transform
+	proxy.set_instance_shader_parameter("stone_tint",stone.get_instance_shader_parameter("stone_tint"))
+	proxy.set_instance_shader_parameter("reflection_proxy",1)
