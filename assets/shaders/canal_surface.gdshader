@@ -31,7 +31,14 @@ uniform sampler2D geometry_reflection : repeat_disable, filter_linear;
 uniform vec4 cloud_light : source_color = vec4(0.94,0.95,0.91,1.0);
 uniform vec4 cloud_shadow : source_color = vec4(0.46,0.55,0.65,1.0);
 uniform float cloud_cover = 0.57;
-uniform float readable_ripples : hint_range(0.0,1.0) = 0.64;
+uniform float readable_ripples : hint_range(0.0,1.0) = 0.20;
+uniform bool projected_planar = false;
+uniform mat4 mirror_view_projection;
+uniform bool geometry_mask_enabled = false;
+uniform int diagnostic_stage = 0; // 1 mirror, 2 flat Fresnel, 3 refraction, 4 macro, 5 normals, 6 full, 7 normals RGB, 8 confidence
+uniform float diagnostic_time = -1.0;
+uniform float max_refraction_pixels = 4.0; // logical 640x360
+uniform float max_reflection_pixels = 5.0;
 uniform vec2 current_direction = vec2(0.0, 1.0);
 uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
 uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
@@ -252,18 +259,20 @@ vec2 rain_slope(vec2 p,float seconds,float footprint) {
 void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
 	if (NORMAL.y > 0.8) {
-		VERTEX.y += surface_height(wp.xz,TIME*flow_speed,0.0,TIME);
+		float seconds = diagnostic_time >= 0.0 ? diagnostic_time : TIME;
+		if (diagnostic_stage < 1 || diagnostic_stage > 3) { VERTEX.y += surface_height(wp.xz,seconds*flow_speed,0.0,seconds); }
 	}
 	world_position = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
 }
 void fragment() {
 	vec2 p = world_position.xz;
-	float t = TIME * flow_speed;
+	float seconds = diagnostic_time >= 0.0 ? diagnostic_time : TIME;
+	float t = seconds * flow_speed;
 	float footprint = max(length(dFdx(p)), length(dFdy(p)));
 	float detail = 1.0 - smoothstep(0.06, 0.30, footprint);
 	vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0,1.0,0.0,0.0)).xyz);
 	if (dot(NORMAL,up_view) < 0.8) { discard; }
-	vec2 slope = water_slope(p,t,detail,TIME)+rain_slope(p,TIME,footprint);
+	vec2 slope = water_slope(p,t,detail,seconds)+rain_slope(p,seconds,footprint);
 	// Mid-scale wind wavelets remain readable in the 640x360 camera.
 	// Attenuate each frequency according to its screen-space phase change.
 	vec2 axis_mid = wave_axis();
@@ -276,6 +285,11 @@ void fragment() {
 	vec2 mid = vec2(0.26,0.96)*cos(p1)*0.09*f1+vec2(-0.63,0.78)*cos(p2)*0.055*f2;
 	float patch = 0.45+0.55*noise2(qmid*0.38+vec2(7.1,-t*0.08));
 	slope += (vec2(axis_mid.y,-axis_mid.x)*mid.x+axis_mid*mid.y)*patch*readable_ripples*shore_fade(p)*(PROJECTION_MATRIX[3][3]>0.5 ? 1.0 : 0.55);
+	if (diagnostic_stage >= 1 && diagnostic_stage <= 3) { slope = vec2(0.0); }
+	if (diagnostic_stage == 4) {
+		float e=0.045;
+		slope=vec2(wave_height(p+vec2(e,0),t,0.0)-wave_height(p-vec2(e,0),t,0.0),wave_height(p+vec2(0,e),t,0.0)-wave_height(p-vec2(0,e),t,0.0))/(2.0*e)*wave_strength;
+	}
 	vec3 n_world = normalize(vec3(-slope.x,1.0,-slope.y));
 	vec3 n = normalize((VIEW_MATRIX * vec4(n_world,0.0)).xyz);
 	// Orthographic rays are parallel; perspective rays converge at the camera.
@@ -351,15 +365,22 @@ void fragment() {
 	vec2 sample_dist = min(refracted_uv,vec2(1.0)-refracted_uv);
 	float edge_weight = smoothstep(0.005,0.075,min(min(edge_dist.x,edge_dist.y),min(sample_dist.x,sample_dist.y)));
 	// Reject highly elongated samples at grazing angles; the screen buffer lacks hidden geometry.
+	// Limit distortion in logical pixels, independently of actual render resolution.
+	vec2 logical_size = vec2(640.0,360.0);
+	vec2 offset_px = (refracted_uv-SCREEN_UV)*logical_size;
+	float offset_len = length(offset_px);
+	refracted_uv = SCREEN_UV + offset_px*min(1.0,max_refraction_pixels/max(offset_len,0.001))/logical_size;
+	if (diagnostic_stage == 1 || diagnostic_stage == 2) { refracted_uv = SCREEN_UV; }
+	shifted = reconstruct(refracted_uv,textureLod(scene_depth,refracted_uv,0.0).r,INV_PROJECTION_MATRIX);
 	float shift_magnitude = length(refracted_uv-SCREEN_UV);
 	float depth_jump = abs(shifted.z-bottom.z);
 	float confidence = (1.0-smoothstep(0.035,0.105,shift_magnitude))*(1.0-0.82*smoothstep(0.22,0.85,depth_jump));
 	edge_weight *= confidence;
-	if (edge_weight < 0.999) {
+	{ // Revalidate even when confidence is one: the pixel cap can cross a silhouette.
 		vec2 safe_uv = mix(SCREEN_UV,refracted_uv,edge_weight);
 		vec3 safe_hit = reconstruct(safe_uv,textureLod(scene_depth,safe_uv,0.0).r,INV_PROJECTION_MATRIX);
 		vec3 safe_world = (INV_VIEW_MATRIX*vec4(safe_hit,1.0)).xyz;
-		if (safe_hit.z < surface.z-0.006 && safe_world.y < mean_water_level+0.012) {
+		if (safe_hit.z < surface.z-0.006 && safe_world.y < mean_water_level+0.012 && (!has_bounds || (all(greaterThan(safe_world.xz,bank_bounds.xy)) && all(lessThan(safe_world.xz,bank_bounds.zw))))) {
 			refracted_uv = safe_uv;
 			shifted = safe_hit;
 		} else {
@@ -407,7 +428,11 @@ void fragment() {
 		blocker = (1.0-smoothstep(obstacle.z*0.70,obstacle.z+0.09,distance))*shadow_density;
 	}
 	float sun_access = smoothstep(0.035,0.23,incident_luma)*max(0.0,sun_dir.y)*clamp(sun_strength,0.0,1.0)*(1.0-blocker);
-	transmitted *= 1.0+focusing*caustic_strength*sun_access*exp(-depth_at_hit*1.6)*detail;
+	// Preserve the original intensity only in the isolated diagnostic.
+	float caustic_weight = caustic_strength*0.85;
+	if (diagnostic_stage >= 1 && diagnostic_stage <= 5 || diagnostic_stage == 10 || diagnostic_stage == 11) { caustic_weight = 0.0; }
+	if (diagnostic_stage == 9) { caustic_weight = caustic_strength; }
+	transmitted *= 1.0+focusing*caustic_weight*sun_access*exp(-depth_at_hit*1.6)*detail;
 	// Depth-dependent suspended particles and a gradual transition from transparent shallows.
 	vec2 sediment_uv = floor_world.xz*0.72-vec2(0.0,t*0.12);
 	float sediment = noise2(sediment_uv)*0.6+noise2(sediment_uv*2.13+9.0)*0.4;
@@ -434,9 +459,16 @@ void fragment() {
 	if (planar_enabled) {
 		// The reflected camera has opposite handedness along screen X.
 		vec2 uv = vec2(1.0-SCREEN_UV.x,SCREEN_UV.y);
+		if (projected_planar) {
+			vec4 clip = mirror_view_projection * vec4(world_position.x,mean_water_level,world_position.z,1.0);
+			uv = vec2(clip.x,-clip.y)/max(clip.w,0.00001)*0.5+0.5;
+		}
 		vec2 perturb = n.xy-up_view.xy;
 		float grazing = 1.0-clamp(dot(eye,up_view),0.0,1.0);
-		uv += vec2(-perturb.x,perturb.y)*reflection_distortion*(0.65+grazing*0.7);
+		vec2 displacement = vec2(-perturb.x,perturb.y)*reflection_distortion*(0.65+grazing*0.7);
+		vec2 logical = displacement*vec2(640.0,360.0);
+		displacement *= min(1.0,max_reflection_pixels/max(length(logical),0.001));
+		if (diagnostic_stage != 1) { uv += displacement; }
 		vec2 uv_safe = clamp(uv,vec2(0.003),vec2(0.997));
 		float border = smoothstep(0.0,0.055,min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y)));
 		vec2 texel = 1.0/vec2(textureSize(planar_reflection,0));
@@ -446,7 +478,8 @@ void fragment() {
 		reflected += texture(planar_reflection,uv_safe-vec2(spread.x,0.0)).rgb*0.125;
 		reflected += texture(planar_reflection,uv_safe+vec2(0.0,spread.y)).rgb*0.125;
 		reflected += texture(planar_reflection,uv_safe-vec2(0.0,spread.y)).rgb*0.125;
-		if (directional_sky) {
+		if (diagnostic_stage == 1) { reflected = texture(planar_reflection,uv_safe).rgb; }
+		if ((directional_sky || geometry_mask_enabled) && diagnostic_stage != 1) {
 			// LDR pass supplies coverage only; use HDR planar RGB for consistent radiometry.
 			float coverage = texture(geometry_reflection,uv_safe).a;
 			reflection = mix(reflection,reflected,border*coverage);
@@ -483,17 +516,26 @@ void fragment() {
 	float contact = 1.0-smoothstep(0.015,0.15,vertical_depth);
 	// Unresolved capillary facets increase the mean Fresnel at distant pixels.
 	float unresolved = smoothstep(0.045,0.22,footprint)*wind_exposure;
-	float reflection_weight = clamp(fresnel+(1.0-fresnel)*unresolved*0.095*sky_reflection_gain,0.0,1.0);
+	float reflection_weight = fresnel; // Exact dielectric energy partition; unresolved facets are filtered in the normal.
 	vec3 result = mix(water,reflection,reflection_weight);
+	vec3 optical_only = result;
 	result *= 1.0-contact*contact_darkening*(1.0-fresnel);
 	float alignment = max(0.0,dot(ray_world,normalize(sun_direction)));
 	float alpha = max(0.035,roughness+0.018*noise2(p*0.67-t*0.14)+rain_intensity*0.035);
 	// GGX lobe, with footprint-based roughness broadening to suppress sparkles.
 	vec3 light_view = normalize((VIEW_MATRIX*vec4(normalize(sun_direction),0.0)).xyz);
 	vec3 h = normalize(light_view+eye);
-	float nl = max(dot(n,light_view),0.0);
-	float nv = max(dot(n,eye),0.001);
-	float nh = max(dot(n,h),0.0);
+	// Integrate the unresolved normal variation instead of drawing a narrow solar lobe
+	// at every wavelet. Preserve the raw V14-style glint in diagnostic stage 10.
+	bool ortho = PROJECTION_MATRIX[3][3] > 0.5;
+	vec3 glint_normal = diagnostic_stage == 10 ? n : normalize(mix(up_view,n,ortho ? 0.43 : 0.78));
+	float normal_variance = length(dFdx(slope))+length(dFdy(slope));
+	if (diagnostic_stage != 10) {
+		alpha = sqrt(alpha*alpha+pow(ortho ? 0.14 : 0.06,2.0)+min(0.08,normal_variance*0.20));
+	}
+	float nl = max(dot(glint_normal,light_view),0.0);
+	float nv = max(dot(glint_normal,eye),0.001);
+	float nh = max(dot(glint_normal,h),0.0);
 	float vh = max(dot(eye,h),0.0);
 	float a2 = max(0.00004,pow(alpha+footprint*0.18,4.0));
 	float denom = nh*nh*(a2-1.0)+1.0;
@@ -503,7 +545,8 @@ void fragment() {
 	float f = 0.0204+0.9796*pow(1.0-vh,5.0);
 	float radiance = d*g*f/(4.0*nv+0.0001);
 	float glint = (0.16*radiance/(0.16+radiance))*nl;
-	result += sun_tint.rgb*(glint*0.72+pow(alignment,220.0)*0.022)*sun_strength*solar_glint_strength;
+	vec3 sun_glint = sun_tint.rgb*(diagnostic_stage == 10 ? (glint*0.72+pow(alignment,220.0)*0.022) : glint*(ortho ? 0.22 : 0.52))*sun_strength*solar_glint_strength;
+	result += sun_glint;
 
 	// Sparse, advected patches of foam only where water contacts a bank.
 	float foam = 0.0;
@@ -534,7 +577,15 @@ void fragment() {
 	float bubbles = noise2(p*23.0+vec2(0.0,-t*1.7));
 	foam *= mix(0.34,1.0,smoothstep(0.28,0.72,bubbles));
 	foam *= 1.0-smoothstep(0.08,0.27,footprint)*0.32;
-	result = mix(result,mix(vec3(0.50,0.54,0.48),vec3(0.78,0.79,0.71),smoothstep(0.18,0.88,bubbles)),foam);
+	vec3 foam_color = mix(vec3(0.50,0.54,0.48),vec3(0.78,0.79,0.71),smoothstep(0.18,0.88,bubbles));
+	result = mix(result,foam_color,foam);
+	if (diagnostic_stage == 9) { result = optical_only; }
+	if (diagnostic_stage == 10) { result = optical_only+sun_glint; }
+	if (diagnostic_stage == 11) { result = mix(optical_only,foam_color,foam); }
+	if (diagnostic_stage >= 1 && diagnostic_stage <= 5) { result = mix(water,reflection,fresnel); }
+	if (diagnostic_stage == 1) { result = reflection; }
+	if (diagnostic_stage == 7) { result = n_world*0.5+0.5; }
+	if (diagnostic_stage == 8) { result = vec3(confidence,edge_weight,0.0); }
 	ALBEDO = max(result,vec3(0.0));
 	ALPHA = 1.0;
 }
