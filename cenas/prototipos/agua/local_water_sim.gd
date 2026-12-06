@@ -527,3 +527,16 @@ func export_current(path: String) -> Error:
 			img.set_pixel(x,z,c)
 	img.resize(NX*12,NZ*12,Image.INTERPOLATE_NEAREST)
 	return img.save_png(path)
+
+# Sample the first fluid cell from each wall for the wetness boundary condition.
+func bank_wave(side: int) -> PackedFloat32Array:
+	var result := PackedFloat32Array()
+	result.resize(NZ)
+	for z in range(1,NZ-1):
+		for offset in range(1,5):
+			var x := offset if side==0 else NX-1-offset
+			var i := z*NX+x
+			if _solid[i]==0:
+				result[z]=_height[i]
+				break
+	return result
