@@ -13,6 +13,18 @@ var shoulders: Array[Node3D] = []
 var forearms: Array[Node3D] = []
 var hands: Array[Node3D] = []
 var crowbar: Node3D
+var backpack: Node3D
+var motion_initialized := false
+var last_actor_position := Vector3.ZERO
+var filtered_velocity := Vector3.ZERO
+var previous_yaw := 0.0
+var inertia_angles := Vector3.ZERO
+var inertia_velocity := Vector3.ZERO
+var pack_angles := Vector3.ZERO
+var pack_velocity := Vector3.ZERO
+var pack_offset := Vector3.ZERO
+var pack_offset_velocity := Vector3.ZERO
+var locomotion_weight := 0.0
 static var materials: Dictionary = {}
 static var mesh_cache: Dictionary = {}
 var initial_pose := true
@@ -71,19 +83,24 @@ func _ready() -> void:
 		_box(Vector3(-0.068,0.355,0.087), Vector3(0.085,0.055,0.08), JACKET_DARK),
 		_box(Vector3(0.068,0.355,0.087), Vector3(0.085,0.055,0.08), JACKET_DARK),
 		_box(Vector3(0,0.38,0), Vector3(0.13,0.09,0.14), SKIN_DARK)])
-	_part(torso, "Backpack", [
-		_box(Vector3(0,0.195,-0.165), Vector3(0.29,0.34,0.16), BAG),
-		_box(Vector3(0,0.28,-0.254), Vector3(0.25,0.12,0.035), BAG_DARK),
-		_box(Vector3(0,0.105,-0.257), Vector3(0.23,0.10,0.045), BAG_DARK),
-		_box(Vector3(-0.085,0.17,-0.285), Vector3(0.024,0.23,0.012), STRAP),
-		_box(Vector3(0.085,0.17,-0.285), Vector3(0.024,0.23,0.012), STRAP),
+	# Front harness stays on the chest; the pack hangs from its upper attachment.
+	_part(torso, "Harness", [
 		_box(Vector3(-0.105,0.19,0.143), Vector3(0.032,0.33,0.019), STRAP),
 		_box(Vector3(0.105,0.19,0.143), Vector3(0.032,0.33,0.019), STRAP),
 		_box(Vector3(-0.105,0.22,0.158), Vector3(0.043,0.055,0.016), METAL),
 		_box(Vector3(0.105,0.22,0.158), Vector3(0.043,0.055,0.016), METAL),
-		_box(Vector3(-0.152,0.115,-0.165), Vector3(0.04,0.15,0.13), BAG_DARK),
-		_box(Vector3(0.152,0.115,-0.165), Vector3(0.04,0.15,0.13), BAG_DARK),
-		_box(Vector3(0,0.39,-0.16), Vector3(0.12,0.045,0.075), BAG_DARK)])
+		_box(Vector3(-0.105,0.37,-0.012),Vector3(0.032,0.025,0.24),STRAP),
+		_box(Vector3(0.105,0.37,-0.012),Vector3(0.032,0.025,0.24),STRAP)])
+	backpack = _joint(torso,"PackPivot",Vector3(0,0.35,-0.10))
+	_part(backpack, "Backpack", [
+		_box(Vector3(0,-0.155,-0.065), Vector3(0.29,0.34,0.16), BAG),
+		_box(Vector3(0,-0.07,-0.154), Vector3(0.25,0.12,0.035), BAG_DARK),
+		_box(Vector3(0,-0.245,-0.157), Vector3(0.23,0.10,0.045), BAG_DARK),
+		_box(Vector3(-0.085,-0.18,-0.185), Vector3(0.024,0.23,0.012), STRAP),
+		_box(Vector3(0.085,-0.18,-0.185), Vector3(0.024,0.23,0.012), STRAP),
+		_box(Vector3(-0.152,-0.235,-0.065), Vector3(0.04,0.15,0.13), BAG_DARK),
+		_box(Vector3(0.152,-0.235,-0.065), Vector3(0.04,0.15,0.13), BAG_DARK),
+		_box(Vector3(0,0.04,-0.06), Vector3(0.12,0.045,0.075), BAG_DARK)])
 	head = _joint(torso, "Neck", Vector3(0,0.40,0))
 	head.scale = Vector3(0.92,0.94,0.94)
 	_part(head, "FaceAndCap", [
@@ -303,6 +320,17 @@ func _physics_process(delta: float) -> void:
 	var yaw := atan2(direction.x,direction.z) if direction.length_squared() > 0.001 else body.rotation.y
 	if state == "attack" and actor.has_method("voxel_attack_phase"):
 		phase = actor.voxel_attack_phase(phase)
+	var motion_delta := Vector3.ZERO
+	if motion_initialized:
+		motion_delta = actor.global_position-last_actor_position
+	last_actor_position = actor.global_position
+	if not actor.active or motion_delta.length() > 0.75 or not motion_initialized:
+		reset_secondary_motion()
+		previous_yaw = yaw
+		motion_initialized = actor.active
+	else:
+		var velocity_sample := motion_delta/maxf(delta,0.0001)
+		_update_secondary_motion(velocity_sample,yaw,state,phase,delta)
 	apply_pose(state,phase,yaw,delta,actor.active)
 	if actor.active and actor.is_on_floor():
 		_apply_terrain_contact(delta,state)
@@ -319,7 +347,9 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	var running := state == "run"
 	var crouched := state in ["crouch_walk","crouch_idle"]
 	var t := phase * TAU
+	# Blend upper-body gait continuously across starts, stops and gait changes.
 	var swing := sin(t) if moving else 0.0
+	var upper_swing := swing*locomotion_weight if motion_initialized else swing
 	var lift := cos(t) if moving else 0.0
 	var amplitude := 0.88 if running else 0.30 if crouched else 0.58
 	var support_height := 0.0
@@ -328,7 +358,7 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	body.rotation.z = lerp_angle(body.rotation.z,-PI*0.5 if not alive else 0.0,blend)
 	body.position.y = lerpf(body.position.y,0.19 if not alive else 0.0,blend)
 	var lean := 0.32 if crouched else 0.17 if running else 0.06 if moving else 0.0
-	var twist := swing * (0.13 if running else 0.08) if moving else 0.0
+	var twist := upper_swing * (0.13 if running else 0.08) if moving else 0.0
 	if state == "idle" or state == "crouch_idle":
 		lean += sin(t)*0.012
 		twist += sin(t+0.9)*0.012
@@ -337,8 +367,11 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	if state == "attack":
 		twist = lerpf(-0.52,0.65,smoothstep(0.30,0.65,phase))*(1.0-smoothstep(0.70,1.0,phase))
 		lean = 0.10 + 0.13*sin(phase*PI)
-	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*swing),blend)
-	head.rotation = head.rotation.lerp(Vector3(-lean*0.55,-twist*0.40,0),blend)
+	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
+	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing)+inertial,blend)
+	head.rotation = head.rotation.lerp(Vector3(-lean*0.55,-twist*0.40,0)-inertial*0.55,blend)
+	backpack.rotation = pack_angles
+	backpack.position = Vector3(0,0.35,-0.10)+pack_offset
 	for i in range(2):
 		var side := -1.0 if i == 0 else 1.0
 		var gait := swing * side
@@ -353,7 +386,8 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		feet[i].rotation = Vector3(-gait_hips[i]-gait_knees[i],0,0)
 		var reach := THIGH_LENGTH*cos(gait_hips[i]) + SHIN_LENGTH*cos(gait_hips[i]+gait_knees[i]) + SOLE_DEPTH
 		support_height = maxf(support_height,reach)
-		var arm := -gait * (0.78 if running else 0.37) - (0.27 if crouched else 0.08)
+		var arm := -upper_swing*side * (0.78 if running else 0.37) - (0.27 if crouched else 0.08)
+		arm -= inertial.x*0.30
 		var elbow := -0.95 if running else -0.65 if crouched else -0.20
 		if state == "attack" and i == 1:
 			arm = lerpf(0.35,-1.45,smoothstep(0.18,0.52,phase))
@@ -365,8 +399,56 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,blend)
 	pelvis.position.y = support_height + (0.008*absf(lift) if running else 0.0)
 	# A small upper-body shift follows the supporting leg; never moves the capsule.
-	var weight_shift := 0.018*swing if moving else 0.0
+	var weight_shift := 0.018*upper_swing if moving else 0.0
+	weight_shift -= inertial.z*0.12
 	torso.position.x = lerpf(torso.position.x,weight_shift,blend)
+
+func reset_secondary_motion() -> void:
+	motion_initialized = false
+	filtered_velocity = Vector3.ZERO
+	inertia_angles = Vector3.ZERO
+	inertia_velocity = Vector3.ZERO
+	pack_angles = Vector3.ZERO
+	pack_velocity = Vector3.ZERO
+	pack_offset = Vector3.ZERO
+	pack_offset_velocity = Vector3.ZERO
+	locomotion_weight = 0.0
+
+static func _spring(value: Vector3, velocity: Vector3, target: Vector3, frequency: float, delta: float) -> Array[Vector3]:
+	# Closed-form critically damped spring: stable even after a long frame.
+	var dt := clampf(delta,0.0,0.25)
+	var error := value-target
+	var j := velocity+error*frequency
+	var decay := exp(-frequency*dt)
+	return [target+(error+j*dt)*decay,(velocity-j*frequency*dt)*decay]
+
+func _update_secondary_motion(sample: Vector3,yaw: float,state: String,phase: float,delta: float) -> void:
+	var dt := clampf(delta,0.0001,0.25)
+	var previous := filtered_velocity
+	filtered_velocity = filtered_velocity.lerp(Vector3(sample.x,0,sample.z),1.0-exp(-dt*10.0))
+	var acceleration := (filtered_velocity-previous)/dt
+	var local_accel := Basis(Vector3.UP,yaw).inverse()*acceleration
+	var turn_rate := clampf(wrapf(yaw-previous_yaw,-PI,PI)/dt,-8.0,8.0)
+	previous_yaw = yaw
+	var speed := filtered_velocity.length()
+	var moving := state in ["walk","run","crouch_walk"]
+	locomotion_weight = lerpf(locomotion_weight,clampf(speed/1.0,0.0,1.0) if moving else 0.0,1.0-exp(-dt*9.0))
+	# Forward acceleration inclines torso; braking reverses it. Curve lean is
+	# derived from lateral acceleration and signed angular velocity.
+	var target := Vector3(clampf(local_accel.z*0.012,-0.13,0.13),clampf(-turn_rate*0.013,-0.09,0.09),clampf(-local_accel.x*0.011-turn_rate*speed*0.006,-0.15,0.15))
+	var result := _spring(inertia_angles,inertia_velocity,target,13.0,dt)
+	inertia_angles = result[0]
+	inertia_velocity = result[1]
+	var rhythm := phase*TAU
+	var step_bounce := cos(rhythm*2.0)*locomotion_weight
+	var pack_target := Vector3(clampf(-local_accel.z*0.010+step_bounce*0.025,-0.12,0.12),clampf(-turn_rate*0.011,-0.09,0.09),clampf(local_accel.x*0.009+sin(rhythm)*0.035*locomotion_weight,-0.12,0.12))
+	result = _spring(pack_angles,pack_velocity,pack_target,9.5,dt)
+	pack_angles = result[0]
+	pack_velocity = result[1]
+	var offset_target := Vector3(0,0.012*step_bounce,clampf(-local_accel.z*0.0009,-0.012,0.012))
+	result = _spring(pack_offset,pack_offset_velocity,offset_target,12.0,dt)
+	pack_offset = result[0]
+	pack_offset_velocity = result[1]
 
 func reset_terrain_contact() -> void:
 	for i in range(2):

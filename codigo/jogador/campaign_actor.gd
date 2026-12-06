@@ -49,6 +49,7 @@ func set_voxel_visual(enabled: bool) -> void:
 		voxel_visual.set_physics_process(enabled)
 		if not enabled:
 			voxel_visual.reset_terrain_contact()
+			voxel_visual.reset_secondary_motion()
 	sprite.visible = not enabled
 	var contact_shadow := get_node_or_null("GroundingShadow") as Node3D
 	if contact_shadow != null:
