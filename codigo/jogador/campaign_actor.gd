@@ -46,7 +46,9 @@ func set_voxel_visual(enabled: bool) -> void:
 			legacy_weapon_shadow = weapon.cast_shadow
 	if voxel_visual != null:
 		voxel_visual.visible = enabled
-		voxel_visual.set_process(enabled)
+		voxel_visual.set_physics_process(enabled)
+		if not enabled:
+			voxel_visual.reset_terrain_contact()
 	sprite.visible = not enabled
 	var contact_shadow := get_node_or_null("GroundingShadow") as Node3D
 	if contact_shadow != null:

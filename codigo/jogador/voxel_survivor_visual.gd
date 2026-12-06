@@ -16,6 +16,19 @@ var crowbar: Node3D
 static var materials: Dictionary = {}
 static var mesh_cache: Dictionary = {}
 var initial_pose := true
+const THIGH_LENGTH := 0.24
+const SHIN_LENGTH := 0.22
+const SOLE_DEPTH := 0.0725
+const SOLE_CENTER := 0.045
+const CONTACT_RANGE := 0.22
+var gait_hips: Array[float] = [0.0,0.0]
+var gait_knees: Array[float] = [0.0,0.0]
+var ground_offsets: Array[float] = [0.0,0.0]
+var ground_normals: Array[Vector3] = [Vector3.UP,Vector3.UP]
+var foot_anchors: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
+var anchored: Array[bool] = [false,false]
+var contact_valid: Array[bool] = [false,false]
+var contact_targets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
 const JACKET := Color("#466873")
 const JACKET_LIGHT := Color("#65828a")
 const JACKET_DARK := Color("#344c52")
@@ -33,7 +46,7 @@ const STRAP := Color("#94866a")
 const METAL := Color("#9c9c91")
 
 func _ready() -> void:
-	process_priority = 10
+	process_physics_priority = 10
 	if materials.is_empty():
 		_build_materials()
 	body = _joint(self, "Body", Vector3.ZERO)
@@ -278,7 +291,7 @@ func _chamfer_box(st: SurfaceTool, spec: Array) -> void:
 					points.append(center+p)
 				_face(st,points,signs,tint)
 
-func _process(delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if not is_instance_valid(actor) or not is_instance_valid(actor.sprite):
 		return
 	var sprite: AnimatedSprite3D = actor.sprite
@@ -291,6 +304,10 @@ func _process(delta: float) -> void:
 	if state == "attack" and actor.has_method("voxel_attack_phase"):
 		phase = actor.voxel_attack_phase(phase)
 	apply_pose(state,phase,yaw,delta,actor.active)
+	if actor.active and actor.is_on_floor():
+		_apply_terrain_contact(delta,state)
+	else:
+		reset_terrain_contact()
 	# The old sprite hid the separate rod while attacking. The articulated
 	# weapon must instead remain in the hand during a real equipped melee swing.
 	crowbar.visible = actor.active and actor.has_method("voxel_melee_equipped") and actor.voxel_melee_equipped()
@@ -327,10 +344,14 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		var gait := swing * side
 		var hip := gait * amplitude - (0.85 if crouched else 0.0)
 		var knee := maxf(0.0,-gait) * (0.95 if running else 0.60) + (1.55 if crouched else 0.05)
-		thighs[i].rotation.x = lerpf(thighs[i].rotation.x,hip,blend)
-		shins[i].rotation.x = lerpf(shins[i].rotation.x,knee,blend)
-		feet[i].rotation.x = -thighs[i].rotation.x-shins[i].rotation.x
-		var reach := 0.24*cos(thighs[i].rotation.x) + 0.22*cos(thighs[i].rotation.x+shins[i].rotation.x) + 0.0725
+		# Keep the authored gait separate from the terrain solution so IK never
+		# feeds its previous correction back into the next animation sample.
+		gait_hips[i] = lerpf(gait_hips[i],hip,blend)
+		gait_knees[i] = lerpf(gait_knees[i],knee,blend)
+		thighs[i].rotation = Vector3(gait_hips[i],0,0)
+		shins[i].rotation = Vector3(gait_knees[i],0,0)
+		feet[i].rotation = Vector3(-gait_hips[i]-gait_knees[i],0,0)
+		var reach := THIGH_LENGTH*cos(gait_hips[i]) + SHIN_LENGTH*cos(gait_hips[i]+gait_knees[i]) + SOLE_DEPTH
 		support_height = maxf(support_height,reach)
 		var arm := -gait * (0.78 if running else 0.37) - (0.27 if crouched else 0.08)
 		var elbow := -0.95 if running else -0.65 if crouched else -0.20
@@ -343,3 +364,109 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*0.12),blend)
 		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,blend)
 	pelvis.position.y = support_height + (0.008*absf(lift) if running else 0.0)
+	# A small upper-body shift follows the supporting leg; never moves the capsule.
+	var weight_shift := 0.018*swing if moving else 0.0
+	torso.position.x = lerpf(torso.position.x,weight_shift,blend)
+
+func reset_terrain_contact() -> void:
+	for i in range(2):
+		ground_offsets[i] = 0.0
+		ground_normals[i] = Vector3.UP
+		anchored[i] = false
+		contact_valid[i] = false
+
+func _ground_probe(at: Vector3) -> Dictionary:
+	# Only physical world geometry (layer 1), not the actor or other characters.
+	var origin_y: float = actor.global_position.y
+	var ray := PhysicsRayQueryParameters3D.create(
+		Vector3(at.x,origin_y+CONTACT_RANGE+0.07,at.z),
+		Vector3(at.x,origin_y-CONTACT_RANGE-0.04,at.z),1,[actor.get_rid()])
+	# A ray starting inside a tall obstruction returns a zero normal and is rejected.
+	ray.hit_from_inside = true
+	var hit := actor.get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit.is_empty():
+		return {}
+	var normal: Vector3 = hit.normal
+	var point: Vector3 = hit.position
+	if normal.y < 0.65 or absf(point.y-origin_y) > CONTACT_RANGE:
+		return {}
+	return hit
+
+func _foot_basis(normal: Vector3) -> Basis:
+	var forward := body.global_basis.z.normalized()
+	forward = (forward-normal*forward.dot(normal)).normalized()
+	var right := normal.cross(forward).normalized()
+	return Basis(right,normal,forward).orthonormalized()
+
+func _apply_terrain_contact(delta: float, state: String) -> void:
+	var moving := state in ["walk","run","crouch_walk"]
+	var blend := 1.0-exp(-maxf(delta,0.0)*22.0)
+	var nominal_pelvis := pelvis.position.y
+	var targets: Array[Vector3] = []
+	var target_bases: Array[Basis] = []
+	var offsets_sum := 0.0
+	var supported_weight := 0.0
+	var body_forward := body.global_basis.z.normalized()
+	var lowest := minf(feet[0].global_position.y,feet[1].global_position.y)
+	for i in range(2):
+		var at := feet[i].global_position
+		var clearance := maxf(0.0,at.y-lowest)
+		var support := 1.0-smoothstep(0.015,0.065,clearance)
+		# Keep a planted foot approximately still along the stride direction.
+		# Release before the short stylized legs would overextend.
+		var sole_at := at + body_forward*SOLE_CENTER
+		if moving and support > 0.8:
+			if not anchored[i] or sole_at.distance_to(foot_anchors[i]) > 0.13:
+				foot_anchors[i] = sole_at
+				anchored[i] = true
+			var anchor_delta := foot_anchors[i]-sole_at
+			var drift := anchor_delta.dot(body_forward)
+			var release := 1.0-smoothstep(0.08,0.13,anchor_delta.length())
+			at += body_forward*clampf(drift,-0.07,0.07)*support*release
+		else:
+			anchored[i] = false
+		sole_at = at + body_forward*SOLE_CENTER
+		var hit := _ground_probe(sole_at)
+		contact_valid[i] = not hit.is_empty()
+		var offset := 0.0
+		var normal := Vector3.UP
+		if contact_valid[i]:
+			var point: Vector3 = hit.position
+			normal = hit.normal
+			offset = point.y-actor.global_position.y
+		# Lift immediately enough to prevent sinking, relax downward smoothly.
+		ground_offsets[i] = maxf(offset,lerpf(ground_offsets[i],offset,blend)) if contact_valid[i] else lerpf(ground_offsets[i],0.0,blend)
+		ground_normals[i] = ground_normals[i].lerp(normal,blend).normalized()
+		var ankle_basis := _foot_basis(Vector3.UP.lerp(ground_normals[i],support).normalized())
+		var sole_adjust := SOLE_DEPTH*(ankle_basis.y.y-1.0)-SOLE_CENTER*ankle_basis.z.y
+		at.y += ground_offsets[i]+sole_adjust
+		targets.append(body.to_local(at))
+		target_bases.append(ankle_basis)
+		contact_targets[i] = at
+		if contact_valid[i]:
+			offsets_sum += ground_offsets[i]*support
+			supported_weight += support
+	if supported_weight <= 0.001 and not contact_valid.has(true):
+		return
+	var desired_pelvis := nominal_pelvis + (offsets_sum/maxf(supported_weight,0.001) if supported_weight > 0.001 else 0.0)
+	# Cap the pelvis by each ankle's reachable vertical extent.
+	var max_reach := THIGH_LENGTH+SHIN_LENGTH-0.0005
+	for i in range(2):
+		var dz := targets[i].z-thighs[i].position.z
+		var vertical := sqrt(maxf(0.0,max_reach*max_reach-dz*dz))
+		desired_pelvis = minf(desired_pelvis,targets[i].y+vertical)
+	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
+	for i in range(2):
+		_solve_leg(i,targets[i],target_bases[i])
+
+func _solve_leg(index: int, target: Vector3, ankle_basis: Basis) -> void:
+	# Analytic two-link IK in the sagittal plane. Bone lengths stay constant.
+	var hip_y := pelvis.position.y+thighs[index].position.y
+	var down := hip_y-target.y
+	var forward := target.z-thighs[index].position.z
+	var distance := clampf(Vector2(down,forward).length(),absf(THIGH_LENGTH-SHIN_LENGTH)+0.001,THIGH_LENGTH+SHIN_LENGTH-0.0005)
+	var knee := acos(clampf((distance*distance-THIGH_LENGTH*THIGH_LENGTH-SHIN_LENGTH*SHIN_LENGTH)/(2.0*THIGH_LENGTH*SHIN_LENGTH),-1.0,1.0))
+	var hip := atan2(-forward,down)-atan2(SHIN_LENGTH*sin(knee),THIGH_LENGTH+SHIN_LENGTH*cos(knee))
+	thighs[index].rotation = Vector3(hip,0,0)
+	shins[index].rotation = Vector3(knee,0,0)
+	feet[index].basis = (shins[index].global_basis.inverse()*ankle_basis).orthonormalized()
