@@ -204,3 +204,19 @@ RX 6600, Forward+, 500 atores, 30 quadros de aquecimento e 60 amostras por fase.
 Global: 121–131 lotes, 308–315 atores agrupados, 3,54–4,69 ms de sincronização; aproximadamente 1503 draws e 646 mil primitivas, contra 1552 draws e 602 mil primitivas individuais. Espacial: nenhum lote elegível nesta distribuição, todos os 452 proxies permanecem individuais, sincronização desperdiça 2,61–2,77 ms. A versão espacial evita agrupamento de atores distantes e restaura todos os membros abaixo do limite; as 15 verificações do MultiMesh passaram no Forward+. Não ativar nenhuma variante na campanha. A cardinalidade das combinações de pose/variante é o obstáculo central do agrupamento por malha exata nesta população. Investigar animação por shader com dados por instância ou reduzir custo dos proxies individuais; não reduzir diversidade sem comparação visual.
 
 Reprodução: `--compare-batches-balanced --count=500 --warmup=30 --samples=60` e `--compare-spatial-batches --count=500 --warmup=30 --samples=60`. Logs .godot/horde_benchmark/balanced_500.log e spatial_500.log. O pico de 77,83 FPS não comprova 60 FPS sustentados: P95 da fase foi 20,34 ms; as demais fases variaram consideravelmente. Regressão geral e inspeção visual pendentes.
+
+
+### VAT experimental — animação por textura de vértices
+
+O modo --compare-vat usa nove poses existentes por variante, preserva cores e correspondência de cantos dos triângulos, grava posição e normal em textura RGBAF e usa VERTEX_ID/INSTANCE_CUSTOM no shader espacial. Agrupa por variante, independentemente da fase de caminhada. AABB conservador abrange todas as poses. A CPU ainda troca as malhas dos proxies originais e sincroniza dados de fase e transformação; não é uma migração integral da animação para GPU. Referências: https://docs.godotengine.org/en/stable/tutorials/performance/using_multimesh.html e https://docs.godotengine.org/en/stable/classes/class_multimesh.html.
+
+Forward+, RX 6600, 500 atores, 30 aquecimento + 60 amostras/fase, ABBA:
+
+| Modo | FPS | Draw calls | Primitivas | P95 ms |
+|---|---:|---:|---:|---:|
+| Individual A1 | 37,17 | 1550,47 | 601738 | 103,46 |
+| VAT B1 | 36,31 | 1148 | 668896 | 38,57 |
+| VAT B2 | 15,31 | 1148 | 668896 | 124,93 |
+| Individual A2 | 60,52 | 1552,20 | 601627 | 38,87 |
+
+Todos os 452 proxies agrupados em 48 lotes, nenhuma variante rejeitada. Cerca de 26% menos draw calls, 11% mais primitivas, sincronização média 4,25–5,15 ms. FPS não melhorou consistentemente; não ativar na campanha. Comparação visual estática das capturas reais confirmou silhuetas, paletas e poses plausíveis, sem comprovar equivalência pixel a pixel (fases diferentes) nem qualidade em movimento. 707/707 testes dos infectados e 15/15 MultiMesh aprovados; quatro novos testes comparam todos os cantos e normais das nove poses para cada tipo. Logs e imagens em .godot/horde_benchmark/vat_500.log e horde_500_animated_vat_shadows.png / horde_500_animated_shadows.png (última fase de cada modo). Próximo passo: eliminar troca de malha nos proxies gerenciados pelo VAT, reduzir chamadas de atualização por instância via buffer e subdividir espacialmente os lotes apenas quando vantajoso. Regressão geral pendente.

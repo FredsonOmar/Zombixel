@@ -49,6 +49,8 @@ func _run() -> void:
 			modes.assign(["animated_shadows","animated_batched_shadows","animated_batched_shadows","animated_shadows"])
 		elif arg=="--compare-spatial-batches":
 			modes.assign(["animated_shadows","animated_spatial_batched_shadows","animated_spatial_batched_shadows","animated_shadows"])
+		elif arg=="--compare-vat":
+			modes.assign(["animated_shadows","animated_vat_shadows","animated_vat_shadows","animated_shadows"])
 		elif arg=="--profile-poses":
 			profile_poses = true
 		elif arg=="--profile-probes":
@@ -229,9 +231,10 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 			enemy.sprite.pause()
 	# Experimental only: do not register the manager in the campaign.
 	var batch_manager: Node3D
-	if mode in ["animated_batched_shadows","animated_spatial_batched_shadows"]:
+	if mode in ["animated_batched_shadows","animated_spatial_batched_shadows","animated_vat_shadows"]:
 		batch_manager = CrowdBatch.new()
 		batch_manager.actors = actors
+		batch_manager.vat_enabled = mode=="animated_vat_shadows"
 		if mode=="animated_spatial_batched_shadows":
 			batch_manager.cell_size = 8.0
 			batch_manager.min_batch_size = 3
@@ -292,7 +295,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	if is_instance_valid(batch_manager):
 		batch_manager.sync()
 		var syncs: int = batch_manager.sync_count-batch_sync_start
-		result.merge({"batched_actors":batch_manager.batched_actors,"multimesh_batches":batch_manager.batch_count,"singleton_proxies":batch_manager.singleton_count,"batch_syncs":syncs,"batch_sync_mean_ms":float(batch_manager.sync_usec-batch_usec_start)/maxi(syncs,1)/1000.0,"batch_transform_writes":batch_manager.transform_writes-batch_write_start,"batch_transform_skips":batch_manager.skipped_transform_writes-batch_skip_start})
+		result.merge({"batched_actors":batch_manager.batched_actors,"multimesh_batches":batch_manager.batch_count,"singleton_proxies":batch_manager.singleton_count,"batch_syncs":syncs,"batch_sync_mean_ms":float(batch_manager.sync_usec-batch_usec_start)/maxi(syncs,1)/1000.0,"batch_transform_writes":batch_manager.transform_writes-batch_write_start,"batch_transform_skips":batch_manager.skipped_transform_writes-batch_skip_start,"vat_variants":batch_manager.vat_cache.size(),"vat_phase_writes":batch_manager.phase_writes})
 		if int(batch_manager.batched_actors)+int(batch_manager.singleton_count)!=crowd_count or int(batch_manager.batch_count)*2>int(batch_manager.batched_actors):
 			batch_manager.release()
 			batch_manager.queue_free()

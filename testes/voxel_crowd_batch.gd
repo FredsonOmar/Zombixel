@@ -1,7 +1,11 @@
 extends Node3D
 ## Experimental benchmark-only batching of identical crowd pose meshes.
 ## One viewport/world; the original proxy remains the fallback for singletons.
+const Vat = preload("res://testes/voxel_crowd_vat.gd")
 var actors: Node3D
+var vat_enabled := false
+var vat_cache: Dictionary = {}
+var phase_writes := 0
 # Zero cell size keeps the original global grouping for A/B comparisons.
 var cell_size := 0.0
 var min_batch_size := 2
@@ -43,7 +47,16 @@ func sync() -> void:
 		if proxy.material_override!=null or proxy.material_overlay!=null:
 			fallback_count += 1
 			continue
-		var key := "%s:%s:%s" % [proxy.mesh.get_instance_id(),proxy.layers,proxy.cast_shadow]
+		var mesh_key := proxy.mesh.get_instance_id()
+		if vat_enabled:
+			var base: ArrayMesh = rig._crowd_mesh(0)
+			mesh_key = base.get_instance_id()
+			if not vat_cache.has(mesh_key):
+				vat_cache[mesh_key] = Vat.bake(rig)
+			if vat_cache[mesh_key].is_empty():
+				fallback_count += 1
+				continue
+		var key := "%s:%s:%s" % [mesh_key,proxy.layers,proxy.cast_shadow]
 		if cell_size>0.0:
 			var p := proxy.global_position
 			key += ":%d:%d:%d" % [floori(p.x/cell_size),floori(p.y/cell_size),floori(p.z/cell_size)]
@@ -61,6 +74,14 @@ func sync() -> void:
 			singleton_count += members.size()
 			continue
 		var first: MeshInstance3D = members[0]
+		var source_mesh: Mesh = first.mesh
+		var source_bounds := source_mesh.get_aabb()
+		if vat_enabled:
+			var first_rig: Node3D = first.get_parent()
+			var base: ArrayMesh = first_rig._crowd_mesh(0)
+			var baked: Dictionary = vat_cache[base.get_instance_id()]
+			source_mesh = baked["mesh"]
+			source_bounds = baked["bounds"]
 		var entry: Dictionary = batches.get(key,{})
 		var instance: MultiMeshInstance3D
 		if entry.is_empty():
@@ -68,18 +89,20 @@ func sync() -> void:
 			instance.name = "CrowdBatch"
 			var multimesh := MultiMesh.new()
 			multimesh.transform_format = MultiMesh.TRANSFORM_3D
-			multimesh.mesh = first.mesh
+			multimesh.use_custom_data = vat_enabled
+			multimesh.mesh = source_mesh
 			instance.multimesh = multimesh
 			instance.cast_shadow = first.cast_shadow
 			instance.layers = first.layers
 			add_child(instance)
-			entry = {"node":instance,"last":sync_count,"transforms":[],"bounds":AABB()}
+			entry = {"node":instance,"last":sync_count,"transforms":[],"phases":[],"bounds":AABB()}
 			batches[key] = entry
 		else:
 			instance = entry["node"]
 			entry["last"] = sync_count
 		var multi := instance.multimesh
 		var previous: Array = entry["transforms"]
+		var phases: Array = entry["phases"]
 		if multi.instance_count<members.size():
 			var capacity := 2
 			while capacity<members.size():
@@ -87,8 +110,8 @@ func sync() -> void:
 			multi.instance_count = capacity
 			# Allocation resets the GPU buffer; force every transform to upload.
 			previous.clear()
+			phases.clear()
 		var bounds := AABB()
-		var source_bounds := first.mesh.get_aabb()
 		var bounds_dirty := previous.size()!=members.size()
 		for i in range(members.size()):
 			var proxy: MeshInstance3D = members[i]
@@ -105,8 +128,21 @@ func sync() -> void:
 				bounds_dirty = true
 			else:
 				skipped_transform_writes += 1
+			if vat_enabled:
+				var rig: Node3D = proxy.get_parent()
+				var frame: int = rig.crowd_frame
+				if i>=phases.size():
+					phases.append(frame)
+					multi.set_instance_custom_data(i,Color(float(frame)/8.0,0,0,0))
+					phase_writes += 1
+				elif phases[i]!=frame:
+					phases[i] = frame
+					multi.set_instance_custom_data(i,Color(float(frame)/8.0,0,0,0))
+					phase_writes += 1
 			next_suppressed.append(proxy)
 		previous.resize(members.size())
+		if vat_enabled:
+			phases.resize(members.size())
 		if bounds_dirty:
 			for i in range(previous.size()):
 				var at: Transform3D = previous[i]

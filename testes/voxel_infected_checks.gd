@@ -1712,6 +1712,25 @@ func _run() -> void:
 			crowd_mesh_ok = crowd_mesh_ok and crowd_mesh==crowd_other._crowd_mesh(frame) and crowd_mesh.get_surface_count()==1 and crowd_mesh.get_aabb().size.y>0.0
 			crowd_triangle_count = maxi(crowd_triangle_count,int(crowd_mesh.surface_get_array_index_len(0)/3))
 		check(crowd_mesh_ok and crowd_triangle_count<=264,crowd_kind+" crowd geometry uses one shared surface")
+		var baked: Dictionary = preload("res://testes/voxel_crowd_vat.gd").bake(crowd_rig)
+		var vat_ok := not baked.is_empty()
+		if vat_ok:
+			var vat_image: Image = baked["image"]
+			var vat_mesh: ArrayMesh = baked["mesh"]
+			var vat_indices: PackedInt32Array = vat_mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+			var vat_bounds: AABB = baked["bounds"]
+			for vat_frame in range(9):
+				var source_pose: ArrayMesh = crowd_rig._crowd_mesh(vat_frame)
+				var source_arrays: Array = source_pose.surface_get_arrays(0)
+				var source_indices: PackedInt32Array = source_arrays[Mesh.ARRAY_INDEX]
+				var source_vertices: PackedVector3Array = source_arrays[Mesh.ARRAY_VERTEX]
+				var source_normals: PackedVector3Array = source_arrays[Mesh.ARRAY_NORMAL]
+				vat_ok = vat_ok and vat_bounds.grow(0.0001).encloses(source_pose.get_aabb())
+				for corner in range(vat_indices.size()):
+					var vat_p := vat_image.get_pixel(vat_indices[corner],vat_frame*2)
+					var vat_n := vat_image.get_pixel(vat_indices[corner],vat_frame*2+1)
+					vat_ok = vat_ok and Vector3(vat_p.r,vat_p.g,vat_p.b).is_equal_approx(source_vertices[source_indices[corner]]) and Vector3(vat_n.r,vat_n.g,vat_n.b).is_equal_approx(source_normals[source_indices[corner]])
+		check(vat_ok,crowd_kind+" VAT reproduces every triangle corner and normal across all nine poses")
 		var saved_collision_layer := crowd_enemy.collision_layer
 		var saved_collision_mask := crowd_enemy.collision_mask
 		crowd_rig._set_crowd_pose("idle",0.0,0.0,1.0/60.0)
