@@ -97,3 +97,45 @@ levantado. **Pendente.**
   coluna da sacada estavam comprovados só por arquivos em `output/`, esvaziado.
 - **Caminhos desatualizados no handoff**: as referências a `assets/environment_3d/…`
   hoje vivem em `assets/3d/mapas/environment_3d/…`.
+
+
+## Experiência da expedição — proposta de critérios de aceite (TASK-024, rodada 1)
+
+Referência inspecionada: `5d41b19`, 2026-12-07. Os comportamentos abaixo têm
+referência no código ou nas suítes existentes nessa revisão. Os critérios
+de experiência são uma **proposta para revisão humana**, não uma aprovação
+de design nem uma afirmação de que a execução visual já passou. O GDD Vivo
+continua sendo a fonte para mudanças locais e frentes paralelas posteriores.
+
+### Ciclo principal
+
+A expedição é uma sequência repetível de observar, decidir, agir e avaliar
+as consequências: sair de um ponto inicial sem abrigo, explorar, obter e
+administrar recursos, enfrentar ou evitar ameaças, estabelecer uma base
+quando possível e preparar a próxima saída. O hospital oferece uma razão
+para expedições de maior risco, mas a cura não é uma tela de vitória.
+Não é obrigatório completar todas as etapas em uma ordem fixa.
+
+| Momento | Comportamento de referência | Critério de experiência proposto |
+|---|---|---|
+| Início | Sobrevivente ao ar livre, sem abrigo nem mapa físico; semente identificável | O jogador consegue distinguir posição inicial de base segura e escolher uma primeira ação sem usar DEV. |
+| Exploração e coleta | Recipientes compartilhados, inventário limitado; conhecimento cartográfico individual | A origem do recurso, o que entrou na mochila e o motivo de uma recusa são compreensíveis; mapa não revela locais desconhecidos. |
+| Decisão sob pressão | Tempo, necessidades, combate e exposição; mapa não pausa o mundo no solo | O jogador entende quando continua exposto, quando precisa recuar e se uma ação teve efeito. |
+| Abrigo | Inspeção física, ausência de infectados e cama colocada; barricadas não são pré-requisito de ativação | Cada impedimento é apresentado em linguagem clara; ativar a base não concede proteção que não existe. |
+| Infecção e hospital | Dose transportável; tratamento pelo próprio paciente, sem encerrar a expedição | A obtenção da cura e a recuperação da infecção são distinguíveis; não se promete vitória definitiva. |
+| Queda e recuperação | Reanimação, retorno condicionado e morte definitiva por infecção; término conforme estado do grupo | O jogador distingue queda recuperável, espera de retorno e morte definitiva; a próxima ação disponível é legível. |
+| Continuidade | Checkpoints e identidades persistentes, com autoridade do anfitrião em coop | Retomar a sessão não duplica recursos, revela informação alheia ou ressuscita um personagem definitivamente perdido. |
+
+### Contratos de referência
+
+- Entrada, coleta, mapa, pausa e interação: [expedition_campaign.gd](../../codigo/sistema/expedition_campaign.gd), funções `simulation_paused`, `_unhandled_input`, `_interact`; [full_campaign_runtime_checks.gd](../../testes/full_campaign_runtime_checks.gd).
+- Conhecimento individual: [campaign_map_full_checks.gd](../../testes/campaign_map_full_checks.gd), incluindo revelação por visita, observações antigas e isolamento entre sobreviventes.
+- Base e impedimentos: [campaign_state.gd](../../codigo/sistema/campaign_state.gd), funções `shelter_status`, `activate_shelter`; [building_shelter_runtime_checks.gd](../../testes/building_shelter_runtime_checks.gd). Custos de receitas podem mudar; verificar os dados e a revisão testada, sem impor valores históricos.
+- Hospital: [world_layout.gd](../../codigo/mundo/world_layout.gd), recipiente `hospital_cure`; [full_session.gd](../../codigo/sistema/full_session.gd), função `consume`; [campaign_state_checks.gd](../../testes/campaign_state_checks.gd), `_test_life`.
+- Persistência e coop: [campaign_checkpoint_checks.gd](../../testes/campaign_checkpoint_checks.gd), [campaign_authority_lifecycle_checks.gd](../../testes/campaign_authority_lifecycle_checks.gd) e [campaign_coop_runtime_checks.gd](../../testes/campaign_coop_runtime_checks.gd).
+
+O [roteiro de revisão](CHECKLIST.md#roteiro-de-aceite-da-expedição-task-024)
+transforma esses critérios em observações reproduzíveis. A duração das
+expedições, o ritmo de escassez, a dificuldade inicial e a quantidade de
+orientação ainda são questões de design: esta rodada não fixa metas
+numéricas nem modifica as regras de jogo.

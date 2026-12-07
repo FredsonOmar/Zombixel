@@ -61,3 +61,47 @@ Reconstrução. O checklist original se perdeu junto com `docs/main/`.
 | `docs/main/research/ZOMBIES_AND_HORDES.md` | **PERDIDO** — refazer é trabalho novo |
 | Docs de produção de assets (torre, passarela, cadeira, espingarda) | **PERDIDOS** |
 | Caminhos no `HANDOFF.md` | Corrigidos em 2026-11-30 |
+
+
+## Roteiro de aceite da expedição (TASK-024)
+
+**Estado: proposto; não executado nesta rodada documental.** A referência
+é `5d41b19`; registrar a revisão efetivamente aberta antes da validação.
+Usar campanha descartável e separada dos saves pessoais. Começar em modo
+normal, sem atalhos DEV para obter recursos ou saltar etapas. Se um cenário
+exigir fixture controlada, identificá-la e não contar o resultado como
+prova de uma expedição normal completa.
+
+| ID | Procedimento manual | Resultado observável esperado | Evidência automatizada de referência |
+|---|---|---|---|
+| EXP-01 | Iniciar campanha nova, registrar semente e explorar o entorno | Controle disponível; ausência inicial de abrigo e mapa físico compreensível | `full_campaign_runtime_checks.gd` |
+| EXP-02 | Coletar, fabricar mapa quando houver materiais e visitar um local | Recurso contabilizado; descoberta limitada ao conhecimento efetivo do personagem | `full_campaign_runtime_checks.gd`, `campaign_map_full_checks.gd` |
+| EXP-03 | Em solo, consultar mapa e abrir habilidades; fechar ambos e voltar a agir | Mapa mantém tempo ativo; habilidades pausam; retorno não deixa controle preso | `full_campaign_runtime_checks.gd` |
+| EXP-04 | Tentar ativar base sem cumprir requisitos; depois inspecionar, eliminar ameaças, colocar cama e ativar | Recusa explica impedimentos; base só ativa quando as condições reais são satisfeitas | `building_shelter_runtime_checks.gd` |
+| EXP-05 | Com sobrevivente infectado e dose obtida, consumir a cura | Infecção zerada e imunidade aplicada; campanha continua | `campaign_state_checks.gd` |
+| EXP-06 | Em cenário descartável de coop, derrubar e reanimar um sobrevivente; testar separadamente a morte definitiva | Estados e ações de recuperação distinguíveis; perda definitiva não é revertida por checkpoint antigo | `campaign_state_checks.gd`, `campaign_authority_lifecycle_checks.gd` |
+| EXP-07 | Salvar uma campanha ativa, alterar o estado e recarregar; repetir o cenário com falha controlada de leitura/escrita | Progresso consistente com o checkpoint válido; erro visível sem mutação parcial ou perda do último arquivo íntegro | `campaign_checkpoint_checks.gd`, `campaign_authority_lifecycle_checks.gd` |
+| EXP-08 | Em sessão privada, comparar uma ação de coleta/consumo e descoberta entre host e convidado | Inventários e mapas permanecem individuais; host resolve efeitos compartilhados | `campaign_coop_runtime_checks.gd`, `campaign_map_full_checks.gd` |
+
+### Registro mínimo por execução
+
+- Revisão, branch, versão do Godot, semente, modo solo/coop e resolução.
+- ID do cenário, passos reais, resultado observado, captura ou vídeo quando
+  houver questão de interface, e relatório do runner quando aplicável.
+- Resultado: **aprovado**, **reprovado**, **bloqueado** ou **não executado**.
+  Registrar causa e passos de reprodução para falhas; falta de asset,
+  dependência ou fixture não equivale a aprovação.
+- Separar correção funcional, aceite de experiência e aprovação visual.
+  Uma suíte headless não demonstra legibilidade, sensação de controle
+  ou qualidade artística; uma captura isolada não prova persistência.
+
+### Questões para a próxima rodada
+
+1. O jogador entende a primeira ação sem consultar documentação externa?
+2. Os riscos da primeira saída e a necessidade de preparar o retorno estão claros?
+3. As recusas de interação informam o próximo passo sem revelar conhecimento
+   que o personagem ainda não possui?
+4. Quais problemas surgem em campanha normal, sem recursos fornecidos por fixtures?
+
+Aprovação humana e eventual ajuste de regras ficam pendentes. A revisão
+documental verifica apenas o escopo, as referências e a integridade do diff.
