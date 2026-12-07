@@ -5,6 +5,10 @@ const KINDS := ["walker","runner","crawler","special"]
 var authoritative := false
 var actors: Node3D
 var camera: Camera3D
+var sun: DirectionalLight3D
+var modes: Array[String] = ["animated_shadows"]
+var profile_poses := false
+const MODES := ["animated_shadows","frozen_shadows","animated_no_shadows","frozen_no_shadows","animation_only"]
 var warmup_frames := 60
 var sample_frames := 180
 var all_visible := false
@@ -27,6 +31,12 @@ func _run() -> void:
 			warmup_frames = clampi(int(arg.get_slice("=",1)),10,600)
 		elif arg.begins_with("--samples="):
 			sample_frames = clampi(int(arg.get_slice("=",1)),10,1200)
+		elif arg.begins_with("--count="):
+			counts.assign([clampi(int(arg.get_slice("=",1)),1,500)])
+		elif arg=="--diagnose":
+			modes.assign(MODES)
+		elif arg=="--profile-poses":
+			profile_poses = true
 		elif arg=="--all-visible":
 			all_visible = true
 		elif arg=="--smoke":
@@ -46,12 +56,13 @@ func _run() -> void:
 	print("HORDE CONFIG ",JSON.stringify({"renderer":RenderingServer.get_current_rendering_method(),"adapter":RenderingServer.get_video_adapter_name(),"viewport":str(get_viewport().get_visible_rect().size),"all_visible":all_visible,"warmup":warmup_frames,"samples":sample_frames,"smoke":smoke}))
 	var results: Array = []
 	for count in counts:
-		var row: Dictionary = await _measure(count)
-		results.append(row)
-		print("HORDE SAMPLE ",JSON.stringify(row))
-		if row.has("error"):
-			get_tree().quit(1)
-			return
+		var rows: Array = await _measure(count)
+		for row: Dictionary in rows:
+			results.append(row)
+			print("HORDE SAMPLE ",JSON.stringify(row))
+			if row.has("error"):
+				get_tree().quit(1)
+				return
 	print("HORDE RESULT ",JSON.stringify({"samples":results.size(),"smoke":smoke,"results":results}))
 	get_tree().quit(0)
 
@@ -85,7 +96,7 @@ func _build_stage() -> void:
 	env.ambient_light_energy = 0.45
 	environment.environment = env
 	add_child(environment)
-	var sun := DirectionalLight3D.new()
+	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48,-35,0)
 	sun.light_energy = 1.4
 	sun.shadow_enabled = true
@@ -99,7 +110,7 @@ func _build_stage() -> void:
 	camera.look_at(Vector3.ZERO)
 	camera.current = true
 
-func _measure(count: int) -> Dictionary:
+func _measure(count: int) -> Array:
 	for child in actors.get_children():
 		actors.remove_child(child)
 		child.queue_free()
@@ -125,12 +136,68 @@ func _measure(count: int) -> Dictionary:
 		enemy.sprite.play("walk_south")
 		enemy.sprite.set_frame_and_progress(i%6,0.0)
 	var spawn_ms := float(Time.get_ticks_usec()-start_spawn)/1000.0
+	var rows: Array = []
+	if profile_poses:
+		rows.append(await _profile_pose_stages(count))
+		return rows
+	for mode in modes:
+		var row: Dictionary = await _measure_mode(count,mode,spawn_ms)
+		rows.append(row)
+		if row.has("error"):
+			break
+	return rows
+
+# One explicit update per actor per sample inside physics_frame; avoids the
+# frame-rate feedback loop in which slow frames trigger catch-up physics ticks.
+func _profile_pose_stages(count: int) -> Dictionary:
+	var rigs: Array[Node3D] = []
+	for enemy in actors.get_children():
+		enemy.voxel_visual.set_physics_process(false)
+		enemy.sprite.pause()
+		rigs.append(enemy.voxel_visual)
+	var totals := [0,0,0]
+	var max_total := 0
+	for tick in range(warmup_frames+sample_frames):
+		await get_tree().physics_frame
+		var start := Time.get_ticks_usec()
+		for rig in rigs:
+			rig._sample_terrain_preview("walk",0.0,1.0/60.0,false,0)
+		var preview_end := Time.get_ticks_usec()
+		for rig in rigs:
+			rig.apply_infected_pose("walk",fposmod(float(tick)/60.0,1.0),0.0,1.0/60.0,false,"idle",float(tick)/60.0)
+		var pose_end := Time.get_ticks_usec()
+		for rig in rigs:
+			rig._update_infected_contact(1.0/60.0,"walk",false)
+		var contact_end := Time.get_ticks_usec()
+		if tick>=warmup_frames:
+			totals[0] += preview_end-start
+			totals[1] += pose_end-preview_end
+			totals[2] += contact_end-pose_end
+			max_total = maxi(max_total,contact_end-start)
+	var divisor := float(sample_frames)*1000.0
+	return {"mode":"pose_stage_profile","count":count,"samples":sample_frames,"preview_ms":totals[0]/divisor,"pose_ms":totals[1]/divisor,"contact_ms":totals[2]/divisor,"total_ms":(totals[0]+totals[1]+totals[2])/divisor,"max_ms":max_total/1000.0}
+
+func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
+	var animated := mode.begins_with("animated") or mode=="animation_only"
+	var shadows := mode.ends_with("_shadows") and not mode.ends_with("_no_shadows")
+	var visible_meshes := mode!="animation_only"
+	sun.shadow_enabled = shadows
+	for enemy in actors.get_children():
+		enemy.voxel_visual.visible = visible_meshes
+		enemy.voxel_visual.set_physics_process(animated)
+		if animated:
+			enemy.sprite.play("walk_south")
+		else:
+			enemy.sprite.pause()
 	for frame in range(warmup_frames):
 		await get_tree().process_frame
 	var timings: Array[float] = []
 	var draws := 0.0
 	var primitives := 0.0
 	var objects := 0.0
+	var physics_ms := 0.0
+	var process_ms := 0.0
+	var first_physics := Engine.get_physics_frames()
 	var last := Time.get_ticks_usec()
 	for frame in range(sample_frames):
 		await get_tree().process_frame
@@ -143,6 +210,8 @@ func _measure(count: int) -> Dictionary:
 			draws += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
 			primitives += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
 			objects += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME)
+			physics_ms += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)*1000.0
+			process_ms += Performance.get_monitor(Performance.TIME_PROCESS)*1000.0
 	var tiers := [0,0,0]
 	for enemy in actors.get_children():
 		if not is_instance_valid(enemy.voxel_visual):
@@ -150,7 +219,7 @@ func _measure(count: int) -> Dictionary:
 		tiers[enemy.voxel_visual.animation_lod] += 1
 	if all_visible and tiers[0]!=count:
 		return {"error":"all-visible framing failed","count":count,"tiers":tiers}
-	var result := {"count":count,"spawn_ms":spawn_ms,"tiers":tiers}
+	var result := {"count":count,"mode":mode,"spawn_ms":spawn_ms,"tiers":tiers,"physics_ticks":Engine.get_physics_frames()-first_physics}
 	if not smoke:
 		timings.sort()
 		var mean := 0.0
@@ -158,10 +227,11 @@ func _measure(count: int) -> Dictionary:
 			mean += ms
 		mean /= timings.size()
 		result.merge({"mean_ms":mean,"p50_ms":timings[int(floor((timings.size()-1)*0.5))],"p95_ms":timings[int(floor((timings.size()-1)*0.95))],"fps":1000.0/maxf(mean,0.001),"draw_calls":draws/sample_frames,"primitives":primitives/sample_frames,"objects":objects/sample_frames})
+		result.merge({"physics_monitor_ms":physics_ms/sample_frames,"process_monitor_ms":process_ms/sample_frames})
 		if draws<=0.0 or primitives<=0.0:
 			return {"error":"renderer counters are zero","count":count}
 		if not capture_dir.is_empty():
-			var path := capture_dir.path_join("horde_"+str(count)+".png")
+			var path := capture_dir.path_join("horde_"+str(count)+"_"+mode+".png")
 			var err := get_viewport().get_texture().get_image().save_png(path)
 			if err!=OK:
 				return {"error":"capture failed: "+str(err),"path":path}

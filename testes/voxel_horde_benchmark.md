@@ -27,4 +27,36 @@ Godot 4.7.2, Forward+, Vulkan, AMD Radeon RX 6600, janela 1280x720, viewport ló
 
 Capturas PNG e log local em `.godot/horde_benchmark/` (não versionados). O teste headless também emitiu quatro amostras, mas excedeu o timeout do executor na finalização; não foi considerado aprovado.
 
-Esses números são uma linha de base preliminar, não representam FPS da campanha nem isolam custo de CPU/GPU. Repetir com aquecimento maior e comparar sombras ligadas/desligadas e poses congeladas/animadas antes de atribuir o gargalo a um subsistema. O benchmark não integra a suíte automática de gameplay.
+Esses números são uma linha de base preliminar, não representam FPS da campanha nem isolam custo de CPU/GPU. O benchmark não integra a suíte automática de gameplay.
+
+## Diagnóstico por subsistema
+
+```powershell
+& $env:GODOT_BIN --path . --rendering-method forward_plus --resolution 1280x720 res://testes/voxel_horde_benchmark.tscn -- --diagnose --count=100 --warmup=20 --samples=30
+& $env:GODOT_BIN --path . --rendering-method forward_plus --resolution 1280x720 res://testes/voxel_horde_benchmark.tscn -- --profile-poses --count=100 --warmup=20 --samples=30
+```
+
+Diagnóstico reutiliza a mesma formação e os mesmos atores; congela somente a pose e o relógio do sprite, alterna sombras da luz e oculta somente os modelos em animation_only. Contadores de Performance são auxiliares e podem permanecer defasados após mudanças de modo; não são utilizados para calcular FPS. Capturas incluem o modo no nome para não sobrescrever outras configurações.
+
+Medição de 100 infectados, Ryzen 7 5700X3D, Radeon RX 6600, Forward+, 20 quadros de aquecimento e 30 amostras por modo:
+
+| Modo | Quadro médio (ms) | FPS | Draw calls | Ticks físicos nas 30 amostras |
+|---|---:|---:|---:|---:|
+| animated_shadows | 274,924 | 3,64 | 1218 | 240 |
+| frozen_shadows | 3,843 | 260,25 | 1220 | 7 |
+| animated_no_shadows | 266,067 | 3,76 | 549 | 240 |
+| frozen_no_shadows | 2,876 | 347,77 | 549 | 5 |
+| animation_only | 278,733 | 3,59 | 1 | 240 |
+
+O custo se mantém sem desenhar os infectados; sombras não explicam a maior parte do gargalo nessa carga. O motor atingiu oito ticks físicos por quadro nos modos animados, agravando a queda de FPS. A comparação de FPS não é uma medição isolada de tempo de GPU nem uma soma aditiva dos custos.
+
+O modo profile-poses chama explicitamente as três etapas uma vez por ator por amostra, dentro de physics_frame. Usa fase sintética e yaw fixo, não inclui todo o caminho de _physics_process. Resultado de 30 amostras após 20 ticks de aquecimento:
+
+| Etapa | Tempo médio por 100 atores (ms) |
+|---|---:|
+| Antecipação do terreno | 3,051 |
+| Pose procedural | 13,186 |
+| Contato/IK | 12,183 |
+| Total | 28,420 |
+
+Máximo observado: 36,204 ms. Ambas as execuções gráficas encerraram com código 0 e marcador HORDE RESULT. Outros processos Godot estavam abertos na máquina; as medições são indicativas, não um teste com recursos exclusivos. Priorizar redução do custo de pose e IK, preservando o comportamento e medindo novamente nas mesmas condições.
