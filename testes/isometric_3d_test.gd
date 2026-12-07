@@ -51,7 +51,29 @@ func _run() -> void:
 	check(is_equal_approx(sprite.position.y, pivot_height), "survivor atlas foot pivot aligns with the body origin")
 	check(is_equal_approx(game.enemies[0].sprite.position.y, 0.61), "infected retains legacy billboard height")
 	check(is_equal_approx(game.player.get_node("GroundingShadow").position.y, 0.035), "ground shadow placement remains unchanged")
-	check(is_equal_approx(game.player.weapon.position.y, 0.48), "weapon placement remains unchanged")
+	var weapon: MeshInstance3D = game.player.weapon
+	var screen_right := Vector3(1, 0, -1).normalized()
+	var toward_camera := Vector3(1, 0, 1).normalized()
+	for direction in ["south", "east", "north", "west"]:
+		var side := -1.0 if direction == "west" else 1.0
+		sprite.play("walk_" + direction)
+		for i in range(8):
+			sprite.set_frame_and_progress(i, 0.0)
+			var hand_y := 35.0 - roundf(sin(float(i) * PI / 4.0) * 2.0)
+			var expected := screen_right * side * 9.0 * sprite.pixel_size + Vector3.UP * (44.0 - hand_y) * sprite.pixel_size + toward_camera * 0.06
+			check(weapon.position.distance_to(expected) < 0.001, "%s frame %d keeps crowbar at authored hand" % [direction, i])
+		sprite.play("idle_" + direction)
+		check(is_equal_approx(weapon.position.y, 9.0 * sprite.pixel_size), direction + " idle restores resting grip")
+	for direction in ["east", "west"]:
+		var side := -1.0 if direction == "west" else 1.0
+		sprite.play("hurt_" + direction)
+		for i in range(3):
+			sprite.set_frame_and_progress(i, 0.0)
+			var expected_x := side * (7.0 if i < 2 else 9.0) * sprite.pixel_size
+			check(is_equal_approx(weapon.position.dot(screen_right), expected_x), direction + " hurt grip follows recoil " + str(i))
+		check(weapon.basis.y.dot(screen_right) * side < 0.0, direction + " weapon tilt mirrors direction")
+	check(weapon.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "weapon does not cast detached shadow from billboard")
+	game.player.animate_actor("idle", Vector2.DOWN)
 	var start: Vector3 = game.player.global_position
 	key(KEY_D, true)
 	await frames(24)
@@ -75,9 +97,11 @@ func _run() -> void:
 	enemy.global_position = game.player.global_position + Vector3(0.7778,0,0.7778)
 	await frames(2)
 	await tap(KEY_SPACE)
+	check(not weapon.visible, "weapon remains hidden during attack")
 	await frames(14)
 	check(enemy.health == 25, "melee impact damages the infected in facing direction")
 	await frames(20)
+	check(weapon.visible, "weapon returns after attack")
 	await tap(KEY_SPACE)
 	await frames(15)
 	check(game.enemies.size() == 2, "second melee hit removes infected")

@@ -100,9 +100,30 @@ func _build_weapon() -> void:
 	metal.metallic = 0.62
 	metal.roughness = 0.38
 	weapon.material_override = metal
-	weapon.position = Vector3(0.30, 0.48, 0.0)
-	weapon.rotation.z = deg_to_rad(18)
+	# The billboard already has a grounding shadow; a separate rod shadow
+	# looks detached because the sprite itself does not cast one.
+	weapon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(weapon)
+	sprite.frame_changed.connect(_update_weapon_pose)
+	sprite.animation_changed.connect(_update_weapon_pose)
+	_update_weapon_pose()
+
+func _update_weapon_pose() -> void:
+	# Match the near hand from build_actor_art.py in the fixed-Y billboard.
+	# Walk frames retain these upper-body pixels in the refined atlas.
+	var clip := String(sprite.animation)
+	var west := clip.ends_with("_west")
+	var side := -1.0 if west else 1.0
+	var hand_x := 9.0
+	var hand_y := 35.0
+	if clip.begins_with("walk_"):
+		hand_y -= roundf(sin(float(sprite.frame) * PI / 4.0) * 2.0)
+	elif clip.begins_with("hurt_") and sprite.frame < 2 and (west or clip.ends_with("_east")):
+		hand_x -= 2.0
+	var screen_right := Vector3(1.0, 0.0, -1.0).normalized()
+	var toward_camera := Vector3(1.0, 0.0, 1.0).normalized()
+	weapon.position = screen_right * side * hand_x * sprite.pixel_size + Vector3.UP * (sprite.position.y + (24.0 - hand_y) * sprite.pixel_size) + toward_camera * 0.06
+	weapon.basis = Basis(toward_camera, side * deg_to_rad(18.0))
 
 func locomotion_state(moved: bool, running: bool, crouched: bool) -> String:
 	if crouched:
