@@ -27,6 +27,7 @@ var profile_motion := false
 var motion_shadows := true
 var heading_budget := true
 var motion_vat := false
+var fast_vat := false
 var motion_batch: Node3D
 var render_audits := 0
 var render_batched_sum := 0
@@ -44,7 +45,8 @@ func _ready() -> void:
 	profile_motion = OS.get_cmdline_user_args().has("--motion-profile")
 	motion_shadows = not OS.get_cmdline_user_args().has("--motion-no-shadows")
 	heading_budget = not OS.get_cmdline_user_args().has("--motion-no-heading-budget")
-	motion_vat = OS.get_cmdline_user_args().has("--motion-vat")
+	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
+	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
 	set_physics_process(false)
 	super._ready()
@@ -215,6 +217,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		motion_batch.actors = actors
 		motion_batch.vat_enabled = true
 		motion_batch.vat_bulk = true
+		motion_batch.vat_fast_sync = fast_vat
 		add_child(motion_batch)
 	running = true
 	set_physics_process(true)
@@ -264,11 +267,14 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	var result := {"count":count,"mode":mode+"_motion","spawn_ms":spawn_ms,"physics_ticks":tick,"sample_frames":timings.size(),"checks":checks,"failed":errors,"promotions":promotions,"demotions":demotions,"urgent_promotions":urgent_promotions,"urgent_checks":urgent_checks,"min_proxies":min_proxies,"max_proxies":max_proxies,"total_actor_travel_m":moved_distance,"max_root_slope_error":max_slope_error,"mean_ms":mean,"fps":1000.0/maxf(mean,0.001),"audit_enabled":audit_enabled,"park_body":park_body,"audit_ms_per_tick":float(audit_usec)/maxi(tick,1)/1000.0,"drive_ms_per_tick":float(drive_usec)/maxi(movement_ticks,1)/1000.0}
 	result["shadows"] = motion_shadows
 	result["motion_vat"] = motion_vat
+	result["fast_vat"] = fast_vat
 	result["render_audits"] = render_audits
 	if render_samples>0:
 		result["draw_calls"] = render_draws/render_samples
 		result["primitives"] = render_primitives/render_samples
 	if is_instance_valid(motion_batch):
+		result["vat_variant_reuses"] = motion_batch.vat_variant_reuses
+		result["bounds_writes"] = motion_batch.bounds_writes
 		result.merge({"mean_batched_actors":float(render_batched_sum)/maxi(timings.size(),1),"mean_batches":float(render_batches_sum)/maxi(timings.size(),1),"batch_sync_ms":float(int(motion_batch.sync_usec)-sync_usec_start)/maxi(int(motion_batch.sync_count)-sync_start,1)/1000.0,"buffer_uploads":int(motion_batch.buffer_uploads)-uploads_start,"buffer_bytes":int(motion_batch.buffer_bytes)-bytes_start})
 	var mesh_swaps := 0
 	for enemy in moving_actors:
@@ -302,7 +308,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	if not errors.is_empty():
 		result["error"] = "motion invariants failed"
 	if not smoke and not capture_dir.is_empty():
-		var path := capture_dir.path_join("horde_"+str(count)+("_motion_vat.png" if motion_vat else "_motion.png"))
+		var path := capture_dir.path_join("horde_"+str(count)+("_motion_vat_fast.png" if fast_vat else "_motion_vat.png" if motion_vat else "_motion.png"))
 		var err := get_viewport().get_texture().get_image().save_png(path)
 		if err!=OK:
 			result["error"] = "motion capture failed: "+str(err)

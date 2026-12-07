@@ -5,6 +5,10 @@ const Vat = preload("res://testes/voxel_crowd_vat.gd")
 var actors: Node3D
 var vat_enabled := false
 var vat_bulk := false
+var vat_fast_sync := false
+var vat_mesh_variants: Dictionary = {}
+var vat_variant_reuses := 0
+var bounds_writes := 0
 var buffer_uploads := 0
 var buffer_bytes := 0
 var vat_cache: Dictionary = {}
@@ -52,8 +56,15 @@ func sync() -> void:
 			continue
 		var mesh_key := proxy.mesh.get_instance_id()
 		if vat_enabled:
-			var base: ArrayMesh = rig._crowd_mesh(0)
-			mesh_key = base.get_instance_id()
+			var source_id := mesh_key
+			if vat_fast_sync and vat_mesh_variants.has(source_id):
+				mesh_key = vat_mesh_variants[source_id]
+				vat_variant_reuses += 1
+			else:
+				var base: ArrayMesh = rig._crowd_mesh(0)
+				mesh_key = base.get_instance_id()
+				if vat_fast_sync:
+					vat_mesh_variants[source_id] = mesh_key
 			if not vat_cache.has(mesh_key):
 				vat_cache[mesh_key] = Vat.bake(rig)
 			if vat_cache[mesh_key].is_empty():
@@ -81,8 +92,12 @@ func sync() -> void:
 		var source_bounds := source_mesh.get_aabb()
 		if vat_enabled:
 			var first_rig: Node3D = first.get_parent()
-			var base: ArrayMesh = first_rig._crowd_mesh(0)
-			var baked: Dictionary = vat_cache[base.get_instance_id()]
+			var variant_id: int
+			if vat_fast_sync:
+				variant_id = vat_mesh_variants[first.mesh.get_instance_id()]
+			else:
+				variant_id = first_rig._crowd_mesh(0).get_instance_id()
+			var baked: Dictionary = vat_cache[variant_id]
 			source_mesh = baked["mesh"]
 			source_bounds = baked["bounds"]
 		var entry: Dictionary = batches.get(key,{})
@@ -98,7 +113,7 @@ func sync() -> void:
 			instance.cast_shadow = first.cast_shadow
 			instance.layers = first.layers
 			add_child(instance)
-			entry = {"node":instance,"last":sync_count,"transforms":[],"phases":[],"bounds":AABB()}
+			entry = {"node":instance,"last":sync_count,"transforms":[],"phases":[],"bounds":AABB(),"buffer":PackedFloat32Array()}
 			batches[key] = entry
 		else:
 			instance = entry["node"]
@@ -106,6 +121,8 @@ func sync() -> void:
 		var multi := instance.multimesh
 		var previous: Array = entry["transforms"]
 		var phases: Array = entry["phases"]
+		var fast := vat_bulk and vat_fast_sync
+		var data: PackedFloat32Array = entry["buffer"]
 		if multi.instance_count<members.size():
 			var capacity := 2
 			while capacity<members.size():
@@ -114,12 +131,16 @@ func sync() -> void:
 			# Allocation resets the GPU buffer; force every transform to upload.
 			previous.clear()
 			phases.clear()
+			if fast:
+				data.resize(capacity*16)
+				data.fill(0.0)
 		var bounds := AABB()
 		var bounds_dirty := previous.size()!=members.size()
 		var phase_dirty := false
 		for i in range(members.size()):
 			var proxy: MeshInstance3D = members[i]
 			var at := local_from_world*proxy.global_transform
+			var transform_dirty: bool = i>=previous.size() or previous[i]!=at
 			if i>=previous.size():
 				previous.append(at)
 				if not vat_bulk:
@@ -137,6 +158,9 @@ func sync() -> void:
 			if vat_enabled:
 				var rig: Node3D = proxy.get_parent()
 				var frame: int = rig.crowd_frame
+				var frame_dirty: bool = i>=phases.size() or phases[i]!=frame
+				if fast and (transform_dirty or frame_dirty):
+					write_vat_slot(data,i,at,frame)
 				if i>=phases.size():
 					phases.append(frame)
 					if not vat_bulk:
@@ -149,22 +173,34 @@ func sync() -> void:
 						multi.set_instance_custom_data(i,Color(float(frame)/8.0,0,0,0))
 					phase_dirty = true
 					phase_writes += 1
+			if fast:
+				var part_bounds := at*source_bounds
+				bounds = part_bounds if i==0 else bounds.merge(part_bounds)
 			next_suppressed.append(proxy)
 		previous.resize(members.size())
 		if vat_enabled:
 			phases.resize(members.size())
 		if vat_bulk and (bounds_dirty or phase_dirty):
-			var data := pack_vat_buffer(previous,phases,multi.instance_count)
+			if not fast:
+				data = pack_vat_buffer(previous,phases,multi.instance_count)
+			else:
+				entry["buffer"] = data
 			multi.buffer = data
 			buffer_uploads += 1
 			buffer_bytes += data.size()*4
 		if bounds_dirty:
-			for i in range(previous.size()):
-				var at: Transform3D = previous[i]
-				var part_bounds := at*source_bounds
-				bounds = part_bounds if i==0 else bounds.merge(part_bounds)
-			entry["bounds"] = bounds.grow(0.01)
-			multi.custom_aabb = entry["bounds"]
+			if not fast:
+				for i in range(previous.size()):
+					var at: Transform3D = previous[i]
+					var part_bounds := at*source_bounds
+					bounds = part_bounds if i==0 else bounds.merge(part_bounds)
+			var old_bounds: AABB = entry["bounds"]
+			# Loose conservative bounds absorb tiny translations without
+			# invalidating the renderer's spatial index each frame.
+			if not fast or not old_bounds.encloses(bounds):
+				entry["bounds"] = bounds.grow(0.35 if fast else 0.01)
+				multi.custom_aabb = entry["bounds"]
+				bounds_writes += 1
 		if multi.visible_instance_count!=members.size():
 			multi.visible_instance_count = members.size()
 		if not instance.visible:
@@ -178,7 +214,9 @@ func sync() -> void:
 		if proxy.visible:
 			proxy.visible = false
 		if vat_bulk:
-			proxy.get_parent().set_crowd_external_pose(true)
+			var rig: Node3D = proxy.get_parent()
+			if not vat_fast_sync or not rig.crowd_external_pose:
+				rig.set_crowd_external_pose(true)
 	for proxy in suppressed:
 		if is_instance_valid(proxy) and not next_ids.has(proxy.get_instance_id()):
 			var rig := proxy.get_parent()
@@ -204,22 +242,24 @@ static func pack_vat_buffer(transforms: Array,phases: Array,capacity: int) -> Pa
 	var data := PackedFloat32Array()
 	data.resize(capacity*16)
 	for i in range(transforms.size()):
-		var at: Transform3D = transforms[i]
-		var offset := i*16
-		data[offset] = at.basis.x.x
-		data[offset+1] = at.basis.y.x
-		data[offset+2] = at.basis.z.x
-		data[offset+3] = at.origin.x
-		data[offset+4] = at.basis.x.y
-		data[offset+5] = at.basis.y.y
-		data[offset+6] = at.basis.z.y
-		data[offset+7] = at.origin.y
-		data[offset+8] = at.basis.x.z
-		data[offset+9] = at.basis.y.z
-		data[offset+10] = at.basis.z.z
-		data[offset+11] = at.origin.z
-		data[offset+12] = float(phases[i])/8.0
+		write_vat_slot(data,i,transforms[i],phases[i])
 	return data
+
+static func write_vat_slot(data: PackedFloat32Array,i: int,at: Transform3D,phase: int) -> void:
+	var offset := i*16
+	data[offset] = at.basis.x.x
+	data[offset+1] = at.basis.y.x
+	data[offset+2] = at.basis.z.x
+	data[offset+3] = at.origin.x
+	data[offset+4] = at.basis.x.y
+	data[offset+5] = at.basis.y.y
+	data[offset+6] = at.basis.z.y
+	data[offset+7] = at.origin.y
+	data[offset+8] = at.basis.x.z
+	data[offset+9] = at.basis.y.z
+	data[offset+10] = at.basis.z.z
+	data[offset+11] = at.origin.z
+	data[offset+12] = float(phase)/8.0
 
 func release() -> void:
 	set_process(false)

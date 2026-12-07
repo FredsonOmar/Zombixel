@@ -5,6 +5,17 @@ const CrowdBatch = preload("res://testes/voxel_crowd_batch.gd")
 class ProxyRig extends Node3D:
 	var crowd_active := true
 	var crowd_proxy: MeshInstance3D
+	var crowd_external_pose := false
+	var crowd_frame := 0
+	var test_poses: Array[ArrayMesh] = []
+
+	func _crowd_mesh(frame: int) -> ArrayMesh:
+		return test_poses[frame]
+
+	func set_crowd_external_pose(enabled: bool) -> void:
+		crowd_external_pose = enabled
+		if not enabled and crowd_active and not test_poses.is_empty():
+			crowd_proxy.mesh = _crowd_mesh(crowd_frame)
 
 class ProxyActor extends Node3D:
 	var voxel_visual: ProxyRig
@@ -123,5 +134,57 @@ func _run() -> void:
 	packed_multi.visible_instance_count = 2
 	check(packed_multi.get_instance_transform(0).is_equal_approx(t0) and packed_multi.get_instance_transform(1).is_equal_approx(t1),"bulk VAT buffer preserves rotated scaled transforms")
 	check(is_equal_approx(packed_multi.get_instance_custom_data(0).r,0.375) and is_equal_approx(packed_multi.get_instance_custom_data(1).r,1.0) and packed_multi.visible_instance_count==2,"bulk VAT buffer preserves phase and visible capacity")
+	# Synthetic identical topology with nine translated poses. Exercise the
+	# persistent buffer and conservative bounds via actual renderer readback.
+	var pose_meshes: Array[ArrayMesh] = []
+	for frame in range(9):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for v in [Vector3.ZERO,Vector3.RIGHT,Vector3.UP]:
+			st.set_normal(Vector3.FORWARD)
+			st.set_color(Color.WHITE)
+			st.add_vertex(v+Vector3(0,0,float(frame)*0.01))
+		st.index()
+		pose_meshes.append(st.commit())
+	var fast_actors := Node3D.new()
+	stage.add_child(fast_actors)
+	var va := make_proxy(fast_actors,pose_meshes[0],Vector3(1,0,0))
+	var vb := make_proxy(fast_actors,pose_meshes[3],Vector3(3,0,0))
+	for actor in [va,vb]:
+		actor.voxel_visual.test_poses = pose_meshes
+	vb.voxel_visual.crowd_frame = 3
+	var fast = CrowdBatch.new()
+	fast.actors = fast_actors
+	fast.vat_enabled = true
+	fast.vat_bulk = true
+	fast.vat_fast_sync = true
+	stage.add_child(fast)
+	fast.set_process(false)
+	fast.sync()
+	check(fast.batched_actors==2 and fast.batch_count==1 and fast.vat_cache.size()==1,"fast VAT groups different phase resources by variant")
+	var fast_key: String = fast.batches.keys()[0]
+	var fast_node: MultiMeshInstance3D = fast.batches[fast_key]["node"]
+	var fm := fast_node.multimesh
+	check(fm.get_instance_transform(0).is_equal_approx(va.voxel_visual.crowd_proxy.global_transform) and is_equal_approx(fm.get_instance_custom_data(1).r,0.375),"fast VAT uploads initial transforms and phases")
+	var uploads: int = fast.buffer_uploads
+	var bounds_count: int = fast.bounds_writes
+	fast.sync()
+	check(fast.buffer_uploads==uploads and fast.bounds_writes==bounds_count and fast.vat_variant_reuses>=2,"static fast VAT reuses variant and buffer")
+	va.position.x += 0.05
+	vb.voxel_visual.crowd_frame = 6
+	fast.sync()
+	check(fast.buffer_uploads==uploads+1 and fast.bounds_writes==bounds_count and fm.get_instance_transform(0).is_equal_approx(va.voxel_visual.crowd_proxy.global_transform) and is_equal_approx(fm.get_instance_custom_data(1).r,0.75),"small movement and phase change patch buffer without rewriting bounds")
+	vb.position.x += 3.0
+	fast.sync()
+	check(fast.bounds_writes==bounds_count+1 and fm.custom_aabb.encloses(fm.get_instance_transform(1)*fm.mesh.get_aabb()),"movement beyond padding expands bounds")
+	var vc := make_proxy(fast_actors,pose_meshes[0],Vector3(-2,0,0))
+	vc.voxel_visual.test_poses = pose_meshes
+	fast.sync()
+	check(fm.instance_count>=3 and fm.visible_instance_count==3 and fm.get_instance_transform(2).is_equal_approx(vc.voxel_visual.crowd_proxy.global_transform),"fast VAT reallocates correctly when capacity grows")
+	va.voxel_visual.crowd_active = false
+	fast.sync()
+	check(fm.visible_instance_count==2 and fm.get_instance_transform(0).is_equal_approx(vb.voxel_visual.crowd_proxy.global_transform) and is_equal_approx(fm.get_instance_custom_data(0).r,0.75),"fast VAT compacts slots after promotion")
+	fast.release()
+	check(not vb.voxel_visual.crowd_external_pose and vb.voxel_visual.crowd_proxy.visible and vb.voxel_visual.crowd_proxy.mesh==pose_meshes[6],"fast VAT releases current pose to individual proxy")
 	print("CROWD BATCH RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

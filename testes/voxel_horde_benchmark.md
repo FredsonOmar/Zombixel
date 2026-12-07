@@ -329,3 +329,21 @@ ABBA em quatro processos separados, 500 atores, 30+240 ticks, Forward+ RX 6600, 
 Média aritmética de FPS 9,71 -> 11,45 (+17,9% observado); draw calls -25,1%, trocas de malha -96,8%, primitivas +9,1%. Cerca de 445 atores agrupados em 48 lotes, sincronização de 5,11–5,21 ms/quadro. A diferença de carga, poucos quadros de apresentação e ausência de IA impedem atribuição causal exata ou extrapolação à campanha. Uma execução auditada final alcançou 13,22 FPS (53 quadros medidos), 190673 verificações repetidas sem falhas, 57 auditorias pós-renderização, 157 promoções, 156 retornos, 74 promoções urgentes. 739/739 infectados e 17/17 MultiMesh aprovados. Captura estática real conferida; sem prova de suavidade temporal. Cenário ainda permite interpenetração por movimento imposto. Logs motion_compare_*.log e motion_vat_audit_final.log, captura horde_500_motion_vat.png em .godot/horde_benchmark.
 
 Reprodução: `res://testes/voxel_horde_motion.tscn -- --count=500 --warmup=30 --samples=240 --motion-vat --motion-profile`. Remover --motion-vat para controle individual; adicionar --motion-no-audit para medição de desempenho sem auditoria. VAT segue experimental e nenhuma alteração de produção foi realizada nesta etapa. Próximo passo: reduzir custo dos rigs completos e dos ~5 ms de sincronização por quadro, comparar com carga de movimento maior e validar regressão geral/qualidade temporal antes de qualquer integração.
+
+
+### VAT V3 experimental — cache de variantes, buffer persistente e AABB conservador
+
+Modo --motion-vat-fast mantém o mapeamento de recursos de pose para variante, atualiza apenas slots modificados no buffer persistente e evita reatribuir propriedade externa já estabelecida. AABB de cada lote recebe margem de 0,35 m e só é reescrito quando deixa de conter a geometria corrente. Limites podem ficar maiores que o mínimo após uma redução da população; a margem pode custar culling. O cache assume recursos de pose compartilhados e imutáveis, como no catálogo atual. A opção antiga permanece para controle. Sem alteração de código de produção.
+
+ABBA, quatro processos separados, RX 6600, Forward+, 500 atores, 30+240 ticks, sombras e perfil ativos, auditoria desligada igualmente:
+
+| Modo | FPS | Sincronização ms/quadro | Escritas AABB (inclui aquecimento) | Quadros medidos | P95 ms |
+|---|---:|---:|---:|---:|---:|
+| VAT V2 A1 | 17,67 | 4,987 | 3744 | 74 | 103,975 |
+| VAT V3 B1 | 21,02 | 3,496 | 322 | 83 | 95,430 |
+| VAT V3 B2 | 8,33 | 4,574 | 308 | 37 | 193,756 |
+| VAT V2 A2 | 11,31 | 5,449 | 2544 | 49 | 147,166 |
+
+Média aritmética de sincronização: 5,218 -> 4,035 ms/quadro (-22,7% observado); escritas de AABB totais 6288 -> 630 nas duas execuções por modo (incluindo aquecimento, números de quadros diferentes). FPS médio aritmético 14,49 -> 14,68, diferença inconclusiva diante da variação externa substancial. 48 lotes e cerca de 445 atores agrupados mantidos; primitivas semelhantes. A versão V3 continua experimental.
+
+Execução auditada final: 174596 verificações repetidas sem falhas, 40 auditorias de quadro, 157 promoções, 156 retornos, 74 promoções urgentes, 7,90 FPS, sincronização 4,658 ms/quadro. Captura estática real inspecionada; sem comprovação da suavidade em movimento. Testes direcionados 739/739 infectados e 25/25 MultiMesh, incluindo oito novos testes com leitura das transformações e fases no renderer, cache, AABB, realocação, compactação e restauração. Logs motion_sync_normal_*.log, motion_sync_fast_*.log e motion_sync_fast_audit.log, captura horde_500_motion_vat_fast.png em .godot/horde_benchmark. Reproduzir cenário motion com --motion-vat-fast --motion-profile; controle --motion-vat. Próximo passo: medir e reduzir o custo das poses completas e evitar depender de FPS de rodadas curtas; regressão geral e validação em campanha pendentes.
