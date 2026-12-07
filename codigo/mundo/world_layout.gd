@@ -659,12 +659,16 @@ func height_at(p: Vector2) -> float:
 	# Same 16m triangles used by the streamed terrain collision, including off-grid samples.
 	var base: Vector2 = (p / 16.0).floor() * 16.0
 	var t: Vector2 = (p - base) / 16.0
-	var a: float = _height_sample(base)
+	# Streamed mesh vertices are exactly on this grid, including shared chunk edges.
+	# They need only one height evaluation; off-grid queries need only their triangle.
+	if t == Vector2.ZERO:
+		return _height_sample(base)
 	var b: float = _height_sample(base + Vector2(16, 0))
 	var c: float = _height_sample(base + Vector2(0, 16))
-	var d: float = _height_sample(base + Vector2(16, 16))
 	if t.x + t.y <= 1.0:
+		var a: float = _height_sample(base)
 		return a + (b - a) * t.x + (c - a) * t.y
+	var d: float = _height_sample(base + Vector2(16, 16))
 	return d + (c - d) * (1.0 - t.x) + (b - d) * (1.0 - t.y)
 
 func _height_sample(p: Vector2) -> float:

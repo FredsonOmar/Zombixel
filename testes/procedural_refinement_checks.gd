@@ -13,6 +13,11 @@ func check(value: bool, message: String) -> void:
 func _run() -> void:
 	RenderingServer.render_loop_enabled = false
 	create_timer(90).timeout.connect(func(): push_error("PROCEDURAL REFINEMENT TIMEOUT"); quit(1))
+	_terrain_sampling_checks()
+	if "--terrain-only" in OS.get_cmdline_user_args():
+		print("RESULT " + JSON.stringify({"passed": passed, "failed": failed}))
+		quit(1 if not failed.is_empty() else 0)
+		return
 	var layout = load("res://codigo/mundo/world_layout.gd").new()
 	layout.generate(17321)
 	var offsets: Dictionary = {}
@@ -40,6 +45,54 @@ func _run() -> void:
 	await _physical_checks()
 	print("RESULT " + JSON.stringify({"passed": passed, "failed": failed}))
 	quit(1 if not failed.is_empty() else 0)
+
+## Original triangle interpolation is the reference for all save versions.
+func _reference_height(layout: RefCounted, p: Vector2) -> float:
+	var base: Vector2 = (p / 16.0).floor() * 16.0
+	var t: Vector2 = (p - base) / 16.0
+	var a: float = layout._height_sample(base)
+	var b: float = layout._height_sample(base + Vector2(16, 0))
+	var c: float = layout._height_sample(base + Vector2(0, 16))
+	var d: float = layout._height_sample(base + Vector2(16, 16))
+	if t.x + t.y <= 1.0:
+		return a + (b - a) * t.x + (c - a) * t.y
+	return d + (c - d) * (1.0 - t.x) + (b - d) * (1.0 - t.y)
+
+func _terrain_sampling_checks() -> void:
+	var layout: RefCounted = load("res://codigo/mundo/world_layout.gd").new()
+	for version: int in [1, 2, 3, 4, 5, 6]:
+		layout.generate(17321 + version, version)
+		var matches: bool = true
+		var continuous: bool = true
+		for origin: Vector2 in [Vector2(-3072, -2048), Vector2.ZERO, Vector2(2944, 1024), Vector2(3968, 3968)]:
+			for x in range(9):
+				for z in range(9):
+					var p: Vector2 = origin + Vector2(x, z) * 16.0
+					for offset: Vector2 in [Vector2.ZERO, Vector2(2.25, 6.5), Vector2(13.75, 9.25)]:
+						var q: Vector2 = p + offset
+						matches = matches and layout.height_at(q) == _reference_height(layout, q)
+					if x == 0 or x == 8:
+						continuous = continuous and absf(layout.height_at(p - Vector2(0.01, 0)) - layout.height_at(p + Vector2(0.01, 0))) < 0.02
+					if z == 0 or z == 8:
+						continuous = continuous and absf(layout.height_at(p - Vector2(0, 0.01)) - layout.height_at(p + Vector2(0, 0.01))) < 0.02
+		check(matches, "terrain grid and off-grid heights match original triangles v%d" % version)
+		check(continuous, "terrain stays continuous across positive and negative chunk seams v%d" % version)
+	var samples: Array[Vector2] = []
+	for x in range(65):
+		for z in range(65):
+			samples.append(Vector2(2048 + x * 16, 1024 + z * 16))
+	var start: int = Time.get_ticks_usec()
+	var checksum: float = 0.0
+	for p: Vector2 in samples:
+		checksum += _reference_height(layout, p)
+	var reference_us: int = Time.get_ticks_usec() - start
+	start = Time.get_ticks_usec()
+	var optimized_checksum: float = 0.0
+	for p: Vector2 in samples:
+		optimized_checksum += layout.height_at(p)
+	var sampled_us: int = Time.get_ticks_usec() - start
+	check(checksum == optimized_checksum and checksum > 0.0, "terrain streaming sample checksum matches over 4225 vertices")
+	print("TERRAIN BENCHMARK vertices=%d reference_us=%d sampled_us=%d" % [samples.size(), reference_us, sampled_us])
 
 func _persistence_checks() -> void:
 	var model: GDScript = load("res://codigo/sistema/campaign_state.gd")
