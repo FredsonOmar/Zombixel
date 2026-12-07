@@ -61,7 +61,7 @@ func _run() -> void:
 		var rig = enemy.voxel_visual
 		check(rig != null and rig.visible and not enemy.sprite.visible,kind+" campaign model replaces sprite")
 		check(rig.infected_kind==kind and not rig.torso.has_node("Harness") and not rig.torso.has_node("PackPivot") and not rig.head.has_node("FaceAndCap"),kind+" has distinct civilian geometry")
-		check(rig.enemy_meshes.size()==(21 if kind=="special" else 19)+int(rig.appearance_variant==2),kind+" expected mesh count")
+		check(rig.enemy_meshes.size()==(23 if kind=="special" else 21)+int(rig.appearance_variant==2),kind+" expected mesh count")
 		check(enemy.get_node("AwarenessFeedback")==enemy.status,kind+" existing gameplay feedback retained")
 		rig.apply_infected_pose("walk",0.25,0.0,1.0)
 		check(absf(rig.shoulders[0].rotation.x-rig.shoulders[1].rotation.x)>0.08,kind+" asymmetric arms")
@@ -427,7 +427,7 @@ func _run() -> void:
 			for surface in range(jacket.mesh.get_surface_count()):
 				geometry.append(jacket.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX])
 			shapes[hash(geometry)] = true
-			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(21 if kind=="special" else 19)+int(rig.appearance_variant==2)
+			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(23 if kind=="special" else 21)+int(rig.appearance_variant==2)
 			for sample in range(12):
 				rig.apply_infected_pose("walk",float(sample)/12.0,0.0,1.0)
 				contact_ok = contact_ok and absf(lowest_mesh(rig))<0.012
@@ -521,7 +521,7 @@ func _run() -> void:
 					if v.z< -0.129 and absf(v.y-0.168)<0.006 and v.x< -0.025:
 						repair = true
 		check(repair,kind+" raised repair stitches integrated into jacket mesh")
-		check(model.enemy_meshes.size()==(21 if kind=="special" else 19)+int(model.appearance_variant==2),kind+" damaged clothing preserves mesh node count")
+		check(model.enemy_meshes.size()==(23 if kind=="special" else 21)+int(model.appearance_variant==2),kind+" damaged clothing preserves mesh node count")
 	# Exercise actual face geometry and replicated alert state.
 	for kind: String in kinds:
 		var enemy := make_enemy(group,kind,"expression-"+kind)
@@ -1239,5 +1239,55 @@ func _run() -> void:
 		neck_rig.apply_infected_pose("attack",0.5,0.0,1.0,false,"chase",0.0)
 		check(neck_rig.neck_angles==Vector3.ZERO and neck_rig.neck_velocity==Vector3.ZERO and enemy.position.is_equal_approx(origin),kind+" combat clears inspection without root motion")
 		print("CERVICAL BENCHMARK ",JSON.stringify({"kind":kind,"heading_peak_deg":rad_to_deg(max_turn),"scan_range_deg":rad_to_deg(scan_max-scan_min),"max_scan_step_deg":rad_to_deg(max_step)}))
+	# The skin-colored upper lid actually covers the pale eye geometry.
+	var idle_lids := {}
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"eyelids-"+kind)
+		var other := make_enemy(group,kind,"eyelids-other-"+kind)
+		var lid_rig = enemy.voxel_visual
+		var other_lid_rig = other.voxel_visual
+		lid_rig.apply_infected_pose("idle",0.0,0.0,1.0)
+		var idle_closure: float = (lid_rig.eyelid_closure[0]+lid_rig.eyelid_closure[1])*0.5
+		idle_lids[kind] = idle_closure
+		lid_rig.apply_infected_pose("idle",0.0,0.0,1.0,false,"confirm")
+		check(lid_rig.eyelid_closure[0]<idle_closure and lid_rig.eyelid_closure[1]<idle_closure,kind+" confirm widens eyes")
+		lid_rig.apply_infected_pose("idle",0.0,0.0,1.0,false,"chase")
+		check(lid_rig.eyelid_closure[0]>idle_closure and lid_rig.eyelid_closure[1]>idle_closure,kind+" chase narrows eyes")
+		var blink_times: Array[float] = []
+		var was_closed := false
+		var peak := 0.0
+		var covers_both := false
+		var distinct_samples := 0
+		var anchored_lids := true
+		for tick in range(2160):
+			var clock := float(tick)/60.0
+			lid_rig._update_eyelids("idle","idle",clock,1.0/60.0,false,0.0,0.0,0.0)
+			var fully_closed: bool = minf(lid_rig.eyelid_closure[0],lid_rig.eyelid_closure[1])>0.90
+			if fully_closed and not was_closed:
+				blink_times.append(clock)
+			was_closed = fully_closed
+			peak = maxf(peak,minf(lid_rig.eyelid_closure[0],lid_rig.eyelid_closure[1]))
+			distinct_samples += int(absf(lid_rig._blink_amount(clock)-other_lid_rig._blink_amount(clock))>0.1)
+			var covered := true
+			for i in range(2):
+				var lid_mesh: MeshInstance3D = lid_rig.eyelids[i]
+				var hinge := lid_mesh.get_parent() as Node3D
+				var extent: AABB = hinge.transform*lid_mesh.transform*lid_mesh.mesh.get_aabb()
+				var eye_center := 0.185 if i==0 else 0.175
+				covered = covered and extent.position.y<=eye_center-0.0125 and extent.end.y>=eye_center+0.0125 and extent.end.z>0.164
+				anchored_lids = anchored_lids and absf(extent.end.y-(eye_center+0.014))<0.0001 and lid_rig.enemy_meshes.has(lid_mesh)
+			covers_both = covers_both or covered
+		var shortest := INF
+		var longest := 0.0
+		for i in range(1,blink_times.size()):
+			var spacing := blink_times[i]-blink_times[i-1]
+			shortest = minf(shortest,spacing)
+			longest = maxf(longest,spacing)
+		check(blink_times.size()>=4 and longest-shortest>0.5 and distinct_samples>20,kind+" blink timing varies by window and identity")
+		check(peak>0.94 and covers_both and anchored_lids,kind+" upper eyelids cover both eyes without moving roots")
+		lid_rig._update_eyelids("hurt","chase",0.0,1.0,true,0.0,0.0,1.0)
+		check(minf(lid_rig.eyelid_closure[0],lid_rig.eyelid_closure[1])>0.89,kind+" downed pose closes eyelids")
+		print("BLINK BENCHMARK ",JSON.stringify({"kind":kind,"blinks_36s":blink_times.size(),"shortest_s":shortest,"longest_s":longest,"peak_closure":peak,"idle_closure":idle_closure}))
+	check(idle_lids.runner<idle_lids.walker and idle_lids.walker<idle_lids.crawler and idle_lids.crawler<idle_lids.special,"species have distinct resting eye apertures")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

@@ -33,6 +33,14 @@ var neck_pivot: Node3D
 var look_direction := Vector3.ZERO
 var neck_angles := Vector3.ZERO
 var neck_velocity := Vector3.ZERO
+var eyelids: Array[MeshInstance3D] = []
+var eyelid_closure: Array[float] = [0.0,0.0]
+const LID_PROFILE := {
+	"walker": Vector3(0.20,0.40,5.4),
+	"runner": Vector3(0.06,0.19,3.6),
+	"crawler": Vector3(0.30,0.48,4.8),
+	"special": Vector3(0.38,0.62,6.3)
+}
 # World probes inform presentation only; never change collision or root motion.
 var terrain_grade := Vector2.ZERO
 var terrain_step := 0.0
@@ -145,6 +153,14 @@ func _ready() -> void:
 				_raw_box(Vector3(0.10,0.22,-0.135),Vector3(0.16,0.17,0.07),hair,"cloth")])
 			head.scale *= Vector3(0.95,1.04,0.98)
 	_part(head,"InfectedFace",face_boxes)
+	# Upper eyelids cover the existing pale eye geometry. The top edge stays
+	# fixed while the lower edge travels down; each eye can narrow separately.
+	for i in range(2):
+		var side := -1.0 if i==0 else 1.0
+		var lid := _joint(head,"LidPivot",Vector3(side*0.077,0.199 if i==0 else 0.189,0.166))
+		_part(lid,"Eyelid",[_raw_box(Vector3(0,-0.015,0),Vector3(0.052,0.030,0.009),shade.lerp(flesh,0.45),"skin",0.002)])
+		eyelids.append(lid.get_node("Eyelid") as MeshInstance3D)
+		lid.scale.y = 0.03
 	if appearance_variant==2:
 		# Root overlaps the fixed hair cap, tips remain free.
 		hair_lock = _joint(head,"HairLockPivot",Vector3(-0.166,0.24,-0.065))
@@ -318,7 +334,7 @@ func _part(parent: Node3D,label: String,boxes: Array) -> void:
 			_box(Vector3(0,0,0),Vector3(0.112,0.085,0.13),JACKET_DARK),
 			_box(Vector3(0,-0.04,0),Vector3(0.115,0.04,0.135),JACKET_LIGHT)]
 	boxes = _distress_clothing(parent,label,boxes)
-	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Jaw","Mutation","Claws","ClothFlap","Fingers"]:
+	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Jaw","Mutation","Claws","ClothFlap","Fingers","Eyelid"]:
 		var worn: Array = []
 		for source: Array in boxes:
 			var spec := source.duplicate()
@@ -442,6 +458,43 @@ func _physics_process(delta: float) -> void:
 	else:
 		reset_terrain_contact()
 		_reset_palm_contact()
+
+# Deterministic but irregular blink placement within successive time windows.
+# No random state, timers, per-frame allocations or additional network fields.
+func _blink_amount(clock: float) -> float:
+	if clock<0.0:
+		return 0.0
+	var profile: Vector3 = LID_PROFILE[infected_kind]
+	var period := profile.z
+	var time := clock+ambient_seed*period
+	var window := floorf(time/period)
+	var local := fposmod(time,period)
+	var center := 0.45+fposmod(window*0.61803398875+gait_signature.y,1.0)*(period-0.90)
+	var distance := local-center
+	var duration := 0.19 if infected_kind=="runner" else 0.27
+	return smoothstep(-duration*0.5,-0.025,distance)*(1.0-smoothstep(0.025,duration*0.5,distance))
+
+func _update_eyelids(state: String,alert: String,clock: float,delta: float,downed: bool,windup: float,strike: float,recoil: float) -> void:
+	var profile: Vector3 = LID_PROFILE[infected_kind]
+	var blink := _blink_amount(clock) if state in ["idle","walk","run","crouch_walk"] and not downed else 0.0
+	var base := profile.x
+	if alert=="confirm":
+		base *= 0.25
+	elif alert=="chase":
+		base = profile.y
+	elif alert=="investigate":
+		base *= 0.6
+	if state=="attack":
+		base = lerpf(profile.x,profile.y,maxf(windup,strike))
+	elif state=="hurt":
+		base = lerpf(profile.x,0.92,recoil)
+	if downed:
+		base = 0.94
+	for i in range(2):
+		var asymmetry := float(appearance_variant-1)*0.035*(1.0 if i==0 else -1.0)
+		var target := clampf(lerpf(base+asymmetry,1.0,blink),0.03,1.0)
+		eyelid_closure[i] = lerpf(eyelid_closure[i],target,1.0-exp(-maxf(delta,0.0)*42.0))
+		(eyelids[i].get_parent() as Node3D).scale.y = maxf(0.03,eyelid_closure[i])
 
 # Anticipate heading changes with a separate cervical joint and damped spring.
 func _update_neck_pose(state: String,alert: String,clock: float,delta: float,downed: bool) -> void:
@@ -1156,6 +1209,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	expression += Vector3(ambient.x*-0.006,ambient.y*0.045+pivot_head_lead,ambient.y*0.035)
 	var jaw_limit := 0.72 if special else 0.62
 	jaw.rotation.x = lerpf(jaw.rotation.x,clampf(opening,0.0,jaw_limit),blend)
+	_update_eyelids(state,alert,clock,delta,downed,windup,strike,recoil)
 	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65-rise_kneel*0.13,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55-terrain_lean*0.45+Vector3(0,waist_motion.y*0.35,load_balance*0.028),blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
