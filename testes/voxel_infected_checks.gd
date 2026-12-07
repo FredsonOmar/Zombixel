@@ -1781,10 +1781,28 @@ func _run() -> void:
 	var crowd_ray_start: int = crowd_priority_rig.terrain_ray_count
 	crowd_priority_rig._physics_process(1.0/60.0)
 	check(crowd_priority_rig.body_pose_updates==crowd_body_start and crowd_priority_rig.terrain_ray_count==crowd_ray_start,"proxy path bypasses full poses and terrain rays")
+	var camera_reuses_before: int = crowd_priority_rig.crowd_camera_reuses
+	crowd_priority_rig.crowd_camera_id = camera.get_instance_id()
+	crowd_priority_rig.crowd_camera_stamp = Engine.get_physics_frames()
+	crowd_priority_rig.crowd_camera_tier = 2
+	crowd_priority_rig.impact_latched = true
+	crowd_priority_rig.impact_direction = Vector3.RIGHT
+	crowd_priority_rig._physics_process(1.0/60.0)
+	check(crowd_priority_rig.crowd_camera_reuses==camera_reuses_before+1 and crowd_priority_rig.animation_lod==2,"compact proxy reuses current ranking camera sample")
+	check(not crowd_priority_rig.impact_latched and crowd_priority_rig.impact_direction==Vector3.ZERO,"ordinary proxy locomotion clears old impact latch")
+	crowd_priority_rig.crowd_camera_stamp = Engine.get_physics_frames()-6
+	var live_tier: int = crowd_priority_rig._camera_animation_lod(camera)
+	crowd_priority_rig._physics_process(1.0/60.0)
+	check(crowd_priority_rig.animation_lod==live_tier and crowd_priority_rig.crowd_camera_reuses==camera_reuses_before+1,"expired ranking sample falls back to live projection")
+	crowd_priority_rig.crowd_camera_stamp = Engine.get_physics_frames()
+	crowd_priority_rig.crowd_camera_id = -1
+	crowd_priority_rig._physics_process(1.0/60.0)
+	check(crowd_priority_rig.crowd_camera_reuses==camera_reuses_before+1,"different camera identity invalidates sample")
+	crowd_priority_rig.crowd_camera_id = camera.get_instance_id()
 	crowd_priority_actor.sprite.play("attack_south")
 	crowd_priority_actor.attack_time = 0.6
 	crowd_priority_rig._physics_process(1.0/60.0)
-	check(not crowd_priority_rig.crowd_active and crowd_priority_rig.body.visible and crowd_priority_rig.body_pose_updates>crowd_body_start,"attack restores articulated rig immediately")
+	check(not crowd_priority_rig.crowd_active and crowd_priority_rig.body.visible and crowd_priority_rig.body_pose_updates>crowd_body_start and crowd_priority_rig.crowd_camera_reuses==camera_reuses_before+1,"attack restores articulated rig immediately with live camera")
 	crowd_priority_actor.sprite.play("walk_south")
 	crowd_priority_rig._physics_process(1.0/60.0)
 	crowd_priority_actor.active = false

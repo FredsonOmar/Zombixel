@@ -236,3 +236,25 @@ Forward+, RX 6600, 500 atores, 30 quadros de aquecimento e 60 amostras por fase 
 | VAT V1 A2 | 44,96 | 34,461 | 7310 | 7310 | 0 |
 
 Tempo médio combinado de quadro: V1 24,695 ms, V2 18,221 ms (redução de 26,2%; throughput equivalente 40,49 para 54,88 FPS, +35,5%). Os 452 proxies permaneceram agrupados em 48 lotes, 1148 draw calls e 668896 primitivas em todas as fases. Custo de sincronização permanece em aproximadamente 4 ms; o ganho observado inclui supressão de troca de malha e envio agrupado, não é isolável por mecanismo neste teste. Captura real conferida estaticamente: silhuetas e paletas preservadas, sem comprovação de qualidade em movimento. 715/715 verificações dos infectados e 17/17 MultiMesh aprovadas. Reprodução: --compare-vat-bulk --count=500 --warmup=30 --samples=60. Log vat_bulk_500.log e captura horde_500_animated_vat_bulk_shadows.png em .godot/horde_benchmark. Ainda não comprova 60 FPS sustentados nem ganho sobre proxies individuais; falta comparação direta, culling espacial adequado, regressão geral e inspeção em movimento. Não ativar VAT na campanha.
+
+
+### VAT espacial e caminho compacto individual
+
+Comparação direta ABC CBA de 500 atores, 30 quadros de aquecimento e 60 amostras por fase, RX 6600 / Forward+:
+
+| Modo | FPS primeira fase | FPS segunda fase | Primitivas/quadro | Lotes |
+|---|---:|---:|---:|---:|
+| Individual | 63,74 | 87,84 | ~601769 | 0 |
+| VAT V2 global | 27,03 | 37,07 | 668896 | 48 |
+| VAT V2 espacial 12 m | 23,09 | 24,39 | 625888 | 105 |
+
+Espacial agrupa 268/452 proxies, deixa 184 individuais e aumenta o custo de sincronização para 5,93–6,20 ms. Apesar de reduzir primitivas em relação ao VAT global, perde a economia de chamadas e de trocas de malha; não é recomendado para essa distribuição. VAT permanece experimental. Log vat_spatial_500.log em .godot/horde_benchmark.
+
+O caminho compacto individual passa a reutilizar a classificação de câmera já calculada no ranking a cada seis ticks, exclusivamente durante locomoção compacta. Amostras expiradas ou de outra câmera exigem projeção atual. Rigs completos e combate mantêm cálculo imediato. Limpa também a direção de impacto anterior após retornar à locomoção normal. Não altera mesh, material, sombra ou colisão.
+
+| Experimento ABBA | A1 sem cache FPS | B1 cache FPS | B2 cache FPS | A2 sem cache FPS |
+|---|---:|---:|---:|---:|
+| 30 aquecimento / 60 amostras | 31,84 | 124,87 | 89,15 | 29,19 |
+| 60 aquecimento / 120 amostras | 10,17 | 102,24 | 117,00 | 113,21 |
+
+Reutilizações de projeção: 31188 e 59212 nas duas execuções; 452 proxies e tiers 400/95/5 preservados. Na repetição longa, P95 das fases com cache 16,453 e 15,042 ms; sem cache 200,470 e 15,871 ms. A segunda rodada sem cache chegou a 113 FPS, evidenciando variação externa substancial; não atribuir a diferença bruta de FPS ao cache nem extrapolar para a campanha. A redução de consultas é confirmada pelos contadores, sem ganho percentual causal confiável. Cenário isolado sem IA nem movimento de deslocamento. Testes 719/719 infectados e 17/17 MultiMesh aprovados, incluindo expiração, identidade da câmera e limpeza de impacto. Reprodução --compare-proxy-camera --count=500 --warmup=60 --samples=120. Logs proxy_camera_500.log e proxy_camera_500_repeat.log. Regressão geral e validação de movimento na campanha pendentes.

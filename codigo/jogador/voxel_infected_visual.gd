@@ -101,6 +101,11 @@ const CROWD_FULL_RIGS := 48
 const CROWD_PHASES := 8
 var crowd_enabled := true
 var crowd_preferred := false
+var crowd_fast_path_enabled := true
+var crowd_camera_tier := 0
+var crowd_camera_stamp := -100
+var crowd_camera_id := 0
+var crowd_camera_reuses := 0
 var crowd_active := false
 var crowd_proxy: MeshInstance3D
 var crowd_frame := -1
@@ -701,15 +706,24 @@ func _physics_process(delta: float) -> void:
 		var duration: float = ATTACK_DURATION[infected_kind]
 		phase = clampf(1.0-actor.attack_time/duration,0.0,1.0)
 	var camera := get_viewport().get_camera_3d()
-	var tier := _camera_animation_lod(camera)
 	_refresh_animation_budget(camera)
 	var hit_feedback := sprite.modulate.r>0.95 and sprite.modulate.g<0.7
 	var crowd_safe := not downed and collapse_progress<=0.0 and not hit_feedback and state in ["idle","walk","run","crouch_walk"]
 	if crowd_enabled and crowd_preferred and crowd_safe and animation_budget_enabled and is_physics_processing():
 		# Cheap presentation path: no IK, joint hierarchy, spring or raycasts.
-		animation_lod = tier
+		# The ranking already projects each actor every six physics ticks.
+		# Only the compact representation may reuse this cosmetic tier.
+		# Full rigs and combat transitions still evaluate the live camera.
+		if crowd_fast_path_enabled and is_instance_valid(camera) and crowd_camera_id==camera.get_instance_id() and Engine.get_physics_frames()-crowd_camera_stamp<6:
+			animation_lod = crowd_camera_tier
+			crowd_camera_reuses += 1
+		else:
+			animation_lod = _camera_animation_lod(camera)
 		set_hit_flash(false)
 		_set_crowd_pose(state,phase,yaw,delta)
+		# An ordinary locomotion state ends any earlier impact latch.
+		impact_latched = false
+		impact_direction = Vector3.ZERO
 		var root_position := actor.global_position
 		var displacement := root_position-last_actor_position
 		var travel := displacement/maxf(delta,0.0001) if actor.is_physics_processing() else actor.velocity
@@ -717,6 +731,7 @@ func _physics_process(delta: float) -> void:
 		last_actor_position = root_position
 		motion_initialized = true
 		return
+	var tier := _camera_animation_lod(camera)
 	var promoted := _restore_crowd_rig()
 	_capture_impact_travel(state,downed)
 	_sample_infected_motion(state,yaw,delta,downed)
@@ -850,7 +865,10 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 		candidate.budget_dense = false
 		candidate.budget_smooth_priority = false
 		candidate.crowd_preferred = false
-		if candidate._camera_animation_lod(camera)!=0:
+		candidate.crowd_camera_tier = candidate._camera_animation_lod(camera)
+		candidate.crowd_camera_stamp = tick
+		candidate.crowd_camera_id = camera_id
+		if candidate.crowd_camera_tier!=0:
 			outside.append(candidate)
 			continue
 		var point: Vector2 = camera.unproject_position(candidate.global_position+Vector3.UP*0.55)

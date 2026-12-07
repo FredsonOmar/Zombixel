@@ -53,6 +53,10 @@ func _run() -> void:
 			modes.assign(["animated_shadows","animated_vat_shadows","animated_vat_shadows","animated_shadows"])
 		elif arg=="--compare-vat-bulk":
 			modes.assign(["animated_vat_shadows","animated_vat_bulk_shadows","animated_vat_bulk_shadows","animated_vat_shadows"])
+		elif arg=="--compare-vat-spatial":
+			modes.assign(["animated_shadows","animated_vat_bulk_shadows","animated_vat_spatial_shadows","animated_vat_spatial_shadows","animated_vat_bulk_shadows","animated_shadows"])
+		elif arg=="--compare-proxy-camera":
+			modes.assign(["animated_proxy_uncached_shadows","animated_shadows","animated_shadows","animated_proxy_uncached_shadows"])
 		elif arg=="--profile-poses":
 			profile_poses = true
 		elif arg=="--profile-probes":
@@ -225,6 +229,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.animation_budget_enabled = mode!="animated_unbudgeted_shadows"
 		enemy.voxel_visual.dense_budget_enabled = mode!="animated_previous_shadows"
 		enemy.voxel_visual.budget_smoothing_enabled = mode!="animated_dense_unsmoothed_shadows"
+		enemy.voxel_visual.crowd_fast_path_enabled = mode!="animated_proxy_uncached_shadows"
 		enemy.voxel_visual.crowd_enabled = mode not in ["animated_no_crowd_shadows","animated_previous_shadows","animated_dense_unsmoothed_shadows"]
 		enemy.voxel_visual.set_physics_process(animated)
 		if animated:
@@ -233,11 +238,14 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 			enemy.sprite.pause()
 	# Experimental only: do not register the manager in the campaign.
 	var batch_manager: Node3D
-	if mode in ["animated_batched_shadows","animated_spatial_batched_shadows","animated_vat_shadows","animated_vat_bulk_shadows"]:
+	if mode in ["animated_batched_shadows","animated_spatial_batched_shadows","animated_vat_shadows","animated_vat_bulk_shadows","animated_vat_spatial_shadows"]:
 		batch_manager = CrowdBatch.new()
 		batch_manager.actors = actors
-		batch_manager.vat_enabled = mode in ["animated_vat_shadows","animated_vat_bulk_shadows"]
-		batch_manager.vat_bulk = mode=="animated_vat_bulk_shadows"
+		batch_manager.vat_enabled = mode in ["animated_vat_shadows","animated_vat_bulk_shadows","animated_vat_spatial_shadows"]
+		batch_manager.vat_bulk = mode in ["animated_vat_bulk_shadows","animated_vat_spatial_shadows"]
+		if mode=="animated_vat_spatial_shadows":
+			batch_manager.cell_size = 12.0
+			batch_manager.min_batch_size = 2
 		if mode=="animated_spatial_batched_shadows":
 			batch_manager.cell_size = 8.0
 			batch_manager.min_batch_size = 3
@@ -259,6 +267,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	var smooth_start := 0
 	var crowd_start := 0
 	var mesh_swap_start := 0
+	var camera_reuse_start := 0
 	var upload_start: int = batch_manager.buffer_uploads if is_instance_valid(batch_manager) else 0
 	var bytes_start: int = batch_manager.buffer_bytes if is_instance_valid(batch_manager) else 0
 	for enemy in actors.get_children():
@@ -266,6 +275,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		smooth_start += int(enemy.voxel_visual.smoothing_updates)
 		crowd_start += int(enemy.voxel_visual.crowd_pose_updates)
 		mesh_swap_start += int(enemy.voxel_visual.crowd_mesh_swaps)
+		camera_reuse_start += int(enemy.voxel_visual.crowd_camera_reuses)
 	var last := Time.get_ticks_usec()
 	for frame in range(sample_frames):
 		await get_tree().process_frame
@@ -285,6 +295,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	var smooth_end := 0
 	var crowd_end := 0
 	var mesh_swap_end := 0
+	var camera_reuse_end := 0
 	var crowd_count := 0
 	var budget_histogram := {}
 	for enemy in actors.get_children():
@@ -295,12 +306,13 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		smooth_end += int(enemy.voxel_visual.smoothing_updates)
 		crowd_end += int(enemy.voxel_visual.crowd_pose_updates)
 		mesh_swap_end += int(enemy.voxel_visual.crowd_mesh_swaps)
+		camera_reuse_end += int(enemy.voxel_visual.crowd_camera_reuses)
 		crowd_count += int(enemy.voxel_visual.crowd_active)
 		var key := str(enemy.voxel_visual.budget_interval)
 		budget_histogram[key] = int(budget_histogram.get(key,0))+1
 	if all_visible and tiers[0]!=count:
 		return {"error":"all-visible framing failed","count":count,"tiers":tiers}
-	var result := {"count":count,"mode":mode,"spawn_ms":spawn_ms,"tiers":tiers,"physics_ticks":Engine.get_physics_frames()-first_physics,"body_pose_updates":pose_end-pose_start,"smoothing_updates":smooth_end-smooth_start,"crowd_actors":crowd_count,"crowd_pose_changes":crowd_end-crowd_start,"crowd_mesh_swaps":mesh_swap_end-mesh_swap_start,"budget_intervals":budget_histogram}
+	var result := {"count":count,"mode":mode,"spawn_ms":spawn_ms,"tiers":tiers,"physics_ticks":Engine.get_physics_frames()-first_physics,"body_pose_updates":pose_end-pose_start,"smoothing_updates":smooth_end-smooth_start,"crowd_actors":crowd_count,"crowd_pose_changes":crowd_end-crowd_start,"crowd_mesh_swaps":mesh_swap_end-mesh_swap_start,"crowd_camera_reuses":camera_reuse_end-camera_reuse_start,"budget_intervals":budget_histogram}
 	if is_instance_valid(batch_manager):
 		batch_manager.sync()
 		var syncs: int = batch_manager.sync_count-batch_sync_start
