@@ -82,6 +82,70 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_relatorio_parcial_preserva_progresso_apos_interrupcao(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            for nome in ("a_checks", "b_checks"):
+                (root / "tests" / (nome + ".gd")).write_text("extends SceneTree", encoding="utf-8")
+            def execute(command, cwd, limit, log):
+                if "--version" in command:
+                    return {"codigo": 0, "texto": "4.7.2.stable", "timeout": False, "segundos": 0.01}
+                if "--import" in command:
+                    return {"codigo": 0, "texto": "", "timeout": False, "segundos": 0.01}
+                if "res://tests/a_checks.gd" in command:
+                    return {"codigo": 0, "texto": "PASS um\nCHECKS: 1 | FAILURES: 0", "timeout": False, "segundos": 0.01}
+                raise KeyboardInterrupt()
+            with patch.object(runner, "executar_processo", side_effect=execute):
+                with self.assertRaises(KeyboardInterrupt):
+                    runner.executar_regressao(root, "fixture-godot.exe")
+            reports = list((root / ".regression/results").glob("*/partial.json"))
+            self.assertEqual(len(reports), 1)
+            partial = json.loads(reports[0].read_text(encoding="utf-8"))
+            self.assertFalse(partial["completo"])
+            self.assertEqual(partial["status"], "em_andamento")
+            self.assertIsNone(partial["codigo"])
+            self.assertEqual(partial["fase"], "suites")
+            self.assertEqual(partial["suite_atual"]["nome"], "b_checks")
+            self.assertEqual(partial["suites_total"], 2)
+            self.assertEqual(partial["suites_concluidas"], 1)
+            self.assertEqual(partial["verificacoes_gameplay"], 1)
+            self.assertEqual(partial["suites"][0]["nome"], "a_checks")
+            self.assertFalse(reports[0].with_name("summary.json").exists())
+
+    def test_relatorio_final_substitui_checkpoint_com_seguranca(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tests/a_checks.gd").write_text("extends SceneTree", encoding="utf-8")
+            def execute(command, cwd, limit, log):
+                texto = "4.7.2.stable" if "--version" in command else "" if "--import" in command else "PASS um\nCHECKS: 1 | FAILURES: 0"
+                return {"codigo": 0, "texto": texto, "timeout": False, "segundos": 0.01}
+            with patch.object(runner, "executar_processo", side_effect=execute):
+                code, report = runner.executar_regressao(root, "fixture-godot.exe")
+            self.assertEqual(code, 0)
+            final = Path(report["relatorio"])
+            self.assertTrue(final.is_file())
+            self.assertTrue(report["completo"])
+            self.assertEqual(report["fase"], "finalizado")
+            self.assertEqual(report["suites_concluidas"], 1)
+            self.assertIsNone(report["suite_atual"])
+            self.assertEqual(json.loads(final.read_text(encoding="utf-8")), report)
+            self.assertFalse(final.with_name("partial.json").exists())
+            self.assertFalse(list(final.parent.glob("*.tmp")))
+
     def test_json_nao_pode_ocultar_falha_emitida(self):
         spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
         runner = importlib.util.module_from_spec(spec)

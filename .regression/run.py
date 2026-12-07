@@ -47,6 +47,24 @@ def descobrir_testes(raiz):
     return suites
 
 
+def gravar_json_atomico(caminho, dados):
+    """Publica JSON completo; uma escrita interrompida preserva o arquivo anterior."""
+    caminho = Path(caminho)
+    temporario = caminho.with_suffix(caminho.suffix + ".tmp")
+    with temporario.open("w", encoding="utf-8") as arquivo:
+        arquivo.write(json.dumps(dados, ensure_ascii=False, indent=2) + "\n")
+        arquivo.flush()
+        os.fsync(arquivo.fileno())
+    os.replace(temporario, caminho)
+
+
+def atualizar_contagens(resumo):
+    resumo["suites_concluidas"] = len(resumo["suites"])
+    resumo["verificacoes"] = sum(item["verificacoes"] for item in resumo["suites"])
+    resumo["verificacoes_gameplay"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "gameplay")
+    resumo["verificacoes_recursos"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "recursos")
+
+
 def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
     """Importa cópia isolada e executa todas as suítes, mesmo após falhas."""
     raiz = Path(raiz).resolve()
@@ -58,8 +76,19 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
     resumo = {"versao": 1, "execucao": identificador, "projeto": str(raiz), "godot": str(godot),
               "suites": [], "problemas": [], "verificacoes": 0, "relatorio": str(resultados / "summary.json")}
     suites = descobrir_testes(raiz)
+    parcial = resultados / "partial.json"
+    resumo.update(completo=False, status="em_andamento", codigo=None,
+                  suites_total=len(suites), suite_atual=None)
+
+    def checkpoint(fase, suite_atual=None):
+        atualizar_contagens(resumo)
+        resumo.update(fase=fase, suite_atual=suite_atual,
+                      atualizado_em=datetime.now(timezone.utc).isoformat())
+        gravar_json_atomico(parcial, resumo)
+
     if not suites:
         resumo["problemas"].append({"status": "falhou", "motivo": "Nenhum teste executável encontrado"})
+    checkpoint("versao")
     versao = executar_processo([str(godot), "--version"], raiz, 15, resultados / "godot-version.log")
     disponivel = versao["codigo"] == 0 and bool(re.search(r"^4\.\d+", versao["texto"]))
     resumo["motor_versao"] = versao["texto"].strip()
@@ -67,8 +96,10 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
         resumo["problemas"].append({"status": "bloqueado", "motivo": "Executável Godot 4 indisponível ou inválido"})
         resumo["suites"] = [{**suite, "status": "bloqueado", "verificacoes": 0} for suite in suites]
     else:
+        checkpoint("copia")
         with tempfile.TemporaryDirectory(prefix="copia-", dir=estado) as temporario:
             copia = preparar_copia(raiz, Path(temporario) / "projeto")
+            checkpoint("importacao")
             importacao = executar_processo([str(godot), "--headless", "--path", str(copia), "--editor", "--import",
                                           "--log-file", str(resultados / "import-engine.log")], copia, limite_importacao, resultados / "import.log")
             erros_importacao = re.findall(r"(?mi)^\s*(?:SCRIPT ERROR:|ERROR:|Parse Error:).*$", importacao["texto"])
@@ -81,10 +112,13 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
             }
             if not importacao_ok:
                 resumo["problemas"].append({"status": "falhou", "motivo": "Importação Godot falhou", "erros": erros_importacao})
+            checkpoint("suites")
             for suite in suites:
+                checkpoint("suites", suite)
                 if suite["motor"] == "godot" and not importacao_ok:
                     resumo["suites"].append({**suite, "status": "bloqueado", "verificacoes": 0,
                                              "motivo": "Importação Godot falhou; consulte import.log"})
+                    checkpoint("suites")
                     print(suite["nome"] + ": bloqueado; importação inválida", flush=True)
                     continue
                 if suite["motor"] == "blender":
@@ -92,6 +126,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
                     if not executavel or not Path(executavel).is_file():
                         resumo["suites"].append({**suite, "status": "bloqueado", "verificacoes": 0,
                                                  "motivo": "Blender/bpy indisponível; configure BLENDER_EXE"})
+                        checkpoint("suites")
                         print(suite["nome"] + ": bloqueado; Blender/bpy indisponível", flush=True)
                         continue
                     comando = comando_blender(executavel, suite["script"])
@@ -110,18 +145,21 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
                 item = {**suite, **validacao, "comando": comando, "log": str(log),
                         "timeout": execucao["timeout"], "segundos": execucao["segundos"]}
                 resumo["suites"].append(item)
+                checkpoint("suites")
                 print(f'{suite["nome"]}: {item["status"]}; {item["verificacoes"]} verificações; {item["falhas"]} falhas', flush=True)
+            checkpoint("artefatos")
             artefatos = copia / "output/validation"
             if any(artefatos.iterdir()):
                 shutil.copytree(artefatos, resultados / "artefatos")
-    resumo["verificacoes"] = sum(item["verificacoes"] for item in resumo["suites"])
-    resumo["verificacoes_gameplay"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "gameplay")
-    resumo["verificacoes_recursos"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "recursos")
+    atualizar_contagens(resumo)
     estados = [item["status"] for item in resumo["suites"] + resumo["problemas"]]
     codigo = 1 if "falhou" in estados or not suites else 2 if "bloqueado" in estados else 0
     resumo["codigo"] = codigo
     resumo["status"] = {0: "aprovado", 1: "falhou", 2: "bloqueado"}[codigo]
-    (resultados / "summary.json").write_text(json.dumps(resumo, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    resumo.update(completo=True, fase="finalizado", suite_atual=None,
+                  atualizado_em=datetime.now(timezone.utc).isoformat())
+    gravar_json_atomico(resultados / "summary.json", resumo)
+    parcial.unlink(missing_ok=True)
     print(f'REGRESSÃO: {resumo["status"]}; relatório: {resumo["relatorio"]}', flush=True)
     return codigo, resumo
 
