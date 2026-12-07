@@ -93,6 +93,7 @@ func start_local_storm(peak_mm_h: float,duration: float,wind_m_s: Vector2) -> bo
 		return false
 	if not flood_grid.enable_soil_weather() or not flood_grid.start_storm(peak_mm_h,duration,wind_m_s):
 		return false
+	flood_grid.enable_canopy_weather()
 	flood_weather_enabled=true
 	return true
 

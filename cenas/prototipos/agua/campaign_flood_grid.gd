@@ -8,6 +8,16 @@ const INFILTRATION := 0.000015
 const ROAD_INFILTRATION := 0.0000008
 const MAX_RAIN_MM_H := 500.0
 const MAX_DRAIN_M3_S := 0.25
+const CANOPY:=preload("res://cenas/prototipos/agua/campaign_rain_shelter.gd")
+const CANOPY_CAPACITY_M:=0.0006
+const CANOPY_DRAIN_SECONDS:=45.0
+var canopy_enabled:=false
+var canopy_water:=PackedFloat64Array()
+var canopy_capacity:=PackedFloat64Array()
+var canopy_coverage:=PackedFloat32Array()
+var canopy_targets:=PackedInt32Array()
+var canopy_cells:=PackedInt32Array()
+var canopy_shelter: Image
 var rain_exposed := PackedByteArray()
 var paved := PackedByteArray()
 var weather_bed := PackedFloat64Array()
@@ -177,6 +187,7 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 			if solid[i]==0 and paved[i]==0:
 				soil_capacity[i]=SOIL_CAPACITY_M*AREA*lerpf(0.65,1.35,noise)
 	_build_roof_routes(roofs)
+	_build_canopy_routes()
 	for z in range(size.y):
 		for x in range(size.x):
 			var i := z*size.x+x
@@ -225,6 +236,56 @@ func _build_roof_routes(roofs: Array[Rect2]) -> void:
 			else:
 				roof_unrouted_cells+=1
 			break
+
+func _build_canopy_routes() -> void:
+	canopy_water.resize(water.size())
+	canopy_capacity.resize(water.size())
+	canopy_coverage.resize(water.size())
+	canopy_targets.resize(water.size())
+	canopy_targets.fill(-1)
+	canopy_shelter=CANOPY.build(self)
+	for i in water.size():
+		var c:=canopy_shelter.get_pixel(i%size.x,i/size.x)
+		if rain_exposed[i]==0 or c.a>0.5 or c.b<=0.01: continue
+		canopy_coverage[i]=c.b
+		canopy_capacity[i]=CANOPY_CAPACITY_M*AREA*c.b
+		canopy_cells.append(i)
+	for i in canopy_cells:
+		var x:=i%size.x
+		var z:=i/size.x
+		var best:=INF
+		var target:=i
+		# Prefer nearby exposed canopy margins, but keep water in the window.
+		for dz in range(-2,3):
+			for dx in range(-2,3):
+				if x+dx<0 or x+dx>=size.x or z+dz<0 or z+dz>=size.y: continue
+				var j: int=(z+dz)*size.x+x+dx
+				if rain_exposed[j]==0: continue
+				var score:=float(dx*dx+dz*dz)*0.12+canopy_coverage[j]
+				if score<best:
+					best=score
+					target=j
+		canopy_targets[i]=target
+
+func canopy_stored() -> float:
+	var total:=0.0
+	for i in canopy_cells: total+=canopy_water[i]
+	return total
+
+func enable_canopy_weather() -> bool:
+	if not natural_weather: return false
+	canopy_enabled=true
+	return true
+
+func _release_canopy(sub: float) -> void:
+	var fraction:=1.0-exp(-sub/CANOPY_DRAIN_SECONDS)
+	for i in canopy_cells:
+		var released:=canopy_water[i]*fraction
+		if canopy_water[i]-released<0.000000000001: released=canopy_water[i]
+		canopy_water[i]-=released
+		var target:=canopy_targets[i]
+		water[target]+=released
+		if released>0.0: wetness[target]=maxf(wetness[target],smoothstep(0.0,0.00001,released))
 
 func center_at(i: int) -> Vector2:
 	return origin+Vector2(float(i%size.x)+0.5,float(i/size.x)+0.5)*DX
@@ -388,7 +449,13 @@ func _step(sub: float, weather: bool) -> void:
 		var amount := rain_rate*0.001/3600.0*AREA*sub
 		for i in range(water.size()):
 			if rain_exposed[i]!=0:
-				water[i]+=amount
+				var intercepted:=0.0
+				if canopy_enabled and canopy_capacity[i]>0.0:
+					intercepted=amount*0.65*canopy_coverage[i]
+					var retained:=minf(intercepted,maxf(0.0,canopy_capacity[i]-canopy_water[i]))
+					canopy_water[i]+=retained
+					water[canopy_targets[i]]+=intercepted-retained
+				water[i]+=amount-intercepted
 				rain_total+=amount
 				input_total+=amount
 				wetness[i]=maxf(wetness[i],clampf(rain_rate/20.0,0.0,1.0))
@@ -405,6 +472,7 @@ func _step(sub: float, weather: bool) -> void:
 			roof_rain_total+=roof_amount
 			rain_total+=roof_amount
 			input_total+=roof_amount
+	if weather and canopy_enabled: _release_canopy(sub)
 	delta.fill(0.0)
 	if contact_enabled or sediment_enabled:
 		flow.fill(Vector2.ZERO)
@@ -559,7 +627,7 @@ func diagnostics() -> Dictionary:
 			blocked+=water[i]
 		elif water[i]/AREA>0.002:
 			wet+=1
-	return {"stored_m3":stored,"soil_m3":pore_volume,"deep_infiltrated_m3":maxf(0.0,infiltrated-pore_volume),"saturated_cells":saturated,"distributed_drain_m3":distributed_out,"input_m3":input_total,"infiltrated_m3":infiltrated,"rain_m3":rain_total,"drained_m3":drained_total,"roof_rain_m3":roof_rain_total,"roof_out_m3":roof_out_total,"error_m3":stored+infiltrated+drained_total+roof_out_total-input_total,"solid_m3":blocked,"minimum_m3":min_volume,"wet_cells":wet,"seam_faces":seam_faces.size(),"seam_transfer_m3":seam_transfer,"wall_cells":wall_cells,"bank_cells":bank_cells,"chunks":chunk_cells.size()}
+	return {"stored_m3":stored,"soil_m3":pore_volume,"deep_infiltrated_m3":maxf(0.0,infiltrated-pore_volume),"saturated_cells":saturated,"distributed_drain_m3":distributed_out,"input_m3":input_total,"infiltrated_m3":infiltrated,"rain_m3":rain_total,"drained_m3":drained_total,"roof_rain_m3":roof_rain_total,"roof_out_m3":roof_out_total,"canopy_m3":canopy_stored(),"error_m3":stored+canopy_stored()+infiltrated+drained_total+roof_out_total-input_total,"solid_m3":blocked,"minimum_m3":min_volume,"wet_cells":wet,"seam_faces":seam_faces.size(),"seam_transfer_m3":seam_transfer,"wall_cells":wall_cells,"bank_cells":bank_cells,"chunks":chunk_cells.size()}
 
 func diagnostic_image() -> Image:
 	var img := Image.create_empty(size.x,size.y,false,Image.FORMAT_RGB8)
@@ -575,10 +643,10 @@ func diagnostic_image() -> Image:
 
 # Versioned, self-contained state for the same generated hydraulic window.
 func export_state() -> Dictionary:
-	return {"version":5,"sediment_enabled":sediment_enabled,"suspended":suspended.duplicate(),"settled":settled.duplicate(),"foam_mass":foam_mass.duplicate(),"sediment_input":sediment_input,"sediment_out":sediment_out,"soil_weather":soil_weather,"soil_water":soil_water.duplicate(),"distributed_drains":distributed_drains.duplicate(),"distributed_out":distributed_out,"wind":wind,"storm_enabled":storm_enabled,"storm_peak":storm_peak,"storm_duration":storm_duration,"storm_elapsed":storm_elapsed,"natural_weather":natural_weather,"roof_rain":roof_rain_total,"roof_out":roof_out_total,"weather_surface":weather_surface,"rain_total":rain_total,"drained_total":drained_total,"rain_rate":rain_rate,"weather_remainder":weather_remainder,"drains":drains.duplicate(),"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
+	return {"version":6,"canopy_enabled":canopy_enabled,"canopy_water":canopy_water.duplicate(),"sediment_enabled":sediment_enabled,"suspended":suspended.duplicate(),"settled":settled.duplicate(),"foam_mass":foam_mass.duplicate(),"sediment_input":sediment_input,"sediment_out":sediment_out,"soil_weather":soil_weather,"soil_water":soil_water.duplicate(),"distributed_drains":distributed_drains.duplicate(),"distributed_out":distributed_out,"wind":wind,"storm_enabled":storm_enabled,"storm_peak":storm_peak,"storm_duration":storm_duration,"storm_elapsed":storm_elapsed,"natural_weather":natural_weather,"roof_rain":roof_rain_total,"roof_out":roof_out_total,"weather_surface":weather_surface,"rain_total":rain_total,"drained_total":drained_total,"rain_rate":rain_rate,"weather_remainder":weather_remainder,"drains":drains.duplicate(),"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
 
 func restore_state(state: Dictionary) -> bool:
-	if state.get("version") not in [1,2,3,4,5] or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
+	if state.get("version") not in [1,2,3,4,5,6] or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
 		return false
 	if state.get("bed")!=bed or state.get("solid")!=solid:
 		return false
@@ -672,7 +740,7 @@ func restore_state(state: Dictionary) -> bool:
 	foam_candidate.resize(water.size())
 	var kg_input:=0.0
 	var kg_out:=0.0
-	if state.version==5:
+	if state.version>=5:
 		if not state.get("sediment_enabled") is bool:
 			return false
 		tracer_on=state.sediment_enabled
@@ -697,13 +765,29 @@ func restore_state(state: Dictionary) -> bool:
 			kg_sum+=a+b
 		if absf(kg_sum-kg_input)>maxf(0.00000001,kg_input*0.000000001) or (not tracer_on and kg_input>0.0):
 			return false
+	var canopy_on:=false
+	var canopy_candidate:=PackedFloat64Array()
+	canopy_candidate.resize(water.size())
+	var canopy_total:=0.0
+	if state.version>=6:
+		if not state.get("canopy_enabled") is bool or not state.get("canopy_water") is PackedFloat64Array or state.canopy_water.size()!=water.size(): return false
+		canopy_on=state.canopy_enabled
+		canopy_candidate=state.canopy_water
+		if canopy_on and not natural: return false
+		for i in water.size():
+			var value:=canopy_candidate[i]
+			if not is_finite(value) or value<0.0 or value>canopy_capacity[i]+0.000000000001 or (not canopy_on and value>0.0) or (canopy_capacity[i]==0.0 and value>0.0): return false
+			canopy_total+=value
+		if canopy_total>rain+0.000000001: return false
 	var total := 0.0
 	for i in range(w.size()):
 		if not is_finite(w[i]) or w[i]<0.0 or (solid[i]!=0 and w[i]!=0.0) or not is_finite(m[i]) or m[i]<0.0 or m[i]>1.0:
 			return false
 		total+=w[i]
-	if absf(total+state.infiltrated+drained+roof_out-state.input)>maxf(0.000001,state.input*0.000000001):
+	if absf(total+canopy_total+state.infiltrated+drained+roof_out-state.input)>maxf(0.000001,state.input*0.000000001):
 		return false
+	canopy_enabled=canopy_on
+	canopy_water=canopy_candidate.duplicate()
 	water=w.duplicate()
 	wetness=m.duplicate()
 	input_total=state.input
