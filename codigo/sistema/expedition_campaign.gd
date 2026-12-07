@@ -446,7 +446,7 @@ func _update_grass_contact(delta: float) -> void:
 				var scale_: Vector3 = child.global_basis.get_scale().abs()
 				var height_: float = shape.height * scale_.y
 				var foot: Vector3 = child.global_position - Vector3.UP * height_ * 0.5
-				samples.append({"foot": foot, "radius": shape.radius * maxf(scale_.x, scale_.z), "height": height_, "velocity": actor.velocity})
+				samples.append({"id": identity, "foot": foot, "radius": shape.radius * maxf(scale_.x, scale_.z), "height": height_, "velocity": actor.velocity})
 				break
 	environment_stream.advance_grass(delta, samples)
 

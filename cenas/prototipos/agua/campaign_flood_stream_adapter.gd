@@ -1,7 +1,7 @@
 extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 ## Experimental adapter: water only, existing streamed ground and collision are retained.
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay.gdshader")
-const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v33.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v36.gdshader")
 var overlays: Dictionary = {}
 var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
@@ -11,6 +11,10 @@ var rain_visual_enabled := true
 var rain_cells: Dictionary = {}
 var soil_image: Image
 var soil_texture: ImageTexture
+var flow_image: Image
+var flow_texture: ImageTexture
+const CONTACT := preload("res://cenas/prototipos/agua/campaign_flood_contact.gd")
+var contact_fx: Node3D
 
 func setup(model: RefCounted) -> void:
 	super.setup(model)
@@ -19,6 +23,12 @@ func setup(model: RefCounted) -> void:
 	water_mat.set_shader_parameter("state_field", texture)
 	water_mat.set_shader_parameter("grid_size", Vector2(grid.size))
 	water_mat.set_shader_parameter("world_origin",grid.origin)
+	flow_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RGF)
+	flow_texture=ImageTexture.create_from_image(flow_image)
+	water_mat.set_shader_parameter("flow_field",flow_texture)
+	contact_fx=CONTACT.new()
+	contact_fx.grid=grid
+	add_child(contact_fx)
 	var exposure := Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RG8)
 	for i in grid.water.size():
 		exposure.set_pixel(i%grid.size.x,i/grid.size.x,Color(float(grid.rain_exposed[i]),float(grid.paved[i]),0.0))
@@ -51,6 +61,7 @@ func sync(stream_chunks: Dictionary) -> void:
 		if not wanted.has(key) or not is_instance_valid(previous.chunk) or previous.chunk != stream_chunks[key]:
 			_restore_overlay(key)
 	set_resident(wanted)
+	if contact_fx!=null: contact_fx.prune()
 	for key in wanted:
 		if overlays.has(key):
 			continue
@@ -103,6 +114,12 @@ func refresh_field() -> void:
 	super.refresh_field()
 	water_mat.set_shader_parameter("rain_mm_h",grid.rain_rate if grid.weather_surface else 0.0)
 	water_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
+	if flow_texture!=null:
+		water_mat.set_shader_parameter("flow_enabled",grid.contact_enabled)
+		if grid.contact_enabled:
+			for i in grid.water.size():
+				flow_image.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.flow[i].x,grid.flow[i].y,0))
+			flow_texture.update(flow_image)
 	if wet_mat!=null:
 		wet_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
 		wet_mat.set_shader_parameter("soil_enabled",grid.soil_weather)
@@ -143,6 +160,10 @@ func _process(dt: float) -> void:
 	super._process(dt)
 	if rain_material!=null:
 		rain_material.set_shader_parameter("clock",clock)
+
+func advance_contacts(dt: float,samples: Array[Dictionary]) -> void:
+	if grid.contact_enabled:
+		contact_fx.advance(dt,samples)
 
 func rain_instance_count() -> int:
 	var count:=0

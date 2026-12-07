@@ -86,6 +86,15 @@ func start_local_storm(peak_mm_h: float,duration: float,wind_m_s: Vector2) -> bo
 	flood_weather_enabled=true
 	return true
 
+func enable_flood_contacts() -> bool:
+	if flood_grid==null:
+		return false
+	flood_grid.contact_enabled=true
+	return true
+
+func flood_mobility(foot: Vector3) -> float:
+	return flood_grid.contact_speed(foot) if flood_grid!=null else 1.0
+
 func advance_local_flood_weather(dt: float) -> int:
 	if flood_grid == null or not flood_weather_enabled:
 		return 0
@@ -543,6 +552,8 @@ func _tall_grass(chunk: Node3D, key: Vector2i) -> void:
 	grass_fields[key] = field
 
 func advance_grass(delta: float, samples: Array[Dictionary]) -> void:
+	if is_instance_valid(flood_renderer):
+		flood_renderer.advance_contacts(delta,samples)
 	grass_contact_samples.assign(samples)
 	for field: MultiMeshInstance3D in grass_fields.values():
 		field.advance(delta, samples)

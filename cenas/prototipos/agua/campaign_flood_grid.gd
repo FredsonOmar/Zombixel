@@ -44,6 +44,9 @@ var size: Vector2i
 var bed := PackedFloat64Array()
 var water := PackedFloat64Array()
 var delta := PackedFloat64Array()
+# Diagnostic transport velocity from actual conservative face fluxes.
+var flow := PackedVector2Array()
+var contact_enabled := false
 var wetness := PackedFloat32Array()
 var solid := PackedByteArray()
 var chunk_cells: Dictionary = {}
@@ -67,6 +70,7 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 	bed.resize(n)
 	water.resize(n)
 	delta.resize(n)
+	flow.resize(n)
 	wetness.resize(n)
 	solid.resize(n)
 	rain_exposed.resize(n)
@@ -350,6 +354,8 @@ func _step(sub: float, weather: bool) -> void:
 			rain_total+=roof_amount
 			input_total+=roof_amount
 	delta.fill(0.0)
+	if contact_enabled:
+		flow.fill(Vector2.ZERO)
 	for face in faces:
 		var a := face.x
 		var b := face.y
@@ -363,6 +369,11 @@ func _step(sub: float, weather: bool) -> void:
 		var amount := minf(water[donor]*0.25,0.65*pow(water[donor]/AREA,1.5)*sqrt(absf(h)/DX)*DX*sub)
 		delta[donor]-=amount
 		delta[receiver]+=amount
+		if contact_enabled:
+			var direction: Vector2=(center_at(receiver)-center_at(donor))/DX
+			var transport:=direction*amount/sub
+			flow[donor]+=transport
+			flow[receiver]+=transport
 		if seam_faces.has(face):
 			seam_transfer+=amount
 	for i in range(water.size()):
@@ -388,6 +399,29 @@ func _step(sub: float, weather: bool) -> void:
 		wetness[i]=maxf(wetness[i]*exp(-sub/150.0),smoothstep(0.001,0.018,water[i]/AREA))
 		if weather and soil_weather:
 			wetness[i]=maxf(wetness[i],saturation(i)*0.8)
+		if contact_enabled:
+			flow[i]=(flow[i]/maxf(water[i],0.001)*DX*0.5).limit_length(2.0)
+
+func sample_contact(foot: Vector3) -> Dictionary:
+	if not foot.is_finite():
+		return {}
+	var p:=Vector2(foot.x,foot.z)
+	var cell:=Vector2i(((p-origin)/DX).floor())
+	if cell.x<0 or cell.y<0 or cell.x>=size.x or cell.y>=size.y:
+		return {}
+	var i:=cell.y*size.x+cell.x
+	var ground:=weather_bed[i] if weather_surface else bed[i]
+	if solid[i]!=0 or absf(foot.y-ground)>0.35:
+		return {}
+	return {"index":i,"depth":water[i]/AREA,"wetness":wetness[i],"mud":saturation(i) if soil_weather and paved[i]==0 else 0.0,"ground":ground,"surface":surface_bed(i)+water[i]/AREA,"flow":flow[i] if contact_enabled else Vector2.ZERO}
+
+func contact_speed(foot: Vector3) -> float:
+	if not contact_enabled:
+		return 1.0
+	var s:=sample_contact(foot)
+	if s.is_empty():
+		return 1.0
+	return clampf((1.0-0.45*smoothstep(0.025,0.55,s.depth))*(1.0-0.18*smoothstep(0.35,0.95,s.mud)),0.45,1.0)
 
 # Residency is only a consumer of state, not the owner of simulation data.
 func set_resident(keys: Array) -> void:

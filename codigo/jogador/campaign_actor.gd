@@ -170,6 +170,8 @@ func _player_motion() -> Vector3:
 	elif sprint_requested and not crouching and not sprint_exhausted and home.session.stamina > 0.0 and movement.length_squared() > 0.0:
 		sprinting = true
 		speed *= 1.65
+	if is_on_floor() and home.has_method("flood_mobility"):
+		speed*=home.flood_mobility(global_position)
 	return desired * speed
 
 func _try_step(delta: float) -> void:
