@@ -13,6 +13,7 @@ var hair_angles := Vector3.ZERO
 var hair_velocity := Vector3.ZERO
 var lod_previous_alert := ""
 var gait_weight := 0.0
+var gait_signature := Vector3.ZERO
 # World probes inform presentation only; never change collision or root motion.
 var terrain_grade := Vector2.ZERO
 var terrain_step := 0.0
@@ -71,6 +72,13 @@ func _ready() -> void:
 	appearance_variant = posmod(appearance_variant,3)
 	outfit_variant = posmod(outfit_variant,OUTFITS.size())
 	ambient_seed = float(posmod(str(actor.get_meta("id","")).hash(),997))/997.0 if is_instance_valid(actor) else float(appearance_variant)/3.0
+	# Mix sequential spawn IDs once, independently of clothing/face variants.
+	var identity := str(actor.get_meta("id","")) if is_instance_valid(actor) else str(appearance_variant)
+	var digest := ("infected-gait:"+identity).sha256_text()
+	gait_signature = Vector3(
+		float(digest.substr(0,4).hex_to_int())/65536.0,
+		float(digest.substr(4,4).hex_to_int())/65536.0,
+		float(digest.substr(8,4).hex_to_int())/65536.0)
 	if materials.is_empty():
 		_build_materials()
 	_build_worn_materials()
@@ -371,6 +379,8 @@ func _physics_process(delta: float) -> void:
 	_sample_terrain_preview(state,pose_yaw,pose_delta,downed,tier)
 	# Resolve loose geometry before the pose's low-body clearance calculation.
 	_update_fabric_motion(state,pose_delta,downed,tier,_ambient_wind() if tier==0 else Vector3.ZERO)
+	if not downed and state in ["walk","run","crouch_walk"]:
+		phase = _individual_gait_phase(phase)
 	apply_infected_pose(state,phase,pose_yaw,pose_delta,downed,alert,ambient_clock)
 	if tier==0:
 		_update_infected_contact(pose_delta,state,downed)
@@ -819,6 +829,14 @@ func _stride(cycle: float,stance: float) -> Vector2:
 	var recovery := (p-stance)/(1.0-stance)
 	return Vector2(cos(PI*recovery),sin(PI*recovery))
 
+# Continuous periodic phase offset and bounded intra-stride cadence variation.
+# One sprite cycle remains exactly one gait cycle, so speed scaling, replication
+# and LOD skips cannot accumulate a divergent private animation clock.
+func _individual_gait_phase(phase: float) -> float:
+	var shifted := phase+gait_signature.x
+	var warp := (gait_signature.y*2.0-1.0)*0.028
+	return fposmod(shifted+warp*sin(TAU*shifted),1.0)
+
 # Slow independent breathing and occasional short, smoothly enveloped twitches.
 # Cosmetic only: the local clock never feeds the AI, gait phase or combat timer.
 func _ambient_pose(clock: float) -> Vector3:
@@ -853,6 +871,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var sway := (sin(t)*0.8+sin(2.0*t+0.4)*0.2)*gait_gain if moving else 0.0
 	var sway_scale := 0.14 if infected_kind == "walker" else 0.055 if runner else 0.09 if special else 0.045
 	sway_scale *= [0.86,1.0,1.14][appearance_variant]
+	var individual_motion := (gait_signature.z*2.0-1.0) if clock>=0.0 and moving else 0.0
+	sway_scale *= 1.0+individual_motion*0.12
 	var lean := 0.33 if runner else 0.24 if special else 0.16
 	var reach := 0.0
 	var impact := 1.0-IMPACT_REMAINING/float(ATTACK_DURATION[infected_kind])
@@ -906,6 +926,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var recoil_roll := -local_impact.x*recoil*(0.20 if special else 0.34) if directional else 0.0
 	var gait_pitch := stagger*(0.025 if runner else 0.075 if special else 0.045)*(1.0 if moving else 0.0)
 	var posture_bias := (float(appearance_variant)-1.0)*0.026 if not crawler and state not in ["attack","hurt"] else 0.0
+	posture_bias += individual_motion*0.025*gait_gain if not crawler else 0.0
 	var terrain_gain := gait_gain*(1.0-collapse) if moving and not downed and not pivot_active else 0.0
 	var terrain_lean := Vector3(terrain_grade.y*0.20,0,-terrain_grade.x*0.16)*terrain_gain
 	if crawler:
@@ -961,7 +982,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		if not crawler:
 			knee += step_lift*3.4
 			hip -= step_lift*1.7
-		var arm := (-0.65 if i==0 else -0.29)-gait*(0.72 if runner else 0.13 if special else 0.28)
+		var arm := (-0.65 if i==0 else -0.29)-gait*(0.72 if runner else 0.13 if special else 0.28)*(1.0+individual_motion*0.10)
 		var elbow := -0.62 if runner else -0.23
 		if moving:
 			elbow -= stride.y*(0.22 if runner else 0.10)

@@ -847,5 +847,56 @@ func _run() -> void:
 		model.apply_infected_pose("idle",0.0,0.0,0.09)
 		model._update_infected_contact(1.0/60.0,"idle",false)
 		check(not model.rise_contact,kind+" airborne recovery never plants hand")
+	# Sequential spawn IDs must not produce a synchronized crowd.
+	var bins := {}
+	var old_bins := {}
+	var signatures := {}
+	var smooth_cycles := true
+	var max_bucket := 0
+	for enemy in horde:
+		var model = enemy.voxel_visual
+		var sample: float = fposmod(model._individual_gait_phase(0.25)+model.appearance_variant*0.117,1.0)
+		var bucket := floori(sample*12.0)
+		bins[bucket] = int(bins.get(bucket,0))+1
+		max_bucket = maxi(max_bucket,bins[bucket])
+		old_bins[floori(fposmod(0.25+model.appearance_variant*0.117,1.0)*12.0)] = true
+		signatures[model.gait_signature] = true
+		var total := 0.0
+		var previous: float = model._individual_gait_phase(0.0)
+		for tick in range(1,121):
+			var next: float = model._individual_gait_phase(float(tick)/120.0)
+			var step := fposmod(next-previous,1.0)
+			total += step
+			smooth_cycles = smooth_cycles and step>=0.82/120.0 and step<=1.18/120.0
+			previous = next
+		smooth_cycles = smooth_cycles and absf(total-1.0)<0.0001
+	check(bins.size()==12 and signatures.size()==80 and max_bucket<=15,"80 sequential actors occupy all gait phase bins without bunching")
+	check(smooth_cycles,"individual gait warp is continuous, monotonic and preserves one full stride cycle")
+	print("GAIT DIVERSITY ",JSON.stringify({"actors":80,"old_phase_bins":old_bins.size(),"new_phase_bins":bins.size(),"largest_bucket":max_bucket,"unique_signatures":signatures.size()}))
+	for kind: String in kinds:
+		var original := make_enemy(group,kind,"gait-replica-"+kind)
+		var remote := make_enemy(group,kind,"gait-replica-"+kind)
+		original.position = Vector3(220,0,0)
+		remote.position = original.position
+		original.sprite.play("walk_south")
+		original.sprite.set_frame_and_progress(2,0.4)
+		Codec.apply_enemy_snapshot(remote,Codec.enemy_snapshot(original))
+		original.voxel_visual._physics_process(1.0)
+		remote.voxel_visual._physics_process(1.0)
+		var a = original.voxel_visual
+		var b = remote.voxel_visual
+		check(a.gait_signature==b.gait_signature and a.thighs[0].rotation.is_equal_approx(b.thighs[0].rotation) and a.shoulders[0].rotation.is_equal_approx(b.shoulders[0].rotation),kind+" replicated identity reproduces individual gait")
+		var raw_phase: float = (float(original.sprite.frame)+original.sprite.frame_progress)/float(original.sprite.sprite_frames.get_frame_count(original.sprite.animation))
+		var before: float = a._individual_gait_phase(raw_phase)
+		original.animate_actor("walk",Vector2.RIGHT,1.5)
+		var changed_phase: float = (float(original.sprite.frame)+original.sprite.frame_progress)/float(original.sprite.sprite_frames.get_frame_count(original.sprite.animation))
+		check(absf(wrapf(a._individual_gait_phase(changed_phase)-before,-0.5,0.5))<0.0001,kind+" facing change retains individualized stride phase")
+		original.sprite.play("attack_south")
+		original.attack_time = 0.12
+		a._physics_process(1.0)
+		var attack_arm: Vector3 = a.shoulders[0].rotation
+		a.gait_signature = Vector3(0.8,0.9,0.1)
+		a._physics_process(1.0)
+		check(a.shoulders[0].rotation.distance_to(attack_arm)<0.001,kind+" gait variation does not shift strike phase")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
