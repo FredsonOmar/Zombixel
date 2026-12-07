@@ -1,7 +1,7 @@
 extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 ## Experimental adapter: water only, existing streamed ground and collision are retained.
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay_v42.gdshader")
-const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v43.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v44.gdshader")
 var overlays: Dictionary = {}
 var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
@@ -17,6 +17,25 @@ var tracer_image: Image
 var tracer_texture: ImageTexture
 const CONTACT := preload("res://cenas/prototipos/agua/campaign_flood_contact.gd")
 var contact_fx: Node3D
+const PLANAR := preload("res://cenas/prototipos/agua/campaign_flood_planar.gd")
+var planar: Node3D
+
+# Explicit experimental registration, not automatic for arbitrary flooded terrain.
+func enable_planar_reflection(level: float) -> bool:
+	if not is_finite(level): return false
+	if is_instance_valid(planar): planar.free()
+	planar=PLANAR.new()
+	add_child(planar)
+	planar.setup(water_mat,level)
+	return true
+
+func register_planar_mesh(mesh: MeshInstance3D) -> bool:
+	return is_instance_valid(planar) and planar.register_mesh(mesh)
+
+func disable_planar_reflection() -> void:
+	if is_instance_valid(planar): planar.free()
+	planar=null
+	water_mat.set_shader_parameter("planar_enabled",false)
 
 func setup(model: RefCounted) -> void:
 	super.setup(model)
@@ -175,6 +194,8 @@ func _sync_rain() -> void:
 
 func _process(dt: float) -> void:
 	super._process(dt)
+	if is_instance_valid(planar):
+		planar.update_view(get_viewport().get_camera_3d(),not chunks.is_empty())
 	if rain_material!=null:
 		rain_material.set_shader_parameter("clock",clock)
 

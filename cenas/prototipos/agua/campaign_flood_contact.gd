@@ -155,6 +155,6 @@ func sync_waves(material: ShaderMaterial) -> void:
 		if count>=WAVE_LIMIT: break
 	material.set_shader_parameter("contact_events",wave_events)
 	material.set_shader_parameter("contact_motion",wave_motion)
-	if material.shader.resource_path.ends_with("v41.gdshader") or material.shader.resource_path.ends_with("v42.gdshader") or material.shader.resource_path.ends_with("v43.gdshader"):
+	if material.shader.resource_path.ends_with("v41.gdshader") or material.shader.resource_path.ends_with("v42.gdshader") or material.shader.resource_path.ends_with("v43.gdshader") or material.shader.resource_path.ends_with("v44.gdshader"):
 		material.set_shader_parameter("contact_walls",wave_walls)
 	material.set_shader_parameter("contact_count",count)
