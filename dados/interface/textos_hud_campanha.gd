@@ -15,6 +15,7 @@ const HELP_SLEEPING := "DORMINDO ATÉ A MANHÃ • [T] interromper • ameaças 
 const HELP_WITH_COMBAT := "\nWASD mover • Shift correr • Ctrl agachar • Mouse tiro/empurrão • F interagir • I mochila • M mapa • K habilidades"
 const HELP_PLAY := "WASD mover • Shift correr • Ctrl agachar • Mouse tiro/empurrão • Espaço golpe • R recarga\nF interagir • H abrigo • T dormir • Q/E combate • 1–4 usar • I mochila • O equipe • M mapa • K habilidades"
 const INVENTORY_BUTTON := "Mochila [I]"
+const TAB_NAVIGATION_TOOLTIP := "LB/RB: trocar de aba | B: voltar"
 const INVENTORY_TOOLTIP := "Abrir mochila · [I] ou Menu no controle"
 const CLOSE_TOOLTIP := "Voltar · [Esc] ou B no controle"
 const MAP_SETTINGS := "Configurações do minimapa"

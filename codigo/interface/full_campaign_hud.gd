@@ -133,6 +133,18 @@ func _process(_delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _built or world == null or not event is InputEventJoypadButton:
 		return
+	if modal.visible:
+		var available_tabs: Array = []
+		for tab in nav_buttons:
+			var button: Button = nav_buttons[tab]
+			if button.is_visible_in_tree() and not button.disabled and (tab != "allies" or _has_ally_api()):
+				available_tabs.append(tab)
+		var next_tab := Navigation.shoulder_tab(event, active_tab, available_tabs)
+		if not next_tab.is_empty():
+			get_viewport().set_input_as_handled()
+			if next_tab != active_tab:
+				show_tab(next_tab)
+			return
 	var shortcut := Navigation.panel_shortcut(event, active_tab)
 	if not shortcut.is_empty():
 		get_viewport().set_input_as_handled()
@@ -324,6 +336,7 @@ func _ready() -> void:
 		var rect: Rect2 = Layout.tab_rect(tab_index)
 		var button := _button(modal, rect.position, rect.size, TABS[tab], show_tab.bind(tab))
 		button.add_theme_font_size_override("font_size", 10)
+		button.tooltip_text = Copy.TAB_NAVIGATION_TOOLTIP
 		nav_buttons[tab] = button
 		tab_index += 1
 	Navigation.connect_tab_row(nav_buttons.values())
