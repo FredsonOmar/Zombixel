@@ -1,7 +1,7 @@
 extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 ## Experimental adapter: water only, existing streamed ground and collision are retained.
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay.gdshader")
-const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v36.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v37.gdshader")
 var overlays: Dictionary = {}
 var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
@@ -61,7 +61,9 @@ func sync(stream_chunks: Dictionary) -> void:
 		if not wanted.has(key) or not is_instance_valid(previous.chunk) or previous.chunk != stream_chunks[key]:
 			_restore_overlay(key)
 	set_resident(wanted)
-	if contact_fx!=null: contact_fx.prune()
+	if contact_fx!=null:
+		contact_fx.prune()
+		contact_fx.sync_waves(water_mat)
 	for key in wanted:
 		if overlays.has(key):
 			continue
@@ -164,6 +166,7 @@ func _process(dt: float) -> void:
 func advance_contacts(dt: float,samples: Array[Dictionary]) -> void:
 	if grid.contact_enabled:
 		contact_fx.advance(dt,samples)
+		contact_fx.sync_waves(water_mat)
 
 func rain_instance_count() -> int:
 	var count:=0

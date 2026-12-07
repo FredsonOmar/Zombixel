@@ -14,9 +14,12 @@ void fragment(){
 		a=exp(-band*band)*(1.0-age)*strength*breakup*0.48;
 		ALBEDO=vec3(0.48,0.59,0.63);
 	}else{
-		float sole=length(vec2(p.x*1.25,p.y*0.88));
-		float tread=0.48+0.52*smoothstep(-0.2,0.2,sin(p.y*30.0+p.x*3.0));
-		a=(1.0-smoothstep(0.70,0.95,sole))*tread*(1.0-age)*strength;
+		float toe=length((p-vec2(0.0,-0.34))*vec2(1.25,1.65));
+		float heel=length((p-vec2(0.0,0.45))*vec2(1.65,2.15));
+		float sole=max(1.0-smoothstep(0.67,0.94,toe),1.0-smoothstep(0.62,0.90,heel));
+		float grooves=smoothstep(-0.22,0.25,sin(p.y*31.0-abs(p.x)*7.0));
+		float split=smoothstep(0.04,0.13,abs(p.x));
+		a=sole*(0.32+0.68*grooves*split)*(1.0-age)*strength;
 		ALBEDO=vec3(0.065,0.038,0.022);
 	}
 	ALPHA=a*0.65;
