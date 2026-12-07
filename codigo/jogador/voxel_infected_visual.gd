@@ -655,6 +655,57 @@ func _crowd_limb_angles(frame: int,i: int) -> Vector4:
 		elbow = -0.35-0.48*maxf(0.0,pull)
 	return Vector4(hip,knee,arm,elbow)
 
+# Pelvis-relative joint transforms, evaluated only when baking shared meshes.
+# The reference branch is retained for geometric comparison in tests.
+func _crowd_skeleton(frame: int,matched: bool = true) -> Array[Transform3D]:
+	var moving := frame>0
+	var crawler := infected_kind=="crawler"
+	var runner := infected_kind=="runner"
+	var special := infected_kind=="special"
+	var cycle := (float(frame-1)/CROWD_PHASES if moving else 0.0)+appearance_variant*0.117
+	var t := cycle*TAU
+	if moving and infected_kind=="walker":
+		cycle += sin(t)*0.055+sin(2.0*t+0.4)*0.018
+		t = cycle*TAU
+	var stagger := sin(t*2.0+0.5) if moving else sin(t)*0.35
+	var lean := 0.33 if runner else 0.24 if special else 0.16
+	var shift: float = (sin(t)*0.8+sin(2.0*t+0.4)*0.2)*(0.14 if infected_kind=="walker" else 0.055 if runner else 0.09 if special else 0.045)*[0.86,1.0,1.14][appearance_variant] if moving else 0.0
+	var gait_pitch := stagger*(0.025 if runner else 0.075 if special else 0.045) if moving else 0.0
+	var crawl_load_nominal := smoothstep(-0.35,0.35,cos(t))-smoothstep(-0.35,0.35,-cos(t)) if crawler and moving else 0.0
+	var crawl_twist_nominal := -crawl_load_nominal*0.055
+	var hip_base := Transform3D(Basis(Vector3.RIGHT,1.38 if crawler else 0.0),Vector3.ZERO)
+	var spine := hip_base*Transform3D(Basis(Vector3.RIGHT,0.05 if crawler else lean),Vector3(0,0.09,0))
+	var neck := spine*Transform3D(Basis(Vector3.RIGHT,-0.87 if crawler else -0.06),Vector3(0,0.40,0))
+	if matched:
+		hip_base.basis *= Basis(Vector3.UP,crawl_twist_nominal)
+		var pitch := (0.05 if crawler else lean)+gait_pitch+((float(appearance_variant)-1.0)*0.026 if not crawler else 0.0)
+		var spine_angles := Vector3(pitch,0.10*stagger+0.5*shift-crawl_twist_nominal*0.55,0.06*stagger+shift)
+		spine = hip_base*Transform3D(Basis.from_euler(spine_angles),Vector3(crawl_load_nominal*0.018,0.09,0))
+		var head_angles := Vector3((-0.87 if crawler else -lean*0.35)-gait_pitch*0.65,0.08*stagger-shift*0.35,0.09+0.04*stagger-shift*0.6)
+		var head_scale := Vector3(0.92,0.94,0.94)
+		if appearance_variant==1:
+			head_scale *= Vector3(1.05,0.97,1.02)
+		elif appearance_variant==2:
+			head_scale *= Vector3(0.95,1.04,0.98)
+		if runner:
+			head_scale *= Vector3(0.97,1.0,0.95)
+		elif special:
+			head_scale *= Vector3(0.88,0.88,0.90)
+		neck = spine*Transform3D(Basis.from_euler(head_angles)*Basis.from_scale(head_scale),Vector3(0,0.40,0))
+	var joints: Array[Transform3D] = [hip_base,spine,neck]
+	for i in range(2):
+		var side := -1.0 if i==0 else 1.0
+		var angles := _crowd_limb_angles(frame,i)
+		var hip := hip_base*Transform3D(Basis(Vector3.RIGHT,angles.x),Vector3(side*0.079,0,0))
+		var knee := hip*Transform3D(Basis(Vector3.RIGHT,angles.y),Vector3(0,-0.24,0))
+		var drag := smoothstep(-0.15,0.75,cos(t+PI*i-0.65)) if matched and crawler and moving else 0.0
+		var foot := knee*Transform3D(Basis(Vector3.RIGHT,-angles.x-angles.y+0.08*drag),Vector3(0,-0.22,0))
+		var shoulder := spine*Transform3D(Basis.from_euler(Vector3(angles.z,0,side*(0.28 if special else 0.15))),Vector3(side*0.205,0.315,0))
+		var elbow := shoulder*Transform3D(Basis(Vector3.RIGHT,angles.w),Vector3(0,-0.18,0))
+		var hand := elbow*Transform3D(Basis.IDENTITY,Vector3(0,-0.16,0))
+		joints.append_array([hip,knee,foot,shoulder,elbow,hand])
+	return joints
+
 func _crowd_mesh(frame: int) -> ArrayMesh:
 	var key := infected_kind+":"+str(appearance_variant)+":"+str(outfit_variant)+":"+str(frame)
 	if crowd_pose_cache.has(key):
@@ -673,16 +724,15 @@ func _crowd_mesh(frame: int) -> ArrayMesh:
 	var skin := Color(palette[5])
 	var shade := Color(palette[7])
 	var hair := Color(["#393832","#51473f","#292e30"][appearance_variant])
-	var crawling := infected_kind=="crawler"
-	var runner := infected_kind=="runner"
 	var special := infected_kind=="special"
-	var hip_base := Transform3D(Basis(Vector3.RIGHT,1.38 if crawling else 0.0),Vector3.ZERO)
-	var spine := hip_base*Transform3D(Basis(Vector3.RIGHT,0.05 if crawling else 0.33 if runner else 0.24 if special else 0.16),Vector3(0,0.09,0))
+	var joints := _crowd_skeleton(frame)
+	var hip_base := joints[0]
+	var spine := joints[1]
 	_crowd_box(st,hip_base,Vector3(0,0.035,0),Vector3(0.285,0.12,0.20),pants)
 	_crowd_box(st,spine,Vector3(0,0.18,0),Vector3(0.34,0.36,0.225),cloth)
 	_crowd_box(st,spine,Vector3(0,0.31,0),Vector3(0.37,0.10,0.23),cloth.lightened(0.12))
 	_crowd_box(st,spine,Vector3(0,0.17,0.118),Vector3(0.022,0.30,0.018),dark)
-	var neck := spine*Transform3D(Basis(Vector3.RIGHT,-0.87 if crawling else -0.06),Vector3(0,0.40,0))
+	var neck := joints[2]
 	_crowd_box(st,neck,Vector3(0,0.15,0),Vector3(0.30,0.27,0.265),skin)
 	_crowd_box(st,neck,Vector3(0,0.275,-0.018),Vector3(0.31,0.026 if appearance_variant==1 else 0.065,0.245),hair)
 	if appearance_variant==2:
@@ -691,20 +741,16 @@ func _crowd_mesh(frame: int) -> ArrayMesh:
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
 		_crowd_box(st,neck,Vector3(side*0.073,0.175,0.138),Vector3(0.042,0.020,0.012),Color("#c2bdb0"))
-		var angles := _crowd_limb_angles(frame,i)
-		var hip_angle := angles.x
-		var knee_angle := angles.y
-		var hip := hip_base*Transform3D(Basis(Vector3.RIGHT,hip_angle),Vector3(side*0.079,0,0))
-		var knee := hip*Transform3D(Basis(Vector3.RIGHT,knee_angle),Vector3(0,-0.24,0))
-		var foot := knee*Transform3D(Basis(Vector3.RIGHT,-hip_angle-knee_angle),Vector3(0,-0.22,0))
+		var index := 3+i*6
+		var hip := joints[index]
+		var knee := joints[index+1]
+		var foot := joints[index+2]
 		_crowd_box(st,hip,Vector3(0,-0.12,0),Vector3(0.135,0.25,0.165),pants)
 		_crowd_box(st,knee,Vector3(0,-0.105,0),Vector3(0.12,0.22,0.14),pants.darkened(0.12))
 		_crowd_box(st,foot,Vector3(0,-0.023,0.045),Vector3(0.14,0.09,0.23),boots)
-		var arm_angle := angles.z
-		var elbow_angle := angles.w
-		var shoulder := spine*Transform3D(Basis.from_euler(Vector3(arm_angle,0,side*(0.28 if special else 0.15))),Vector3(side*0.205,0.315,0))
-		var elbow := shoulder*Transform3D(Basis(Vector3.RIGHT,elbow_angle),Vector3(0,-0.18,0))
-		var hand := elbow*Transform3D(Basis.IDENTITY,Vector3(0,-0.16,0))
+		var shoulder := joints[index+3]
+		var elbow := joints[index+4]
+		var hand := joints[index+5]
 		_crowd_box(st,shoulder,Vector3(0,-0.09,0),Vector3(0.17,0.19,0.19) if special else Vector3(0.125,0.19,0.155),cloth)
 		_crowd_box(st,elbow,Vector3(0,-0.075,0),Vector3(0.108,0.16,0.13),dark)
 		_crowd_box(st,hand,Vector3(0,-0.05,0),Vector3(0.10,0.14 if special else 0.10,0.105),skin)

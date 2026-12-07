@@ -1770,17 +1770,31 @@ func _run() -> void:
 		crowd_other.adaptive_stride = false
 		var nominal_ok := true
 		var max_angle_error := 0.0
+		var old_landmark_error := 0.0
+		var new_landmark_error := 0.0
+		var landmark_count := 0
 		for variant in range(3):
 			crowd_other.appearance_variant = variant
 			for frame in range(9):
 				crowd_other.enemy_initialized = false
 				crowd_other.apply_infected_pose("walk" if frame>0 else "idle",float(maxi(0,frame-1))/8.0,0.0,1.0,false,"idle",0.0)
+				var before: Array[Transform3D] = crowd_other._crowd_skeleton(frame,false)
+				var after: Array[Transform3D] = crowd_other._crowd_skeleton(frame)
+				var actual_nodes: Array[Node3D] = [crowd_other.neck_pivot,crowd_other.feet[0],crowd_other.hands[0],crowd_other.feet[1],crowd_other.hands[1]]
+				var slots := [2,5,8,11,14]
+				for marker in range(actual_nodes.size()):
+					var actual: Vector3 = crowd_other.body.to_local(actual_nodes[marker].global_position)-crowd_other.pelvis.position
+					old_landmark_error += actual.distance_to(before[slots[marker]].origin)
+					new_landmark_error += actual.distance_to(after[slots[marker]].origin)
+					landmark_count += 1
 				for limb in range(2):
 					var reference := Vector4(crowd_other.gait_hips[limb],crowd_other.gait_knees[limb],crowd_other.authored_shoulders[limb].x,crowd_other.authored_elbows[limb])
 					var compact_angles: Vector4 = crowd_other._crowd_limb_angles(frame,limb)
 					max_angle_error = maxf(max_angle_error,reference.distance_to(compact_angles))
 					nominal_ok = nominal_ok and reference.distance_to(compact_angles)<0.0001
 		check(nominal_ok,crowd_kind+" compact nominal limbs match articulated poses across 3 appearances and 9 frames")
+		check(new_landmark_error<old_landmark_error*0.25,crowd_kind+" compact joint landmarks better match articulated rig relative to pelvis")
+		print("CROWD LANDMARK ",JSON.stringify({"kind":crowd_kind,"samples":landmark_count,"before_mean_m":old_landmark_error/landmark_count,"after_mean_m":new_landmark_error/landmark_count}))
 		crowd_other.appearance_variant = saved_variant
 		crowd_other.gait_signature = saved_signature
 		crowd_other.enemy_initialized = false
