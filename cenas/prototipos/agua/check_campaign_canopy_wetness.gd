@@ -129,6 +129,7 @@ func run() -> void:
 	check(native_sources>0 and native_sources<=64,"native reflection discovery bounded")
 	var mat: ShaderMaterial=adapter.water_mat
 	check(mat.shader.code.contains("uniform bool organic_rain"),"organic rain shader active")
+	adapter.canopy_wetness.organic=false # Isolate the V79 baseline.
 	check(stream.start_local_storm(180.0,20.0,Vector2(4,-2)),"natural site storm starts")
 	for i in 10: stream.advance_local_flood_weather(1.0)
 	adapter.advance_wave_wind(10.0)
