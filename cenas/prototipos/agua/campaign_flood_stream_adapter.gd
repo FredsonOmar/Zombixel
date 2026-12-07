@@ -21,6 +21,8 @@ const PLANAR := preload("res://cenas/prototipos/agua/campaign_flood_planar.gd")
 var planar: Node3D
 var secondary_planar: Node3D
 const AUTO_PLANAR := preload("res://cenas/prototipos/agua/campaign_flood_auto_planar.gd")
+const RENDER_BUDGET:=preload("res://cenas/prototipos/agua/campaign_flood_render_budget.gd")
+var render_budget=RENDER_BUDGET.new()
 var automatic_planar:=false
 var automatic_roots: Array=[]
 var actor_roots: Array[WeakRef]=[]
@@ -47,6 +49,7 @@ var automatic_timer:=0.0
 
 func set_automatic_planar(active: bool,sun: DirectionalLight3D=null) -> void:
 	automatic_planar=active
+	render_budget.reset()
 	automatic_sun=sun
 	automatic_timer=0.0
 	disable_planar_reflection()
@@ -289,6 +292,12 @@ func _process(dt: float) -> void:
 		if automatic_timer<=0.0:
 			automatic_timer=0.5
 			refresh_automatic_planar()
+	var has_pass: bool=automatic_planar and not chunks.is_empty() and ((is_instance_valid(planar) and not planar.sources.is_empty()) or (is_instance_valid(secondary_planar) and not secondary_planar.sources.is_empty()))
+	render_budget.observe(dt,has_pass)
+	if automatic_planar:
+		var base:=0.35 if is_instance_valid(secondary_planar) else 0.5
+		if is_instance_valid(planar): planar.scale_factor=render_budget.scale(base)
+		if is_instance_valid(secondary_planar): secondary_planar.scale_factor=render_budget.scale(base)
 	if is_instance_valid(planar):
 		planar.update_view(get_viewport().get_camera_3d(),not chunks.is_empty() and (not automatic_planar or not planar.sources.is_empty()))
 	if is_instance_valid(secondary_planar):
