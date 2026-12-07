@@ -40,7 +40,7 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 1
+const PROTOCOL := 2 # Snapshot acknowledgment and latest-state coalescing.
 
 var is_host := false
 var active := false
@@ -57,6 +57,12 @@ var _challenges: Dictionary = {}
 var _accepted: Dictionary = {}
 var _pending_hashes: Dictionary = {} # New survivors commit only after auth completes.
 var _rates: Dictionary = {}
+# Per-recipient backpressure: at most one reliable snapshot in flight and one
+# latest full state waiting. Commands and voice keep their separate channels.
+var _snapshot_inflight: Dictionary = {}
+var _snapshot_pending: Dictionary = {}
+var _snapshot_sequence := 0
+var _snapshot_received_sequence := 0
 var _joining := false
 var _deadline := 0
 var _closing := false
@@ -159,6 +165,7 @@ func _authenticating(id: int) -> void:
 	_auth_send(id, {"type": "challenge", "nonce": nonce, "version": PROTOCOL})
 
 func _auth_send(id: int, data: Dictionary) -> void:
+	data["version"] = PROTOCOL
 	var result := _api.send_auth(id, JSON.stringify(data).to_utf8_buffer())
 	if result != OK:
 		_fail(result, "Authentication send failed")
@@ -168,7 +175,7 @@ func _authenticate(id: int, bytes: PackedByteArray) -> void:
 		_reject(id, "Authentication packet too large")
 		return
 	var value = JSON.parse_string(bytes.get_string_from_utf8())
-	if not value is Dictionary or value.get("version", PROTOCOL) != PROTOCOL:
+	if not value is Dictionary or value.get("version") != PROTOCOL:
 		_reject(id, "Invalid authentication protocol")
 		return
 	var kind = value.get("type", "")
@@ -288,6 +295,8 @@ func _disconnected(id: int) -> void:
 	peers.erase(id)
 	_rates.erase(str(id) + ":command")
 	_rates.erase(str(id) + ":voice")
+	_snapshot_inflight.erase(id)
+	_snapshot_pending.erase(id)
 	if identity != "":
 		peer_left.emit(id, identity)
 	if is_host and not _closing:
@@ -324,7 +333,30 @@ func send_snapshot(peer_id: int, state: Dictionary) -> Error:
 		return _fail(ERR_INVALID_PARAMETER, "Snapshot recipient is not an authenticated client")
 	if not _valid(state) or var_to_bytes(state).size() > MAX_SNAPSHOT_BYTES:
 		return _fail(ERR_INVALID_DATA, "Snapshot too large or invalid")
-	return _send(peer_id, {"type": "snapshot", "data": state}, 2)
+	if _snapshot_inflight.has(peer_id):
+		# The caller may mutate its dictionary after returning.
+		_snapshot_pending[peer_id] = state.duplicate(true)
+		return OK
+	return _send_snapshot_now(peer_id, state)
+
+func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
+	_snapshot_sequence += 1
+	var sequence := _snapshot_sequence
+	_snapshot_inflight[peer_id] = sequence
+	var result := _send(peer_id, {"type": "snapshot", "sequence": sequence, "data": state}, 2)
+	if result != OK and _snapshot_inflight.get(peer_id) == sequence:
+		_snapshot_inflight.erase(peer_id)
+	return result
+
+func _ack_snapshot(peer_id: int, sequence: int) -> void:
+	# Duplicate, stale or fabricated ACKs cannot release another snapshot.
+	if _snapshot_inflight.get(peer_id) != sequence:
+		return
+	_snapshot_inflight.erase(peer_id)
+	if _snapshot_pending.has(peer_id):
+		var latest: Dictionary = _snapshot_pending[peer_id]
+		_snapshot_pending.erase(peer_id)
+		_send_snapshot_now(peer_id, latest)
 
 func broadcast_snapshot(state: Dictionary) -> Error:
 	if not active or not is_host or _closing:
@@ -333,7 +365,7 @@ func broadcast_snapshot(state: Dictionary) -> Error:
 		return _fail(ERR_INVALID_DATA, "Snapshot too large or invalid")
 	for id in peers:
 		if id != 1:
-			var result := _send(id, {"type": "snapshot", "data": state}, 2)
+			var result := send_snapshot(id, state)
 			if result != OK:
 				return result
 	return OK
@@ -390,7 +422,9 @@ func _packet(id: int, bytes: PackedByteArray) -> void:
 		return
 	var kind = data.get("type", "")
 	if is_host:
-		if kind == "command" and data.get("data") is Dictionary and var_to_bytes(data.data).size() <= MAX_COMMAND_BYTES and _rate(id, "command", 90):
+		if kind == "snapshot_ack" and data.get("sequence") is int and data.sequence > 0:
+			_ack_snapshot(id, data.sequence)
+		elif kind == "command" and data.get("data") is Dictionary and var_to_bytes(data.data).size() <= MAX_COMMAND_BYTES and _rate(id, "command", 90):
 			# Identity/position in payload have NO authority; world uses peers[id].
 			command_received.emit(id, data.data)
 		elif kind == "voice" and data.get("pcm") is PackedByteArray and data.get("radio") is bool and _valid_pcm(data.pcm) and _rate(id, "voice", 65):
@@ -398,8 +432,14 @@ func _packet(id: int, bytes: PackedByteArray) -> void:
 		else:
 			_fail(ERR_UNAUTHORIZED, "Client packet rejected: invalid type, size or rate")
 	else:
-		if kind == "snapshot" and data.get("data") is Dictionary and var_to_bytes(data.data).size() <= MAX_SNAPSHOT_BYTES:
-			snapshot_received.emit(data.data)
+		if kind == "snapshot" and data.get("sequence") is int and data.sequence > 0 and data.get("data") is Dictionary and var_to_bytes(data.data).size() <= MAX_SNAPSHOT_BYTES:
+			# Keep the newest state; ACK means transport receipt, not model approval.
+			var source := _api
+			if data.sequence > _snapshot_received_sequence:
+				_snapshot_received_sequence = data.sequence
+				snapshot_received.emit(data.data)
+			if source == _api and active and not _closing:
+				_send(1, {"type": "snapshot_ack", "sequence": data.sequence}, 2)
 		elif kind == "roster" and data.get("peers") is Dictionary and _valid_roster(data.peers):
 			var old := peers.duplicate()
 			peers = data.peers
@@ -533,6 +573,10 @@ func _teardown() -> void:
 	_accepted.clear()
 	_pending_hashes.clear()
 	_rates.clear()
+	_snapshot_inflight.clear()
+	_snapshot_pending.clear()
+	_snapshot_sequence = 0
+	_snapshot_received_sequence = 0
 
 func _exit_tree() -> void:
 	if _enet != null:

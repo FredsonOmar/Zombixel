@@ -72,6 +72,7 @@ func run() -> void:
 	transport.queue_free()
 	await process_frame
 	await reconnect_lifecycle_checks()
+	await snapshot_backpressure_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -117,6 +118,70 @@ func reconnect_lifecycle_checks() -> void:
 		check(not client.active and closed.size() == 3, "current session departure still closes normally")
 	client.queue_free()
 	host.queue_free()
+	await process_frame
+
+func snapshot_backpressure_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var slow = script.new()
+	var fast = script.new()
+	for node in [host, slow, fast]:
+		root.add_child(node)
+	var port := 32000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "snapshot-fixture", "127.0.0.1") == OK, "snapshot fixture opens loopback host")
+	check(slow.join("127.0.0.1", port, "snapshot-fixture") == OK and fast.join("127.0.0.1", port, "snapshot-fixture") == OK, "two guests start independent connections")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not slow.active or not fast.active or host.peers.size() != 3) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(slow.active and fast.active and host.peers.size() == 3, "two guests authenticate")
+	if slow.active and fast.active and host.peers.size() == 3:
+		var slow_id: int = slow._enet.get_unique_id()
+		var fast_id: int = fast._enet.get_unique_id()
+		var slow_states: Array = []
+		var fast_states: Array = []
+		var commands: Array = []
+		slow.snapshot_received.connect(func(state): slow_states.append(state))
+		fast.snapshot_received.connect(func(state): fast_states.append(state))
+		host.command_received.connect(func(_id, command): commands.append(command))
+		slow.set_process(false)
+		var all_ok := true
+		for i in range(40):
+			var state := {"revision": i, "payload": "x".repeat(24000)}
+			all_ok = host.send_snapshot(slow_id, state) == OK and all_ok
+			state.revision = -1
+		check(all_ok, "burst of forty full snapshots accepted for a stalled peer")
+		check(host.send_snapshot(fast_id, {"revision": 99}) == OK and fast.submit({"op": "fixture"}) == OK, "healthy peer sends command and receives private state")
+		deadline = Time.get_ticks_msec() + 1500
+		while (fast_states.is_empty() or commands.is_empty()) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(fast_states.size() == 1 and fast_states[0].revision == 99 and commands.size() == 1 and slow_states.is_empty(), "stalled peer cannot block healthy peer or commands")
+		slow.set_process(true)
+		deadline = Time.get_ticks_msec() + 2500
+		while (slow_states.is_empty() or slow_states.back().revision != 39) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(slow_states.size() == 2 and slow_states[0].revision == 0 and slow_states.back().revision == 39, "recovered peer gets first and latest only, not obsolete backlog")
+		check(not slow_states.is_empty() and slow_states.back().payload.length() == 24000, "fragmented reliable snapshot arrives intact")
+		check(host.send_snapshot(slow_id, {"revision": 40}) == OK, "next state accepted after recovery")
+		deadline = Time.get_ticks_msec() + 1500
+		while (slow_states.is_empty() or slow_states.back().revision != 40) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(slow_states.size() == 3 and slow_states.back().revision == 40 and fast_states.size() == 1, "normal streaming resumes without leaking private state")
+		deadline = Time.get_ticks_msec() + 1500
+		while host._snapshot_inflight.has(slow_id) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		slow.set_process(false)
+		host.send_snapshot(slow_id, {"revision": 41})
+		host.send_snapshot(slow_id, {"revision": 42})
+		var sequence: int = host._snapshot_inflight.get(slow_id, 0)
+		host._ack_snapshot(slow_id, sequence - 1)
+		check(sequence > 0 and host._snapshot_inflight.get(slow_id) == sequence and host._snapshot_pending.get(slow_id, {}).get("revision") == 42, "stale acknowledgement cannot release queued state")
+		slow.close_session()
+		deadline = Time.get_ticks_msec() + 1500
+		while host.peers.has(slow_id) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(not host.peers.has(slow_id) and not host._snapshot_inflight.has(slow_id) and not host._snapshot_pending.has(slow_id), "disconnect clears all queued private snapshots")
+	for node in [slow, fast, host]:
+		node.queue_free()
 	await process_frame
 
 func voice_checks() -> void:
