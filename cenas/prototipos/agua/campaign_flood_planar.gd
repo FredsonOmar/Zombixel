@@ -2,6 +2,7 @@ extends Node3D
 ## Explicit planar reflection for a known level, with an isolated proxy world.
 ## Opaque rigid meshes crossing the plane use clipped reflection-only geometry.
 const CLIP:=preload("res://cenas/prototipos/agua/campaign_flood_reflection_clip.gd")
+const SPRITE:=preload("res://cenas/prototipos/agua/campaign_flood_sprite_reflection.gd")
 const LIMIT:=64
 const FADE_START:=0.04
 const FADE_END:=0.30
@@ -66,6 +67,14 @@ func remove_source(id: int) -> void:
 		sources[id].proxy.free()
 		sources.erase(id)
 
+func register_sprite(source: AnimatedSprite3D) -> bool:
+	if not is_instance_valid(source) or not source.is_inside_tree() or not SPRITE.supported(source) or sources.size()>=LIMIT or sources.has(source.get_instance_id()): return false
+	var proxy:=SPRITE.create(plane_y)
+	proxy.visible=false
+	view.add_child(proxy)
+	sources[source.get_instance_id()]={"source":weakref(source),"proxy":proxy,"sprite":true}
+	return true
+
 func register_mesh(source: MeshInstance3D) -> bool:
 	if not is_instance_valid(source) or source.mesh==null or source.skin!=null or not source.is_inside_tree() or sources.size()>=LIMIT or sources.has(source.get_instance_id()):
 		return false
@@ -119,11 +128,14 @@ func update_view(camera: Camera3D,active: bool) -> void:
 	sync_lighting(camera)
 	for id in sources.keys():
 		var entry: Dictionary=sources[id]
-		var source: MeshInstance3D=entry.source.get_ref()
+		var source: Node3D=entry.source.get_ref()
 		var proxy: MeshInstance3D=entry.proxy
 		if not is_instance_valid(source) or not source.is_inside_tree():
 			proxy.free()
 			sources.erase(id)
+			continue
+		if entry.get("sprite",false):
+			proxy.visible=SPRITE.sync(source,proxy,camera)
 			continue
 		var bounds: AABB=source.global_transform*source.get_aabb()
 		# Changed mesh/material may no longer match the registered opaque proxy.

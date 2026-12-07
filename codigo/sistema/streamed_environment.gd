@@ -101,6 +101,10 @@ func configure_flood_reflections(active: bool,sun: DirectionalLight3D=null) -> b
 	flood_renderer.set_automatic_planar(active,sun)
 	return true
 
+func set_flood_reflection_actors(actors: Array) -> void:
+	if is_instance_valid(flood_renderer) and flood_renderer.automatic_planar:
+		flood_renderer.set_reflection_actors(actors)
+
 func enable_flood_contacts() -> bool:
 	if flood_grid==null:
 		return false

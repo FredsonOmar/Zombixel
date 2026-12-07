@@ -448,6 +448,8 @@ func _update_grass_contact(delta: float) -> void:
 				var foot: Vector3 = child.global_position - Vector3.UP * height_ * 0.5
 				samples.append({"id": identity, "foot": foot, "radius": shape.radius * maxf(scale_.x, scale_.z), "height": height_, "velocity": actor.velocity})
 				break
+	if not network.active:
+		environment_stream.set_flood_reflection_actors(survivors.values())
 	environment_stream.advance_grass(delta, samples)
 
 func sync_actor(identity: String) -> void:

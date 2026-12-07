@@ -23,6 +23,14 @@ var secondary_planar: Node3D
 const AUTO_PLANAR := preload("res://cenas/prototipos/agua/campaign_flood_auto_planar.gd")
 var automatic_planar:=false
 var automatic_roots: Array=[]
+var actor_roots: Array[WeakRef]=[]
+
+func set_reflection_actors(actors: Array) -> void:
+	actor_roots.clear()
+	for actor in actors:
+		if is_instance_valid(actor) and actor is Node3D:
+			actor_roots.append(weakref(actor))
+			if actor_roots.size()>=32: break
 var automatic_sun: DirectionalLight3D
 var automatic_timer:=0.0
 
@@ -53,16 +61,22 @@ func sync_plane(current: Node3D,choice: Dictionary,slot: int,budget: int) -> Nod
 		current.setup(water_mat,choice.level)
 	current.scale_factor=0.35 if budget==32 else 0.5
 	current.source_sun=automatic_sun
-	var candidates: Array[Dictionary]=AUTO_PLANAR.candidates(automatic_roots,choice.center,choice.level)
+	var roots:=automatic_roots.duplicate()
+	for ref in actor_roots:
+		var actor: Node=ref.get_ref()
+		if is_instance_valid(actor): roots.append(actor)
+	var candidates: Array[Dictionary]=AUTO_PLANAR.candidates(roots,choice.center,choice.level)
 	var wanted: Dictionary={}
 	for candidate in candidates:
-		var node: MeshInstance3D=candidate.node
+		var node: Node3D=candidate.node
 		wanted[node.get_instance_id()]=node
 		if wanted.size()>=budget: break
 	for id in current.sources.keys():
 		if not wanted.has(id): current.remove_source(id)
 	for id in wanted:
-		if not current.sources.has(id): current.register_mesh(wanted[id])
+		if not current.sources.has(id):
+			if wanted[id] is AnimatedSprite3D: current.register_sprite(wanted[id])
+			else: current.register_mesh(wanted[id])
 	return current
 
 func disable_secondary_planar() -> void:
