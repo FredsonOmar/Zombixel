@@ -90,6 +90,10 @@ var authored_shoulders: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
 var authored_elbows: Array[float] = [0.0,0.0]
 var flash_active := false
 var enemy_meshes: Array[MeshInstance3D] = []
+var full_detail_meshes: Array[ArrayMesh] = []
+var coarse_detail_active := false
+static var coarse_mesh_specs: Dictionary = {}
+static var coarse_meshes: Dictionary = {}
 static var flash_material: StandardMaterial3D
 const ATTACK_DURATION := {"walker":0.7,"runner":0.6,"crawler":0.85,"special":0.75}
 # Campaign damage is resolved when the remaining windup reaches 0.12 s.
@@ -250,6 +254,7 @@ func _ready() -> void:
 	# Cache node references once; flash never mutates shared mesh materials.
 	for part: MeshInstance3D in find_children("*","MeshInstance3D",true,false):
 		enemy_meshes.append(part)
+		full_detail_meshes.append(part.mesh as ArrayMesh)
 	if flash_material == null:
 		flash_material = StandardMaterial3D.new()
 		flash_material.albedo_color = Color(0.9,0.16,0.12,0.26)
@@ -277,7 +282,8 @@ func _build_worn_materials() -> void:
 			mat.uv1_offset = Vector3(0.13*variant,0.21*variant,0)
 			mat.roughness = 1.0
 			var albedo := Image.create(WEAR_RESOLUTION,WEAR_RESOLUTION,false,Image.FORMAT_RGB8)
-			var roughness := Image.create(WEAR_RESOLUTION,WEAR_RESOLUTION,false,Image.FORMAT_RGB8)
+			# Only the red channel is sampled by the existing PBR material.
+			var roughness := Image.create(WEAR_RESOLUTION,WEAR_RESOLUTION,false,Image.FORMAT_R8)
 			for y in range(WEAR_RESOLUTION):
 				for x in range(WEAR_RESOLUTION):
 					var u := TAU*float(x)/float(WEAR_RESOLUTION)
@@ -363,6 +369,31 @@ func _part(parent: Node3D,label: String,boxes: Array) -> void:
 			worn.append(spec)
 		boxes = worn
 	super._part(parent,label,boxes)
+	# Store one construction recipe per shared source mesh, not per actor.
+	# Equipment discarded by _ready does not need a coarse mesh.
+	if label not in ["Harness","FaceAndCap","Pack","Crowbar"]:
+		var instance := parent.get_node(NodePath(label)) as MeshInstance3D
+		var source_mesh := instance.mesh as ArrayMesh
+		if not coarse_mesh_specs.has(source_mesh):
+			coarse_mesh_specs[source_mesh] = boxes
+
+func _set_geometry_lod(coarse: bool) -> void:
+	if coarse==coarse_detail_active:
+		return
+	coarse_detail_active = coarse
+	for i in range(enemy_meshes.size()):
+		var source := full_detail_meshes[i]
+		if not coarse:
+			enemy_meshes[i].mesh = source
+			continue
+		if not coarse_meshes.has(source):
+			var boxes: Array = []
+			for spec: Array in coarse_mesh_specs.get(source,[]):
+				var flat := spec.duplicate()
+				flat[4] = 0.0
+				boxes.append(flat)
+			coarse_meshes[source] = _mesh_for_boxes(boxes) if not boxes.is_empty() else source
+		enemy_meshes[i].mesh = coarse_meshes[source]
 
 # Physical cloth gaps, not transparent decals. Keep the joints, feet and palm
 # contact geometry unchanged; all pieces are merged into the existing part mesh.
@@ -447,6 +478,9 @@ func _physics_process(delta: float) -> void:
 	lod_previous_alert = alert
 	lod_started = true
 	animation_lod = tier
+	# Keep the original chamfered silhouettes through the entire near/mid
+	# guard band, including on the tick an actor returns to the camera.
+	_set_geometry_lod(tier==2)
 	lod_previous_state = state
 	lod_previous_downed = downed
 	lod_elapsed += maxf(delta,0.0)

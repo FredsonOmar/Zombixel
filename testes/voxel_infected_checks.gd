@@ -1378,5 +1378,64 @@ func _run() -> void:
 	for tick in range(60):
 		test_rig._physics_process(1.0/60.0)
 	check(test_rig.detail_pose_updates==reentry_start+61,"visible details update every physics tick after reentry")
+	# Compare cached full and coarse geometry: material identity, bounds,
+	# unchanged near meshes, and the actual number of indexed triangles.
+	var full_triangles := 0
+	var coarse_triangles := 0
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"geometry-"+kind)
+		var twin := make_enemy(group,kind,"geometry-"+kind)
+		var geometry_rig = enemy.voxel_visual
+		var twin_rig = twin.voxel_visual
+		var full_count := 0
+		var low_count := 0
+		var same_bounds := true
+		var same_materials := true
+		var shared := true
+		geometry_rig._set_geometry_lod(true)
+		twin_rig._set_geometry_lod(true)
+		for i in range(geometry_rig.enemy_meshes.size()):
+			var original: ArrayMesh = geometry_rig.full_detail_meshes[i]
+			var reduced: ArrayMesh = geometry_rig.enemy_meshes[i].mesh
+			same_bounds = same_bounds and original.get_aabb().position.distance_to(reduced.get_aabb().position)<0.00001 and original.get_aabb().size.distance_to(reduced.get_aabb().size)<0.00001
+			same_materials = same_materials and original.get_surface_count()==reduced.get_surface_count()
+			shared = shared and reduced==twin_rig.enemy_meshes[i].mesh
+			for surface in range(original.get_surface_count()):
+				full_count += int(original.surface_get_array_index_len(surface)/3)
+				low_count += int(reduced.surface_get_array_index_len(surface)/3)
+				same_materials = same_materials and original.surface_get_material(surface)==reduced.surface_get_material(surface)
+		check(same_bounds and same_materials and low_count<full_count*0.35,kind+" coarse geometry reduces triangles with unchanged bounds and materials")
+		check(shared,kind+" identical infected share coarse meshes")
+		geometry_rig._set_geometry_lod(false)
+		var restored := true
+		for i in range(geometry_rig.enemy_meshes.size()):
+			restored = restored and geometry_rig.enemy_meshes[i].mesh==geometry_rig.full_detail_meshes[i]
+		check(restored,kind+" full detail restores exact source mesh references")
+		full_triangles += full_count
+		coarse_triangles += low_count
+		print("GEOMETRY BENCHMARK ",JSON.stringify({"kind":kind,"full_triangles":full_count,"coarse_triangles":low_count}))
+	var texture_bytes := 0
+	var rgb_bytes := 0
+	var format_ok := true
+	for region: String in test_rig.WEAR_REGIONS:
+		for variant in range(3):
+			var mat: StandardMaterial3D = test_rig.materials[test_rig._wear_key(region,variant)]
+			var rough_map: Image = mat.roughness_texture.get_image()
+			format_ok = format_ok and rough_map.get_format()==Image.FORMAT_R8 and rough_map.has_mipmaps() and mat.roughness_texture_channel==BaseMaterial3D.TEXTURE_CHANNEL_RED
+			texture_bytes += rough_map.get_data().size()
+			rough_map.convert(Image.FORMAT_RGB8)
+			rgb_bytes += rough_map.get_data().size()
+	check(format_ok and rgb_bytes==texture_bytes*3,"roughness maps retain red channel and mipmaps using one third of RGB bytes")
+	print("GEOMETRY TOTAL ",JSON.stringify({"full_triangles":full_triangles,"coarse_triangles":coarse_triangles,"roughness_bytes":texture_bytes,"rgb_bytes":rgb_bytes}))
+	var geometry_reentry: bool = not test_rig.coarse_detail_active
+	test_actor.position = far
+	test_rig._physics_process(1.0/60.0)
+	geometry_reentry = geometry_reentry and test_rig.coarse_detail_active
+	test_actor.position = medium
+	test_rig._physics_process(1.0/60.0)
+	geometry_reentry = geometry_reentry and not test_rig.coarse_detail_active and test_rig.animation_lod==1
+	test_actor.position = middle
+	test_rig._physics_process(1.0/60.0)
+	check(geometry_reentry and test_rig.animation_lod==0 and not test_rig.coarse_detail_active,"camera guard band restores original geometry immediately")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

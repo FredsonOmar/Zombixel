@@ -215,6 +215,12 @@ func _finish(tint: Color) -> String:
 	return "cloth"
 
 func _part(parent: Node3D, label: String, boxes: Array) -> void:
+	var instance := MeshInstance3D.new()
+	instance.name = label
+	instance.mesh = _mesh_for_boxes(boxes)
+	parent.add_child(instance)
+
+func _mesh_for_boxes(boxes: Array) -> ArrayMesh:
 	# Identical parts across avatars share geometry and materials.
 	var key := str(boxes)
 	var mesh: ArrayMesh = mesh_cache.get(key)
@@ -235,10 +241,7 @@ func _part(parent: Node3D, label: String, boxes: Array) -> void:
 			st.commit(mesh)
 			mesh.surface_set_material(mesh.get_surface_count()-1,materials[finish])
 		mesh_cache[key] = mesh
-	var instance := MeshInstance3D.new()
-	instance.name = label
-	instance.mesh = mesh
-	parent.add_child(instance)
+	return mesh
 
 func _face(st: SurfaceTool, points: Array[Vector3], normal: Vector3, tint: Color) -> void:
 	var n := normal.normalized()
@@ -281,6 +284,10 @@ func _chamfer_box(st: SurfaceTool, spec: Array) -> void:
 				p[v] = inner[v]*uv.y
 				points.append(center+p)
 			_face(st,points,n,tint)
+	# A zero bevel is a true twelve-triangle box, not a box plus
+	# degenerate bevel strips and corner facets.
+	if bevel<=0.0:
+		return
 	for a in range(3):
 		var b := (a+1)%3
 		var c := (a+2)%3
