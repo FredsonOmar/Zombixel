@@ -7,6 +7,9 @@ var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
 const RAIN := preload("res://cenas/prototipos/agua/campaign_rain_visual.gd")
 var rain_material: ShaderMaterial
+var rain_shelter_image: Image
+var rain_shelter_texture: ImageTexture
+const RAIN_SHELTER:=preload("res://cenas/prototipos/agua/campaign_rain_shelter.gd")
 var rain_visual_enabled := true
 var rain_cells: Dictionary = {}
 var soil_image: Image
@@ -318,6 +321,9 @@ func setup(model: RefCounted) -> void:
 	water_mat.set_shader_parameter("soil_field",soil_texture)
 	rain_material=ShaderMaterial.new()
 	rain_material.shader=RAIN.SHADER
+	rain_shelter_image=RAIN_SHELTER.build(grid)
+	rain_shelter_texture=ImageTexture.create_from_image(rain_shelter_image)
+	rain_material.set_shader_parameter("shelter_field",rain_shelter_texture)
 	rain_material.set_shader_parameter("state_field",texture)
 	rain_material.set_shader_parameter("field_origin",grid.origin)
 	rain_material.set_shader_parameter("field_extent",Vector2(grid.size)*grid.DX)
