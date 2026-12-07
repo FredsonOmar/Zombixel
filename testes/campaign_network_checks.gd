@@ -71,6 +71,7 @@ func run() -> void:
 	check(not transport._rates.has("27:command"), "disconnect removes sender rate accounting")
 	transport.queue_free()
 	await process_frame
+	await reconnect_lifecycle_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -79,6 +80,44 @@ func run() -> void:
 	while Time.get_ticks_msec() < release_deadline_ms:
 		await process_frame
 	call_deferred("finish")
+
+func reconnect_lifecycle_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var client = script.new()
+	root.add_child(host)
+	root.add_child(client)
+	var port := 31000 + int(Time.get_ticks_msec() % 1000)
+	var closed: Array = []
+	client.session_closed.connect(func(reason): closed.append(reason))
+	check(host.host(port, "retry-fixture", "127.0.0.1") == OK, "retry fixture opens loopback host")
+	check(client.join("127.0.0.1", port, "retry-fixture") == OK, "first join starts")
+	client._server_left()
+	client.close_session()
+	check(client.join("127.0.0.1", port, "retry-fixture") == OK, "new join starts before old deferred callback")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2 and closed.size() == 1, "old host departure cannot close replacement connection")
+	if client.active:
+		var credentials: Dictionary = client.get_local_credentials()
+		client.close_session()
+		deadline = Time.get_ticks_msec() + 2500
+		while host.peers.size() > 1 and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(host.peers.size() == 1, "host releases socket but retains survivor")
+		check(client.join("127.0.0.1", port, "retry-fixture", credentials.identity) == OK, "same client retries with saved token")
+		deadline = Time.get_ticks_msec() + 2500
+		while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(client.active and host.peers.size() == 2 and client.get_local_credentials() == credentials and host.export_identity_registry().size() == 1, "reconnection restores original credentials without duplicate survivor")
+		client._server_left()
+		await process_frame
+		await process_frame
+		check(not client.active and closed.size() == 3, "current session departure still closes normally")
+	client.queue_free()
+	host.queue_free()
+	await process_frame
 
 func voice_checks() -> void:
 	var script = load("res://codigo/sistema/campaign_voice.gd")

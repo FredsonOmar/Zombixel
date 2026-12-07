@@ -132,17 +132,21 @@ func _prepare(server: bool) -> void:
 func _process(_delta: float) -> void:
 	if _api == null:
 		return
+	var polled_api := _api
 	if _closing and Time.get_ticks_msec() >= _close_deadline:
 		_teardown()
 		return
-	var result := _api.poll()
+	var result := polled_api.poll()
+	# Signals emitted during poll may synchronously replace the session.
+	if polled_api != _api:
+		return
 	if result != OK:
 		_fail(result, "ENet polling failed")
-		_end("Network polling failed")
+		_end_if_current(polled_api, "Network polling failed")
 		return
 	if _joining and Time.get_ticks_msec() >= _deadline:
 		_fail(ERR_TIMEOUT, "Connection/authentication timed out or session full")
-		_end("Connection timed out")
+		_end_if_current(polled_api, "Connection timed out")
 
 func _authenticating(id: int) -> void:
 	if not is_host:
@@ -229,8 +233,9 @@ func _authenticate(id: int, bytes: PackedByteArray) -> void:
 			if result != OK:
 				_fail(result, "Client complete_auth failed")
 		elif kind == "rejected":
+			var source := _api
 			_fail(ERR_UNAUTHORIZED, str(value.get("reason", "Authentication rejected")))
-			call_deferred("_end", "Authentication rejected")
+			call_deferred("_end_if_current", source, "Authentication rejected")
 		else:
 			_reject(id, "Unexpected host authentication packet")
 
@@ -250,9 +255,11 @@ func _auth_failed(id: int) -> void:
 	_challenges.erase(id)
 	_accepted.erase(id)
 	_pending_hashes.erase(id)
+	var source := _api
+	var was_host := is_host
 	_fail(ERR_UNAUTHORIZED, "Peer authentication failed or timed out")
-	if not is_host:
-		call_deferred("_end", "Authentication failed")
+	if not was_host:
+		call_deferred("_end_if_current", source, "Authentication failed")
 
 func _connected(id: int) -> void:
 	if is_host:
@@ -287,11 +294,12 @@ func _disconnected(id: int) -> void:
 		_publish_roster()
 
 func _connection_failed() -> void:
+	var source := _api
 	_fail(ERR_CANT_CONNECT, "ENet connection failed")
-	call_deferred("_end", "Connection failed")
+	call_deferred("_end_if_current", source, "Connection failed")
 
 func _server_left() -> void:
-	call_deferred("_end", "Host disconnected; no migration")
+	call_deferred("_end_if_current", _api, "Host disconnected; no migration")
 
 func _publish_roster() -> void:
 	for id in peers:
@@ -404,7 +412,7 @@ func _packet(id: int, bytes: PackedByteArray) -> void:
 		elif kind == "voice_relay" and data.get("source") is int and peers.has(data.source) and data.get("pcm") is PackedByteArray and data.get("radio") is bool and _valid_pcm(data.pcm):
 			voice_playback.emit(data.source, data.pcm, data.radio)
 		elif kind == "close":
-			call_deferred("_end", "Host closed session")
+			call_deferred("_end_if_current", _api, "Host closed session")
 		else:
 			_fail(ERR_INVALID_DATA, "Invalid host packet")
 
@@ -500,6 +508,11 @@ func close_session() -> void:
 		session_closed.emit("Host closed session")
 	else:
 		_end("Left session")
+
+# Deferred events belong to the transport that produced them, not a later retry.
+func _end_if_current(source: SceneMultiplayer, reason: String) -> void:
+	if source != null and source == _api:
+		_end(reason)
 
 func _end(reason: String) -> void:
 	if _enet == null:
