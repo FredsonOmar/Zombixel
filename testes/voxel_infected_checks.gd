@@ -7,7 +7,9 @@ var checks := 0
 
 class Context extends Node3D:
 	var authoritative := false
+	var weather := 0
 	func simulation_paused() -> bool: return true
+	func condition_index() -> int: return weather
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -59,7 +61,7 @@ func _run() -> void:
 		var rig = enemy.voxel_visual
 		check(rig != null and rig.visible and not enemy.sprite.visible,kind+" campaign model replaces sprite")
 		check(rig.infected_kind==kind and not rig.torso.has_node("Harness") and not rig.torso.has_node("PackPivot") and not rig.head.has_node("FaceAndCap"),kind+" has distinct civilian geometry")
-		check(rig.enemy_meshes.size()==(20 if kind=="special" else 16),kind+" expected mesh count")
+		check(rig.enemy_meshes.size()==(21 if kind=="special" else 17)+int(rig.appearance_variant==2),kind+" expected mesh count")
 		check(enemy.get_node("AwarenessFeedback")==enemy.status,kind+" existing gameplay feedback retained")
 		rig.apply_infected_pose("walk",0.25,0.0,1.0)
 		check(absf(rig.shoulders[0].rotation.x-rig.shoulders[1].rotation.x)>0.08,kind+" asymmetric arms")
@@ -425,7 +427,7 @@ func _run() -> void:
 			for surface in range(jacket.mesh.get_surface_count()):
 				geometry.append(jacket.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX])
 			shapes[hash(geometry)] = true
-			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(20 if kind=="special" else 16)
+			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(21 if kind=="special" else 17)+int(rig.appearance_variant==2)
 			for sample in range(12):
 				rig.apply_infected_pose("walk",float(sample)/12.0,0.0,1.0)
 				contact_ok = contact_ok and absf(lowest_mesh(rig))<0.012
@@ -519,7 +521,7 @@ func _run() -> void:
 					if v.z< -0.129 and absf(v.y-0.168)<0.006 and v.x< -0.025:
 						repair = true
 		check(repair,kind+" raised repair stitches integrated into jacket mesh")
-		check(model.enemy_meshes.size()==(20 if kind=="special" else 16),kind+" damaged clothing preserves mesh node count")
+		check(model.enemy_meshes.size()==(21 if kind=="special" else 17)+int(model.appearance_variant==2),kind+" damaged clothing preserves mesh node count")
 	# Exercise actual face geometry and replicated alert state.
 	for kind: String in kinds:
 		var enemy := make_enemy(group,kind,"expression-"+kind)
@@ -707,5 +709,53 @@ func _run() -> void:
 		enemy.position.y = 0.8
 		model._sample_terrain_preview("walk",0.0,1.0,false,0)
 		check(model.terrain_step==0.0 and not model.terrain_preview_valid and enemy.position.is_equal_approx(Vector3(200,0.8,0)),kind+" airborne preview clears without moving actor")
+	# The free tips follow springs while their attachment points stay fixed.
+	for kind: String in kinds:
+		var identifier := ""
+		for i in range(30):
+			identifier = "fabric-"+kind+"-"+str(i)
+			if posmod(identifier.hash(),3)==2:
+				break
+		var enemy := make_enemy(group,kind,identifier)
+		var model = enemy.voxel_visual
+		model.apply_infected_pose("idle",0.0,0.0,1.0)
+		check(model.cloth_flap.get_parent()==model.torso and model.hair_lock.get_parent()==model.head,kind+" loose pieces have independent attached pivots")
+		var root_position: Vector3 = model.cloth_flap.position
+		var hair_position: Vector3 = model.hair_lock.position
+		var tip: Vector3 = model.torso.to_local(model.cloth_flap.to_global(Vector3(0,-0.09,0)))
+		var hair_tip: Vector3 = model.head.to_local(model.hair_lock.to_global(Vector3(0,-0.14,0)))
+		model.filtered_velocity = Vector3(0,0,4.0)
+		model._update_fabric_motion("walk",1.0/60.0,false,0,Vector3.ZERO)
+		check(model.cloth_angles.x>0.0 and model.cloth_angles.x<0.01,kind+" fabric acceleration is gradual")
+		for tick in range(60):
+			model._update_fabric_motion("walk",1.0/60.0,false,0,Vector3.ZERO)
+		var moved_tip: Vector3 = model.torso.to_local(model.cloth_flap.to_global(Vector3(0,-0.09,0)))
+		var moved_hair: Vector3 = model.head.to_local(model.hair_lock.to_global(Vector3(0,-0.14,0)))
+		check(moved_tip.z<tip.z-0.004 and moved_hair.z<hair_tip.z-0.004 and model.cloth_flap.position==root_position and model.hair_lock.position==hair_position,kind+" free tips trail motion without detaching roots")
+		model.filtered_velocity = Vector3.ZERO
+		for tick in range(120):
+			model._update_fabric_motion("idle",1.0/60.0,false,0,Vector3.ZERO)
+		check(model.cloth_angles.length()<0.001 and model.hair_angles.length()<0.001,kind+" loose pieces settle after stopping")
+		context.weather = 0
+		check(model._ambient_wind()==Vector3.ZERO,kind+" calm weather has no artificial wind")
+		context.weather = 1
+		model.ambient_clock = 1.0
+		var breeze: Vector3 = model._ambient_wind()
+		for tick in range(60):
+			model._update_fabric_motion("idle",1.0/60.0,false,0,breeze)
+		check(breeze.length()>0.5 and model.cloth_angles.z>0.01,kind+" wind condition moves fabric at rest")
+		model.body.rotation.y = PI
+		for tick in range(60):
+			model._update_fabric_motion("idle",1.0/60.0,false,0,breeze)
+		check(model.cloth_angles.z< -0.01 and model.hair_angles.z< -0.005,kind+" world wind changes local response with heading")
+		var origin: Vector3 = enemy.global_position
+		model._update_fabric_motion("attack",1.0/60.0,false,0,breeze)
+		check(model.cloth_angles==Vector3.ZERO and model.hair_angles==Vector3.ZERO,kind+" combat clears fabric springs")
+		for tick in range(20):
+			model._update_fabric_motion("idle",1.0/60.0,false,0,breeze)
+		model._update_fabric_motion("idle",1.0/60.0,false,2,breeze)
+		check(model.cloth_velocity==Vector3.ZERO and model.hair_velocity==Vector3.ZERO and model.cloth_flap.rotation==Vector3.ZERO,kind+" offscreen LOD clears fabric work")
+		check(enemy.global_position.is_equal_approx(origin),kind+" fabric motion preserves gameplay position")
+		context.weather = 0
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

@@ -5,6 +5,12 @@ var infected_kind := "walker"
 var appearance_variant := 0
 var outfit_variant := 0
 var jaw: Node3D
+var cloth_flap: Node3D
+var hair_lock: Node3D
+var cloth_angles := Vector3.ZERO
+var cloth_velocity := Vector3.ZERO
+var hair_angles := Vector3.ZERO
+var hair_velocity := Vector3.ZERO
 var lod_previous_alert := ""
 var gait_weight := 0.0
 # World probes inform presentation only; never change collision or root motion.
@@ -100,10 +106,22 @@ func _ready() -> void:
 			# Uneven longer hair silhouette, not a recolored copy.
 			face_boxes.append_array([
 				_raw_box(Vector3(0,0.287,-0.02),Vector3(0.34,0.075,0.27),hair,"cloth"),
-				_raw_box(Vector3(-0.151,0.17,-0.065),Vector3(0.055,0.22,0.18),hair,"cloth"),
+				_raw_box(Vector3(-0.151,0.255,-0.065),Vector3(0.055,0.065,0.18),hair,"cloth"),
 				_raw_box(Vector3(0.10,0.22,-0.135),Vector3(0.16,0.17,0.07),hair,"cloth")])
 			head.scale *= Vector3(0.95,1.04,0.98)
 	_part(head,"InfectedFace",face_boxes)
+	if appearance_variant==2:
+		# Root overlaps the fixed hair cap, tips remain free.
+		hair_lock = _joint(head,"HairLockPivot",Vector3(-0.166,0.24,-0.065))
+		_part(hair_lock,"HairLock",[
+			_raw_box(Vector3(-0.004,-0.064,0),Vector3(0.052,0.15,0.16),hair,"cloth",0.008),
+			_raw_box(Vector3(-0.007,-0.137,-0.025),Vector3(0.046,0.035,0.09),hair.darkened(0.10),"cloth",0.006)])
+	# Loose fabric attached at the back seam, not the whole jacket.
+	var flap_side := -1.0 if appearance_variant%2==0 else 1.0
+	cloth_flap = _joint(torso,"ClothFlapPivot",Vector3(flap_side*0.11,0.085,-0.118))
+	_part(cloth_flap,"ClothFlap",[
+		_box(Vector3(0,-0.035,-0.008),Vector3(0.068,0.08,0.022),JACKET_DARK,"cloth",0.005),
+		_box(Vector3(flap_side*0.012,-0.078,-0.010),Vector3(0.039,0.025,0.018),JACKET,"cloth",0.004)])
 	# Hinge near the rear of the jaw; positive X rotation lowers the chin.
 	jaw = _joint(head,"JawPivot",Vector3(0,0.087,-0.045))
 	var jaw_boxes := [
@@ -233,7 +251,7 @@ func _part(parent: Node3D,label: String,boxes: Array) -> void:
 			_box(Vector3(0,0,0),Vector3(0.112,0.085,0.13),JACKET_DARK),
 			_box(Vector3(0,-0.04,0),Vector3(0.115,0.04,0.135),JACKET_LIGHT)]
 	boxes = _distress_clothing(parent,label,boxes)
-	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Jaw","Mutation","Claws"]:
+	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Jaw","Mutation","Claws","ClothFlap"]:
 		var worn: Array = []
 		for source: Array in boxes:
 			var spec := source.duplicate()
@@ -342,12 +360,58 @@ func _physics_process(delta: float) -> void:
 	ambient_clock += pose_delta
 	var pose_yaw := _pivot_yaw(state,yaw,pose_delta,downed,tier)
 	_sample_terrain_preview(state,pose_yaw,pose_delta,downed,tier)
+	# Resolve loose geometry before the pose's low-body clearance calculation.
+	_update_fabric_motion(state,pose_delta,downed,tier,_ambient_wind() if tier==0 else Vector3.ZERO)
 	apply_infected_pose(state,phase,pose_yaw,pose_delta,downed,alert,ambient_clock)
 	if tier==0:
 		_update_infected_contact(pose_delta,state,downed)
 	else:
 		reset_terrain_contact()
 		_reset_palm_contact()
+
+# The campaign supplies a replicated weather category, not a physical wind
+# vector. Use a modest cosmetic world-space breeze only in its wind condition.
+func _ambient_wind() -> Vector3:
+	if not is_instance_valid(actor) or not is_instance_valid(actor.home) or not actor.home.has_method("condition_index"):
+		return Vector3.ZERO
+	if int(actor.home.condition_index())!=1:
+		return Vector3.ZERO
+	var gust := 0.8+0.3*sin(ambient_clock*1.4)+0.15*sin(ambient_clock*3.1)
+	return Vector3(0.8,0,0.6)*gust
+
+func _reset_fabric_motion() -> void:
+	cloth_angles = Vector3.ZERO
+	cloth_velocity = Vector3.ZERO
+	hair_angles = Vector3.ZERO
+	hair_velocity = Vector3.ZERO
+	if is_instance_valid(cloth_flap):
+		cloth_flap.rotation = Vector3.ZERO
+	if is_instance_valid(hair_lock):
+		hair_lock.rotation = Vector3.ZERO
+
+func _update_fabric_motion(state: String,delta: float,downed: bool,tier: int,wind: Vector3) -> void:
+	if not is_instance_valid(cloth_flap):
+		return
+	if downed or tier!=0 or state in ["attack","hurt"] or collapse_progress>0.0:
+		_reset_fabric_motion()
+		return
+	var flow := body.global_basis.inverse()*(wind-filtered_velocity)
+	var target := Vector3(clampf(-flow.z*0.055+inertia_angles.x*0.6,0.0,0.26),clampf(inertia_angles.y*0.6,-0.10,0.10),clampf(flow.x*0.055+inertia_angles.z*0.6,-0.14,0.14))
+	if infected_kind=="crawler":
+		target *= 0.40
+	var result := _spring(cloth_angles,cloth_velocity,target,11.0,delta)
+	cloth_angles = result[0]
+	cloth_velocity = result[1]
+	cloth_flap.rotation = cloth_angles
+	if is_instance_valid(hair_lock):
+		# Side lock can move outward and rearward but not into the skull.
+		var hair_target := Vector3(clampf(-flow.z*0.045,-0.12,0.20),clampf(inertia_angles.y*0.4,-0.08,0.08),clampf(flow.x*0.035+inertia_angles.z*0.4,-0.13,0.0))
+		if infected_kind=="crawler":
+			hair_target *= 0.40
+		result = _spring(hair_angles,hair_velocity,hair_target,16.0,delta)
+		hair_angles = result[0]
+		hair_velocity = result[1]
+		hair_lock.rotation = hair_angles
 
 # Look ahead only for visible actors during locomotion. A discontinuity is
 # separated from a continuous ramp, so a stair does not create an extreme lean.
@@ -507,6 +571,7 @@ func _sample_infected_motion(state: String,yaw: float,delta: float,downed: bool)
 	last_actor_position = position
 	if reset:
 		reset_secondary_motion()
+		_reset_fabric_motion()
 		_clear_pivot()
 		terrain_grade = Vector2.ZERO
 		terrain_step = 0.0
