@@ -9,6 +9,8 @@ uniform float metres_per_tile = 1.0;
 uniform float normal_strength = 0.5;
 uniform float macro_strength = 0.16;
 uniform float fine_contrast = 1.0;
+// Patch size in source texture repeats. Smaller patches break long stamp runs.
+uniform float patch_tiles : hint_range(0.75, 4.0, 0.05) = 1.65;
 varying vec3 world_at;
 
 float value_noise(vec2 at) {
@@ -24,17 +26,20 @@ vec2 offset_for(vec2 cell) {
 	return fract(sin(vec2(dot(cell, vec2(127.1, 311.7)), dot(cell, vec2(269.5, 183.3)))) * 43758.5453) * 17.0;
 }
 
-vec4 irregular_sample(sampler2D map, vec2 uv) {
-	// Four independently shifted scans blend continuously over three-metre cells.
-	// World scale, source detail and map alignment remain shared across channels.
-	vec2 grid = uv / 3.7;
-	vec2 cell = floor(grid);
-	vec2 weight = smoothstep(vec2(0.0), vec2(1.0), fract(grid));
-	vec4 a = texture(map, uv + offset_for(cell));
-	vec4 b = texture(map, uv + offset_for(cell + vec2(1.0, 0.0)));
-	vec4 c = texture(map, uv + offset_for(cell + vec2(0.0, 1.0)));
-	vec4 d = texture(map, uv + offset_for(cell + vec2(1.0, 1.0)));
+// Calculate one sampling layout per fragment, shared by all PBR channels.
+// The discontinuous hash offsets must NEVER enter the mip/anisotropic gradients.
+vec4 irregular_sample(sampler2D map, vec2 uv, vec2 dx, vec2 dy, vec2 cell, vec2 weight) {
+	vec4 a = textureGrad(map, uv + offset_for(cell), dx, dy);
+	vec4 b = textureGrad(map, uv + offset_for(cell + vec2(1.0, 0.0)), dx, dy);
+	vec4 c = textureGrad(map, uv + offset_for(cell + vec2(0.0, 1.0)), dx, dy);
+	vec4 d = textureGrad(map, uv + offset_for(cell + vec2(1.0, 1.0)), dx, dy);
 	return mix(mix(a, b, weight.x), mix(c, d, weight.x), weight.y);
+}
+
+// Fade procedural detail into its mean when a pixel covers a noise cell.
+// This limits shimmering at a distant/oblique isometric camera angle.
+float filtered_noise(vec2 at, float footprint) {
+	return mix(value_noise(at), 0.5, smoothstep(0.35, 1.0, footprint));
 }
 
 void vertex() {
@@ -42,16 +47,32 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 uv = world_at.xz / metres_per_tile;
-	vec3 color = irregular_sample(color_map, uv).rgb;
-	float noise = value_noise(world_at.xz * 0.65) * 0.58 + value_noise(world_at.xz * 2.8 + vec2(71.2)) * 0.29 + value_noise(world_at.xz * 11.3) * 0.13;
-	float macro = 1.0 - macro_strength + macro_strength * noise * 1.4;
+	vec2 at = world_at.xz;
+	vec2 world_dx = dFdx(at);
+	vec2 world_dy = dFdy(at);
+	float tile = max(metres_per_tile, 0.001);
+	vec2 uv = at / tile;
+	vec2 dx = world_dx / tile;
+	vec2 dy = world_dy / tile;
+	vec2 grid = uv / max(patch_tiles, 0.75);
+	vec2 cell = floor(grid);
+	// Retain the original scan near patch centres; blend without hard seams.
+	vec2 weight = smoothstep(vec2(0.12), vec2(0.88), fract(grid));
+	vec3 color = irregular_sample(color_map, uv, dx, dy, cell, weight).rgb;
+	float footprint = max(length(world_dx), length(world_dy));
+	float noise = filtered_noise(at * 0.22, footprint * 0.22) * 0.48
+		+ filtered_noise(at * 0.65, footprint * 0.65) * 0.30
+		+ filtered_noise(at * 2.8 + vec2(71.2), footprint * 2.8) * 0.17
+		+ filtered_noise(at * 11.3, footprint * 11.3) * 0.05;
+	float macro_amount = clamp(macro_strength, 0.0, 1.0);
+	float macro = 1.0 - macro_amount + macro_amount * noise * 1.4;
 	float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
 	float contrasted = max(0.008, 0.08 + (luminance - 0.08) * fine_contrast);
 	color *= contrasted / max(luminance, 0.008);
 	ALBEDO = color * albedo_tint.rgb * macro;
-	NORMAL_MAP = irregular_sample(normal_map, uv).rgb;
-	NORMAL_MAP_DEPTH = normal_strength;
-	ROUGHNESS = clamp(irregular_sample(rough_map, uv).r, 0.65, 1.0);
+	// Albedo, normal and roughness keep identical patch coordinates and weights.
+	NORMAL_MAP = irregular_sample(normal_map, uv, dx, dy, cell, weight).rgb;
+	NORMAL_MAP_DEPTH = clamp(normal_strength, 0.0, 1.0);
+	ROUGHNESS = clamp(irregular_sample(rough_map, uv, dx, dy, cell, weight).r, 0.65, 1.0);
 	SPECULAR = 0.25;
 }
