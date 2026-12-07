@@ -102,6 +102,10 @@ const CROWD_PHASES := 8
 var crowd_enabled := true
 var crowd_preferred := false
 var crowd_fast_path_enabled := true
+var ranking_shared_projection := true
+var ranking_projection_reuses := 0
+var ranking_refreshes := 0
+var ranking_usec := 0
 var crowd_heading_budget_enabled := true
 var crowd_heading_elapsed := 0.0
 var crowd_heading_state := ""
@@ -929,11 +933,14 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 	var camera_id := camera.get_instance_id()
 	if tick-stamp<6 and viewport.get_meta(&"_voxel_budget_camera",0)==camera_id:
 		return
+	var rank_started := Time.get_ticks_usec() if motion_profile_enabled else 0
 	viewport.set_meta(BUDGET_STAMP,tick)
 	viewport.set_meta(&"_voxel_budget_camera",camera_id)
 	var ranked: Array = []
 	var outside: Array = []
-	var center := viewport.get_visible_rect().get_center()
+	var viewport_rect := viewport.get_visible_rect()
+	var short_side := minf(viewport_rect.size.x,viewport_rect.size.y)
+	var center := viewport_rect.get_center()
 	for candidate in get_tree().get_nodes_in_group(BUDGET_GROUP):
 		if not candidate.is_physics_processing() or candidate.get_viewport()!=viewport or not candidate.animation_budget_enabled or not candidate.visible:
 			continue
@@ -942,19 +949,34 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 		candidate.budget_dense = false
 		candidate.budget_smooth_priority = false
 		candidate.crowd_preferred = false
-		candidate.crowd_camera_tier = candidate._camera_animation_lod(camera)
+		var point := Vector2.ZERO
+		if ranking_shared_projection:
+			var world_point: Vector3 = candidate.global_position+Vector3.UP*0.55
+			if camera.is_position_behind(world_point):
+				candidate.crowd_camera_tier = 2
+			else:
+				point = camera.unproject_position(world_point)
+				candidate.crowd_camera_tier = candidate._classify_camera_point(point,viewport_rect,short_side)
+				if candidate.crowd_camera_tier==0 and short_side>=1.0:
+					ranking_projection_reuses += 1
+		else:
+			candidate.crowd_camera_tier = candidate._camera_animation_lod(camera)
 		candidate.crowd_camera_stamp = tick
 		candidate.crowd_camera_id = camera_id
 		if candidate.crowd_camera_tier!=0:
 			outside.append(candidate)
 			continue
-		var point: Vector2 = camera.unproject_position(candidate.global_position+Vector3.UP*0.55)
+		if not ranking_shared_projection:
+			point = camera.unproject_position(candidate.global_position+Vector3.UP*0.55)
 		ranked.append([point.distance_squared_to(center),candidate.get_instance_id(),candidate])
 	ranked.sort_custom(func(a:Array,b:Array)->bool: return a[1]<b[1] if a[0]==b[0] else a[0]<b[0])
 	_assign_pose_budget(ranked)
 	if ranked.size()>=CROWD_THRESHOLD:
 		for candidate in outside:
 			candidate.crowd_preferred = candidate.crowd_enabled
+	if motion_profile_enabled:
+		ranking_refreshes += 1
+		ranking_usec += Time.get_ticks_usec()-rank_started
 
 func _assign_pose_budget(ranked: Array) -> void:
 	var remaining := maxi(0,ranked.size()-BUDGET_PROTECTED)
@@ -1273,6 +1295,11 @@ func _camera_animation_lod(camera: Camera3D) -> int:
 	if short_side<1.0:
 		return 0
 	var point := camera.unproject_position(center)
+	return _classify_camera_point(point,viewport_rect,short_side)
+
+func _classify_camera_point(point: Vector2,viewport_rect: Rect2,short_side: float) -> int:
+	if short_side<1.0:
+		return 0
 	# Guard bands cover limbs and nearby cast shadows; wider exit bands avoid oscillation.
 	var near_margin := short_side*(0.20 if animation_lod==0 else 0.15)
 	var mid_margin := short_side*(0.50 if animation_lod<=1 else 0.42)

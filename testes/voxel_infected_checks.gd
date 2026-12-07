@@ -1587,6 +1587,34 @@ func _run() -> void:
 		budget_rigs.append(budget_actor.voxel_visual)
 	for tick in range(12):
 		await physics_frame
+	# Compare both ranking paths in the same tick, without moving the camera
+	# or advancing animations. Include actors outside and behind the view.
+	var rank_saved: Array[Vector3] = []
+	for i in range(3):
+		rank_saved.append(budget_rigs[i].actor.global_position)
+	budget_rigs[0].actor.global_position = camera.global_position+camera.global_basis.z*2.0
+	budget_rigs[1].actor.global_position = middle+Vector3(100,0,0)
+	budget_rigs[2].actor.global_position = middle+Vector3(7,0,0)
+	var rank_driver: Node3D = budget_rigs[3]
+	rank_driver.ranking_shared_projection = false
+	camera.get_viewport().set_meta(&"_voxel_infected_budget_stamp",-100)
+	rank_driver._refresh_animation_budget(camera)
+	var rank_snapshot: Array = []
+	for budget_rig in budget_rigs:
+		rank_snapshot.append([budget_rig.crowd_camera_tier,budget_rig.budget_interval,budget_rig.budget_slot,budget_rig.budget_dense,budget_rig.budget_smooth_priority,budget_rig.crowd_preferred])
+	rank_driver.ranking_shared_projection = true
+	var rank_reuses: int = rank_driver.ranking_projection_reuses
+	camera.get_viewport().set_meta(&"_voxel_infected_budget_stamp",-100)
+	rank_driver._refresh_animation_budget(camera)
+	var rank_equivalent := true
+	for i in range(budget_rigs.size()):
+		var budget_rig: Node3D = budget_rigs[i]
+		rank_equivalent = rank_equivalent and rank_snapshot[i]==[budget_rig.crowd_camera_tier,budget_rig.budget_interval,budget_rig.budget_slot,budget_rig.budget_dense,budget_rig.budget_smooth_priority,budget_rig.crowd_preferred]
+	check(rank_equivalent and rank_driver.ranking_projection_reuses>rank_reuses and budget_rigs[0].crowd_camera_tier==2,"shared camera projection preserves entire ranking including behind-camera actors")
+	for i in range(3):
+		budget_rigs[i].actor.global_position = rank_saved[i]
+	camera.get_viewport().set_meta(&"_voxel_infected_budget_stamp",-100)
+	rank_driver._refresh_animation_budget(camera)
 	var protected: Array[Node3D] = []
 	var throttled: Array[Node3D] = []
 	var budget_start: Dictionary = {}

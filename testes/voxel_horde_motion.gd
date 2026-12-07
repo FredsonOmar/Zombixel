@@ -29,6 +29,7 @@ var heading_budget := true
 var motion_vat := false
 var fast_vat := false
 var cached_clearance := true
+var shared_ranking := true
 var motion_batch: Node3D
 var render_audits := 0
 var render_batched_sum := 0
@@ -47,6 +48,7 @@ func _ready() -> void:
 	motion_shadows = not OS.get_cmdline_user_args().has("--motion-no-shadows")
 	heading_budget = not OS.get_cmdline_user_args().has("--motion-no-heading-budget")
 	cached_clearance = not OS.get_cmdline_user_args().has("--motion-no-clearance-cache")
+	shared_ranking = not OS.get_cmdline_user_args().has("--motion-no-shared-ranking")
 	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
 	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
@@ -189,6 +191,10 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.crowd_heading_budget_enabled = heading_budget
 		enemy.voxel_visual.crowd_heading_skips = 0
 		enemy.voxel_visual.cached_clearance_enabled = cached_clearance
+		enemy.voxel_visual.ranking_shared_projection = shared_ranking
+		enemy.voxel_visual.ranking_projection_reuses = 0
+		enemy.voxel_visual.ranking_refreshes = 0
+		enemy.voxel_visual.ranking_usec = 0
 		enemy.voxel_visual.motion_profile_enabled = profile_motion
 		enemy.voxel_visual.motion_profile_prepare_usec = 0
 		enemy.voxel_visual.motion_profile_pose_usec = 0
@@ -277,6 +283,18 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	result["motion_vat"] = motion_vat
 	result["fast_vat"] = fast_vat
 	result["cached_clearance"] = cached_clearance
+	result["shared_ranking"] = shared_ranking
+	var projection_reuses := 0
+	var refreshes := 0
+	var ranking_us := 0
+	for enemy in moving_actors:
+		projection_reuses += int(enemy.voxel_visual.ranking_projection_reuses)
+		refreshes += int(enemy.voxel_visual.ranking_refreshes)
+		ranking_us += int(enemy.voxel_visual.ranking_usec)
+	result["ranking_projection_reuses"] = projection_reuses
+	if profile_motion:
+		result["ranking_refreshes"] = refreshes
+		result["ranking_ms_per_refresh"] = float(ranking_us)/maxi(refreshes,1)/1000.0
 	result["render_audits"] = render_audits
 	if render_samples>0:
 		result["draw_calls"] = render_draws/render_samples

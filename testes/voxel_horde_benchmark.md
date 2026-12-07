@@ -363,3 +363,19 @@ ABBA em quatro processos, 500 atores, Forward+ RX 6600, 30+240 ticks, sombras, a
 | Consulta direta A2 | 7,13 | 23,909 | 3,240 | 1,810 | 1,235 |
 
 Médias por modo: clearance 25,048 -> 17,629 us/chamada (-29,6% observado); aproximadamente 2005–2026 chamadas por execução. O ganho local corresponde a cerca de 0,055 ms/tick, portanto não explica sozinho a diferença de FPS (6,69 -> 8,66). Variação externa permanece significativa; não atribuir ganho global ao cache. Preparação é a maior etapa do rig completo neste perfil, próxima investigação prioritária. 743/743 testes infectados e 25/25 MultiMesh aprovados, incluindo quatro verificações com 18 poses e transições de LOD por tipo, comparando o mínimo e a saída antecipada com consultas diretas. Cada rodada dinâmica passou 136753 invariantes, 157 promoções, 156 retornos, 74 promoções urgentes. Logs motion_clearance_live_*.log e motion_clearance_cached_*.log. Reproduzir motion com --motion-profile; controle --motion-no-clearance-cache. VAT segue experimental. Regressão geral e inspeção visual pós-alteração pendentes.
+
+
+### Ranking — projeção compartilhada e perfil isolado
+
+O ranking periódico usa uma única projeção por candidato à faixa próxima, reaproveitando as coordenadas para classificação e distância ao centro da tela. Retângulo e dimensão curta da viewport são compartilhados na atualização. Guard bands, verificação atrás da câmera, desempate por ID, intervalos e prioridades permanecem iguais. Rigs completos continuam consultando a câmera ao vivo. Controle --motion-no-shared-ranking restaura dupla projeção. O perfil opcional mede cada atualização de ranking, incluindo enumeração, classificação, ordenação e atribuição de orçamento.
+
+ABBA em quatro processos, 500 atores, Forward+ RX 6600, 30+240 ticks, sombras, auditoria e perfil ativos:
+
+| Modo | FPS | Ranking ms/atualização | Atualizações | Projeções reaproveitadas |
+|---|---:|---:|---:|---:|
+| Dupla A1 | 8,98 | 3,297 | 46 | 0 |
+| Compartilhada B1 | 8,48 | 3,155 | 46 | 18473 |
+| Compartilhada B2 | 9,86 | 3,069 | 46 | 18473 |
+| Dupla A2 | 7,51 | 3,616 | 47 | 0 |
+
+Média aritmética do ranking 3,457 -> 3,112 ms/atualização (-10,0% observado), 18473 projeções redundantes eliminadas por execução otimizada. FPS médio 8,25 -> 9,17, sem comprovação causal devido à variação de carga e poucos quadros medidos. O teste de equivalência compara todos os campos de prioridade em 80 rigs no mesmo tick, incluindo atores fora da tela e atrás da câmera. 744/744 infectados, 25/25 MultiMesh aprovados; 136753 invariantes dinâmicos sem falhas por rodada, mesmos 157 retornos ao rig completo, 156 retornos ao compacto e 74 promoções urgentes. Logs motion_rank_double_*.log e motion_rank_shared_*.log. Regressão geral e inspeção visual pós-alteração pendentes. Próximo passo: eliminar escritas redundantes dos campos de orçamento e perfilar a preparação individual (movimento, inércia e transições), sem alterar a cadência de combate.
