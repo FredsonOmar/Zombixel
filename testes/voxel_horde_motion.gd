@@ -26,6 +26,14 @@ var park_body := true
 var profile_motion := false
 var motion_shadows := true
 var heading_budget := true
+var motion_vat := false
+var motion_batch: Node3D
+var render_audits := 0
+var render_batched_sum := 0
+var render_batches_sum := 0
+var render_draws := 0.0
+var render_primitives := 0.0
+var render_samples := 0
 
 func _ready() -> void:
 	counts.assign([500])
@@ -36,6 +44,7 @@ func _ready() -> void:
 	profile_motion = OS.get_cmdline_user_args().has("--motion-profile")
 	motion_shadows = not OS.get_cmdline_user_args().has("--motion-no-shadows")
 	heading_budget = not OS.get_cmdline_user_args().has("--motion-no-heading-budget")
+	motion_vat = OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
 	set_physics_process(false)
 	super._ready()
@@ -61,7 +70,9 @@ func _validate_previous() -> void:
 		var compact: bool = rig.crowd_active
 		if compact:
 			proxy_count += 1
-			record(is_instance_valid(rig.crowd_proxy) and rig.crowd_proxy.visible and not rig.body.visible,"compact visibility "+str(i))
+			# A physics tick may precede the next batch synchronization.
+			# Check exclusive ownership, then audit actual batches after drawing.
+			record(is_instance_valid(rig.crowd_proxy) and (rig.crowd_proxy.visible or (motion_vat and rig.crowd_external_pose)) and not rig.body.visible,"compact visibility "+str(i))
 		else:
 			record(rig.body.visible and (not is_instance_valid(rig.crowd_proxy) or not rig.crowd_proxy.visible),"full visibility "+str(i))
 		if prior_urgent[i]:
@@ -79,6 +90,33 @@ func _validate_previous() -> void:
 		max_slope_error = maxf(max_slope_error,absf(p.y-p.x*SLOPE))
 	min_proxies = mini(min_proxies,proxy_count)
 	max_proxies = maxi(max_proxies,proxy_count)
+
+func _audit_rendered_batches() -> void:
+	var grouped: Dictionary = {}
+	for proxy in motion_batch.suppressed:
+		if not is_instance_valid(proxy):
+			record(false,"invalid suppressed proxy")
+			continue
+		var rig = proxy.get_parent()
+		var id: int = proxy.get_instance_id()
+		record(not grouped.has(id) and rig.crowd_active and rig.crowd_external_pose and not proxy.visible and not rig.body.visible,"batched proxy ownership "+str(id))
+		grouped[id] = true
+	var active := 0
+	for enemy in moving_actors:
+		var rig = enemy.voxel_visual
+		if rig.crowd_active:
+			active += 1
+			var proxy: MeshInstance3D = rig.crowd_proxy
+			record(grouped.has(proxy.get_instance_id())!=proxy.visible,"rendered compact exclusivity")
+		else:
+			record(not rig.crowd_external_pose and rig.body.visible,"rendered full ownership")
+	var instances := 0
+	for entry in motion_batch.batches.values():
+		var node: MultiMeshInstance3D = entry["node"]
+		if node.visible:
+			instances += node.multimesh.visible_instance_count
+	record(instances==grouped.size() and instances==motion_batch.batched_actors and active==instances+motion_batch.singleton_count,"rendered batch accounting")
+	render_audits += 1
 
 func _physics_process(delta: float) -> void:
 	if not running:
@@ -166,11 +204,27 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	movement_ticks = 0
 	audit_usec = 0
 	drive_usec = 0
+	render_audits = 0
+	render_batched_sum = 0
+	render_batches_sum = 0
+	render_draws = 0.0
+	render_primitives = 0.0
+	render_samples = 0
+	if motion_vat:
+		motion_batch = CrowdBatch.new()
+		motion_batch.actors = actors
+		motion_batch.vat_enabled = true
+		motion_batch.vat_bulk = true
+		add_child(motion_batch)
 	running = true
 	set_physics_process(true)
 	var timings: Array[float] = []
 	var last := Time.get_ticks_usec()
 	var measuring := false
+	var sync_start := 0
+	var sync_usec_start := 0
+	var uploads_start := 0
+	var bytes_start := 0
 	while running:
 		await get_tree().process_frame
 		if not smoke:
@@ -179,12 +233,28 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		if tick>=warmup_frames:
 			if measuring:
 				timings.append(float(now-last)/1000.0)
+				if not smoke:
+					render_draws += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+					render_primitives += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+					render_samples += 1
+				if is_instance_valid(motion_batch):
+					render_batched_sum += int(motion_batch.batched_actors)
+					render_batches_sum += int(motion_batch.batch_count)
+			if not measuring and is_instance_valid(motion_batch):
+				sync_start = int(motion_batch.sync_count)
+				sync_usec_start = int(motion_batch.sync_usec)
+				uploads_start = int(motion_batch.buffer_uploads)
+				bytes_start = int(motion_batch.buffer_bytes)
 			measuring = true
+		if is_instance_valid(motion_batch) and audit_enabled:
+			_audit_rendered_batches()
 		last = now
 	if audit_enabled:
 		record(max_proxies>0,"dynamic population never selected compact rigs")
 		record(promotions>0 and demotions>0 and urgent_promotions>0,"dynamic workload did not exercise all representation transitions")
 		record(max_slope_error<0.0001,"scripted root failed to follow slope")
+		if motion_vat:
+			record(render_audits>0 and render_batched_sum>0,"VAT never rendered grouped instances")
 	record(moved_distance>float(count),"insufficient movement")
 	var total := 0.0
 	for ms in timings:
@@ -193,6 +263,17 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	var mean := total/maxi(timings.size(),1)
 	var result := {"count":count,"mode":mode+"_motion","spawn_ms":spawn_ms,"physics_ticks":tick,"sample_frames":timings.size(),"checks":checks,"failed":errors,"promotions":promotions,"demotions":demotions,"urgent_promotions":urgent_promotions,"urgent_checks":urgent_checks,"min_proxies":min_proxies,"max_proxies":max_proxies,"total_actor_travel_m":moved_distance,"max_root_slope_error":max_slope_error,"mean_ms":mean,"fps":1000.0/maxf(mean,0.001),"audit_enabled":audit_enabled,"park_body":park_body,"audit_ms_per_tick":float(audit_usec)/maxi(tick,1)/1000.0,"drive_ms_per_tick":float(drive_usec)/maxi(movement_ticks,1)/1000.0}
 	result["shadows"] = motion_shadows
+	result["motion_vat"] = motion_vat
+	result["render_audits"] = render_audits
+	if render_samples>0:
+		result["draw_calls"] = render_draws/render_samples
+		result["primitives"] = render_primitives/render_samples
+	if is_instance_valid(motion_batch):
+		result.merge({"mean_batched_actors":float(render_batched_sum)/maxi(timings.size(),1),"mean_batches":float(render_batches_sum)/maxi(timings.size(),1),"batch_sync_ms":float(int(motion_batch.sync_usec)-sync_usec_start)/maxi(int(motion_batch.sync_count)-sync_start,1)/1000.0,"buffer_uploads":int(motion_batch.buffer_uploads)-uploads_start,"buffer_bytes":int(motion_batch.buffer_bytes)-bytes_start})
+	var mesh_swaps := 0
+	for enemy in moving_actors:
+		mesh_swaps += int(enemy.voxel_visual.crowd_mesh_swaps)
+	result["mesh_swaps"] = mesh_swaps
 	result["heading_budget"] = heading_budget
 	var heading_skips := 0
 	for enemy in moving_actors:
@@ -214,15 +295,21 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		# Missing measurements must not appear as zero failures/transitions.
 		for field in ["promotions","demotions","urgent_promotions","urgent_checks","min_proxies","max_proxies","max_root_slope_error"]:
 			result.erase(field)
-	if not timings.is_empty():
+	if timings.is_empty():
+		result["error"] = "no measured presentation frames"
+	else:
 		result["p95_ms"] = timings[int(floor((timings.size()-1)*0.95))]
 	if not errors.is_empty():
 		result["error"] = "motion invariants failed"
 	if not smoke and not capture_dir.is_empty():
-		var path := capture_dir.path_join("horde_"+str(count)+"_motion.png")
+		var path := capture_dir.path_join("horde_"+str(count)+("_motion_vat.png" if motion_vat else "_motion.png"))
 		var err := get_viewport().get_texture().get_image().save_png(path)
 		if err!=OK:
 			result["error"] = "motion capture failed: "+str(err)
 		else:
 			result["capture"] = path
+	if is_instance_valid(motion_batch):
+		motion_batch.release()
+		motion_batch.queue_free()
+		motion_batch = null
 	return result

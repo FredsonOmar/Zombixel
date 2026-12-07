@@ -311,3 +311,21 @@ ABBA, 500 atores, Forward+, 30+240 ticks, sombras e auditoria ligadas:
 | Sem limite A2 | 8,67 | 6,779 | 193,589 | 0 |
 
 Médias aritméticas: 7,17 -> 8,93 FPS (+24,6% observado), custo proxy 7,411 -> 6,575 ms/tick (-11,3% observado). 136753 invariantes sem falhas por execução, 157 promoções e 156 retornos, 74 promoções urgentes em cada. Variação de carga e 31–44 quadros por fase limitam a inferência de ganho causal. 739/739 testes infectados e 17/17 MultiMesh aprovados; 12 novos testes garantem manutenção de fase, integração temporal e curvas acentuadas. Logs motion_heading_full_*.log e motion_heading_budget_*.log. A orientação compacta é agora amostrada a 30 Hz em curvas pequenas, podendo ser perceptível; qualidade temporal e regressão geral ainda pendentes. Próximo passo: reduzir custo do rig completo e da sincronização de transformações, além de avaliar VAT dinâmico.
+
+
+### VAT V2 em deslocamento — comparação dinâmica
+
+O cenário motion aceita --motion-vat para usar o gerenciador experimental com buffers agrupados, mantendo o controlador de movimento, terreno, combate e câmera idênticos. A auditoria física permite propriedade externa do proxy; após cada quadro renderizado verifica propriedade exclusiva, ausência de duplicatas na lista suprimida, visibilidade dos rigs completos e contabilidade das instâncias dos MultiMesh. Sincronização e uploads medidos após aquecimento. Não valida pixel a pixel nem cada slot de GPU individualmente.
+
+ABBA em quatro processos separados, 500 atores, 30+240 ticks, Forward+ RX 6600, sombras ligadas, perfil habilitado, auditoria desabilitada para igualar custos:
+
+| Modo | FPS | Draw calls | Primitivas | Trocas de malha (inclui aquecimento) | P95 ms |
+|---|---:|---:|---:|---:|---:|
+| Individual A1 | 10,47 | 1564,42 | 650921 | 19514 | 156,632 |
+| VAT B1 | 11,28 | 1178,24 | 713459 | 603 | 135,962 |
+| VAT B2 | 11,61 | 1177,13 | 712612 | 603 | 131,979 |
+| Individual A2 | 8,95 | 1581,10 | 655825 | 18236 | 175,783 |
+
+Média aritmética de FPS 9,71 -> 11,45 (+17,9% observado); draw calls -25,1%, trocas de malha -96,8%, primitivas +9,1%. Cerca de 445 atores agrupados em 48 lotes, sincronização de 5,11–5,21 ms/quadro. A diferença de carga, poucos quadros de apresentação e ausência de IA impedem atribuição causal exata ou extrapolação à campanha. Uma execução auditada final alcançou 13,22 FPS (53 quadros medidos), 190673 verificações repetidas sem falhas, 57 auditorias pós-renderização, 157 promoções, 156 retornos, 74 promoções urgentes. 739/739 infectados e 17/17 MultiMesh aprovados. Captura estática real conferida; sem prova de suavidade temporal. Cenário ainda permite interpenetração por movimento imposto. Logs motion_compare_*.log e motion_vat_audit_final.log, captura horde_500_motion_vat.png em .godot/horde_benchmark.
+
+Reprodução: `res://testes/voxel_horde_motion.tscn -- --count=500 --warmup=30 --samples=240 --motion-vat --motion-profile`. Remover --motion-vat para controle individual; adicionar --motion-no-audit para medição de desempenho sem auditoria. VAT segue experimental e nenhuma alteração de produção foi realizada nesta etapa. Próximo passo: reduzir custo dos rigs completos e dos ~5 ms de sincronização por quadro, comparar com carga de movimento maior e validar regressão geral/qualidade temporal antes de qualquer integração.
