@@ -286,11 +286,16 @@ func recover_at_home() -> void:
 	if melee != null:
 		melee.reset()
 
+func _sync_health_from_actor() -> void:
+	# The actor displays whole HP; matching values must not erase model precision.
+	if player.health != int(session.health):
+		session.health = player.health
+
 func interact_nearest() -> void:
 	if player_action_locked():
 		return
 	if player.global_position.distance_to(BASE) < 2:
-		session.health = player.health
+		_sync_health_from_actor()
 		session.return_home()
 		reload_remaining = 0
 		player.attack_pending = false
@@ -330,8 +335,7 @@ func _physics_process(delta: float) -> void:
 			session.inventory.ammo -= rounds
 			magazine += rounds
 	if not finished:
-		if player.health != int(session.health):
-			session.health = player.health
+		_sync_health_from_actor()
 		session.tick(delta)
 		player.health = int(session.health)
 		if session.permadead:
@@ -679,7 +683,7 @@ func consume(kind: String) -> void:
 	if kind in ["food", "water"] and not is_home() and provisions_blocked():
 		_show_notice("Comida/água: só caminhando ou parado, fora do combate.")
 		return
-	session.health = player.health
+	_sync_health_from_actor()
 	if session.consume(kind):
 		player.health = int(session.health)
 		_show_notice("Consumido manualmente. Saúde e necessidades atualizadas.")
@@ -718,7 +722,7 @@ func save_game(path: String) -> Error:
 	if simulation_paused() or (not session.permadead and (not is_home() or finished)):
 		return ERR_UNAUTHORIZED
 	if not session.permadead:
-		session.health = player.health
+		_sync_health_from_actor()
 	var living: Array = []
 	for enemy in enemies:
 		living.append({"id": enemy.get_meta("id"), "type": enemy.infected_type, "health": enemy.health,
