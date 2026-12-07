@@ -534,9 +534,15 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 		var dz := targets[i].z-thighs[i].position.z
 		var vertical := sqrt(maxf(0.0,max_reach*max_reach-dz*dz))
 		desired_pelvis = minf(desired_pelvis,targets[i].y+vertical)
+	# Optional presentation-only compression, after targets are captured so
+	# the planted soles do not move with the pelvis.
+	desired_pelvis -= _contact_pelvis_drop()
 	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
 	for i in range(2):
 		_solve_leg(i,targets[i],target_bases[i])
+
+func _contact_pelvis_drop() -> float:
+	return 0.0
 
 func _stride_anchor(i: int,at: Vector3,sole_forward: Vector3,body_forward: Vector3,support: float,moving: bool) -> Vector3:
 	var sole_at := at+sole_forward

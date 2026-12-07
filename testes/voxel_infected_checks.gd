@@ -938,5 +938,50 @@ func _run() -> void:
 		check(averages[1]<averages[0] and grounded,kind+" stronger anchor reduces measured planted sole drift")
 		model._update_stride_scale("attack",1.0,true)
 		check(not model.adaptive_stride and absf(model.stride_scale-1.0)<0.001,kind+" combat disables adaptive stride")
+	# Compare identical terrain targets with and without impact compression.
+	for kind: String in ["walker","runner","special"]:
+		var enemy := make_enemy(group,kind,"weight-"+kind)
+		var control := make_enemy(group,kind,"weight-"+kind)
+		enemy.position = Vector3(100,0,100)
+		control.position = enemy.position
+		var loaded = enemy.voxel_visual
+		var neutral = control.voxel_visual
+		loaded.adaptive_stride = true
+		neutral.adaptive_stride = true
+		var min_balance := 1.0
+		var max_balance := -1.0
+		var min_shift := 1.0
+		var max_shift := -1.0
+		var max_drop := 0.0
+		var max_sole_error := 0.0
+		var grounded := true
+		var lengths := true
+		for tick in range(120):
+			var phase := float(tick%60)/60.0
+			loaded.apply_infected_pose("walk",phase,0.0,1.0/60.0,false,"idle",0.0)
+			neutral.apply_infected_pose("walk",phase,0.0,1.0/60.0,false,"idle",0.0)
+			neutral.landing_compression = 0.0
+			loaded._update_infected_contact(1.0/60.0,"walk",false)
+			neutral._update_infected_contact(1.0/60.0,"walk",false)
+			min_balance = minf(min_balance,loaded.load_balance)
+			max_balance = maxf(max_balance,loaded.load_balance)
+			min_shift = minf(min_shift,loaded.torso.position.x)
+			max_shift = maxf(max_shift,loaded.torso.position.x)
+			max_drop = maxf(max_drop,(neutral.pelvis.position.y-loaded.pelvis.position.y)*loaded.scale.y)
+			for i in range(2):
+				var sole: Vector3 = loaded.feet[i].to_global(Vector3(0,-loaded.SOLE_DEPTH,loaded.SOLE_CENTER))
+				var other_sole: Vector3 = neutral.feet[i].to_global(Vector3(0,-neutral.SOLE_DEPTH,neutral.SOLE_CENTER))
+				max_sole_error = maxf(max_sole_error,sole.distance_to(other_sole))
+				grounded = grounded and sole.y>= -0.015 and loaded.contact_valid[i]
+				lengths = lengths and absf(loaded.shins[i].position.length()-0.24)<0.001 and absf(loaded.feet[i].position.length()-0.22)<0.001
+		check(min_balance< -0.8 and max_balance>0.8 and min_shift< -0.008 and max_shift>0.008,kind+" torso transfers weight between stance legs")
+		check(max_drop>0.010 and max_drop<0.050 and max_sole_error<0.002 and grounded and lengths,kind+" touchdown compresses pelvis without displacing sole targets")
+		print("WEIGHT BENCHMARK ",JSON.stringify({"kind":kind,"max_drop_m":max_drop,"max_sole_error_m":max_sole_error,"torso_range_m":max_shift-min_shift}))
+		loaded.apply_infected_pose("attack",0.5,0.0,1.0,false,"chase",0.0)
+		check(loaded.landing_compression==0.0 and loaded.load_balance==0.0 and absf(loaded.torso.position.x)<0.001,kind+" combat clears stance loading")
+		loaded.apply_infected_pose("walk",0.1,0.0,1.0,false,"idle",0.0)
+		loaded.apply_infected_pose("hurt",0.2,0.0,1.0,true,"chase",0.0)
+		check(loaded.landing_compression==0.0 and loaded.load_balance==0.0 and absf(lowest_mesh(loaded)-0.003)<0.008,kind+" collapse clears stance compression")
+		check(enemy.position.is_equal_approx(Vector3(100,0,100)),kind+" weight transfer does not move physical actor")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

@@ -16,6 +16,8 @@ var gait_weight := 0.0
 var gait_signature := Vector3.ZERO
 var stride_scale := 1.0
 var adaptive_stride := false
+var load_balance := 0.0
+var landing_compression := 0.0
 # World probes inform presentation only; never change collision or root motion.
 var terrain_grade := Vector2.ZERO
 var terrain_step := 0.0
@@ -701,6 +703,17 @@ func _update_stride_scale(state: String,delta: float,downed: bool) -> void:
 	var target := clampf(sqrt(filtered_velocity.length()/reference),0.38,1.12) if adaptive_stride else 1.0
 	stride_scale = lerpf(stride_scale,target,1.0-exp(-maxf(delta,0.0)*10.0))
 
+# Smooth loading through stance and a short impact absorption pulse after
+# touchdown. This is a pose cue, not a simulated mass or force.
+func _stance_loading(phase: float,stance: float) -> Vector2:
+	var p := fposmod(phase,1.0)
+	var load := smoothstep(0.0,0.10,p)*(1.0-smoothstep(stance-0.12,stance,p))
+	var impact := smoothstep(0.0,0.075,p)*(1.0-smoothstep(0.075,0.23,p))
+	return Vector2(load,impact)
+
+func _contact_pelvis_drop() -> float:
+	return landing_compression
+
 # During the support portion of getting up, plant a hand only if the floor
 # is within the actual arm reach. Solve in the shoulder parent's local
 # metric to preserve limb lengths for nonuniformly scaled infected.
@@ -968,6 +981,20 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var terrain_lean := Vector3(terrain_grade.y*0.20,0,-terrain_grade.x*0.16)*terrain_gain
 	if crawler:
 		terrain_lean *= 0.35
+	# Share weight between stance legs, then absorb touchdown via the terrain
+	# IK solver. Keep the sagittal leg targets independent of torso sway.
+	var weight_enabled := adaptive_stride and clock>=0.0 and moving and not downed and collapse_progress<=0.0 and not pivot_active
+	load_balance = 0.0
+	landing_compression = 0.0
+	if weight_enabled:
+		var stance_left := 0.52 if runner else 0.67 if special else 0.72 if lead<0.0 else 0.60
+		var stance_right := 0.52 if runner else 0.67 if special else 0.72 if lead>0.0 else 0.60
+		var left := _stance_loading(cycle,stance_left)
+		var right := _stance_loading(cycle+0.5,stance_right)
+		var load_gain := gait_gain*clampf(stride_scale,0.0,1.0)
+		load_balance = (right.x-left.x)/maxf(left.x+right.x,0.35)*load_gain
+		landing_compression = maxf(left.y,right.y)*(0.020 if runner else 0.032 if special else 0.016)*load_gain
+	torso.position.x = lerpf(torso.position.x,load_balance*(0.019 if runner else 0.028 if special else 0.023),blend)
 	var torso_pitch := lerpf((0.05 if crawler else lean)+attack_lean+gait_pitch+posture_bias,0.08,collapse)+0.20*brace
 	torso_pitch += rise_kneel*(0.10 if crawler else 0.24)
 	var weight_shift := sway*sway_scale*(1.0-collapse)
@@ -980,7 +1007,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		ambient.y *= 1.0-gait_gain
 		ambient.z *= 1.0-gait_gain
 	var ambient_torso := Vector3(ambient.x*0.012,ambient.y*0.025,ambient.y*0.018)
-	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift+recoil_roll)+inertial+ambient_torso+terrain_lean,blend)
+	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift+recoil_roll-load_balance*0.055)+inertial+ambient_torso+terrain_lean,blend)
 	var expression := Vector3.ZERO
 	var opening := 0.04+0.035*float(appearance_variant)+0.025*(0.5+0.5*sin(t))
 	match alert:
@@ -1005,7 +1032,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	expression += Vector3(ambient.x*-0.006,ambient.y*0.045+pivot_head_lead,ambient.y*0.035)
 	var jaw_limit := 0.72 if special else 0.62
 	jaw.rotation.x = lerpf(jaw.rotation.x,clampf(opening,0.0,jaw_limit),blend)
-	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65-rise_kneel*0.13,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55-terrain_lean*0.45,blend)
+	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65-rise_kneel*0.13,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55-terrain_lean*0.45+Vector3(0,0,load_balance*0.028),blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
 		var limping := infected_kind == "walker" and side == lead
