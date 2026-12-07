@@ -1,7 +1,7 @@
 extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 ## Experimental adapter: water only, existing streamed ground and collision are retained.
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay.gdshader")
-const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v38.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v39.gdshader")
 var overlays: Dictionary = {}
 var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
@@ -44,6 +44,7 @@ func setup(model: RefCounted) -> void:
 	soil_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RF)
 	soil_texture=ImageTexture.create_from_image(soil_image)
 	wet_mat.set_shader_parameter("soil_field",soil_texture)
+	water_mat.set_shader_parameter("soil_field",soil_texture)
 	rain_material=ShaderMaterial.new()
 	rain_material.shader=RAIN.SHADER
 	rain_material.set_shader_parameter("state_field",texture)
@@ -125,6 +126,7 @@ func refresh_field() -> void:
 	if wet_mat!=null:
 		wet_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
 		wet_mat.set_shader_parameter("soil_enabled",grid.soil_weather)
+		water_mat.set_shader_parameter("soil_enabled",grid.soil_weather)
 		if grid.soil_weather:
 			for i in grid.water.size():
 				soil_image.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.saturation(i),0,0))

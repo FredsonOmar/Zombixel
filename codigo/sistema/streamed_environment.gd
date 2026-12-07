@@ -17,6 +17,7 @@ const DadosPassarela = preload("res://dados/mundo/passarela_metalica.gd")
 
 const FloodGrid = preload("res://cenas/prototipos/agua/campaign_flood_grid.gd")
 const FloodAdapter = preload("res://cenas/prototipos/agua/campaign_flood_stream_adapter.gd")
+const FloodCheckpoint = preload("res://cenas/prototipos/agua/campaign_flood_checkpoint.gd")
 var flood_grid: RefCounted
 var flood_renderer: Node3D
 var flood_weather_enabled := false
@@ -49,13 +50,22 @@ func enable_local_flood(at: Vector2, dimensions: Vector2i) -> bool:
 	for body: Dictionary in layout.water:
 		if body.rect.intersects(area):
 			return false
+	install_flood_checkpoint({"grid":FloodGrid.new(layout, at, dimensions),"weather":false})
+	return true
+
+func export_flood_checkpoint() -> Dictionary:
+	return FloodCheckpoint.encode(flood_grid,flood_weather_enabled) if flood_grid!=null else {}
+
+# Only install a candidate already validated against the replacement layout.
+func install_flood_checkpoint(candidate: Dictionary) -> void:
 	disable_local_flood()
-	flood_grid = FloodGrid.new(layout, at, dimensions)
+	if candidate.is_empty(): return
+	flood_grid=candidate.grid
+	flood_weather_enabled=candidate.weather
 	flood_renderer = FloodAdapter.new()
 	add_child(flood_renderer)
 	flood_renderer.setup(flood_grid)
 	flood_renderer.sync(chunks)
-	return true
 
 func disable_local_flood() -> void:
 	flood_weather_enabled = false

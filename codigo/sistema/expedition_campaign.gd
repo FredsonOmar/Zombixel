@@ -1609,8 +1609,14 @@ func save_campaign(path: String) -> Error:
 	# This versioned private sidecar is never published to connected clients.
 	var sidecar: Dictionary = {"version": 1, "identity": local_identity, "registry": network.export_identity_registry(), "infected": _encode_enemy_state(), "credentials": saved_credentials, "taken_weapons": taken_weapons, "magazines": magazines}
 	var document: Dictionary = {"model": "campaign_checkpoint", "version": 2, "campaign": campaign.to_dict(), "authority": sidecar, "allies": allies.to_dict()}
+	if environment_stream!=null and environment_stream.flood_grid!=null and not network.active:
+		var flood: Dictionary=environment_stream.export_flood_checkpoint()
+		if flood.is_empty(): return ERR_INVALID_DATA
+		document.version=3
+		document.flood=flood
 	var candidate = load("res://codigo/sistema/campaign_state.gd").new()
 	if candidate.apply_dict(document.campaign) != OK or _validate_private_data(sidecar, candidate) != OK: return ERR_INVALID_DATA
+	if document.has("flood") and preload("res://cenas/prototipos/agua/campaign_flood_checkpoint.gd").decode(candidate.layout,document.flood).is_empty(): return ERR_INVALID_DATA
 	var ally_candidate = load("res://codigo/sistema/ally_travel_state.gd").new()
 	if not ally_candidate.from_dict(document.allies, candidate.layout, candidate.players.keys()): return ERR_INVALID_DATA
 	return _write_checkpoint(path, JSON.stringify(document, "", true, true))
@@ -1719,15 +1725,19 @@ func load_campaign(path: String) -> Error:
 	var private_data: Dictionary = {}
 	var ally_candidate = load("res://codigo/sistema/ally_travel_state.gd").new()
 	var error: Error
+	var flood_candidate: Dictionary={}
 	if document.get("model") == "campaign_checkpoint":
-		if not _bounded_integer(document.get("version"), 1, 2) or not document.get("campaign") is Dictionary: return ERR_INVALID_DATA
-		if document.size() != (5 if int(document.version) == 2 else 4): return ERR_INVALID_DATA
+		if not _bounded_integer(document.get("version"), 1, 3) or not document.get("campaign") is Dictionary: return ERR_INVALID_DATA
+		if document.size() != int(document.version)+3: return ERR_INVALID_DATA
 		error = candidate.apply_dict(document.campaign)
 		if error != OK: return error
 		if _validate_private_data(document.get("authority"), candidate) != OK: return ERR_INVALID_DATA
-		if int(document.version) == 2:
+		if int(document.version) >= 2:
 			if not ally_candidate.from_dict(document.get("allies"), candidate.layout, candidate.players.keys()): return ERR_INVALID_DATA
 		else: ally_candidate.setup(candidate.layout, candidate.players.keys())
+		if int(document.version)==3:
+			flood_candidate=preload("res://cenas/prototipos/agua/campaign_flood_checkpoint.gd").decode(candidate.layout,document.get("flood"))
+			if flood_candidate.is_empty(): return ERR_INVALID_DATA
 		private_data = document.authority
 		identity = str(private_data.identity)
 	else:
@@ -1793,9 +1803,11 @@ func load_campaign(path: String) -> Error:
 	enemy_context.identity = local_identity
 	enemy_context.player = player
 	enemy_context.combat = combat
+	environment_stream.disable_local_flood()
 	environment_stream.layout = campaign.layout
 	_clear_world_props()
 	refresh_stream(true)
+	environment_stream.install_flood_checkpoint(flood_candidate)
 	checkpoint_path = path
 	_reset_ally_runtime()
 	return OK
