@@ -7,6 +7,15 @@ const MIN_CELLS:=24
 const MIN_RATIO:=0.60
 const MAX_SCAN:=4096
 const RADIUS:=24.0
+const CHUNK_SIZE: float=preload("res://dados/mundo/conteudo_mundo.gd").CHUNK
+
+static func root_distance(node: Node3D,center: Vector2) -> float:
+	# Streamed chunks are positioned at world origin; their key identifies their bounds.
+	var p:=Vector2(node.global_position.x,node.global_position.z)
+	if node.has_meta("chunk") and node.get_meta("chunk") is Vector2i:
+		var low:=Vector2(node.get_meta("chunk"))*CHUNK_SIZE
+		p=Vector2(clampf(center.x,low.x,low.x+CHUNK_SIZE),clampf(center.y,low.y,low.y+CHUNK_SIZE))
+	return p.distance_squared_to(center)
 
 static func choose(grid: RefCounted,previous: float=NAN,min_ratio: float=MIN_RATIO,excluded: float=NAN) -> Dictionary:
 	var bins: Dictionary={}
@@ -58,9 +67,7 @@ static func candidates(roots: Array,center: Vector2,level: float) -> Array[Dicti
 	var ranked: Array[Dictionary]=[]
 	for node in roots:
 		if is_instance_valid(node) and node is Node3D:
-			# Chunk keys represent their origin; prioritize chunks containing the pool.
-			var p: Vector2=Vector2(node.global_position.x,node.global_position.z)
-			ranked.append({"node":node,"distance":p.distance_squared_to(center)})
+			ranked.append({"node":node,"distance":root_distance(node,center)})
 	ranked.sort_custom(func(a: Dictionary,b: Dictionary)->bool: return a.distance>b.distance)
 	for entry in ranked: stack.append(entry.node)
 	var result: Array[Dictionary]=[]
@@ -80,6 +87,17 @@ static func candidates(roots: Array,center: Vector2,level: float) -> Array[Dicti
 				var box: AABB=BATCH.bounds_for(node)
 				var p:=Vector2(clampf(center.x,box.position.x,box.end.x),clampf(center.y,box.position.z,box.end.z))
 				var d:=p.distance_squared_to(center)
+				if d<=RADIUS*RADIUS and BATCH.is_grass(node):
+					# Native grass stores immutable CPU root poses. A chunk-wide AABB
+					# can overlap the pool even if every tuft is distant.
+					var poses: Variant=node.get("poses")
+					if poses is Array and poses.size()==node.multimesh.instance_count:
+						d=INF
+						for pose in poses:
+							var world_pose: Transform3D=node.global_transform*pose
+							var root:=Vector2(world_pose.origin.x,world_pose.origin.z)
+							var reach:=2.0*maxf(world_pose.basis.x.length(),world_pose.basis.z.length())
+							d=minf(d,pow(maxf(0.0,root.distance_to(center)-reach),2.0))
 				if d<=RADIUS*RADIUS: result.append({"node":node,"distance":d})
 			continue
 		if not node is MeshInstance3D or node.mesh==null or node.skin!=null or not node.is_visible_in_tree() or node.name=="Terrain" or node.has_meta("flood_road_surface"): continue
