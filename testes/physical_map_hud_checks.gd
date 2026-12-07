@@ -105,6 +105,7 @@ func run() -> void:
 	world.session.permadead = false
 	_test_carried_map(hud, world, changes)
 	_test_minimap_edge_marker(world.campaign.layout)
+	_test_cartographic_labels(world.campaign.layout)
 	await _test_compass(hud, world)
 	hud.queue_free()
 	world.queue_free()
@@ -186,6 +187,53 @@ func _test_minimap_edge_marker(layout: RefCounted) -> void:
 	model.set_active_destination(-1)
 	check(view.get_minimap_destination_marker().is_empty() and model.waypoints.size() == 6, "clearing active destination hides arrow without removing saved marks")
 	check(model.visited.is_empty() and model.discovered.is_empty() and model.rooms.is_empty() and model.observations.is_empty(), "minimap projections never reveal world knowledge")
+	view.free()
+
+func _test_cartographic_labels(layout: RefCounted) -> void:
+	var model = load("res://codigo/mundo/campaign_map.gd").new()
+	model.configure(layout)
+	var view = load("res://codigo/mundo/campaign_map_view.gd").new()
+	view.model = model
+	root.add_child(view)
+	check(view.get_poi_label_layout().is_empty(), "blank paper has no place names")
+	# Controlled presentation fixture: several known symbols share a small area.
+	# The real model is still empty; this isolates label placement from generation.
+	var pois: Dictionary = {}
+	for id: String in ["a", "b", "c", "d", "e", "f"]:
+		pois[id] = {"title": "Casa " + id, "position": Vector3(1200, 0, 1200), "looted": id == "a"}
+	view._display.pois = pois
+	var labels: Array = view.get_poi_label_layout()
+	check(not labels.is_empty() and labels.size() < pois.size() and labels[0].id == "b", "crowded paper prioritizes unlooted known places and suppresses excess names")
+	var valid: bool = true
+	for i: int in range(labels.size()):
+		var rect: Rect2 = labels[i].rect
+		valid = valid and view.map_content_rect.encloses(rect) and pois.has(labels[i].id)
+		for j: int in range(i):
+			valid = valid and not rect.intersects(labels[j].rect)
+	check(valid, "paper labels stay inside map and never overlap one another")
+	check(labels == view.get_poi_label_layout(), "unchanged paper label layout is deterministic")
+	var mark_at: Vector2 = labels[0].rect.get_center() if not labels.is_empty() else view.world_to_map(Vector2(1200, 1200))
+	model.add_waypoint(view.map_to_world(mark_at))
+	var marker: Vector2 = view.world_to_map(model.waypoints[0])
+	var reserved := Rect2(marker - Vector2.ONE * 8, Vector2.ONE * 16)
+	valid = true
+	for label: Dictionary in view.get_poi_label_layout():
+		valid = valid and not reserved.intersects(label.rect)
+	check(valid, "paper names leave the active destination unobstructed")
+	model.remove_waypoint(0)
+	view.minimap = true
+	view.player_position = Vector3(1180, 0, 1180)
+	view._display.pois = pois
+	var player: Vector2 = view.map_content_rect.get_center()
+	var player_rect := Rect2(player - Vector2.ONE * 11, Vector2.ONE * 22)
+	var local_labels: Array = view.get_poi_label_layout()
+	valid = not local_labels.is_empty()
+	for label: Dictionary in local_labels:
+		valid = valid and not player_rect.intersects(label.rect) and view.map_content_rect.encloses(label.rect)
+	check(valid, "minimap names never cover player or leave viewport")
+	view.has_physical_map = false
+	check(view.get_poi_label_layout().is_empty(), "label placement respects carried map gate even with cached data")
+	check(model.discovered.is_empty() and model.visited.is_empty() and model.rooms.is_empty(), "label placement never mutates cartographic knowledge")
 	view.free()
 
 func _test_compass(hud, world) -> void:

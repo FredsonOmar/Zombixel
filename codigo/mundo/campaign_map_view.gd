@@ -339,23 +339,32 @@ func _draw_cartography() -> void:
 	if model.has_method("get_recorded_streets"):
 		for stroke: Variant in model.get_recorded_streets():
 			_draw_world_stroke(stroke, Color("bdcbbd") if minimap else INK)
+	var edge_marker: Dictionary = get_minimap_destination_marker()
 	for id: String in _display.pois:
 		var poi: Dictionary = _display.pois[id]
-		var origin: Vector2 = Vector2(poi.position.x, poi.position.z)
-		var at: Vector2 = world_to_map(origin)
-		var color: Color = (Color("91a18e") if poi.looted else Color("dce6d6")) if minimap else (MUTED if poi.looted else INK)
+		var at: Vector2 = world_to_map(Vector2(poi.position.x, poi.position.z))
+		var color: Color = _poi_ink(poi)
 		if poi.get("footprint") is Rect2:
-			_world_rect(poi.footprint, color, false)
+			var footprint: Rect2 = poi.footprint
+			if not minimap and maxf(footprint.size.x, footprint.size.y) * _scale() < 4.0:
+				# A point symbol, not a magnified building outline.
+				_canvas.draw_circle(at, 1.8, color, not poi.looted, 1.0, true)
+			else:
+				if not minimap:
+					_world_rect(footprint, Color(color, 0.09), true)
+				_world_rect(footprint, color, false)
 		if minimap and model.has_method("get_recorded_interiors"):
 			var floor_index: int = floori((player_position.y - float(poi.position.y) + 0.05) / MapModel.FLOOR_HEIGHT)
 			_draw_interior(model.get_recorded_interiors(id, floor_index), color)
-		if map_content_rect.has_point(at):
-			var label_rect: Rect2 = poi_label_rect(at, str(poi.title))
-			if minimap:
-				_text(_canvas, label_rect.position + Vector2(0, 9), str(poi.title), color, 9, label_rect.size.x)
-			else:
-				_handwriting.draw_label(_canvas, str(poi.title), label_rect.position, 7.5, color)
-	var edge_marker: Dictionary = get_minimap_destination_marker()
+	# Names are a separate pass: geometry cannot paint over an earlier label.
+	for label: Dictionary in get_poi_label_layout():
+		var label_rect: Rect2 = label.rect
+		var color: Color = _poi_ink(_display.pois[label.id])
+		if minimap:
+			_canvas.draw_rect(label_rect.grow(1.0), Color("13221f"))
+			_text(_canvas, label_rect.position + Vector2(0, 9), label.title, color, 9, label_rect.size.x)
+		else:
+			_handwriting.draw_label(_canvas, label.title, label_rect.position, 7.5, color)
 	for i: int in range(model.waypoints.size()):
 		if i == model.active_destination and edge_marker.get("offscreen", false):
 			continue
@@ -386,6 +395,67 @@ func _draw_cartography() -> void:
 	if edge_marker.get("offscreen", false):
 		_draw_destination_arrow(edge_marker)
 	_canvas.draw_set_transform(Vector2.ZERO)
+
+func _poi_ink(poi: Dictionary) -> Color:
+	return (Color("91a18e") if poi.looted else Color("dce6d6")) if minimap else (Color("756650") if poi.looted else INK)
+
+## Stable, collision-free names from known POIs only. Symbols remain even when
+## there is no room for a name. Navigation always takes priority over lettering.
+func get_poi_label_layout() -> Array[Dictionary]:
+	var labels: Array[Dictionary] = []
+	if not has_physical_map or model == null or model.layout == null:
+		return labels
+	var occupied: Array[Rect2] = []
+	var player: Vector2 = world_to_map(Vector2(player_position.x, player_position.z))
+	occupied.append(Rect2(player - Vector2.ONE * 11.0, Vector2.ONE * 22.0))
+	var edge: Dictionary = get_minimap_destination_marker()
+	for i: int in range(model.waypoints.size()):
+		var mark: Vector2 = edge.position if i == model.active_destination and edge.get("offscreen", false) else world_to_map(model.waypoints[i])
+		occupied.append(Rect2(mark - Vector2.ONE * 8.0, Vector2.ONE * 16.0))
+	if has_pending_destination and not minimap:
+		occupied.append(Rect2(world_to_map(pending_destination) - Vector2.ONE * 9.0, Vector2.ONE * 18.0))
+	if _controller_active and not replacement_pending:
+		occupied.append(Rect2(_controller_cursor - Vector2.ONE * 10.0, Vector2.ONE * 20.0))
+	var inset: Rect2 = map_content_rect.grow(-3.0)
+	var ids: Array[String] = []
+	for id: String in _display.pois:
+		var poi: Dictionary = _display.pois[id]
+		if inset.has_point(world_to_map(Vector2(poi.position.x, poi.position.z))):
+			ids.append(id)
+	ids.sort_custom(func(a: String, b: String) -> bool:
+		var first: Dictionary = _display.pois[a]
+		var second: Dictionary = _display.pois[b]
+		if first.looted != second.looted:
+			return not first.looted
+		if minimap:
+			var da: float = world_to_map(Vector2(first.position.x, first.position.z)).distance_squared_to(player)
+			var db: float = world_to_map(Vector2(second.position.x, second.position.z)).distance_squared_to(player)
+			if da != db:
+				return da < db
+		return a < b)
+	for id: String in ids:
+		var poi: Dictionary = _display.pois[id]
+		var at: Vector2 = world_to_map(Vector2(poi.position.x, poi.position.z))
+		var title: String = str(poi.title)
+		var width: float = get_theme_default_font().get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x if minimap or _handwriting == null else _handwriting.measure_label(title, 7.5).x
+		var extent := Vector2(ceilf(width), 12.0)
+		if extent.x <= 0.0 or extent.x > inset.size.x:
+			continue
+		var candidates: Array[Vector2] = [at + Vector2(7, -6), at + Vector2(-7 - extent.x, -6), at + Vector2(-extent.x * 0.5, 9), at + Vector2(-extent.x * 0.5, -21)]
+		for candidate: Vector2 in candidates:
+			var rect := Rect2(candidate, extent)
+			if not inset.encloses(rect):
+				continue
+			var blocked: bool = false
+			for reserved: Rect2 in occupied:
+				if reserved.intersects(rect.grow(2.0)):
+					blocked = true
+					break
+			if not blocked:
+				labels.append({"id": id, "title": title, "rect": rect})
+				occupied.append(rect.grow(2.0))
+				break
+	return labels
 
 ## Fit known-place names inside both viewports, even at the minimap edges.
 func poi_label_rect(at: Vector2, title: String) -> Rect2:
@@ -418,7 +488,7 @@ func _world_rect(rect: Rect2, color: Color, filled: bool) -> void:
 		_canvas.draw_colored_polygon(points, color)
 	else:
 		points.append(points[0])
-		_canvas.draw_polyline(points, color, 1.2 if minimap else 2.0, true)
+		_canvas.draw_polyline(points, color, 1.2 if minimap else 1.0, true)
 
 func _text(canvas: CanvasItem, at: Vector2, value: String, color: Color, font_size: int, width: float = -1.0) -> void:
 	canvas.draw_string(get_theme_default_font(), at, value, HORIZONTAL_ALIGNMENT_LEFT, width, font_size, color)
@@ -454,21 +524,19 @@ func _draw_world_stroke(stroke: Variant, color: Color) -> void:
 	for value: Variant in stroke:
 		if value is Vector2: points.append(world_to_map(value))
 	if points.size() < 2: return
-	_canvas.draw_polyline(points, color, 1.2 if minimap else 2.0, true)
+	_canvas.draw_polyline(points, color, 1.2 if minimap else 1.0, true)
 	if not minimap:
-		for i: int in range(points.size()): points[i] += Vector2(sin(i * 3.7) * 0.45, cos(i * 2.1) * 0.35)
-		_canvas.draw_polyline(points, Color(color, 0.28), 1.0, true)
+		for i: int in range(points.size()): points[i] += Vector2(sin(i * 3.7) * 0.25, cos(i * 2.1) * 0.20)
+		_canvas.draw_polyline(points, Color(color, 0.18), 0.8, true)
 
-func _draw_interior(records: Variant, color: Color) -> void:
-	if records is Dictionary:
-		for value: Variant in records.values(): _draw_interior(value, color)
-	elif records is Array:
-		for value: Variant in records:
-			if value is Rect2:
-				_world_rect(value, Color(color, 0.12), true)
-			else:
-				_draw_interior(value, color)
-	elif records is PackedVector2Array:
-		_draw_world_stroke(records, color)
+func _draw_interior(records: Array, color: Color) -> void:
+	# Paint only recorded patches; walls are above all patches, not dimmed by
+	# later rooms. No inferred floor plan or filled building interior.
+	for record: Dictionary in records:
+		for area: Rect2 in record.areas:
+			_world_rect(area, Color(color, 0.26), true)
+	for record: Dictionary in records:
+		for wall: PackedVector2Array in record.walls:
+			_draw_world_stroke(wall, color)
 
 
