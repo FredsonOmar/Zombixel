@@ -623,6 +623,38 @@ func _crowd_box(st: SurfaceTool,at: Transform3D,center: Vector3,size: Vector3,ti
 				points.append(at*p)
 			_face(st,points,at.basis*n,tint)
 
+# Nominal steady-state gait of the articulated rig. The compact mesh
+# uses the same variant offset, limp, stance/swing and crawl drag.
+# Deliberately excludes per-actor IK, inertia and speed adaptation.
+func _crowd_limb_angles(frame: int,i: int) -> Vector4:
+	var moving := frame>0
+	var runner := infected_kind=="runner"
+	var special := infected_kind=="special"
+	var crawler := infected_kind=="crawler"
+	var cycle := (float(frame-1)/CROWD_PHASES if moving else 0.0)+appearance_variant*0.117
+	var t := cycle*TAU
+	if moving and infected_kind=="walker":
+		cycle += sin(t)*0.055+sin(2.0*t+0.4)*0.018
+	t = cycle*TAU
+	var side := -1.0 if i==0 else 1.0
+	var lead := -1.0 if appearance_variant%2==0 else 1.0
+	var limping := infected_kind=="walker" and side==lead
+	var stance := 0.52 if runner else 0.67 if special else 0.72 if limping else 0.60
+	var stride := _stride(cycle+0.5*i,stance) if moving else Vector2.ZERO
+	var hip := stride.x*(0.76 if runner else 0.48 if special else 0.24 if limping else 0.40)
+	var knee := 0.07+stride.y*(0.90 if runner else 0.44 if special else 0.19 if limping else 0.52)
+	var arm := (-0.65 if i==0 else -0.29)-stride.x*(0.72 if runner else 0.13 if special else 0.28)
+	var elbow := (-0.62 if runner else -0.23)-stride.y*(0.22 if runner else 0.10)
+	if crawler:
+		var pull := sin(t+PI*i+0.18*i) if moving else 0.0
+		var drag := sin(t+PI*i-0.55) if moving else 0.0
+		var recovery := smoothstep(-0.15,0.75,cos(t+PI*i-0.65)) if moving else 0.0
+		hip = -0.12+0.13*drag-0.075*recovery
+		knee = 0.18+0.15*maxf(0.0,-drag)+0.16*recovery
+		arm = -1.10-0.52*pull
+		elbow = -0.35-0.48*maxf(0.0,pull)
+	return Vector4(hip,knee,arm,elbow)
+
 func _crowd_mesh(frame: int) -> ArrayMesh:
 	var key := infected_kind+":"+str(appearance_variant)+":"+str(outfit_variant)+":"+str(frame)
 	if crowd_pose_cache.has(key):
@@ -644,9 +676,6 @@ func _crowd_mesh(frame: int) -> ArrayMesh:
 	var crawling := infected_kind=="crawler"
 	var runner := infected_kind=="runner"
 	var special := infected_kind=="special"
-	var moving := frame>0
-	var phase := float(frame-1)/CROWD_PHASES if moving else 0.0
-	var t := phase*TAU
 	var hip_base := Transform3D(Basis(Vector3.RIGHT,1.38 if crawling else 0.0),Vector3.ZERO)
 	var spine := hip_base*Transform3D(Basis(Vector3.RIGHT,0.05 if crawling else 0.33 if runner else 0.24 if special else 0.16),Vector3(0,0.09,0))
 	_crowd_box(st,hip_base,Vector3(0,0.035,0),Vector3(0.285,0.12,0.20),pants)
@@ -662,17 +691,17 @@ func _crowd_mesh(frame: int) -> ArrayMesh:
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
 		_crowd_box(st,neck,Vector3(side*0.073,0.175,0.138),Vector3(0.042,0.020,0.012),Color("#c2bdb0"))
-		var wave := sin(t+PI*i) if moving else 0.0
-		var hip_angle := -0.12+wave*0.13 if crawling else wave*(0.68 if runner else 0.44 if special else 0.38)
-		var knee_angle := 0.18+maxf(0.0,-wave)*0.15 if crawling else 0.07+maxf(0.0,wave)*(0.65 if runner else 0.36)
+		var angles := _crowd_limb_angles(frame,i)
+		var hip_angle := angles.x
+		var knee_angle := angles.y
 		var hip := hip_base*Transform3D(Basis(Vector3.RIGHT,hip_angle),Vector3(side*0.079,0,0))
 		var knee := hip*Transform3D(Basis(Vector3.RIGHT,knee_angle),Vector3(0,-0.24,0))
 		var foot := knee*Transform3D(Basis(Vector3.RIGHT,-hip_angle-knee_angle),Vector3(0,-0.22,0))
 		_crowd_box(st,hip,Vector3(0,-0.12,0),Vector3(0.135,0.25,0.165),pants)
 		_crowd_box(st,knee,Vector3(0,-0.105,0),Vector3(0.12,0.22,0.14),pants.darkened(0.12))
 		_crowd_box(st,foot,Vector3(0,-0.023,0.045),Vector3(0.14,0.09,0.23),boots)
-		var arm_angle := -1.10-0.52*wave if crawling else (-0.65 if i==0 else -0.29)-wave*(0.72 if runner else 0.22)
-		var elbow_angle := -0.35-0.48*maxf(0.0,wave) if crawling else -0.62 if runner else -0.23
+		var arm_angle := angles.z
+		var elbow_angle := angles.w
 		var shoulder := spine*Transform3D(Basis.from_euler(Vector3(arm_angle,0,side*(0.28 if special else 0.15))),Vector3(side*0.205,0.315,0))
 		var elbow := shoulder*Transform3D(Basis(Vector3.RIGHT,elbow_angle),Vector3(0,-0.18,0))
 		var hand := elbow*Transform3D(Basis.IDENTITY,Vector3(0,-0.16,0))
@@ -712,7 +741,8 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,schedule
 	var height_changed := false
 	var frame := 0
 	if state in ["walk","run","crouch_walk"]:
-		frame = 1+mini(CROWD_PHASES-1,floori(_individual_gait_phase(phase)*CROWD_PHASES))
+		# Nearest cyclic sample rather than always lagging by up to 1/8 cycle.
+		frame = 1+posmod(roundi(_individual_gait_phase(phase)*CROWD_PHASES),CROWD_PHASES)
 	if crowd_frame!=frame:
 		crowd_frame = frame
 		var pose_mesh := _crowd_mesh(frame)

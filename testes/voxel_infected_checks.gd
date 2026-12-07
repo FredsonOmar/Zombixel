@@ -1762,6 +1762,38 @@ func _run() -> void:
 		crowd_enemy.position = middle
 		var crowd_rig = crowd_enemy.voxel_visual
 		var crowd_other = crowd_twin.voxel_visual
+		# Compare the compact authored limb angles with the actual articulated
+		# steady-state solver at each of the nine cached frames and variants.
+		var saved_variant: int = crowd_other.appearance_variant
+		var saved_signature: Vector3 = crowd_other.gait_signature
+		crowd_other.gait_signature.z = 0.5
+		crowd_other.adaptive_stride = false
+		var nominal_ok := true
+		var max_angle_error := 0.0
+		for variant in range(3):
+			crowd_other.appearance_variant = variant
+			for frame in range(9):
+				crowd_other.enemy_initialized = false
+				crowd_other.apply_infected_pose("walk" if frame>0 else "idle",float(maxi(0,frame-1))/8.0,0.0,1.0,false,"idle",0.0)
+				for limb in range(2):
+					var reference := Vector4(crowd_other.gait_hips[limb],crowd_other.gait_knees[limb],crowd_other.authored_shoulders[limb].x,crowd_other.authored_elbows[limb])
+					var compact_angles: Vector4 = crowd_other._crowd_limb_angles(frame,limb)
+					max_angle_error = maxf(max_angle_error,reference.distance_to(compact_angles))
+					nominal_ok = nominal_ok and reference.distance_to(compact_angles)<0.0001
+		check(nominal_ok,crowd_kind+" compact nominal limbs match articulated poses across 3 appearances and 9 frames")
+		crowd_other.appearance_variant = saved_variant
+		crowd_other.gait_signature = saved_signature
+		crowd_other.enemy_initialized = false
+		var max_phase_error := 0.0
+		for phase_sample in range(128):
+			var phase := float(phase_sample)/128.0
+			crowd_rig._set_crowd_pose("walk",phase,0.0,1.0/60.0)
+			var expected_phase: float = crowd_rig._individual_gait_phase(phase)
+			var cached_phase := float(crowd_rig.crowd_frame-1)/8.0
+			max_phase_error = maxf(max_phase_error,absf(wrapf(cached_phase-expected_phase,-0.5,0.5)))
+		check(max_phase_error<=0.062501,crowd_kind+" nearest cyclic frame limits phase mismatch to one sixteenth cycle")
+		print("CROWD PHASE ",JSON.stringify({"kind":crowd_kind,"max_angle_error_rad":max_angle_error,"max_phase_error":max_phase_error}))
+		crowd_rig._restore_crowd_rig()
 		var crowd_mesh_ok := true
 		var crowd_triangle_count := 0
 		for frame in range(9):
