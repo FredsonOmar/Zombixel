@@ -98,7 +98,6 @@ func _build_arena() -> void:
 	var vegetation := _material(Color("#394a39"), 1.0)
 	var ground := PlaneMesh.new()
 	ground.size = Vector2(34.0, 30.0)
-	_add_mesh(self, "WeatheredAsphalt", ground, Vector3(0.0, -0.12, 1.0), asphalt)
 	var floor_body := StaticBody3D.new()
 	floor_body.name = "GroundCollision"
 	floor_body.collision_layer = 1
@@ -109,6 +108,9 @@ func _build_arena() -> void:
 	floor_shape.position.y = -0.12
 	floor_body.add_child(floor_shape)
 	add_child(floor_body)
+	# Align the rendered surface with the top of the unchanged physics floor.
+	var asphalt_y := floor_shape.position.y + floor_box.size.y * 0.5
+	_add_mesh(self, "WeatheredAsphalt", ground, Vector3(0.0, asphalt_y, 1.0), asphalt)
 	_add_box(self, "RaisedSidewalk", Vector3(0, 0.06, -7.0), Vector3(30.0, 0.32, 3.2), concrete, true)
 	_add_box(self, "Curb", Vector3(0, 0.17, -5.3), Vector3(30.0, 0.34, 0.22), _material(Color("#756f61"),0.88))
 	_add_box(self, "Gutter", Vector3(0, 0.012, -5.05), Vector3(30.0, 0.025, 0.24), dark_concrete)

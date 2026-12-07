@@ -51,6 +51,14 @@ func _run() -> void:
 	check(is_equal_approx(sprite.position.y, pivot_height), "survivor atlas foot pivot aligns with the body origin")
 	check(is_equal_approx(game.enemies[0].sprite.position.y, 0.61), "infected retains legacy billboard height")
 	check(is_equal_approx(game.player.get_node("GroundingShadow").position.y, 0.035), "ground shadow placement remains unchanged")
+	var asphalt: MeshInstance3D = game.get_node("WeatheredAsphalt")
+	var floor_shape: CollisionShape3D = game.get_node("GroundCollision").get_child(0)
+	var floor_box := floor_shape.shape as BoxShape3D
+	var collision_top := floor_shape.global_position.y + floor_box.size.y * 0.5
+	check(is_equal_approx(collision_top, 0.005), "physical floor elevation remains unchanged")
+	check(is_equal_approx(asphalt.global_position.y, collision_top), "asphalt visual plane matches collision surface")
+	check(absf(game.player.global_position.y - collision_top) < 0.015, "settled survivor body remains on the physical floor")
+	check(absf(game.player.global_position.y + sprite.position.y - pivot_height - asphalt.global_position.y) < 0.015, "survivor authored foot pivot meets visible asphalt")
 	var weapon: MeshInstance3D = game.player.weapon
 	var screen_right := Vector3(1, 0, -1).normalized()
 	var toward_camera := Vector3(1, 0, 1).normalized()
