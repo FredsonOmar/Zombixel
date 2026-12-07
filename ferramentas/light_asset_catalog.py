@@ -197,6 +197,27 @@ def prepare_catalog(root=ROOT):
         return {'rebuilt':True,'engine_rebuilt':engine_rebuilt,'path':str(page_path),'manifest':legacy.read_cached_state(state_path)}
 
 
+def inspection_template(template):
+    """Expose existing viewer camera controls only in the expanded view."""
+    original='<div class="views"><button data-view="reset">Reiniciar</button></div>'
+    controls=('<div class="views" role="group" aria-label="Câmera do modelo">'
+              '<button type="button" data-view="three-quarter">Perspectiva</button>'
+              '<button type="button" data-view="front">Frontal</button>'
+              '<button type="button" data-view="top">Superior</button>'
+              '<button type="button" data-view="reset">Reiniciar</button></div>')
+    if template.count(original)!=1:
+        raise ValueError('Controles de inspeção 3D indisponíveis no template')
+    style=('<style>.views{display:flex!important;position:absolute;bottom:12px;left:50%;'
+           'transform:translateX(-50%);flex-wrap:wrap;justify-content:center;gap:6px;'
+           'width:max-content;max-width:96%;padding:6px;background:#ffffffed;'
+           'border:1px solid #c2c8c4;border-radius:6px}'
+           '.views button{padding:7px 10px;color:#26362e;background:#fff;border:1px solid #89968e;'
+           'border-radius:4px;font:inherit;cursor:pointer}'
+           '.views button[aria-pressed="true"]{background:#315b49;color:#fff}'
+           '.views button:focus-visible{outline:2px solid #315b49;outline-offset:2px}</style>')
+    return template.replace(original,controls).replace('</style><main>','</style>'+style+'<main>',1)
+
+
 def create_server(root,page,manifest):
     """Exact allowlist, per-window capability cookie, no directory serving."""
     from http.cookies import SimpleCookie
@@ -206,6 +227,7 @@ def create_server(root,page,manifest):
     for name in ('viewer.js','vendor.js'):
         routes['/ui/'+name]=UI/name
     template=(UI/'viewer.html').read_text(encoding='utf-8')
+    expanded_template=inspection_template(template)
     models={m['slug']:m for m in manifest['models']}
     token=secrets.token_urlsafe(32)
     cookie_name='godot2_catalog_session'
@@ -244,7 +266,8 @@ def create_server(root,page,manifest):
             if path.startswith('/viewer/') and path.removeprefix('/viewer/') in models:
                 slug=path.removeprefix('/viewer/')
                 data=json.dumps({slug:models[slug]},ensure_ascii=False).replace('<','\\u003c')
-                self.send(template.replace('__MODEL_JSON__',data).encode(),'text/html; charset=utf-8');return
+                document=expanded_template if parse_qs(url.query).get('inspect')==['1'] else template
+                self.send(document.replace('__MODEL_JSON__',data).encode(),'text/html; charset=utf-8');return
             if path in routes:
                 file=routes[path]
                 # Original allowlist paths were resolved and verified at open.

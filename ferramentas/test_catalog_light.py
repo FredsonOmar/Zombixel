@@ -137,6 +137,84 @@ class LightCatalogTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_expanded_inspector_loads_glb_camera_controls_and_releases_frame(self):
+        try:
+            from playwright.sync_api import sync_playwright, Error
+        except ImportError:
+            self.skipTest('Playwright not installed')
+        import threading
+        import light_asset_catalog as light
+        root,state,manifest=self.exported_fixture()
+        page_html=preview.make_light_page(state)
+        light.validate_light_page(page_html,manifest)
+        server=light.create_server(root,page_html,manifest)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join,3)
+        self.addCleanup(server.shutdown)
+        with sync_playwright() as api:
+            args=['--use-angle=swiftshader','--enable-unsafe-swiftshader']
+            try:
+                browser=api.chromium.launch(channel='msedge',headless=True,args=args)
+            except Error:
+                try:
+                    browser=api.chromium.launch(headless=True,args=args)
+                except Error:
+                    self.skipTest('Chromium browser not installed')
+            try:
+                page=browser.new_page(viewport={'width':1100,'height':800})
+                errors=[]
+                page.on('pageerror',lambda error:errors.append(str(error)))
+                # Only the expanded frame needs WebGL for this focused test.
+                page.route('**/viewer/*',lambda route:route.continue_() if 'inspect=1' in route.request.url else route.fulfill(body='<html></html>'))
+                page.goto('http://127.0.0.1:'+str(server.server_address[1])+'/?session='+server.session_token)
+                dialog=page.locator('#model-inspector')
+                self.assertFalse(dialog.is_visible())
+                self.assertEqual(dialog.locator('iframe').count(),0)
+                search=page.get_by_label('Buscar assets')
+                search.fill('sedan')
+                trigger=page.get_by_role('button',name='Inspecionar sedan',exact=True)
+                trigger.click()
+                self.assertTrue(dialog.is_visible())
+                self.assertEqual(dialog.locator('iframe').count(),1)
+                self.assertEqual(dialog.locator('h2').inner_text(),'sedan')
+                frame=page.frame_locator('#model-inspector iframe')
+                frame.locator('#viewer canvas').wait_for(timeout=15000)
+                frame.locator('#status').wait_for(state='hidden',timeout=15000)
+                expanded=page.frames[-1]
+                self.assertTrue(expanded.evaluate('window.__modelViewerState.loaded'))
+                self.assertEqual(expanded.evaluate('window.__modelViewerState.meshes'),1)
+                self.assertEqual(expanded.evaluate('window.__modelViewerState.slug'),'sedan')
+                camera=lambda:expanded.evaluate('window.__modelViewerTest.camera.position.toArray()')
+                start=camera()
+                frame.get_by_role('button',name='Frontal').click()
+                front=camera()
+                self.assertNotEqual(start,front)
+                self.assertAlmostEqual(front[0],0,places=4)
+                frame.get_by_role('button',name='Superior').click()
+                self.assertGreater(camera()[1],front[1])
+                frame.get_by_role('button',name='Reiniciar').click()
+                for actual,expected in zip(camera(),start):
+                    self.assertAlmostEqual(actual,expected,places=4)
+                self.assertEqual(expanded.evaluate('window.__modelViewerTest.errors'),[])
+                dialog.get_by_role('button',name='Fechar').click()
+                self.assertFalse(dialog.is_visible())
+                dialog.locator('iframe').wait_for(state='detached')
+                self.assertEqual(dialog.locator('iframe').count(),0)
+                self.assertTrue(trigger.evaluate('(el)=>document.activeElement===el'))
+                self.assertEqual(search.input_value(),'sedan')
+                search.fill('cartography pencil')
+                page.get_by_role('button',name='Inspecionar cartography-pencil',exact=True).click()
+                self.assertEqual(dialog.locator('h2').inner_text(),'cartography-pencil')
+                page.keyboard.press('Escape')
+                self.assertFalse(dialog.is_visible())
+                dialog.locator('iframe').wait_for(state='detached')
+                self.assertEqual(dialog.locator('iframe').count(),0)
+                self.assertEqual(errors,[])
+            finally:
+                browser.close()
+
     def test_allowlist_serves_only_manifest_assets_and_local_ui(self):
         import importlib.util
         self.assertIsNotNone(importlib.util.find_spec('light_asset_catalog'),'window-scoped server is missing')
