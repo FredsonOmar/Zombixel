@@ -2,6 +2,8 @@ extends Node3D
 const EFFECT := preload("res://cenas/prototipos/agua/campaign_flood_contact.gdshader")
 const LIMIT:=64
 const WAVE_LIMIT:=16
+const WALL_LIMIT:=4
+var wave_walls := PackedVector4Array()
 const DROPS:=18
 const SPLASH := preload("res://cenas/prototipos/agua/campaign_step_splash.gdshader")
 var wave_events := PackedVector4Array()
@@ -97,7 +99,7 @@ func _emit(point: Vector3,heading: Vector2,s: Dictionary,splash: bool,speed: flo
 	add_child(n)
 	n.position=Vector3(point.x-grid.origin.x,(s.surface if splash else s.ground)+0.014,point.z-grid.origin.y)
 	if not splash: n.rotation.y=atan2(heading.x,heading.y)
-	effects.append({"node":n,"age":0.0,"life":1.35 if splash else 45.0,"key":grid.layout.chunk_key(Vector2(point.x,point.z)),"splash":splash,"heading":heading,"speed":speed,"depth":s.depth,"strength":strength})
+	effects.append({"node":n,"age":0.0,"life":1.35 if splash else 45.0,"key":grid.layout.chunk_key(Vector2(point.x,point.z)),"splash":splash,"heading":heading,"speed":speed,"depth":s.depth,"strength":strength,"walls":reflection_faces(Vector2(n.position.x,n.position.z)) if splash else PackedVector4Array()})
 	emitted+=1
 
 func prune() -> void:
@@ -107,10 +109,37 @@ func prune() -> void:
 			effects.remove_at(i)
 	tracks.clear()
 
+# Exposed axial faces within the travel radius. Cache at impact, not per frame.
+# Each face is a real edge of a solid hydraulic cell facing the source.
+func reflection_faces(source: Vector2) -> PackedVector4Array:
+	var result:=PackedVector4Array()
+	var center:=Vector2i((source/grid.DX).floor())
+	var candidates: Array[Dictionary]=[]
+	for z in range(maxi(0,center.y-4),mini(grid.size.y,center.y+5)):
+		for x in range(maxi(0,center.x-4),mini(grid.size.x,center.x+5)):
+			if grid.solid[z*grid.size.x+x]==0: continue
+			for dir in [Vector2i(-1,0),Vector2i(1,0),Vector2i(0,-1),Vector2i(0,1)]:
+				var neighbor: Vector2i=Vector2i(x,z)+dir
+				if neighbor.x<0 or neighbor.y<0 or neighbor.x>=grid.size.x or neighbor.y>=grid.size.y: continue
+				if grid.solid[neighbor.y*grid.size.x+neighbor.x]!=0: continue
+				var normal:=Vector2(dir)
+				var mid: Vector2=(Vector2(x,z)+Vector2(0.5,0.5)+normal*0.5)*grid.DX
+				if (source-mid).dot(normal)<=0.001: continue
+				var tangent: Vector2=Vector2(-normal.y,normal.x)*grid.DX*0.5
+				var d:=source.distance_to(mid)
+				if d<=1.8:
+					candidates.append({"d":d,"face":Vector4(mid.x-tangent.x,mid.y-tangent.y,mid.x+tangent.x,mid.y+tangent.y)})
+	candidates.sort_custom(func(a: Dictionary,b: Dictionary)->bool: return a.d<b.d)
+	for j in mini(WALL_LIMIT,candidates.size()):
+		result.append(candidates[j].face)
+	return result
+
 # Upload the newest bounded set of impacts to the shared water material.
 func sync_waves(material: ShaderMaterial) -> void:
 	wave_events.resize(WAVE_LIMIT)
 	wave_motion.resize(WAVE_LIMIT)
+	wave_walls.resize(WAVE_LIMIT*WALL_LIMIT)
+	wave_walls.fill(Vector4.ZERO)
 	wave_events.fill(Vector4.ZERO)
 	wave_motion.fill(Vector4.ZERO)
 	var count:=0
@@ -120,8 +149,12 @@ func sync_waves(material: ShaderMaterial) -> void:
 		var p: Vector3=e.node.position
 		wave_events[count]=Vector4(p.x,p.z,e.age,e.strength)
 		wave_motion[count]=Vector4(e.heading.x,e.heading.y,e.speed,e.depth)
+		for j in e.walls.size():
+			wave_walls[count*WALL_LIMIT+j]=e.walls[j]
 		count+=1
 		if count>=WAVE_LIMIT: break
 	material.set_shader_parameter("contact_events",wave_events)
 	material.set_shader_parameter("contact_motion",wave_motion)
+	if material.shader.resource_path.ends_with("v41.gdshader"):
+		material.set_shader_parameter("contact_walls",wave_walls)
 	material.set_shader_parameter("contact_count",count)
