@@ -31,6 +31,7 @@ var fast_vat := false
 var cached_clearance := true
 var shared_ranking := true
 var fast_preparation := false
+var combined_proxy := false
 var motion_batch: Node3D
 var render_audits := 0
 var render_batched_sum := 0
@@ -51,6 +52,7 @@ func _ready() -> void:
 	cached_clearance = not OS.get_cmdline_user_args().has("--motion-no-clearance-cache")
 	shared_ranking = not OS.get_cmdline_user_args().has("--motion-no-shared-ranking")
 	fast_preparation = OS.get_cmdline_user_args().has("--motion-fast-preparation")
+	combined_proxy = OS.get_cmdline_user_args().has("--motion-combined-proxy")
 	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
 	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
@@ -192,6 +194,9 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.crowd_park_body_enabled = park_body
 		enemy.voxel_visual.crowd_heading_budget_enabled = heading_budget
 		enemy.voxel_visual.crowd_heading_skips = 0
+		enemy.voxel_visual.crowd_combined_transform = combined_proxy
+		enemy.voxel_visual.crowd_combined_writes = 0
+		enemy.voxel_visual.crowd_height_skips = 0
 		enemy.voxel_visual.cached_clearance_enabled = cached_clearance
 		enemy.voxel_visual.ranking_shared_projection = shared_ranking
 		enemy.voxel_visual.preparation_fast_enabled = fast_preparation
@@ -327,6 +332,14 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	for enemy in moving_actors:
 		heading_skips += int(enemy.voxel_visual.crowd_heading_skips)
 	result["heading_skips"] = heading_skips
+	result["combined_proxy"] = combined_proxy
+	var combined_writes := 0
+	var height_skips := 0
+	for enemy in moving_actors:
+		combined_writes += int(enemy.voxel_visual.crowd_combined_writes)
+		height_skips += int(enemy.voxel_visual.crowd_height_skips)
+	result["combined_writes"] = combined_writes
+	result["height_skips"] = height_skips
 	if profile_motion:
 		var proxy_us := 0
 		var full_us := 0

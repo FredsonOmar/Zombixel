@@ -1760,6 +1760,20 @@ func _run() -> void:
 			crowd_mesh_ok = crowd_mesh_ok and crowd_mesh==crowd_other._crowd_mesh(frame) and crowd_mesh.get_surface_count()==1 and crowd_mesh.get_aabb().size.y>0.0
 			crowd_triangle_count = maxi(crowd_triangle_count,int(crowd_mesh.surface_get_array_index_len(0)/3))
 		check(crowd_mesh_ok and crowd_triangle_count<=264,crowd_kind+" crowd geometry uses one shared surface")
+		crowd_twin.position = crowd_enemy.position
+		crowd_other.crowd_combined_transform = true
+		var combined_ok := true
+		for sample in range(120):
+			var pose_state := "idle" if sample%23<3 else "walk"
+			var pose_phase := float(sample%16)/16.0
+			var pose_heading := sin(float(sample)*0.12)*2.7
+			crowd_rig._set_crowd_pose(pose_state,pose_phase,pose_heading,1.0/60.0,true)
+			crowd_other._set_crowd_pose(pose_state,pose_phase,pose_heading,1.0/60.0,true)
+			combined_ok = combined_ok and crowd_rig.crowd_frame==crowd_other.crowd_frame and crowd_rig.crowd_proxy.mesh==crowd_other.crowd_proxy.mesh and crowd_rig.crowd_proxy.global_transform.is_equal_approx(crowd_other.crowd_proxy.global_transform)
+		check(combined_ok and crowd_other.crowd_combined_writes+crowd_other.crowd_height_skips>0,crowd_kind+" combined proxy transforms preserve phase height and heading over 120 updates")
+		crowd_rig._restore_crowd_rig()
+		crowd_other._restore_crowd_rig()
+		crowd_other.crowd_combined_transform = false
 		var baked: Dictionary = preload("res://testes/voxel_crowd_vat.gd").bake(crowd_rig)
 		var vat_ok := not baked.is_empty()
 		if vat_ok:

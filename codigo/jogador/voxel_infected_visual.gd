@@ -112,6 +112,10 @@ var ranking_projection_reuses := 0
 var ranking_refreshes := 0
 var ranking_usec := 0
 var crowd_heading_budget_enabled := true
+# Experimental: coalesce height and heading changes into one transform write.
+var crowd_combined_transform := false
+var crowd_combined_writes := 0
+var crowd_height_skips := 0
 var crowd_heading_elapsed := 0.0
 var crowd_heading_state := ""
 var crowd_heading_skips := 0
@@ -700,6 +704,8 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,schedule
 			crowd_saved_body_transform = body.transform
 			body.top_level = true
 			crowd_body_parked = true
+	var pending_height := 0.0
+	var height_changed := false
 	var frame := 0
 	if state in ["walk","run","crouch_walk"]:
 		frame = 1+mini(CROWD_PHASES-1,floori(_individual_gait_phase(phase)*CROWD_PHASES))
@@ -709,7 +715,14 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,schedule
 		if not crowd_external_pose or crowd_proxy.mesh==null:
 			crowd_proxy.mesh = pose_mesh
 			crowd_mesh_swaps += 1
-		crowd_proxy.position.y = -pose_mesh.get_aabb().position.y+0.003
+		var height := -pose_mesh.get_aabb().position.y+0.003
+		if crowd_combined_transform:
+			height_changed = crowd_proxy.position.y!=height
+			pending_height = height
+			if not height_changed:
+				crowd_height_skips += 1
+		else:
+			crowd_proxy.position.y = height
 		crowd_pose_updates += 1
 	var current_yaw := crowd_proxy.rotation.y
 	var error := absf(wrapf(yaw-current_yaw,-PI,PI))
@@ -719,9 +732,22 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,schedule
 	var interval := 1.0/30.0
 	if scheduled_heading and crowd_heading_budget_enabled and state==crowd_heading_state and error<0.25 and crowd_heading_elapsed+0.000001<interval:
 		crowd_heading_skips += 1
+		if height_changed:
+			crowd_proxy.position.y = pending_height
 		return
 	if error>0.001:
-		crowd_proxy.rotation.y = lerp_angle(current_yaw,yaw,1.0-exp(-crowd_heading_elapsed*18.0))
+		var next_yaw := lerp_angle(current_yaw,yaw,1.0-exp(-crowd_heading_elapsed*18.0))
+		if height_changed:
+			# Proxy has a pure yaw rotation and unit local scale by construction.
+			# Retain the original local position on both horizontal axes.
+			var at := crowd_proxy.position
+			at.y = pending_height
+			crowd_proxy.transform = Transform3D(Basis(Vector3.UP,next_yaw),at)
+			crowd_combined_writes += 1
+		else:
+			crowd_proxy.rotation.y = next_yaw
+	elif height_changed:
+		crowd_proxy.position.y = pending_height
 	crowd_heading_elapsed = 0.0
 	crowd_heading_state = state
 

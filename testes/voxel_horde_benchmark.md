@@ -395,3 +395,19 @@ ABBA em quatro processos, RX 6600 Forward+, 500 atores, 30+240 ticks, sombras, p
 | Referência A2 | 7,39 | 3,134 | 3,029 | 211,683 |
 
 Preparação média 2,976 -> 2,936 ms/tick (diferença pequena); FPS médio observado 8,32 -> 7,24. Não há evidência de ganho global, e a carga externa também varia. Por prudência, preparação experimental DESATIVADA por padrão, tanto na campanha quanto no cenário motion. Para reproduzir após a alteração de default, adicionar --motion-fast-preparation; omitir para referência. Cada execução otimizada evitou 14365–14692 hashes, 13173–13470 arrays temporários e 18473–18906 resets de cinco campos. 748/748 testes infectados e 25/25 MultiMesh aprovados após alterar o default; quatro rodadas anteriores com 136753 invariantes sem falhas, 157 promoções, 156 retornos e 74 promoções urgentes cada. Logs motion_prepare_reference_*.log e motion_prepare_fast_*.log. Regressão geral e validação visual temporal pendentes. Próxima etapa: priorizar gargalos maiores, especialmente custo de representação em movimento e preparação em estados urgentes; não acumular micro-otimizações não comprovadas.
+
+
+### Transformações compactas — atualização combinada experimental
+
+A opção --motion-combined-proxy reúne a altura da pose e a orientação em uma única escrita Transform3D quando ambas mudam no mesmo tick. Mantém o caminho anterior nos demais casos, incluindo atualização de altura quando a orientação é coalescida. Pressupõe o proxy com escala local unitária e rotação exclusivamente em Y, como construído pelo rig. Quatro novos testes comparam fase, recurso de malha e transformação global entre os caminhos em 120 atualizações de cada espécie, incluindo idle, caminhada e curvas. A opção fica DESATIVADA por padrão.
+
+ABBA, quatro processos, RX 6600 Forward+, 500 atores, 30+240 ticks, sombras, perfil e auditoria ativos:
+
+| Modo | FPS | Proxy ms/tick | Escritas combinadas | P95 ms |
+|---|---:|---:|---:|---:|
+| Separadas A1 | 7,02 | 7,239 | 0 | 222,743 |
+| Combinadas B1 | 7,02 | 7,522 | 9101 | 174,062 |
+| Combinadas B2 | 6,67 | 8,443 | 8164 | 205,408 |
+| Separadas A2 | 5,69 | 8,735 | 0 | 230,633 |
+
+Médias aritméticas: proxy 7,987 -> 7,983 ms/tick (praticamente igual), FPS 6,35 -> 6,84 (inconclusivo). Cada escrita combinada substitui duas escritas anteriores; nenhuma altura idêntica foi detectada pelo comparador exato nesta carga. Não atribuir ganho de FPS à variante; a variação externa e a quantidade reduzida de quadros impedem conclusão. 752/752 testes infectados e 25/25 MultiMesh aprovados, 136753 invariantes dinâmicos sem falhas em cada fase, mesmas 157 promoções, 156 retornos e 74 promoções urgentes. Logs motion_transform_separate_*.log e motion_transform_combined_*.log. Regressão geral e inspeção temporal pendentes. Priorizar mudanças de arquitetura mensuráveis ou validar a campanha real, em vez de adicionar micro-otimizações sem ganhos comprovados.
