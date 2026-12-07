@@ -156,7 +156,24 @@ func run() -> void:
 		if grid.water[i]>0.0: grid.water[i]=grid.AREA*(0.03+float(i%17)*0.07)
 	adapter.refresh_automatic_planar()
 	check(not is_instance_valid(adapter.planar),"uneven water falls back to SSR")
+	grid.water=original.duplicate()
+	var changed:=0
+	for i in grid.water.size():
+		if grid.water[i]>0.0 and i%32>=16:
+			grid.water[i]+=0.20*grid.AREA
+			changed+=1
+	var levels: Array[Dictionary]=adapter.AUTO_PLANAR.choose_planes(grid)
+	check(changed>=24 and levels.size()==2,"two distinct flooded heights selected")
+	adapter.refresh_automatic_planar()
+	check(is_instance_valid(adapter.planar) and is_instance_valid(adapter.secondary_planar),"two independent reflection viewports")
+	if is_instance_valid(adapter.planar) and is_instance_valid(adapter.secondary_planar):
+		check(absf(adapter.planar.plane_y-adapter.secondary_planar.plane_y)>0.15,"distinct mirror heights")
+		check(adapter.planar.sources.size()+adapter.secondary_planar.sources.size()<=64,"combined proxy budget bounded")
+		check(adapter.planar.scale_factor==0.35 and adapter.secondary_planar.scale_factor==0.35,"dual resolution budget bounded")
+		check(adapter.planar.view!=adapter.secondary_planar.view,"separate reflection textures")
 	grid.water=original
+	adapter.refresh_automatic_planar()
+	check(is_instance_valid(adapter.planar) and not is_instance_valid(adapter.secondary_planar),"single pool releases second viewport")
 	check(grid.export_state()==state,"test restores original hydraulic state")
 	stream.free()
 	print("V45 RESULT checks=",checks," failures=",failures)

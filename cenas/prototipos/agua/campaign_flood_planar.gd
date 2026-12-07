@@ -1,7 +1,10 @@
 extends Node3D
 ## Explicit planar reflection for a known level, with an isolated proxy world.
-## Only registered opaque meshes entirely above the plane are eligible.
+## Opaque rigid meshes crossing the plane use clipped reflection-only geometry.
+const CLIP:=preload("res://cenas/prototipos/agua/campaign_flood_reflection_clip.gd")
 const LIMIT:=64
+const FADE_START:=0.04
+const FADE_END:=0.30
 var plane_y:=0.0
 var view: SubViewport
 var mirror: Camera3D
@@ -9,6 +12,10 @@ var sources: Dictionary={}
 var material: ShaderMaterial
 var enabled:=false
 var scale_factor:=0.5
+var slot:=0
+
+func parameter(suffix: String) -> String:
+	return "planar_"+suffix+("_secondary" if slot==1 else "")
 
 func setup(mat: ShaderMaterial,level: float) -> void:
 	material=mat
@@ -30,8 +37,8 @@ func setup(mat: ShaderMaterial,level: float) -> void:
 	env.ambient_light_color=Color(0.85,0.9,1.0)
 	env.ambient_light_energy=0.8
 	mirror.environment=env
-	material.set_shader_parameter("planar_texture",view.get_texture())
-	material.set_shader_parameter("planar_level",plane_y)
+	material.set_shader_parameter(parameter("texture"),view.get_texture())
+	material.set_shader_parameter(parameter("level"),plane_y)
 
 var source_sun: DirectionalLight3D
 var proxy_sun: DirectionalLight3D
@@ -63,7 +70,7 @@ func register_mesh(source: MeshInstance3D) -> bool:
 	if not is_instance_valid(source) or source.mesh==null or source.skin!=null or not source.is_inside_tree() or sources.size()>=LIMIT or sources.has(source.get_instance_id()):
 		return false
 	var bounds: AABB=source.global_transform*source.get_aabb()
-	if bounds.position.y<plane_y+0.005:
+	if bounds.end.y<plane_y+0.005:
 		return false
 	# No transparent or custom scene-reading material in the auxiliary pass.
 	for i in source.mesh.get_surface_count():
@@ -71,20 +78,42 @@ func register_mesh(source: MeshInstance3D) -> bool:
 		if not mat is StandardMaterial3D or mat.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:
 			return false
 	var proxy:=MeshInstance3D.new()
-	proxy.mesh=source.mesh
-	proxy.material_override=source.material_override
-	for i in source.mesh.get_surface_count():
-		proxy.set_surface_override_material(i,source.get_surface_override_material(i))
+	var mats: Array[Material]=[]
+	for i in source.mesh.get_surface_count(): mats.append(source.get_active_material(i))
+	var entry: Dictionary={"source":weakref(source),"proxy":proxy,"mesh":source.mesh,"materials":mats,"clip_key":Vector4(INF,INF,INF,INF)}
+	if not sync_geometry(source,entry,bounds):
+		proxy.free()
+		return false
 	proxy.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	view.add_child(proxy)
 	proxy.global_transform=source.global_transform
-	sources[source.get_instance_id()]={"source":weakref(source),"proxy":proxy}
+	sources[source.get_instance_id()]=entry
+	return true
+
+func sync_geometry(source: MeshInstance3D,entry: Dictionary,bounds: AABB) -> bool:
+	if bounds.end.y<=plane_y+0.005: return false
+	var pose:=source.global_transform
+	var clipped:=bounds.position.y<plane_y
+	var key:=Vector4(pose.basis.x.y,pose.basis.y.y,pose.basis.z.y,pose.origin.y-plane_y) if clipped else Vector4.ZERO
+	if entry.clip_key==key: return true
+	var proxy: MeshInstance3D=entry.proxy
+	var geometry: Mesh=CLIP.build(source.mesh,pose,plane_y) if clipped else source.mesh
+	if geometry==null: return false
+	proxy.mesh=geometry
+	proxy.material_override=null
+	for i in geometry.get_surface_count():
+		var surface: int=geometry.get_meta("source_surface_"+str(i),i) if clipped else i
+		proxy.set_surface_override_material(i,entry.materials[surface])
+	entry.clip_key=key
 	return true
 
 func update_view(camera: Camera3D,active: bool) -> void:
 	if view==null: return
-	enabled=active and is_instance_valid(camera) and camera.global_position.y>plane_y
-	material.set_shader_parameter("planar_enabled",enabled)
+	var clearance: float=camera.global_position.y-plane_y if is_instance_valid(camera) else 0.0
+	var target:=Vector2i((camera.get_viewport().get_visible_rect().size*scale_factor).round()) if is_instance_valid(camera) else Vector2i.ZERO
+	enabled=active and is_instance_valid(camera) and clearance>FADE_START and target.x>=2 and target.y>=2
+	material.set_shader_parameter(parameter("enabled"),enabled)
+	material.set_shader_parameter(parameter("strength"),smoothstep(FADE_START,FADE_END,clearance) if enabled else 0.0)
 	view.render_target_update_mode=SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
 	if not enabled: return
 	sync_lighting(camera)
@@ -98,22 +127,19 @@ func update_view(camera: Camera3D,active: bool) -> void:
 			continue
 		var bounds: AABB=source.global_transform*source.get_aabb()
 		# Changed mesh/material may no longer match the registered opaque proxy.
-		var compatible: bool=source.mesh==proxy.mesh and source.skin==null
+		var compatible: bool=source.mesh==entry.mesh and source.skin==null
 		if compatible:
 			for i in source.mesh.get_surface_count():
 				var mat: Material=source.get_active_material(i)
-				if mat!=proxy.get_active_material(i) or not mat is StandardMaterial3D or mat.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:
+				if mat!=entry.materials[i] or not mat is StandardMaterial3D or mat.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:
 					compatible=false
 					break
 		if not compatible:
 			remove_source(id)
 			continue
-		proxy.visible=source.is_visible_in_tree() and bounds.position.y>=plane_y+0.005
+		proxy.visible=source.is_visible_in_tree() and sync_geometry(source,entry,bounds)
 		proxy.global_transform=source.global_transform
 	# Avoid rendering an empty automatic pass; keep explicit manual behavior.
-	var rect:=camera.get_viewport().get_visible_rect().size
-	var target:=Vector2i((rect*scale_factor).round())
-	if target.x<2 or target.y<2: return
 	if view.size!=target: view.size=target
 	var p:=camera.global_position
 	p.y=2.0*plane_y-p.y
@@ -131,7 +157,7 @@ func update_view(camera: Camera3D,active: bool) -> void:
 	mirror.keep_aspect=camera.keep_aspect
 	mirror.h_offset=-camera.h_offset
 	mirror.v_offset=camera.v_offset
-	material.set_shader_parameter("planar_vp",mirror.get_camera_projection()*Projection(mirror.get_camera_transform().affine_inverse()))
+	material.set_shader_parameter(parameter("vp"),mirror.get_camera_projection()*Projection(mirror.get_camera_transform().affine_inverse()))
 
 func _exit_tree() -> void:
-	if is_instance_valid(material): material.set_shader_parameter("planar_enabled",false)
+	if is_instance_valid(material): material.set_shader_parameter(parameter("enabled"),false)

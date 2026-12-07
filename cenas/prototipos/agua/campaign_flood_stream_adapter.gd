@@ -19,6 +19,7 @@ const CONTACT := preload("res://cenas/prototipos/agua/campaign_flood_contact.gd"
 var contact_fx: Node3D
 const PLANAR := preload("res://cenas/prototipos/agua/campaign_flood_planar.gd")
 var planar: Node3D
+var secondary_planar: Node3D
 const AUTO_PLANAR := preload("res://cenas/prototipos/agua/campaign_flood_auto_planar.gd")
 var automatic_planar:=false
 var automatic_roots: Array=[]
@@ -33,29 +34,47 @@ func set_automatic_planar(active: bool,sun: DirectionalLight3D=null) -> void:
 
 func refresh_automatic_planar() -> void:
 	if not automatic_planar: return
-	var choice: Dictionary=AUTO_PLANAR.choose(grid,planar.plane_y if is_instance_valid(planar) else NAN)
-	if choice.is_empty():
+	var choices: Array[Dictionary]=AUTO_PLANAR.choose_planes(grid,planar.plane_y if is_instance_valid(planar) else NAN,secondary_planar.plane_y if is_instance_valid(secondary_planar) else NAN)
+	if choices.is_empty():
 		disable_planar_reflection()
 		return
-	if not is_instance_valid(planar) or absf(planar.plane_y-choice.level)>0.001:
-		enable_planar_reflection(choice.level)
-	planar.source_sun=automatic_sun
-	var center: Vector2=choice.center
-	var candidates: Array[Dictionary]=AUTO_PLANAR.candidates(automatic_roots,center,choice.level)
+	planar=sync_plane(planar,choices[0],0,32 if choices.size()==2 else 64)
+	if choices.size()==2:
+		secondary_planar=sync_plane(secondary_planar,choices[1],1,32)
+	else:
+		disable_secondary_planar()
+
+func sync_plane(current: Node3D,choice: Dictionary,slot: int,budget: int) -> Node3D:
+	if not is_instance_valid(current) or absf(current.plane_y-choice.level)>0.001:
+		if is_instance_valid(current): current.free()
+		current=PLANAR.new()
+		current.slot=slot
+		add_child(current)
+		current.setup(water_mat,choice.level)
+	current.scale_factor=0.35 if budget==32 else 0.5
+	current.source_sun=automatic_sun
+	var candidates: Array[Dictionary]=AUTO_PLANAR.candidates(automatic_roots,choice.center,choice.level)
 	var wanted: Dictionary={}
 	for candidate in candidates:
 		var node: MeshInstance3D=candidate.node
 		wanted[node.get_instance_id()]=node
-		if wanted.size()>=planar.LIMIT: break
-	for id in planar.sources.keys():
-		if not wanted.has(id): planar.remove_source(id)
+		if wanted.size()>=budget: break
+	for id in current.sources.keys():
+		if not wanted.has(id): current.remove_source(id)
 	for id in wanted:
-		if not planar.sources.has(id): planar.register_mesh(wanted[id])
+		if not current.sources.has(id): current.register_mesh(wanted[id])
+	return current
+
+func disable_secondary_planar() -> void:
+	if is_instance_valid(secondary_planar): secondary_planar.free()
+	secondary_planar=null
+	water_mat.set_shader_parameter("planar_enabled_secondary",false)
 
 
 # Explicit experimental registration, not automatic for arbitrary flooded terrain.
 func enable_planar_reflection(level: float) -> bool:
 	if not is_finite(level): return false
+	disable_secondary_planar()
 	if is_instance_valid(planar): planar.free()
 	planar=PLANAR.new()
 	add_child(planar)
@@ -66,11 +85,14 @@ func register_planar_mesh(mesh: MeshInstance3D) -> bool:
 	return is_instance_valid(planar) and planar.register_mesh(mesh)
 
 func disable_planar_reflection() -> void:
+	disable_secondary_planar()
 	if is_instance_valid(planar): planar.free()
 	planar=null
 	water_mat.set_shader_parameter("planar_enabled",false)
 
 func setup(model: RefCounted) -> void:
+	# Sample camera after ordinary frame updates to avoid a stale mirror transform.
+	process_priority=100
 	super.setup(model)
 	position = Vector3(grid.origin.x, 0.0, grid.origin.y)
 	water_mat.shader = OPTICS
@@ -236,6 +258,8 @@ func _process(dt: float) -> void:
 			refresh_automatic_planar()
 	if is_instance_valid(planar):
 		planar.update_view(get_viewport().get_camera_3d(),not chunks.is_empty() and (not automatic_planar or not planar.sources.is_empty()))
+	if is_instance_valid(secondary_planar):
+		secondary_planar.update_view(get_viewport().get_camera_3d(),not chunks.is_empty() and not secondary_planar.sources.is_empty())
 	if rain_material!=null:
 		rain_material.set_shader_parameter("clock",clock)
 

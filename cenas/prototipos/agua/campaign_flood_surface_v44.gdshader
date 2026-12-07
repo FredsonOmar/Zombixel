@@ -25,9 +25,15 @@ uniform bool stabilized_optics=true;
 uniform bool shore_detail=true;
 uniform bool shallow_optics=true;
 uniform bool planar_enabled=false;
+uniform float planar_strength=1.0;
 uniform sampler2D planar_texture : filter_linear, repeat_disable;
 uniform mat4 planar_vp;
 uniform float planar_level=0.0;
+uniform bool planar_enabled_secondary=false;
+uniform float planar_strength_secondary=1.0;
+uniform sampler2D planar_texture_secondary : filter_linear, repeat_disable;
+uniform mat4 planar_vp_secondary;
+uniform float planar_level_secondary=0.0;
 uniform bool caustics_enabled=true;
 uniform float caustic_strength=0.16;
 uniform int reflection_quality=0; // 0 adaptive, 1 high, 2 balanced, 3 low
@@ -425,7 +431,21 @@ void fragment(){
 			if(on_screen(puv)){
 				vec4 pr=texture(planar_texture,puv);
 				float edge=min(min(puv.x,puv.y),min(1.0-puv.x,1.0-puv.y));
-				planar_weight=match_plane*smoothstep(0.1,0.95,pr.a)*smoothstep(0.005,0.035,edge);
+				planar_weight=planar_strength*match_plane*smoothstep(0.1,0.95,pr.a)*smoothstep(0.005,0.035,edge);
+				reflected_radiance=mix(reflected_radiance,pr.rgb,planar_weight);
+			}
+		}
+	}
+	if(planar_enabled_secondary&&depth>0.007&&planar_weight<=0.0){
+		float match_plane=1.0-smoothstep(0.008,0.035,abs(world.y-planar_level_secondary));
+		vec4 clip=planar_vp_secondary*vec4(world.x,planar_level_secondary,world.z,1.0);
+		if(clip.w>0.0&&match_plane>0.0){
+			vec2 puv=clip.xy/clip.w*vec2(0.5,-0.5)+0.5;
+			puv+=clamp(slope*0.02,vec2(-0.003),vec2(0.003));
+			if(on_screen(puv)){
+				vec4 pr=texture(planar_texture_secondary,puv);
+				float edge=min(min(puv.x,puv.y),min(1.0-puv.x,1.0-puv.y));
+				planar_weight=planar_strength_secondary*match_plane*smoothstep(0.1,0.95,pr.a)*smoothstep(0.005,0.035,edge);
 				reflected_radiance=mix(reflected_radiance,pr.rgb,planar_weight);
 			}
 		}

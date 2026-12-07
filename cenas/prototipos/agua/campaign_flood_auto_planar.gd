@@ -70,7 +70,7 @@ static func candidates(roots: Array,center: Vector2,level: float) -> Array[Dicti
 			stack.append(child)
 		if not node is MeshInstance3D or node.mesh==null or node.skin!=null or not node.is_visible_in_tree() or node.name=="Terrain" or node.has_meta("flood_road_surface"): continue
 		var bounds: AABB=node.global_transform*node.get_aabb()
-		if bounds.position.y<level+0.005: continue
+		if bounds.end.y<level+0.005: continue
 		# Use closest point of bounds: long buildings can intersect the radius
 		# even when their center is far from the pool.
 		var p:=Vector2(clampf(center.x,bounds.position.x,bounds.end.x),clampf(center.y,bounds.position.z,bounds.end.z))
