@@ -794,5 +794,58 @@ func _run() -> void:
 		model._capture_impact_travel("hurt",true)
 		model.apply_infected_pose("hurt",0.2,0.0,1.0,true)
 		check(model.impact_direction==Vector3.ZERO and model.pelvis.rotation.z< -1.5,kind+" stationary impact keeps lateral fallback")
+	# Getting up uses a distinct support phase and knee tuck within the
+	# original recovery duration. Exercise real collision geometry.
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"rise-"+kind)
+		var model = enemy.voxel_visual
+		enemy.position = Vector3(100,0,100)
+		var origin: Vector3 = enemy.global_position
+		var all_grounded := true
+		var contact_frames := 0
+		var near_floor_frames := 0
+		var ordered := true
+		var extended := true
+		var lengths := true
+		for direction: Vector3 in [Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD]:
+			model.impact_direction = direction
+			model.apply_infected_pose("hurt",0.2,0.0,1.0,true)
+			var support_peak := -1
+			var knee_peak := -1
+			var max_support := 0.0
+			var max_knee := 0.0
+			for tick in range(18):
+				model.apply_infected_pose("idle",0.0,0.0,1.0/60.0)
+				model._update_infected_contact(1.0/60.0,"idle",false)
+				if model.rise_support>max_support:
+					max_support = model.rise_support
+					support_peak = tick
+				if model.rise_kneel>max_knee:
+					max_knee = model.rise_kneel
+					knee_peak = tick
+				if model.rise_contact:
+					contact_frames += 1
+					var palm: Vector3 = model.hands[model.rise_hand].to_global(model.PALM_CENTER)
+					near_floor_frames += int(absf(palm.y)<0.035)
+				if model.collapse_progress>0.0:
+					all_grounded = all_grounded and lowest_mesh(model)>= -0.007
+				for i in range(2):
+					lengths = lengths and absf(model.forearms[i].position.length()-0.18)<0.001 and absf(model.hands[i].position.length()-0.16)<0.001
+			ordered = ordered and support_peak>=0 and knee_peak>support_peak and max_support>0.95 and max_knee>0.95
+			extended = extended and model.collapse_progress<0.001 and model.rise_support<0.001 and model.rise_kneel<0.001
+		check(ordered,kind+" recovery reaches with hand before peak knee tuck")
+		check(extended and enemy.global_position.is_equal_approx(origin),kind+" recovery completes in existing eighteen ticks")
+		check(all_grounded and lengths,kind+" recovery preserves floor clearance and arm lengths")
+		check(contact_frames>=4 and near_floor_frames==contact_frames,kind+" reachable hand support approaches actual collision floor")
+		print("RISE CONTACT ",JSON.stringify({"kind":kind,"contact_frames":contact_frames,"near_floor_frames":near_floor_frames}))
+		model.apply_infected_pose("hurt",0.2,0.0,1.0,true)
+		model.apply_infected_pose("idle",0.0,0.0,0.09)
+		model.apply_infected_pose("attack",0.5,0.0,1.0/60.0)
+		check(model.rise_support==0.0 and model.rise_kneel==0.0 and not model.rise_contact,kind+" attack interrupts recovery support")
+		enemy.position.y = 0.8
+		model.apply_infected_pose("hurt",0.2,0.0,1.0,true)
+		model.apply_infected_pose("idle",0.0,0.0,0.09)
+		model._update_infected_contact(1.0/60.0,"idle",false)
+		check(not model.rise_contact,kind+" airborne recovery never plants hand")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

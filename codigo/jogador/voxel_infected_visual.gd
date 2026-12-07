@@ -30,6 +30,10 @@ var ambient_seed := 0.0
 const OUTFITS := ["utility_jacket","work_shirt","hoodie","vest"]
 var enemy_initialized := false
 var collapse_progress := 0.0
+var rise_support := 0.0
+var rise_kneel := 0.0
+var rise_hand := 0
+var rise_contact := false
 # Presentation-only direction, latched at the beginning of a reaction.
 var impact_travel := Vector3.ZERO
 var impact_direction := Vector3.ZERO
@@ -631,6 +635,8 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 		_clear_pivot()
 		reset_terrain_contact()
 		_reset_palm_contact()
+		if not downed and rise_support>0.001 and state in ["idle","walk","run","crouch_walk"]:
+			_apply_rise_support()
 		return
 	if not actor.is_on_floor():
 		# Replicas receive position snapshots rather than calling move_and_slide().
@@ -650,6 +656,65 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 				return
 			_clear_pivot()
 		_apply_terrain_contact(delta,state)
+
+# During the support portion of getting up, plant a hand only if the floor
+# is within the actual arm reach. Solve in the shoulder parent's local
+# metric to preserve limb lengths for nonuniformly scaled infected.
+func _apply_rise_support() -> void:
+	var center := _ground_probe(actor.global_position)
+	if center.is_empty() or absf(float(center.position.y)-actor.global_position.y)>0.045:
+		return
+	var i := rise_hand
+	var shoulder := shoulders[i]
+	var parent := shoulder.get_parent() as Node3D
+	var wrist := hands[i]
+	var current := wrist.to_global(PALM_CENTER)
+	var root := shoulder.global_position
+	var horizontal := Vector3(current.x-root.x,0,current.z-root.z).limit_length(0.13*scale.y)
+	var at := Vector3(root.x,actor.global_position.y,root.z)+horizontal
+	var hit := _ground_probe(at)
+	if hit.is_empty():
+		return
+	var normal: Vector3 = hit.normal
+	var forward := body.global_basis.z.normalized()
+	forward = (forward-normal*forward.dot(normal)).normalized()
+	var world_palm := Basis(normal.cross(forward).normalized(),-forward,normal)
+	var palm_local := (parent.global_basis.inverse()*world_palm).orthonormalized()
+	var target := parent.to_local(Vector3(hit.position)+normal*0.004)-palm_local*PALM_CENTER
+	var origin := shoulder.position
+	var offset := target-origin
+	var distance := offset.length()
+	if distance>0.339 or distance<0.025:
+		return
+	var direction := offset/distance
+	var pole := parent.to_local(forearms[i].global_position)-origin
+	pole -= direction*pole.dot(direction)
+	if pole.length_squared()<0.000001:
+		pole = Vector3.RIGHT-direction*direction.x
+	if pole.length_squared()<0.000001:
+		return
+	var along := (0.18*0.18-0.16*0.16+distance*distance)/(2.0*distance)
+	var upper := (direction*along+pole.normalized()*sqrt(maxf(0.0,0.18*0.18-along*along))).normalized()
+	var lower := (offset-upper*0.18).normalized()
+	var axis := lower.cross(upper).normalized()
+	var upper_basis := Basis(axis,-upper,axis.cross(-upper))
+	var lower_basis := Basis(axis,-lower,axis.cross(-lower))
+	var original_shoulder := shoulder.basis
+	var original_elbow := forearms[i].basis
+	var original_wrist := wrist.basis
+	var weight := rise_support
+	shoulder.basis = original_shoulder.slerp(upper_basis,weight)
+	forearms[i].basis = original_elbow.slerp(upper_basis.inverse()*lower_basis,weight)
+	wrist.basis = original_wrist.slerp(lower_basis.inverse()*palm_local,weight)
+	# Reject support poses that push the glove through the reference floor.
+	for part: MeshInstance3D in enemy_meshes:
+		if (part.global_transform*part.mesh.get_aabb()).position.y<actor.global_position.y-0.006:
+			shoulder.basis = original_shoulder
+			forearms[i].basis = original_elbow
+			wrist.basis = original_wrist
+			return
+	# Partial blends are reaches, not contacts. Report contact only near floor.
+	rise_contact = absf((wrist.to_global(PALM_CENTER)-Vector3(hit.position)).dot(normal))<0.035
 
 func _reset_palm_contact() -> void:
 	for i in range(2):
@@ -800,6 +865,13 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	collapse_progress = move_toward(collapse_progress,1.0 if downed else 0.0,maxf(delta,0.0)/transition_time)
 	var collapse := smoothstep(0.0,1.0,collapse_progress)
 	var brace := sin(collapse_progress*PI)
+	# Separate getting up from falling: reach first, tuck a knee, then extend.
+	# Keep the existing 0.30 s visual recovery and let an attack take priority.
+	var rising := not downed and not attacking and state!="hurt" and collapse_progress>0.0
+	var rise_phase := 1.0-collapse_progress
+	rise_support = smoothstep(0.04,0.22,rise_phase)*(1.0-smoothstep(0.48,0.77,rise_phase)) if rising else 0.0
+	rise_kneel = smoothstep(0.12,0.40,rise_phase)*(1.0-smoothstep(0.56,0.97,rise_phase)) if rising else 0.0
+	rise_contact = false
 	body.rotation.y = yaw if pivot_active else lerp_angle(body.rotation.y,yaw,blend)
 	body.rotation.x = 0.0
 	body.rotation.z = 0.0
@@ -809,6 +881,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	local_impact = local_impact.normalized()
 	var fall_direction := local_impact if directional else Vector3.RIGHT
 	var fall_axis := Vector3(fall_direction.z,0,-fall_direction.x).normalized()
+	rise_hand = 1 if fall_direction.x>0.15 else 0 if fall_direction.x< -0.15 else (0 if appearance_variant%2==0 else 1)
 	if attacking:
 		# Prepare, accelerate, then follow through; no damage or root-motion changes.
 		windup = smoothstep(0.0,0.43,phase)*(1.0-smoothstep(0.48,impact-0.07,phase))
@@ -838,6 +911,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	if crawler:
 		terrain_lean *= 0.35
 	var torso_pitch := lerpf((0.05 if crawler else lean)+attack_lean+gait_pitch+posture_bias,0.08,collapse)+0.20*brace
+	torso_pitch += rise_kneel*(0.10 if crawler else 0.24)
 	var weight_shift := sway*sway_scale*(1.0-collapse)
 	var inertial := inertia_angles*(1.0-collapse) if not downed and state not in ["attack","hurt"] else Vector3.ZERO
 	var ambient := Vector3.ZERO
@@ -873,7 +947,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	expression += Vector3(ambient.x*-0.006,ambient.y*0.045+pivot_head_lead,ambient.y*0.035)
 	var jaw_limit := 0.72 if special else 0.62
 	jaw.rotation.x = lerpf(jaw.rotation.x,clampf(opening,0.0,jaw_limit),blend)
-	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55-terrain_lean*0.45,blend)
+	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65-rise_kneel*0.13,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55-terrain_lean*0.45,blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
 		var limping := infected_kind == "walker" and side == lead
@@ -934,6 +1008,14 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 			arm = lerpf(arm,-0.24-0.32*i,collapse)-brace*(0.60 if side==brace_side else 0.25)
 			elbow = lerpf(elbow,-0.52,collapse)-0.26*brace
 			spread += 0.22*brace
+		if rising:
+			var primary := i==rise_hand
+			if not crawler:
+				hip -= rise_kneel*(0.43 if primary else 0.24)
+				knee += rise_kneel*(0.62 if primary else 0.36)
+			arm -= rise_support*(0.48 if primary else 0.15)
+			elbow -= rise_support*(0.20 if primary else 0.08)
+			spread += rise_support*(0.19 if primary else 0.07)
 		# Keep the authored joint history separate from last frame's IK solution.
 		gait_hips[i] = lerpf(gait_hips[i],hip,blend)
 		gait_knees[i] = lerpf(gait_knees[i],knee,blend)
