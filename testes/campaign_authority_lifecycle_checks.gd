@@ -27,6 +27,7 @@ func _run() -> void:
 	check(game.checkpoint_path.contains(game.local_identity) and game._new_checkpoint_path("a".repeat(32)) != game._new_checkpoint_path("b".repeat(32)), "independent new campaigns use identity-scoped checkpoint names even in the same second")
 	check(not game._prepare_new_campaign(), "active campaign cannot enter the terminal restart path")
 	check(game.save_campaign(PATH) == OK, "complete authority checkpoint initial creation succeeds")
+	check(FileAccess.file_exists(PATH + game.CHECKPOINT_BACKUP_SUFFIX) and FileAccess.get_file_as_string(PATH) == FileAccess.get_file_as_string(PATH + game.CHECKPOINT_BACKUP_SUFFIX), "first generation creates an exact self-contained recovery copy")
 	var document: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(PATH))
 	check(document.get("model") == "campaign_checkpoint" and document.get("version") == 2 and document.get("campaign") is Dictionary and document.get("authority") is Dictionary and document.get("allies") is Dictionary and not FileAccess.file_exists(PATH + ".host.json"), "one versioned checkpoint contains campaign, allies and private authority in the same atomic generation")
 	if document.get("authority") is Dictionary:
@@ -34,12 +35,35 @@ func _run() -> void:
 		game.combat.magazine = 0
 		check(game.save_campaign(PATH) == OK, "atomic checkpoint replaces an existing complete generation")
 		var previous: String = FileAccess.get_file_as_string(PATH)
+		var backup: String = PATH + game.CHECKPOINT_BACKUP_SUFFIX
+		check(FileAccess.get_file_as_string(backup) == previous, "replacement generation also updates the recovery copy byte for byte")
 		game.session.inventory.ammo = 1
+		DirAccess.remove_absolute(backup)
+		DirAccess.make_dir_absolute(backup)
+		check(game.save_campaign(PATH) != OK and FileAccess.get_file_as_string(PATH) == previous, "blocked recovery target aborts publication without altering the primary checkpoint")
+		DirAccess.remove_absolute(backup)
+		game._write_checkpoint(backup, previous)
 		check(game.save_campaign(PATH.get_base_dir()) != OK and FileAccess.get_file_as_string(PATH) == previous, "actual directory write failure preserves previous complete checkpoint bytes")
 		game.combat.magazine = 99
 		check(game.save_campaign(PATH) == ERR_INVALID_DATA and FileAccess.get_file_as_string(PATH) == previous, "invalid detached authority cannot publish half of a new generation")
 		game.combat.magazine = 0
 		check(game.load_campaign(PATH) == OK and game.session.inventory.ammo == 0 and game.combat.magazine == 0, "exact published target reloads matching campaign and authority without stale generation")
+		var broken := FileAccess.open(PATH, FileAccess.WRITE)
+		broken.store_string("{broken")
+		broken.close()
+		game.session.inventory.ammo = 1
+		game._load_selected(PATH)
+		check(game.session.inventory.ammo == 1 and game.notice_text.contains(".backup.json"), "corrupted primary leaves live progress unchanged and offers explicit recovery")
+		game._load_selected(backup)
+		check(game.session.inventory.ammo == 0 and game.combat.magazine == 0 and game.notice_text.contains("Backup recuperado"), "selected backup restores the exact campaign and private ammunition generation")
+		check(game.checkpoint_path != PATH and game.checkpoint_path != backup and game.checkpoint_path.contains("_recovered_"), "recovery allocates a fresh save target without repointing at either source")
+		check(FileAccess.get_file_as_string(PATH) == "{broken" and FileAccess.get_file_as_string(backup) == previous, "recovery preserves corrupted primary and validated backup bytes for inspection")
+		check(game.save_campaign(backup) == ERR_INVALID_PARAMETER and FileAccess.get_file_as_string(backup) == previous, "explicit save to a recovery filename cannot replace its evidence")
+		game._write_checkpoint(PATH, previous)
+		game._write_checkpoint(backup, "{broken")
+		game.session.inventory.ammo = 1
+		check(game.load_campaign(backup) == ERR_PARSE_ERROR and game.session.inventory.ammo == 1, "corrupted backup also rejects without silently loading another generation")
+		game._write_checkpoint(backup, previous)
 		# A stale legacy sidecar is irrelevant to a self-contained envelope.
 		var stale := FileAccess.open(PATH + ".host.json", FileAccess.WRITE)
 		stale.store_string("{}"); stale.close()
@@ -49,7 +73,7 @@ func _run() -> void:
 	_magazine_lifecycle()
 	await _disconnect_lifecycle()
 	await _permanent_load_guard()
-	for path: String in [PATH, PATH + ".host.json"]:
+	for path: String in [PATH, PATH + ".host.json", PATH + game.CHECKPOINT_BACKUP_SUFFIX]:
 		if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
 	game.free()
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
@@ -107,6 +131,7 @@ func _permanent_load_guard() -> void:
 	record.status = "dead"
 	var own_session = isolated.session
 	check(isolated.load_campaign(path) == ERR_UNAUTHORIZED and isolated.session == own_session and isolated.campaign.players[guest].session.permadead, "earlier checkpoint cannot revive a permanently dead guest in the ongoing party")
+	check(isolated.load_campaign(path + game.CHECKPOINT_BACKUP_SUFFIX) == ERR_UNAUTHORIZED and isolated.session == own_session, "backup recovery obeys the same live permanent-death guard as primary load")
 	isolated.session.permadead = true
 	isolated.session.health = 0.0
 	isolated.local_record().status = "dead"
@@ -127,6 +152,7 @@ func _permanent_load_guard() -> void:
 	check(not isolated._prepare_new_campaign(), "terminal DEV sandbox cannot discard the normal campaign by restarting")
 	isolated.free()
 	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(path + game.CHECKPOINT_BACKUP_SUFFIX)
 	await process_frame
 
 func _magazine_lifecycle() -> void:

@@ -2,6 +2,8 @@ extends "res://codigo/mundo/isometric_world_3d.gd"
 const CampaignSnapshotCodec = preload("res://codigo/sistema/campaign_snapshot_codec.gd")
 const CampaignReplication = preload("res://codigo/sistema/campaign_replication.gd")
 const CampaignIdentity = preload("res://codigo/sistema/campaign_identity.gd")
+const CHECKPOINT_BACKUP_SUFFIX := ".backup.json"
+const CHECKPOINT_MAX_BYTES := 33554432
 ## Integrated presentation of the host-owned campaign. Legacy scenes stay unchanged.
 var seed_override: int = 0
 var automatic_persistence: bool = true
@@ -1630,11 +1632,24 @@ func save_campaign(path: String) -> Error:
 	if candidate.apply_dict(document.campaign) != OK or _validate_private_data(sidecar, candidate) != OK: return ERR_INVALID_DATA
 	var ally_candidate = load("res://codigo/sistema/ally_travel_state.gd").new()
 	if not ally_candidate.from_dict(document.allies, candidate.layout, candidate.players.keys()): return ERR_INVALID_DATA
-	return _write_checkpoint(path, JSON.stringify(document, "", true, true))
+	return _write_checkpoint_pair(path, JSON.stringify(document, "", true, true))
+
+## Publish a verified, self-contained recovery copy before replacing the primary.
+## If the primary write fails, the recovery copy still contains the attempted
+## generation. The caller receives the failure; no automatic rollback occurs.
+func _write_checkpoint_pair(path: String, encoded: String) -> Error:
+	if path.is_empty() or _is_checkpoint_backup(path): return ERR_INVALID_PARAMETER
+	if DirAccess.dir_exists_absolute(path) or encoded.to_utf8_buffer().size() > CHECKPOINT_MAX_BYTES: return ERR_FILE_CANT_WRITE
+	var error: Error = _write_checkpoint(path + CHECKPOINT_BACKUP_SUFFIX, encoded)
+	if error != OK: return error
+	return _write_checkpoint(path, encoded)
+
+func _is_checkpoint_backup(path: String) -> bool:
+	return path.to_lower().ends_with(CHECKPOINT_BACKUP_SUFFIX)
 
 func _write_checkpoint(path: String, encoded: String) -> Error:
 	if path.is_empty(): return ERR_INVALID_PARAMETER
-	if encoded.length() > 33554432 or DirAccess.dir_exists_absolute(path): return ERR_FILE_CANT_WRITE
+	if encoded.to_utf8_buffer().size() > CHECKPOINT_MAX_BYTES or DirAccess.dir_exists_absolute(path): return ERR_FILE_CANT_WRITE
 	# One same-directory engine save-and-swap publishes both halves together.
 	# Do not rename over an existing target: Windows removes that target first.
 	OS.set_use_file_access_save_and_swap(true)
@@ -1723,7 +1738,7 @@ func load_campaign(path: String) -> Error:
 	if path.is_empty(): return ERR_INVALID_PARAMETER
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null: return FileAccess.get_open_error()
-	if file.get_length() > 33554432:
+	if file.get_length() > CHECKPOINT_MAX_BYTES:
 		file.close()
 		return ERR_INVALID_DATA
 	var json := JSON.new()
@@ -1813,13 +1828,23 @@ func load_campaign(path: String) -> Error:
 	environment_stream.layout = campaign.layout
 	_clear_world_props()
 	refresh_stream(true)
-	checkpoint_path = path
+	# A recovered run must not overwrite either the damaged original or the
+	# recovery source. Keep the loaded identity, but allocate a fresh target.
+	if _is_checkpoint_backup(path):
+		checkpoint_path = _new_checkpoint_path(local_identity + "_recovered_" + Crypto.new().generate_random_bytes(8).hex_encode())
+	else:
+		checkpoint_path = path
 	_reset_ally_runtime()
 	return OK
 
 func _load_selected(path: String) -> void:
 	var error: Error = load_campaign(path)
-	_show_notice("Campanha carregada." if error == OK else "Não foi possível carregar: " + error_string(error))
+	if error == OK:
+		_show_notice("Backup recuperado. Próximos saves usam outro arquivo; fontes preservadas." if _is_checkpoint_backup(path) else "Campanha carregada.")
+	elif error in [ERR_PARSE_ERROR, ERR_INVALID_DATA, ERR_FILE_NOT_FOUND] and not _is_checkpoint_backup(path) and FileAccess.file_exists(path + CHECKPOINT_BACKUP_SUFFIX):
+		_show_notice("Checkpoint indisponível. Use F9 e selecione o arquivo .backup.json para recuperar.")
+	else:
+		_show_notice("Não foi possível carregar: " + error_string(error))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
