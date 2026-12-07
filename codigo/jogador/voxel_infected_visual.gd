@@ -29,6 +29,10 @@ var crawl_drag: Array[float] = [0.0,0.0]
 var finger_pivots: Array[Node3D] = []
 var finger_meshes: Array[MeshInstance3D] = []
 var finger_curl: Array[float] = [0.0,0.0]
+var neck_pivot: Node3D
+var look_direction := Vector3.ZERO
+var neck_angles := Vector3.ZERO
+var neck_velocity := Vector3.ZERO
 # World probes inform presentation only; never change collision or root motion.
 var terrain_grade := Vector2.ZERO
 var terrain_step := 0.0
@@ -207,6 +211,10 @@ func _ready() -> void:
 	torso.position -= waist.position
 	for shoulder in shoulders:
 		shoulder_rest.append(shoulder.position)
+	# A cervical pivot carries the existing head and all face attachments.
+	neck_pivot = _joint(torso,"CervicalPivot",head.position)
+	head.reparent(neck_pivot,false)
+	head.position = Vector3.ZERO
 	# Cache node references once; flash never mutates shared mesh materials.
 	for part: MeshInstance3D in find_children("*","MeshInstance3D",true,false):
 		enemy_meshes.append(part)
@@ -420,6 +428,9 @@ func _physics_process(delta: float) -> void:
 	lod_elapsed = 0.0
 	ambient_clock += pose_delta
 	var pose_yaw := _pivot_yaw(state,yaw,pose_delta,downed,tier)
+	# aim_direction is already replicated. It describes heading, not a
+	# guaranteed visible target; never query the player through walls.
+	look_direction = actor.aim_direction if tier==0 else Vector3.ZERO
 	_sample_terrain_preview(state,pose_yaw,pose_delta,downed,tier)
 	# Resolve loose geometry before the pose's low-body clearance calculation.
 	_update_fabric_motion(state,pose_delta,downed,tier,_ambient_wind() if tier==0 else Vector3.ZERO)
@@ -431,6 +442,35 @@ func _physics_process(delta: float) -> void:
 	else:
 		reset_terrain_contact()
 		_reset_palm_contact()
+
+# Anticipate heading changes with a separate cervical joint and damped spring.
+func _update_neck_pose(state: String,alert: String,clock: float,delta: float,downed: bool) -> void:
+	if downed or state in ["attack","hurt"] or collapse_progress>0.0 or clock<0.0:
+		neck_angles = Vector3.ZERO
+		neck_velocity = Vector3.ZERO
+		neck_pivot.rotation = Vector3.ZERO
+		return
+	var desired := Vector3.ZERO
+	if alert in ["investigate","confirm","chase"] and look_direction.is_finite() and look_direction.length_squared()>0.01:
+		var heading := atan2(look_direction.x,look_direction.z)
+		var error := wrapf(heading-body.rotation.y,-PI,PI)
+		var limit := 0.40 if alert=="investigate" or alert=="confirm" else 0.26
+		desired.y = clampf(error,-limit,limit)*0.80
+	# Bounded, seed-dependent inspection motions with a hold between turns.
+	if alert=="idle" or alert=="investigate":
+		var duration := 3.4+ambient_seed*1.6
+		var p := fposmod(clock/duration+ambient_seed,1.0)
+		var envelope := smoothstep(0.08,0.24,p)*(1.0-smoothstep(0.62,0.86,p))
+		var sign := -1.0 if int(floor(clock/duration+ambient_seed))%2==0 else 1.0
+		desired.y += sign*envelope*(0.12 if alert=="idle" else 0.075)
+		desired.x = -0.035*envelope
+		desired.z = sign*0.025*envelope
+	if infected_kind=="crawler":
+		desired *= 0.45
+	var result := _spring(neck_angles,neck_velocity,desired,12.0,delta)
+	neck_angles = result[0]
+	neck_velocity = result[1]
+	neck_pivot.rotation = neck_angles
 
 # The campaign supplies a replicated weather category, not a physical wind
 # vector. Use a modest cosmetic world-space breeze only in its wind condition.
@@ -1223,6 +1263,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		finger_curl[i] = lerpf(finger_curl[i],curl,blend)
 		finger_pivots[i].rotation.x = finger_curl[i]
 	var target_height := lerpf(0.21+0.013*absf(swing) if crawler else reach,0.20,collapse)
+	_update_neck_pose(state,alert,clock,delta,downed)
 	# The joint angles are already blended; applying a second height lag makes boots float or sink.
 	pelvis.position.y = lerpf(pelvis.position.y,target_height,blend) if crawler or collapse_progress > 0.0 else target_height
 	# Bound the actual transformed mesh envelope when lying down or crawling.

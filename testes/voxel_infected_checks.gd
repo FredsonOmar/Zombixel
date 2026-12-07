@@ -1195,5 +1195,49 @@ func _run() -> void:
 						swing_max = maxf(swing_max,hand_rig.finger_curl[i])
 			check(digit_floor>= -0.005 and swing_max>0.20 and planted_max<0.16,"crawler fingers open during support and clear floor throughout cycle")
 			print("DIGIT CLEARANCE ",JSON.stringify({"min_m":digit_floor,"support_max_deg":rad_to_deg(planted_max),"swing_max_deg":rad_to_deg(swing_max)}))
+	# Heading anticipation uses replicated data only; no extra perception ray.
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"cervical-"+kind)
+		var neck_replica := make_enemy(group,kind,"cervical-"+kind)
+		var neck_rig = enemy.voxel_visual
+		var remote_rig = neck_replica.voxel_visual
+		enemy.position = Vector3(100,0,100)
+		neck_replica.position = enemy.position
+		var origin: Vector3 = enemy.position
+		check(neck_rig.head.get_parent()==neck_rig.neck_pivot and neck_rig.neck_pivot.get_parent()==neck_rig.torso,kind+" cervical pivot carries existing head")
+		enemy.alert_state = "confirm"
+		enemy.aim_direction = Vector3.RIGHT
+		Codec.apply_enemy_snapshot(neck_replica,Codec.enemy_snapshot(enemy))
+		neck_rig.look_direction = enemy.aim_direction
+		remote_rig.look_direction = neck_replica.aim_direction
+		neck_rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0,false,"confirm",0.0)
+		var first_turn: float = neck_rig.neck_angles.y
+		var max_turn := 0.0
+		for tick in range(60):
+			neck_rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0,false,"confirm",0.0)
+			remote_rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0,false,"confirm",0.0)
+			max_turn = maxf(max_turn,neck_rig.neck_angles.y)
+		check(first_turn>0.0 and first_turn<0.025 and max_turn>0.12 and max_turn<0.33,kind+" neck gradually anticipates heading to right")
+		check(neck_rig.neck_angles.distance_to(remote_rig.neck_angles)<0.0001,kind+" replicated heading yields matching cervical pose")
+		neck_rig.look_direction = Vector3.LEFT
+		for tick in range(60):
+			neck_rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0,false,"confirm",0.0)
+		check(neck_rig.neck_angles.y< -0.12 and neck_rig.neck_angles.y> -0.33,kind+" leftward heading reverses cervical rotation")
+		neck_rig.look_direction = Vector3.ZERO
+		var scan_min := 0.0
+		var scan_max := 0.0
+		var max_step := 0.0
+		var previous_angle: Vector3 = neck_rig.neck_angles
+		for tick in range(720):
+			neck_rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0,false,"idle",float(tick)/60.0)
+			if tick>60:
+				scan_min = minf(scan_min,neck_rig.neck_angles.y)
+				scan_max = maxf(scan_max,neck_rig.neck_angles.y)
+				max_step = maxf(max_step,neck_rig.neck_angles.distance_to(previous_angle))
+			previous_angle = neck_rig.neck_angles
+		check(scan_min< -0.035 and scan_max>0.035 and max_step<0.015,kind+" idle inspection scans both ways without abrupt rotation")
+		neck_rig.apply_infected_pose("attack",0.5,0.0,1.0,false,"chase",0.0)
+		check(neck_rig.neck_angles==Vector3.ZERO and neck_rig.neck_velocity==Vector3.ZERO and enemy.position.is_equal_approx(origin),kind+" combat clears inspection without root motion")
+		print("CERVICAL BENCHMARK ",JSON.stringify({"kind":kind,"heading_peak_deg":rad_to_deg(max_turn),"scan_range_deg":rad_to_deg(scan_max-scan_min),"max_scan_step_deg":rad_to_deg(max_step)}))
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
