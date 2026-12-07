@@ -38,6 +38,7 @@ var ground_reuse := true
 var slide_motion := false
 var ground_physics := true
 var ground_edge_guard := false
+var ground_box := true
 var physical_floor_ticks := 0
 var demotion_ground_error := 0.0
 var demotion_ground_max := 0.0
@@ -69,6 +70,7 @@ func _ready() -> void:
 	slide_motion = OS.get_cmdline_user_args().has("--motion-slide")
 	ground_physics = not OS.get_cmdline_user_args().has("--motion-ground-no-physics")
 	ground_edge_guard = OS.get_cmdline_user_args().has("--motion-ground-edge-guard")
+	ground_box = not OS.get_cmdline_user_args().has("--motion-ground-no-box")
 	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
 	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
@@ -79,6 +81,8 @@ func _build_stage() -> void:
 	super._build_stage()
 	for child in get_children():
 		if child is StaticBody3D:
+			# This isolated test ramp has no obstacles on its top face.
+			child.set_meta(&"visual_clear_top",true)
 			child.rotation.z = atan(SLOPE)
 			child.position.y = -0.1/cos(child.rotation.z)
 			break
@@ -245,6 +249,8 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.crowd_ground_reuse_enabled = ground_reuse
 		enemy.voxel_visual.crowd_ground_physics_enabled = ground_physics
 		enemy.voxel_visual.crowd_ground_edge_guard_enabled = ground_edge_guard
+		enemy.voxel_visual.crowd_ground_box_enabled = ground_box
+		enemy.voxel_visual.crowd_ground_box_accepts = 0
 		enemy.voxel_visual.crowd_ground_edge_probes = 0
 		enemy.voxel_visual.crowd_ground_edge_rejections = 0
 		enemy.voxel_visual.crowd_ground_physics_reuses = 0
@@ -409,6 +415,11 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	result["slide_motion"] = slide_motion
 	result["ground_physics"] = ground_physics
 	result["ground_edge_guard"] = ground_edge_guard
+	result["ground_box"] = ground_box
+	var box_accepts := 0
+	for enemy in moving_actors:
+		box_accepts += int(enemy.voxel_visual.crowd_ground_box_accepts)
+	result["ground_box_accepts"] = box_accepts
 	var edge_probes := 0
 	var edge_rejections := 0
 	for enemy in moving_actors:

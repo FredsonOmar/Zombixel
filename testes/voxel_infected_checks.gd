@@ -37,8 +37,10 @@ func lowest_mesh(rig: Node3D) -> float:
 		lowest = minf(lowest,bounds.position.y)
 	return lowest-rig.global_position.y
 
-func make_ground(parent: Node3D, at: Vector3, dimensions: Vector3, pitch: float=0.0) -> void:
+func make_ground(parent: Node3D, at: Vector3, dimensions: Vector3, pitch: float=0.0,clear_top: bool=false) -> void:
 	var ground := StaticBody3D.new()
+	if clear_top:
+		ground.set_meta(&"visual_clear_top",true)
 	var collision := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = dimensions
@@ -1756,7 +1758,7 @@ func _run() -> void:
 	check(priority_count==24 and dense_smooth_end-dense_smooth_start>300 and dense_smooth_end-dense_smooth_start<=24*60 and crawler_smooth_end==crawler_smooth_start,"dense callbacks limit interpolation to priority upright upper bodies and never crawler support arms")
 	print("DENSE SMOOTHING ",JSON.stringify({"actors":120,"dense":dense_count,"priority":priority_count,"upright_interpolations":dense_smooth_end-dense_smooth_start,"crawler_interpolations":crawler_smooth_end-crawler_smooth_start}))
 	# Isolated ramp with a raised landing on one side and a void on the other.
-	make_ground(group,Vector3(-20,-0.10*cos(pitch),-0.10*sin(pitch)),Vector3(3,0.20,3),pitch)
+	make_ground(group,Vector3(-20,-0.10*cos(pitch),-0.10*sin(pitch)),Vector3(3,0.20,3),pitch,true)
 	make_ground(group,Vector3(-17.5,-0.02,0),Vector3(2,0.20,3))
 	await physics_frame
 	await physics_frame
@@ -1974,6 +1976,24 @@ func _run() -> void:
 		# Verify the effective support normal, rather than assuming every
 		# nearby collider is an extension of the center ray's plane.
 		crowd_rig.crowd_ground_edge_guard_enabled = true
+		crowd_enemy.position = Vector3(10,0.005,0)
+		await physics_frame
+		crowd_enemy.velocity = Vector3(0,-1,0)
+		crowd_enemy.move_and_slide()
+		crowd_enemy._record_visual_floor_contact()
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(not is_instance_valid(crowd_enemy.visual_floor_shape),crowd_kind+" untagged ramp never certifies unobstructed top")
+		crowd_enemy.position = Vector3(-20,0.005,0)
+		await physics_frame
+		crowd_enemy.velocity = Vector3(0,-1,0)
+		crowd_enemy.move_and_slide()
+		crowd_enemy._record_visual_floor_contact()
+		var box_accepts_before: int = crowd_rig.crowd_ground_box_accepts
+		var box_rays_before: int = crowd_rig.crowd_ground_edge_probes
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(is_instance_valid(crowd_enemy.visual_floor_shape) and crowd_rig.crowd_ground_box_accepts==box_accepts_before+1 and crowd_rig.crowd_ground_edge_probes==box_rays_before and crowd_rig.crowd_ground_cache_normal.dot(slope_normal)>0.999,crowd_kind+" certified box interior avoids all four edge rays")
+		var radius := 0.55 if crowd_kind=="crawler" else 0.30
+		check(not crowd_rig._crowd_box_interior(Vector3(-21.42,0,0),slope_normal,radius) and not crowd_rig._crowd_box_interior(Vector3(-18.58,0,0),slope_normal,radius),crowd_kind+" certified box rejects both face margins")
 		crowd_enemy.position = Vector3(-20,0,0)
 		crowd_rig._update_crowd_ground(1.0/60.0)
 		check(crowd_rig.crowd_ground_edge_planar and crowd_rig.crowd_ground_cache_normal.dot(slope_normal)>0.999,crowd_kind+" interior ramp retains planar support")

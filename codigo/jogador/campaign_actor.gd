@@ -26,11 +26,13 @@ var voxel_visual: Node3D
 var visual_floor_tick := -1
 var visual_floor_position := Vector3.ZERO
 var visual_floor_normal := Vector3.ZERO
+var visual_floor_shape: CollisionShape3D
 
 func _record_visual_floor_contact() -> void:
 	visual_floor_tick = -1
 	visual_floor_position = global_position
 	visual_floor_normal = Vector3.ZERO
+	visual_floor_shape = null
 	if not is_on_floor():
 		visual_floor_tick = Engine.get_physics_frames()
 		return
@@ -43,6 +45,10 @@ func _record_visual_floor_contact() -> void:
 			var collider := slide.get_collider(j) as CollisionObject3D
 			if is_instance_valid(collider) and (collider.collision_layer&1)!=0 and slide.get_normal(j).dot(normal)>0.9999:
 				visual_floor_normal = normal
+				# Explicit opt-in: the level author certifies an unobstructed
+				# top face. Untagged geometry always uses the ray fallback.
+				if collider is StaticBody3D and collider.get_meta(&"visual_clear_top",false)==true:
+					visual_floor_shape = slide.get_collider_shape(j) as CollisionShape3D
 				visual_floor_tick = Engine.get_physics_frames()
 				return
 var legacy_infected_extras: Array[Sprite3D] = []

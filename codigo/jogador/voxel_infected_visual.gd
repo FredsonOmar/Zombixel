@@ -149,6 +149,8 @@ var crowd_ground_pruned := true
 var crowd_ground_reuse_enabled := true
 var crowd_ground_physics_enabled := true
 var crowd_ground_edge_guard_enabled := false
+var crowd_ground_box_enabled := true
+var crowd_ground_box_accepts := 0
 var crowd_ground_edge_valid := false
 var crowd_ground_edge_planar := false
 var crowd_ground_edge_origin := Vector3.ZERO
@@ -910,10 +912,41 @@ func _crowd_ground_height(mesh: ArrayMesh,normal: Vector3) -> float:
 	var limit := 0.18 if infected_kind=="crawler" else 0.12
 	return flat+clampf(0.003-minimum-flat,-limit,limit)
 
+# A level-author-certified unobstructed box top can prove that the
+# entire sampled disk lies within a planar face. Never infer this
+# property from an arbitrary collider's AABB or mesh bounds.
+func _crowd_box_interior(origin: Vector3,normal: Vector3,radius: float) -> bool:
+	if not crowd_ground_box_enabled or not crowd_ground_from_physics:
+		return false
+	var shape_node: CollisionShape3D = actor.visual_floor_shape
+	if not is_instance_valid(shape_node) or shape_node.disabled or not shape_node.shape is BoxShape3D:
+		return false
+	var transform := shape_node.global_transform
+	var local_normal := transform.basis.y.normalized()
+	if local_normal.dot(normal)<0.99999:
+		return false
+	var half: Vector3 = shape_node.shape.size*0.5
+	# Project the center onto the top plane along world vertical, as
+	# in the original neighborhood rays.
+	var projected := origin-Vector3.UP*(normal.dot(origin-transform.origin-transform.basis.y*half.y)/normal.y)
+	var inv := transform.basis.inverse()
+	var local := inv*(projected-transform.origin)
+	# Bound the projected horizontal disk via the two inverse rows.
+	var dx := inv*(Vector3.RIGHT-Vector3.UP*normal.x/normal.y)
+	var dz := inv*(Vector3.BACK-Vector3.UP*normal.z/normal.y)
+	var margin_x := radius*Vector2(dx.x,dz.x).length()+0.005
+	var margin_z := radius*Vector2(dx.z,dz.z).length()+0.005
+	return absf(normal.dot(projected-origin))<=0.045 and absf(local.x)+margin_x<half.x and absf(local.z)+margin_z<half.z
+
 # Conservative four-point neighborhood check. This rejects extrapolation
 # of a sloped plane at sampled discontinuities; it is not per-foot IK.
 func _crowd_guard_ground(origin: Vector3,normal: Vector3,delta: float) -> Vector3:
 	if not crowd_ground_edge_guard_enabled or normal.y>=0.99999:
+		crowd_ground_edge_valid = false
+		return normal
+	var radius := 0.55 if infected_kind=="crawler" else 0.30
+	if _crowd_box_interior(origin,normal,radius):
+		crowd_ground_box_accepts += 1
 		crowd_ground_edge_valid = false
 		return normal
 	crowd_ground_edge_elapsed += maxf(delta,0.0)
@@ -923,7 +956,6 @@ func _crowd_guard_ground(origin: Vector3,normal: Vector3,delta: float) -> Vector
 		crowd_ground_edge_origin = origin
 		crowd_ground_edge_normal = normal
 		crowd_ground_edge_planar = true
-		var radius := 0.55 if infected_kind=="crawler" else 0.30
 		var low := INF
 		var high := -INF
 		for direction in [Vector3.RIGHT,Vector3.LEFT,Vector3.FORWARD,Vector3.BACK]:
