@@ -1,0 +1,91 @@
+extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
+## Experimental adapter: water only, existing streamed ground and collision are retained.
+const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v30.gdshader")
+var overlays: Dictionary = {}
+var wet_mat: ShaderMaterial
+
+func setup(model: RefCounted) -> void:
+	super.setup(model)
+	position = Vector3(grid.origin.x, 0.0, grid.origin.y)
+	water_mat.shader = OPTICS
+	water_mat.set_shader_parameter("state_field", texture)
+	water_mat.set_shader_parameter("grid_size", Vector2(grid.size))
+	water_mat.render_priority = 1
+	wet_mat = ShaderMaterial.new()
+	wet_mat.shader = WET
+	wet_mat.set_shader_parameter("state_field", texture)
+	wet_mat.set_shader_parameter("field_origin", grid.origin)
+	wet_mat.set_shader_parameter("field_extent", Vector2(grid.size) * grid.DX)
+
+func sync(stream_chunks: Dictionary) -> void:
+	var wanted: Array = []
+	for key in grid.chunk_cells.keys():
+		if stream_chunks.has(key):
+			wanted.append(key)
+	for key in overlays.keys():
+		var previous: Dictionary = overlays[key]
+		if not wanted.has(key) or not is_instance_valid(previous.chunk) or previous.chunk != stream_chunks[key]:
+			_restore_overlay(key)
+	set_resident(wanted)
+	for key in wanted:
+		if overlays.has(key):
+			continue
+		var chunk: Node3D = stream_chunks[key]
+		var surfaces: Array = []
+		for node in chunk.get_children():
+			if node is MeshInstance3D and (node.name == "Terrain" or node.has_meta("flood_road_surface")) and node.material_overlay == null:
+				# Only terrain and non-colliding road meshes directly under the chunk.
+				surfaces.append(node)
+				node.material_overlay = wet_mat
+		overlays[key] = {"chunk": chunk, "surfaces": surfaces}
+	refresh_field()
+
+func _restore_overlay(key: Vector2i) -> void:
+	var previous: Dictionary = overlays[key]
+	for node in previous.surfaces:
+		if is_instance_valid(node) and node.material_overlay == wet_mat:
+			node.material_overlay = null
+	overlays.erase(key)
+
+func _exit_tree() -> void:
+	for key in overlays.keys():
+		_restore_overlay(key)
+
+func _build_chunk(key: Vector2i) -> void:
+	var holder := Node3D.new()
+	holder.name = "FloodPatch_%d_%d" % [key.x, key.y]
+	add_child(holder)
+	chunks[key] = holder
+	var window := Rect2(grid.origin, Vector2(grid.size) * grid.DX)
+	var patch := window.intersection(Rect2(Vector2(key) * grid.layout.CHUNK, Vector2.ONE * grid.layout.CHUNK))
+	var water := MeshInstance3D.new()
+	water.name = "FloodSurface"
+	water.mesh = _mesh(patch, true)
+	water.material_override = water_mat
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Vertices are displaced by the GPU; expand the culling bounds vertically.
+	var bounds: AABB = water.mesh.get_aabb()
+	var minimum := 0.0
+	var maximum := 0.0
+	for i in grid.bed.size():
+		minimum = minf(minimum, grid.bed[i])
+		maximum = maxf(maximum, grid.bed[i])
+	bounds.position.y = minimum - 0.05
+	bounds.size.y = maximum - minimum + 1.0
+	water.custom_aabb = bounds
+	holder.add_child(water)
+
+func refresh_field() -> void:
+	super.refresh_field()
+	# A deep injected volume must not be clipped by the original dry mesh AABB.
+	if chunks.is_empty():
+		return
+	var highest := 0.0
+	for i in grid.water.size():
+		highest = maxf(highest, grid.bed[i] + grid.water[i] / grid.AREA)
+	for holder in chunks.values():
+		var water := holder.get_node("FloodSurface") as MeshInstance3D
+		var bounds := water.custom_aabb
+		bounds.size.y = maxf(bounds.size.y, highest - bounds.position.y + 0.1)
+		water.custom_aabb = bounds

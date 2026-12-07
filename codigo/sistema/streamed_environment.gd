@@ -15,6 +15,10 @@ const LandmarkManifest = preload("res://codigo/mundo/landmark_manifest.gd")
 const StreamedMaterials = preload("res://codigo/mundo/streamed_materials.gd")
 const DadosPassarela = preload("res://dados/mundo/passarela_metalica.gd")
 
+const FloodGrid = preload("res://cenas/prototipos/agua/campaign_flood_grid.gd")
+const FloodAdapter = preload("res://cenas/prototipos/agua/campaign_flood_stream_adapter.gd")
+var flood_grid: RefCounted
+var flood_renderer: Node3D
 var layout: RefCounted
 var focus: Vector3 = Vector3.ZERO
 var chunks: Dictionary = {}
@@ -30,6 +34,39 @@ var _shrub_model = ShrubModel.new()
 var _shrub_clock: float = 0.0
 var _landmark_scenes: Dictionary = {}
 var _pending_landmark_paths: Dictionary = {}
+
+## Explicit opt-in for a bounded land-only hydraulic experiment.
+## Existing campaign water, saves and networking remain untouched.
+func enable_local_flood(at: Vector2, dimensions: Vector2i) -> bool:
+	if layout == null or not at.is_finite() or dimensions.x <= 0 or dimensions.y <= 0 or dimensions.x > 16384 or dimensions.y > 16384 or dimensions.x * dimensions.y > 16384:
+		return false
+	if not at.is_equal_approx((at / FloodGrid.DX).round() * FloodGrid.DX):
+		return false
+	var area := Rect2(at, Vector2(dimensions) * FloodGrid.DX)
+	if not layout.bounds.encloses(area):
+		return false
+	for body: Dictionary in layout.water:
+		if body.rect.intersects(area):
+			return false
+	disable_local_flood()
+	flood_grid = FloodGrid.new(layout, at, dimensions)
+	flood_renderer = FloodAdapter.new()
+	add_child(flood_renderer)
+	flood_renderer.setup(flood_grid)
+	flood_renderer.sync(chunks)
+	return true
+
+func disable_local_flood() -> void:
+	if is_instance_valid(flood_renderer):
+		flood_renderer.free()
+	flood_renderer = null
+	flood_grid = null
+
+func advance_local_flood(delta: float) -> void:
+	if flood_grid == null or not is_finite(delta) or delta <= 0.0:
+		return
+	flood_grid.advance(delta)
+	flood_renderer.refresh_field()
 
 func _exit_tree() -> void:
 	# Godot keeps a reference for each request until load_threaded_get consumes it.
@@ -61,6 +98,8 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 		return
 	if _materials.is_empty():
 		_materials = StreamedMaterials.create()
+	if flood_grid != null and flood_grid.layout != layout:
+		disable_local_flood()
 	force = force or _seed != int(layout.seed_value) or _source != layout.get_instance_id()
 	_seed = int(layout.seed_value)
 	_source = layout.get_instance_id()
@@ -103,6 +142,8 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 	for key: Vector2i in wanted:
 		if not chunks.has(key):
 			_build_chunk(key)
+	if is_instance_valid(flood_renderer):
+		flood_renderer.sync(chunks)
 	_update_cutaways()
 
 func _mesh(parent: Node3D, label: String, mesh: Mesh, at: Vector3, material: Material) -> MeshInstance3D:
@@ -152,7 +193,8 @@ func _build_chunk(key: Vector2i) -> void:
 		var clipped: Rect2 = road_rect.intersection(rect)
 		if clipped.has_area():
 			var material: Material = _materials.shallow if road.get("type", "road") == "trail" else _materials.asphalt
-			_rect_box(chunk, "Road", clipped, 0.006, 0.012, material, false)
+			var road_mesh := _rect_box(chunk, "Road", clipped, 0.006, 0.012, material, false)
+			road_mesh.set_meta("flood_road_surface", true)
 	_water_and_cliffs(chunk, rect)
 	for building: Dictionary in layout.chunk_data(key).buildings:
 		_build_building(chunk, building)
