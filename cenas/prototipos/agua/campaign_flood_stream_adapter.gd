@@ -21,6 +21,74 @@ const CONTACT_MESH:=preload("res://cenas/prototipos/agua/campaign_flood_contact_
 var contact_detail_enabled:=true
 var contact_detail_region:=Rect2i()
 var contact_detail_locked:=false
+var rain_detail_enabled:=true
+var rain_detail_active:=false
+var rain_detail_region:=Rect2i()
+var detail_builds:=0
+var detail_cache_hits:=0
+var rain_detail_retry:=0
+
+# Select a single bounded wet/exposed region. Stable for the storm, rather
+# than following every drop or moving the tessellation every frame.
+func choose_rain_detail() -> Rect2i:
+	var best_score:=0
+	var best:=Rect2i()
+	var span:=Vector2i(mini(16,grid.size.x),mini(16,grid.size.y))
+	var end:=Vector2i(grid.size)-span
+	var xs: Array[int]=[]
+	var zs: Array[int]=[]
+	for x in range(0,end.x+1,8): xs.append(x)
+	for z in range(0,end.y+1,8): zs.append(z)
+	if xs.back()!=end.x: xs.append(end.x)
+	if zs.back()!=end.y: zs.append(end.y)
+	for z in zs:
+		for x in xs:
+			var score:=0
+			for dz in span.y:
+				for dx in span.x:
+					var i: int=(z+dz)*grid.size.x+x+dx
+					if grid.solid[i]==0 and grid.rain_exposed[i]!=0 and grid.water[i]>0.035*grid.AREA:
+						score+=1
+			if score>best_score:
+				best_score=score
+				best=Rect2i(Vector2i(x,z)*2,span*2)
+	return best
+
+func update_rain_detail() -> void:
+	var rate: float=grid.rain_rate if grid.weather_surface else 0.0
+	if not rain_detail_enabled or rate<15.0:
+		rain_detail_retry=0
+		if rain_detail_active:
+			rain_detail_active=false
+			rain_detail_region=Rect2i()
+			if not contact_detail_locked: set_contact_detail(Rect2i())
+		return
+	if chunks.is_empty(): return
+	if not rain_detail_active and rate>=35.0:
+		if rain_detail_retry>0:
+			rain_detail_retry-=1
+			return
+		rain_detail_retry=5
+		rain_detail_region=choose_rain_detail()
+		rain_detail_active=rain_detail_region.has_area()
+	if rain_detail_active and not contact_detail_locked:
+		set_contact_detail(rain_detail_region)
+
+func detail_mesh(water: MeshInstance3D,patch: Rect2,region: Rect2i) -> ArrayMesh:
+	var base: ArrayMesh=water.get_meta("base_mesh")
+	if not region.has_area(): return base
+	var cache: Dictionary=water.get_meta("detail_cache",{})
+	if cache.has(region):
+		detail_cache_hits+=1
+		return cache[region]
+	var mesh:=CONTACT_MESH.build(base,patch,grid.origin,Vector2(grid.size)*grid.DX,region)
+	if mesh!=base:
+		detail_builds+=1
+		# Two variants per resident patch; base is retained separately.
+		if cache.size()>=2: cache.erase(cache.keys()[0])
+		cache[region]=mesh
+		water.set_meta("detail_cache",cache)
+	return mesh
 
 func patch_rect(key: Vector2i) -> Rect2:
 	return Rect2(grid.origin,Vector2(grid.size)*grid.DX).intersection(Rect2(Vector2(key)*grid.layout.CHUNK,Vector2.ONE*grid.layout.CHUNK))
@@ -31,17 +99,17 @@ func set_contact_detail(region: Rect2i) -> void:
 	for key in chunks:
 		var water: MeshInstance3D=chunks[key].get_node("FloodSurface")
 		var patch:=patch_rect(key)
-		var base: ArrayMesh=water.get_meta("base_mesh")
-		water.mesh=CONTACT_MESH.build(base,patch,grid.origin,Vector2(grid.size)*grid.DX,region) if region.has_area() else base
+		water.mesh=detail_mesh(water,patch,region)
 
 func update_contact_detail() -> void:
 	if not contact_detail_enabled:
 		contact_detail_locked=false
-		set_contact_detail(Rect2i())
+		set_contact_detail(rain_detail_region if rain_detail_active else Rect2i())
 		return
 	var count: int=water_mat.get_shader_parameter("contact_count")
 	if count==0:
 		contact_detail_locked=false
+		if rain_detail_active: set_contact_detail(rain_detail_region)
 		return
 	if contact_detail_locked: return
 	var event:=Vector4.ZERO
@@ -269,7 +337,7 @@ func _build_chunk(key: Vector2i) -> void:
 	water.name = "FloodSurface"
 	var base:=_mesh(patch,true)
 	water.set_meta("base_mesh",base)
-	water.mesh=CONTACT_MESH.build(base,patch,grid.origin,Vector2(grid.size)*grid.DX,contact_detail_region) if contact_detail_region.has_area() else base
+	water.mesh=detail_mesh(water,patch,contact_detail_region)
 	water.material_override = water_mat
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Vertices are displaced by the GPU; expand the culling bounds vertically.
@@ -312,6 +380,7 @@ func refresh_field() -> void:
 			soil_texture.update(soil_image)
 	if rain_material!=null:
 		_sync_rain()
+		update_rain_detail()
 	# A deep injected volume must not be clipped by the original dry mesh AABB.
 	if chunks.is_empty():
 		return
