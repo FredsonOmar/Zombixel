@@ -1577,5 +1577,63 @@ func _run() -> void:
 	print("PROJECTION TIMING ",JSON.stringify({"samples":32768,"brute_us":brute_us,"fast_us":fast_us}))
 	check(projection_bounds_ok and projection_error<0.000001,"analytic palm projection matches eight-corner reference across 2048 transformed bounds")
 	print("PROJECTION BENCHMARK ",JSON.stringify({"samples":2048,"max_error_m":projection_error,"previous_corners_per_mesh":8,"new_corners_per_mesh":1}))
+	# Exercise budget scheduling through actual physics callbacks.
+	var budget_rigs: Array[Node3D] = []
+	for i in range(80):
+		var budget_actor := horde[i]
+		budget_actor.position = middle+Vector3(float(i%9-4)*0.65,0,float(i/9-4)*0.65)
+		budget_actor.sprite.play("walk_south")
+		budget_actor.voxel_visual.set_physics_process(true)
+		budget_rigs.append(budget_actor.voxel_visual)
+	for tick in range(12):
+		await physics_frame
+	var protected: Array[Node3D] = []
+	var throttled: Array[Node3D] = []
+	var budget_start: Dictionary = {}
+	for budget_rig in budget_rigs:
+		budget_start[budget_rig] = budget_rig.body_pose_updates
+		if budget_rig.budget_interval==1:
+			protected.append(budget_rig)
+		else:
+			throttled.append(budget_rig)
+	var budget_max_gap := 0.0
+	for tick in range(60):
+		await physics_frame
+		for budget_rig in budget_rigs:
+			budget_max_gap = maxf(budget_max_gap,budget_rig.lod_elapsed)
+	var budget_full_ok := protected.size()==12
+	var budget_reduced_ok := throttled.size()==68
+	var budget_evaluations := 0
+	for budget_rig in budget_rigs:
+		var evaluations: int = budget_rig.body_pose_updates-int(budget_start[budget_rig])
+		budget_evaluations += evaluations
+		if protected.has(budget_rig):
+			budget_full_ok = budget_full_ok and evaluations==60
+		else:
+			budget_reduced_ok = budget_reduced_ok and evaluations>=14 and evaluations<=17 and not budget_rig.coarse_detail_active
+	check(budget_full_ok,"budget protects twelve central rigs at full update rate")
+	check(budget_reduced_ok and budget_max_gap<0.07 and budget_evaluations<1900,"dense visible horde staggers poses without coarse geometry or starvation")
+	var urgent_rig := throttled[0]
+	var urgent_actor: CharacterBody3D = urgent_rig.actor
+	urgent_actor.sprite.play("attack_south")
+	urgent_actor.attack_time = 0.6
+	var urgent_start: int = urgent_rig.body_pose_updates
+	for tick in range(6):
+		await physics_frame
+	check(urgent_rig.body_pose_updates-urgent_start==6,"visible attack bypasses animation budget")
+	urgent_actor.active = false
+	urgent_actor.sprite.play("idle_south")
+	await physics_frame
+	check(urgent_rig.collapse_progress>0.0 and urgent_rig.lod_elapsed==0.0,"visible collapse starts immediately")
+	for budget_rig in budget_rigs:
+		budget_rig.set_physics_process(false)
+	urgent_actor.active = true
+	urgent_actor.position = middle
+	urgent_rig.set_physics_process(true)
+	for tick in range(24):
+		await physics_frame
+	check(urgent_rig.budget_interval==1,"budget recovers full quality when active horde shrinks")
+	urgent_rig.set_physics_process(false)
+	print("POSE BUDGET ",JSON.stringify({"actors":80,"ticks":60,"protected":protected.size(),"throttled":throttled.size(),"updates":budget_evaluations,"baseline":4800,"max_gap_s":budget_max_gap}))
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

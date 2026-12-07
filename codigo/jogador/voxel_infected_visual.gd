@@ -85,6 +85,17 @@ var impact_direction := Vector3.ZERO
 var impact_latched := false
 # Orthographic framing: preserve every on-screen silhouette, not just nearby actors.
 var animation_lod := 0
+# Budget applies only to presentation, never the gameplay physics clock.
+const BUDGET_GROUP := &"voxel_infected_pose_budget"
+const BUDGET_STAMP := &"_voxel_infected_budget_stamp"
+const BUDGET_PROTECTED := 12
+const BUDGET_OTHER_PER_TICK := 20
+const BUDGET_MAX_INTERVAL := 6
+var animation_budget_enabled := true
+var budget_interval := 1
+var budget_slot := 0
+var budget_previous_interval := 1
+var body_pose_updates := 0
 var lod_elapsed := 0.0
 var lod_ticks := 0
 # Count actual detailed pose evaluations for the headless workload check.
@@ -117,6 +128,7 @@ const PALETTES := {
 }
 
 func _ready() -> void:
+	add_to_group(BUDGET_GROUP)
 	if not PALETTES.has(infected_kind):
 		infected_kind = "walker"
 	appearance_variant = posmod(appearance_variant,3)
@@ -526,7 +538,9 @@ func _physics_process(delta: float) -> void:
 	_update_stride_scale(state,delta,downed)
 	# Hit feedback is never throttled, including off-screen damage and death.
 	set_hit_flash(sprite.modulate.r>0.95 and sprite.modulate.g<0.7)
-	var tier := _camera_animation_lod(get_viewport().get_camera_3d())
+	var camera := get_viewport().get_camera_3d()
+	var tier := _camera_animation_lod(camera)
+	_refresh_animation_budget(camera)
 	var alert: String = actor.alert_state
 	var changed := not lod_started or tier!=animation_lod or state!=lod_previous_state or downed!=lod_previous_downed or alert!=lod_previous_alert
 	lod_previous_alert = alert
@@ -539,11 +553,21 @@ func _physics_process(delta: float) -> void:
 	lod_previous_downed = downed
 	lod_elapsed += maxf(delta,0.0)
 	lod_ticks += 1
-	# Reduce work only outside the viewport. Stagger phases by stable actor id.
+	# Preserve the original offscreen schedule. Within the near guard band,
+	# stagger less important actors when the number of visible rigs is high.
 	var interval := 1 if tier==0 else 2 if tier==1 else 4
 	var slot := posmod(int(str(actor.get_meta("id","")).hash()),interval)
-	if not changed and interval>1 and (lod_ticks+slot)%interval!=0:
+	var schedule_tick := lod_ticks
+	if tier==0 and animation_budget_enabled and is_physics_processing() and is_instance_valid(camera):
+		var urgent := state in ["attack","hurt"] or pivot_active or (downed and collapse_progress<1.0) or (not downed and collapse_progress>0.0)
+		interval = 1 if urgent else budget_interval
+		slot = budget_slot
+		schedule_tick = Engine.get_physics_frames()
+		changed = changed or interval<budget_previous_interval or lod_elapsed>=maxf(delta,0.0)*interval
+	budget_previous_interval = interval
+	if not changed and interval>1 and (schedule_tick+slot)%interval!=0:
 		return
+	body_pose_updates += 1
 	var pose_delta := lod_elapsed
 	lod_elapsed = 0.0
 	ambient_clock += pose_delta
@@ -567,6 +591,43 @@ func _physics_process(delta: float) -> void:
 		reset_terrain_contact()
 		_reset_palm_contact()
 	_end_contact_probes()
+
+# One viewport-local ranking per six physics ticks, not one sort per rig.
+# The viewport owns the timestamp, so unloading a scene cannot retain rigs.
+func _refresh_animation_budget(camera: Camera3D) -> void:
+	if not animation_budget_enabled or not is_physics_processing() or not is_instance_valid(camera):
+		budget_interval = 1
+		budget_slot = 0
+		return
+	var viewport := get_viewport()
+	var tick := Engine.get_physics_frames()
+	var stamp: int = viewport.get_meta(BUDGET_STAMP,-100)
+	var camera_id := camera.get_instance_id()
+	if tick-stamp<6 and viewport.get_meta(&"_voxel_budget_camera",0)==camera_id:
+		return
+	viewport.set_meta(BUDGET_STAMP,tick)
+	viewport.set_meta(&"_voxel_budget_camera",camera_id)
+	var ranked: Array = []
+	var center := viewport.get_visible_rect().get_center()
+	for candidate in get_tree().get_nodes_in_group(BUDGET_GROUP):
+		if not candidate.is_physics_processing() or candidate.get_viewport()!=viewport or not candidate.animation_budget_enabled or not candidate.visible:
+			continue
+		candidate.budget_interval = 1
+		candidate.budget_slot = 0
+		if candidate._camera_animation_lod(camera)!=0:
+			continue
+		var point: Vector2 = camera.unproject_position(candidate.global_position+Vector3.UP*0.55)
+		ranked.append([point.distance_squared_to(center),candidate.get_instance_id(),candidate])
+	ranked.sort_custom(func(a:Array,b:Array)->bool: return a[1]<b[1] if a[0]==b[0] else a[0]<b[0])
+	_assign_pose_budget(ranked)
+
+func _assign_pose_budget(ranked: Array) -> void:
+	var remaining := maxi(0,ranked.size()-BUDGET_PROTECTED)
+	var interval := clampi(ceili(float(remaining)/BUDGET_OTHER_PER_TICK),1,BUDGET_MAX_INTERVAL)
+	for i in range(ranked.size()):
+		var rig: Node3D = ranked[i][2]
+		rig.budget_interval = 1 if i<BUDGET_PROTECTED else interval
+		rig.budget_slot = 0 if i<BUDGET_PROTECTED else posmod(i-BUDGET_PROTECTED,interval)
 
 func _begin_contact_probes() -> void:
 	contact_probe_scope = true

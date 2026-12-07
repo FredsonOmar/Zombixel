@@ -83,3 +83,22 @@ Redução de escritas redundantes nas rotações, reutilização dos ângulos da
 Testes de equivalência: 2048 caixas transformadas e orientações arbitrárias, erro máximo observado de 0 m na comparação com a enumeração de oito cantos. Microbenchmark de 32768 projeções equivalentes: 39,115 ms por enumeração e 28,343 ms pelo método nativo (27,5% de redução observada). 662/662 verificações dos infectados passaram.
 
 Perfil gráfico das etapas, 100 atores, 20 ticks de aquecimento e 60 amostras: antes 14,508 ms; primeira versão 15,992 ms; versão final com get_support 22,856 ms. O custo de antecipação (não alterado nesta etapa) também variou de 1,527 para 2,967 ms, indicando condições diferentes entre rodadas. Não há redução confirmada no tempo total ou no FPS. Próximo passo: orçamento de atualização por importância visual para evitar a espiral de ticks físicos acumulados, com prioridade para combate e contato próximo.
+
+## Orçamento adaptativo das poses
+
+```powershell
+& $env:GODOT_BIN --path . --rendering-method forward_plus --resolution 1280x720 res://testes/voxel_horde_benchmark.tscn -- --compare-budget --count=100 --warmup=20 --samples=30
+```
+
+Ranking local ao viewport a cada seis ticks. Os 12 atores mais próximos do centro projetado mantêm 60 Hz; os demais no tier 0 usam intervalos de 1 a 6 ticks, distribuídos por slots. Ataques visíveis, hurt, pivôs e transições de queda/recuperação ignoram a limitação. Mudanças de estado e promoção forçam avaliação. Limite de seis ticks evita espera indefinida mesmo com alterações de ranking. A meta de 20 avaliações adicionais por tick é aproximada: o teto de intervalo e exceções de prioridade permitem excedê-la. O orçamento afeta somente a apresentação; geometria, sombras, colisões e temporizadores de gameplay não mudam. Entre avaliações, a pose é mantida (sem interpolação visual adicional).
+
+Comparação sequencial no mesmo processo, com 100 atores, sombras ativas, 20 quadros de aquecimento, 30 quadros medidos:
+
+| Orçamento | FPS | Quadro médio (ms) | P95 (ms) | Draw calls | Ticks físicos | Avaliações de pose |
+|---|---:|---:|---:|---:|---:|---:|
+| Desativado | 3,66 | 273,241 | 321,433 | 1217,9 | 240 | 24000 |
+| Ativado | 68,86 | 14,523 | 22,229 | 1217,5 | 26 | 769 |
+
+12 atores a 60 Hz, 88 a 12 Hz. Normalizando pelo número de ticks: 100 versus 29,58 avaliações/tick. Ambos os modos mantiveram 911264 primitivas por quadro em média. Teste adicional de 200 atores com orçamento ativo: 7,45 FPS, 134,239 ms por quadro, P95 153,838 ms, 232 ticks em 30 quadros; 12 atores a 60 Hz e 188 a 10 Hz. Ainda não escala a hordas muito grandes. Não é resultado da campanha, nem garantia de FPS sustentado. A avaliação visual da cadência reduzida e regressão geral permanecem pendentes.
+
+Teste automatizado com 80 atores em callbacks reais de física: 1740/4800 avaliações em 60 ticks; 12 protegidos, 68 a 15 Hz; maior tempo acumulado antes de avaliação de 0,05 s. Ataque e queda imediatos e restauração da frequência após redução da horda verificados. 667/667 verificações dos infectados passaram.
