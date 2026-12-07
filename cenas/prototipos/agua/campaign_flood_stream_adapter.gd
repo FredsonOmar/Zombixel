@@ -7,6 +7,13 @@ var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
 const RAIN := preload("res://cenas/prototipos/agua/campaign_rain_visual.gd")
 var rain_material: ShaderMaterial
+const DRIPS:=preload("res://cenas/prototipos/agua/campaign_canopy_drips.gd")
+var drip_material: ShaderMaterial
+var drip_image: Image
+var drip_texture: ImageTexture
+var drip_routes: Dictionary={}
+var drip_selected: Array[int]=[]
+var residual_drips_enabled:=true
 var rain_shelter_image: Image
 var rain_shelter_texture: ImageTexture
 const RAIN_SHELTER:=preload("res://cenas/prototipos/agua/campaign_rain_shelter.gd")
@@ -194,6 +201,9 @@ func sync_sky_reflection(camera: Camera3D) -> void:
 		rain_material.set_shader_parameter("splash_light_dir",direction)
 		rain_material.set_shader_parameter("splash_light_color",direct)
 		rain_material.set_shader_parameter("splash_ambient",ambient)
+		if drip_material!=null:
+			drip_material.set_shader_parameter("splash_light_color",direct)
+			drip_material.set_shader_parameter("splash_ambient",ambient)
 var automatic_timer:=0.0
 var filtered_wave_wind:=Vector2.ZERO
 
@@ -328,6 +338,17 @@ func setup(model: RefCounted) -> void:
 	rain_material.set_shader_parameter("field_origin",grid.origin)
 	rain_material.set_shader_parameter("field_extent",Vector2(grid.size)*grid.DX)
 	rain_material.render_priority=2
+	drip_routes=DRIPS.targets(grid)
+	drip_selected=DRIPS.select(drip_routes)
+	drip_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RGBAF)
+	drip_texture=ImageTexture.create_from_image(drip_image)
+	drip_material=ShaderMaterial.new()
+	drip_material.shader=DRIPS.SHADER
+	drip_material.set_shader_parameter("state_field",texture)
+	drip_material.set_shader_parameter("drip_field",drip_texture)
+	drip_material.set_shader_parameter("field_origin",grid.origin)
+	drip_material.set_shader_parameter("field_extent",Vector2(grid.size)*grid.DX)
+	drip_material.render_priority=2
 
 func sync(stream_chunks: Dictionary) -> void:
 	automatic_roots=stream_chunks.values()
@@ -450,6 +471,27 @@ func _sync_rain() -> void:
 			holder.add_child(node)
 		if node!=null:
 			node.visible=active
+	_sync_residual_drips()
+
+func _sync_residual_drips() -> void:
+	var active: Dictionary={}
+	if residual_drips_enabled and rain_visual_enabled and grid.canopy_enabled and grid.weather_surface and grid.rain_rate<=0.0 and not drip_routes.is_empty():
+		active=DRIPS.update_field(grid,drip_routes,drip_image)
+		drip_texture.update(drip_image)
+	for key in chunks:
+		var holder: Node3D=chunks[key]
+		var node:=holder.get_node_or_null("CanopyDripVisual") as MultiMeshInstance3D
+		if active.has(key) and node==null:
+			node=DRIPS.build(grid,key,drip_material,drip_selected)
+			holder.add_child(node)
+		if node!=null: node.visible=active.has(key)
+
+func residual_drip_instance_count() -> int:
+	var count:=0
+	for holder in chunks.values():
+		var node:=holder.get_node_or_null("CanopyDripVisual") as MultiMeshInstance3D
+		if node!=null and node.visible: count+=node.multimesh.instance_count
+	return count
 
 func _process(dt: float) -> void:
 	super._process(dt)
@@ -473,6 +515,7 @@ func _process(dt: float) -> void:
 		secondary_planar.update_view(get_viewport().get_camera_3d(),not chunks.is_empty() and not secondary_planar.sources.is_empty())
 	if rain_material!=null:
 		rain_material.set_shader_parameter("clock",clock)
+		if drip_material!=null: drip_material.set_shader_parameter("clock",clock)
 
 func advance_contacts(dt: float,samples: Array[Dictionary]) -> void:
 	if grid.contact_enabled:
