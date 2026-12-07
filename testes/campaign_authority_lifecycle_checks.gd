@@ -24,6 +24,8 @@ func _run() -> void:
 	game.set_physics_process(false)
 	for actor: CharacterBody3D in game.survivors.values(): actor.set_physics_process(false)
 	for enemy: CharacterBody3D in game.enemies: enemy.set_physics_process(false)
+	check(game.checkpoint_path.contains(game.local_identity) and game._new_checkpoint_path("a".repeat(32)) != game._new_checkpoint_path("b".repeat(32)), "independent new campaigns use identity-scoped checkpoint names even in the same second")
+	check(not game._prepare_new_campaign(), "active campaign cannot enter the terminal restart path")
 	check(game.save_campaign(PATH) == OK, "complete authority checkpoint initial creation succeeds")
 	var document: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(PATH))
 	check(document.get("model") == "campaign_checkpoint" and document.get("version") == 2 and document.get("campaign") is Dictionary and document.get("authority") is Dictionary and document.get("allies") is Dictionary and not FileAccess.file_exists(PATH + ".host.json"), "one versioned checkpoint contains campaign, allies and private authority in the same atomic generation")
@@ -110,6 +112,19 @@ func _permanent_load_guard() -> void:
 	isolated.local_record().status = "dead"
 	isolated.campaign.ended = true
 	check(isolated.load_campaign(path) == ERR_UNAUTHORIZED and isolated.campaign.ended and isolated.session.permadead, "ended campaign cannot restore living characters by loading an earlier checkpoint instead of starting another campaign")
+	var previous: String = FileAccess.get_file_as_string(path)
+	isolated.automatic_persistence = true
+	isolated.checkpoint_path = path.get_base_dir()
+	check(not isolated._prepare_new_campaign() and isolated.campaign.ended and FileAccess.get_file_as_string(path) == previous and isolated.notice_text.contains("salvar"), "failed terminal checkpoint blocks new campaign and preserves previous complete bytes")
+	isolated.checkpoint_path = path
+	check(isolated._prepare_new_campaign(), "terminal campaign permits restart only after successful final checkpoint")
+	var terminal = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(terminal is Dictionary and terminal.get("campaign", {}).get("ended", false) and terminal.get("campaign", {}).get("players", {}).get(guest, {}).get("status") == "dead", "final checkpoint records terminal party instead of leaving an earlier living generation")
+	isolated.automatic_persistence = false
+	isolated.checkpoint_path = path.get_base_dir()
+	check(isolated._prepare_new_campaign(), "explicit persistence opt-out does not force a terminal disk write")
+	isolated._developer_mode = true
+	check(not isolated._prepare_new_campaign(), "terminal DEV sandbox cannot discard the normal campaign by restarting")
 	isolated.free()
 	DirAccess.remove_absolute(path)
 	await process_frame

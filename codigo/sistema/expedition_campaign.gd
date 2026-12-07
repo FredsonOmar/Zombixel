@@ -74,7 +74,7 @@ func _ready() -> void:
 	campaign.noise = emit_noise
 	_bind_shelter_callbacks()
 	campaign.add_player(local_identity)
-	checkpoint_path = "user://campaign_%s_v3.json" % Time.get_datetime_string_from_system().replace(":", "-")
+	checkpoint_path = _new_checkpoint_path(local_identity)
 	allies = load("res://codigo/sistema/ally_travel_state.gd").new()
 	allies.setup(campaign.layout, campaign.players.keys())
 	allies.active_owner = _ally_owner_ready
@@ -527,7 +527,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				if authoritative and not network.active: load_dialog.popup_centered(Vector2i(600, 320))
 			KEY_N:
 				if campaign.ended and not network.active:
-					if pending_checkpoint == "new": get_tree().reload_current_scene()
+					if pending_checkpoint == "new":
+						if _prepare_new_campaign():
+							var error: Error = get_tree().reload_current_scene()
+							if error != OK: _show_notice("Falha ao iniciar campanha: " + error_string(error))
 					else:
 						pending_checkpoint = "new"
 						_show_notice("[N] de novo inicia OUTRA campanha; esta permanece no checkpoint.")
@@ -1595,6 +1598,23 @@ func _session_closed(reason: String) -> void:
 		paused = true
 	_close_checkpoint_saved = false
 	_show_notice(reason + " • sessão encerrada, sem migração." + (" Falha ao salvar: " + error_string(save_error) if save_error != OK else ""))
+
+## Independent runs must never share a target even if created in the same second.
+func _new_checkpoint_path(identity: String) -> String:
+	return "user://campaign_%s_%s_v3.json" % [Time.get_datetime_string_from_system().replace(":", "-"), identity]
+
+## Do not discard a terminal authoritative campaign until its final save succeeds.
+func _prepare_new_campaign() -> bool:
+	if not campaign.ended or network.active: return false
+	if _developer_mode:
+		_show_notice("Volte ao modo normal com F2 antes de iniciar outra campanha.")
+		return false
+	if authoritative and automatic_persistence:
+		var error: Error = save_campaign(checkpoint_path)
+		if error != OK:
+			_show_notice("Falha ao salvar a campanha encerrada: " + error_string(error) + ". Tente N novamente.")
+			return false
+	return true
 
 func save_campaign(path: String) -> Error:
 	if _developer_mode: return ERR_UNAUTHORIZED
