@@ -4,6 +4,7 @@ extends "res://testes/campaign_playable_combat_checks.gd"
 var encounter_samples: Array[Dictionary] = []
 var close_view: SubViewport
 var close_camera: Camera3D
+var attack_sequences: Array[Dictionary] = []
 
 func close_capture(kind: String,label: String) -> void:
 	var target: Vector3 = enemy.global_position+Vector3.UP*0.55
@@ -55,6 +56,10 @@ func _run() -> void:
 	close_camera.make_current()
 	for kind: String in ["walker","runner","crawler","special"]:
 		reset_combat()
+		# Isolate the health ledger between encounters; avoid a downed player
+		# making the final species' attack incomparable.
+		game.session.health = 100.0
+		game.player.health = 100
 		spawn(Vector3(3.0,0,0),kind)
 		await frames(2)
 		var start: Vector3 = enemy.position
@@ -89,11 +94,53 @@ func _run() -> void:
 		check(game.session.health<initial_health,kind+" actual attack reaches campaign health ledger")
 		clear_enemies()
 		await frames(2)
+		# Start inside reach, facing away. AI must commit its actual strike
+		# heading even without a preceding movement update.
+		reset_combat()
+		game.session.health = 100.0
+		game.player.health = 100
+		spawn(Vector3(0.85,0,0),kind)
+		enemy.facing = Vector2.RIGHT
+		enemy.aim_direction = Vector3.BACK
+		var original_aim: Vector3 = enemy.aim_direction
+		var found := false
+		for tick in range(90):
+			await frames(1)
+			if enemy.attack_pending:
+				found = true
+				break
+		var committed: Vector3 = enemy.charge_direction
+		var presented: Vector3 = enemy.world_to_walk(enemy.facing)
+		check(found and presented.dot(committed)>0.999,kind+" stationary strike locks replicated presentation heading")
+		check(enemy.aim_direction.is_equal_approx(original_aim),kind+" strike heading preserves perception vector")
+		var samples: Array[Dictionary] = []
+		var direction_ok := true
+		var aligned_at_impact := false
+		var previous_tick := -1
+		for tick in range(90):
+			var rig: Node3D = enemy.voxel_visual
+			var now := Engine.get_physics_frames()
+			if now!=previous_tick:
+				previous_tick = now
+				samples.append({"tick":now,"attack_time":enemy.attack_time,"body_yaw":rig.body.rotation.y,"torso_pitch":rig.torso.rotation.x,"left_arm":rig.shoulders[0].rotation.x,"right_arm":rig.shoulders[1].rotation.x,"health":game.session.health})
+			if enemy.attack_pending:
+				direction_ok = direction_ok and enemy.world_to_walk(enemy.facing).dot(committed)>0.999
+			if game.session.health<100.0 and enemy.attack_time>0.0:
+				var front := Vector3(sin(rig.body.rotation.y),0,cos(rig.body.rotation.y))
+				aligned_at_impact = aligned_at_impact or front.dot(committed)>0.99
+			if enemy.attack_time<=0.0:
+				break
+			await frames(1)
+		check(direction_ok and samples.size()>15 and enemy.attack_time<=0.0,kind+" committed heading remains stable through attack sequence")
+		check(aligned_at_impact and game.session.health==100.0-(20.0 if kind=="special" else 12.0),kind+" rendered body aligns at real impact and applies exactly one hit")
+		attack_sequences.append({"kind":kind,"samples":samples})
+		clear_enemies()
+		await frames(2)
 	var file := FileAccess.open("res://output/validation/voxel-campaign-encounters.json",FileAccess.WRITE)
 	if file==null:
 		check(false,"encounter manifest could not be written")
 	else:
-		file.store_string(JSON.stringify({"samples":encounter_samples,"seed":812,"limits":"One staged enemy per encounter; ambient spawns suppressed; actual actor AI, collisions and attacks; no FPS or temporal visual acceptance."},"",true,true))
+		file.store_string(JSON.stringify({"samples":encounter_samples,"attack_sequences":attack_sequences,"seed":812,"limits":"One staged enemy per encounter; ambient spawns suppressed; actual actor AI, collisions and attacks; no FPS or temporal visual acceptance."},"",true,true))
 		file.close()
 		check(encounter_samples.size()==16,"all four encounters recorded pursuit, windup, midwindup and impact")
 	close_view.free()

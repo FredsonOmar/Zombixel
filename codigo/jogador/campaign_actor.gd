@@ -179,6 +179,11 @@ func _enemy_direction(delta: float) -> Vector3:
 		attack_pending = true
 		cooldown = attack_windup + 0.9
 		charge_direction = offset.normalized()
+		# Lock presentation to the committed strike heading, even when the
+		# attack starts from rest. Existing snapshots already carry facing.
+		# Do not change aim_direction: perception uses that separate vector.
+		if charge_direction.length_squared() > 0.001:
+			facing = Vector2(charge_direction.dot(Vector3(0.7071,0,-0.7071)),charge_direction.dot(Vector3(0.7071,0,0.7071)))
 	if attack_time > 0.0:
 		return charge_direction * 1.7 if infected_type == "special" and attack_time <= 0.24 else Vector3.ZERO
 	if offset.length() < 0.35:
