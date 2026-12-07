@@ -399,5 +399,43 @@ func _run() -> void:
 	check(horde[0].voxel_visual.animation_lod==0 and horde[20].voxel_visual.animation_lod==1 and horde[40].voxel_visual.animation_lod==2,"horde distributes across three LOD tiers")
 	check(horde[20].voxel_visual.contact_valid.has(true)==false and horde[40].voxel_visual.contact_valid.has(true)==false,"offscreen tiers bypass terrain probes")
 	print("LOD BENCHMARK ",JSON.stringify({"actors":80,"ticks":120,"full_pose_updates":baseline,"lod_pose_updates":optimized,"full_us":baseline_us,"lod_us":optimized_us}))
+	# Verify all 12 bounded appearance combinations per species, through real actor IDs.
+	for kind: String in kinds:
+		var combinations := {}
+		var jackets := {}
+		var faces := {}
+		var shapes := {}
+		var contact_ok := true
+		var mesh_budget_ok := true
+		for i in range(240):
+			var identifier := "wardrobe-"+kind+"-"+str(i)
+			var seed := identifier.hash()
+			var key := posmod(seed,12)
+			if combinations.has(key):
+				continue
+			var enemy := make_enemy(group,kind,identifier)
+			var rig = enemy.voxel_visual
+			combinations[key] = enemy
+			var jacket: MeshInstance3D = rig.torso.get_node("Jacket")
+			var face: MeshInstance3D = rig.head.get_node("InfectedFace")
+			jackets[jacket.mesh.get_instance_id()] = true
+			faces[face.mesh.get_instance_id()] = true
+			# Equal vertex counts do not imply equal geometry (shirt and vest).
+			var geometry: Array = []
+			for surface in range(jacket.mesh.get_surface_count()):
+				geometry.append(jacket.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX])
+			shapes[hash(geometry)] = true
+			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(19 if kind=="special" else 15)
+			for sample in range(12):
+				rig.apply_infected_pose("walk",float(sample)/12.0,0.0,1.0)
+				contact_ok = contact_ok and absf(lowest_mesh(rig))<0.012
+			if combinations.size()==12:
+				break
+		check(combinations.size()==12 and jackets.size()==12 and faces.size()==3,kind+" has twelve deterministic wardrobe combinations")
+		check(shapes.size()==4,kind+" clothing styles differ in geometry not just color")
+		check(contact_ok and mesh_budget_ok,kind+" variants preserve ground contact and mesh node budget")
+		var original = combinations.values()[0]
+		var copy := make_enemy(group,kind,str(original.get_meta("id")))
+		check(copy.voxel_visual.outfit_variant==original.voxel_visual.outfit_variant and copy.voxel_visual.torso.get_node("Jacket").mesh==original.voxel_visual.torso.get_node("Jacket").mesh and copy.voxel_visual.head.get_node("InfectedFace").mesh==original.voxel_visual.head.get_node("InfectedFace").mesh,kind+" replicated identity shares wardrobe meshes")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

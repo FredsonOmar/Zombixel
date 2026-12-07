@@ -3,6 +3,8 @@ extends "res://codigo/jogador/voxel_survivor_visual.gd"
 ## No AI, collision, damage or network schema changes.
 var infected_kind := "walker"
 var appearance_variant := 0
+var outfit_variant := 0
+const OUTFITS := ["utility_jacket","work_shirt","hoodie","vest"]
 var enemy_initialized := false
 var collapse_progress := 0.0
 # Orthographic framing: preserve every on-screen silhouette, not just nearby actors.
@@ -36,6 +38,7 @@ func _ready() -> void:
 	if not PALETTES.has(infected_kind):
 		infected_kind = "walker"
 	appearance_variant = posmod(appearance_variant,3)
+	outfit_variant = posmod(outfit_variant,OUTFITS.size())
 	super._ready()
 	# Infected are civilians, not copies of the equipped survivor.
 	for node: Node3D in [backpack,torso.get_node("Harness"),crowbar,head.get_node("FaceAndCap")]:
@@ -47,7 +50,7 @@ func _ready() -> void:
 	var shade := Color(palette[7])
 	var hair := Color(["#393832","#51473f","#292e30"][appearance_variant])
 	var eyes := Color("#c2bdb0")
-	_part(head,"InfectedFace",[
+	var face_boxes := [
 		_raw_box(Vector3(0,0.15,0),Vector3(0.32,0.285,0.28),flesh,"skin",0.03),
 		_raw_box(Vector3(0,0.06,0.025),Vector3(0.255,0.09,0.24),shade,"skin"),
 		_raw_box(Vector3(-0.078,0.144,0.137),Vector3(0.105,0.10,0.035),shade,"skin"),
@@ -57,10 +60,27 @@ func _ready() -> void:
 		_raw_box(Vector3(0,0.125,0.166),Vector3(0.045,0.064,0.037),flesh,"skin"),
 		_raw_box(Vector3(0.015,0.071,0.147),Vector3(0.085,0.022,0.018),Color("#514b43"),"skin"),
 		_raw_box(Vector3(-0.164,0.13,0),Vector3(0.038,0.082,0.09),shade,"skin"),
-		_raw_box(Vector3(0.164,0.13,0),Vector3(0.038,0.082,0.09),shade,"skin"),
-		_raw_box(Vector3(0,0.286,-0.025),Vector3(0.33,0.07,0.25),hair,"cloth"),
-		_raw_box(Vector3(-0.13,0.242,-0.065),Vector3(0.065,0.10,0.18),hair,"cloth"),
-		_raw_box(Vector3(0.08,0.268,0.111),Vector3(0.14,0.055,0.06),hair,"cloth")])
+		_raw_box(Vector3(0.164,0.13,0),Vector3(0.038,0.082,0.09),shade,"skin")]
+	match appearance_variant:
+		0:
+			face_boxes.append_array([
+				_raw_box(Vector3(0,0.286,-0.025),Vector3(0.33,0.07,0.25),hair,"cloth"),
+				_raw_box(Vector3(-0.13,0.242,-0.065),Vector3(0.065,0.10,0.18),hair,"cloth"),
+				_raw_box(Vector3(0.08,0.268,0.111),Vector3(0.14,0.055,0.06),hair,"cloth")])
+		1:
+			# Close-cropped scalp, broader jaw and beard stubble.
+			face_boxes.append_array([
+				_raw_box(Vector3(0,0.285,-0.025),Vector3(0.31,0.026,0.24),hair.lightened(0.12),"skin"),
+				_raw_box(Vector3(0,0.055,0.12),Vector3(0.22,0.072,0.09),hair.lightened(0.16),"skin")])
+			head.scale *= Vector3(1.05,0.97,1.02)
+		2:
+			# Uneven longer hair silhouette, not a recolored copy.
+			face_boxes.append_array([
+				_raw_box(Vector3(0,0.287,-0.02),Vector3(0.34,0.075,0.27),hair,"cloth"),
+				_raw_box(Vector3(-0.151,0.17,-0.065),Vector3(0.055,0.22,0.18),hair,"cloth"),
+				_raw_box(Vector3(0.10,0.22,-0.135),Vector3(0.16,0.17,0.07),hair,"cloth")])
+			head.scale *= Vector3(0.95,1.04,0.98)
+	_part(head,"InfectedFace",face_boxes)
 	match infected_kind:
 		"runner":
 			scale = Vector3(0.90,1.04,0.92)
@@ -88,6 +108,41 @@ func _ready() -> void:
 		flash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		flash_material.disable_receive_shadows = true
 
+# Replace the shared jacket geometry without creating extra draw nodes.
+# The skeleton and contact surfaces remain identical across clothing variants.
+func _part(parent: Node3D,label: String,boxes: Array) -> void:
+	if label=="Jacket" and outfit_variant!=0:
+		boxes = [
+			_box(Vector3(0,0.18,0),Vector3(0.34,0.36,0.225),JACKET),
+			_box(Vector3(0,0.38,0),Vector3(0.13,0.09,0.14),SKIN_DARK)]
+		match outfit_variant:
+			1:
+				boxes.append_array([
+					_box(Vector3(0,0.18,0.12),Vector3(0.027,0.32,0.018),JACKET_DARK),
+					_box(Vector3(-0.095,0.24,0.125),Vector3(0.10,0.08,0.023),JACKET_LIGHT),
+					_box(Vector3(-0.06,0.35,0.10),Vector3(0.09,0.065,0.06),JACKET_LIGHT),
+					_box(Vector3(0.06,0.35,0.10),Vector3(0.09,0.065,0.06),JACKET_LIGHT)])
+			2:
+				boxes.append_array([
+					_box(Vector3(0,0.34,-0.12),Vector3(0.25,0.15,0.12),JACKET_DARK),
+					_box(Vector3(0,0.105,0.125),Vector3(0.23,0.10,0.035),JACKET_DARK),
+					_box(Vector3(0,0.02,0),Vector3(0.34,0.055,0.23),JACKET_DARK),
+					_box(Vector3(-0.042,0.27,0.125),Vector3(0.012,0.13,0.015),JACKET_LIGHT),
+					_box(Vector3(0.042,0.28,0.125),Vector3(0.012,0.15,0.015),JACKET_LIGHT)])
+			3:
+				boxes.append_array([
+					_box(Vector3(-0.105,0.18,0.015),Vector3(0.14,0.34,0.24),JACKET_DARK),
+					_box(Vector3(0.105,0.18,0.015),Vector3(0.14,0.34,0.24),JACKET_DARK),
+					_box(Vector3(-0.105,0.11,0.145),Vector3(0.10,0.10,0.025),JACKET_LIGHT),
+					_box(Vector3(0.105,0.11,0.145),Vector3(0.10,0.10,0.025),JACKET_LIGHT)])
+	elif label=="Forearm" and outfit_variant==1:
+		# Rolled sleeves expose the forearms; hand and wrist dimensions stay fixed.
+		boxes = [
+			_box(Vector3(0,-0.07,0),Vector3(0.102,0.15,0.12),SKIN),
+			_box(Vector3(0,0,0),Vector3(0.112,0.085,0.13),JACKET_DARK),
+			_box(Vector3(0,-0.04,0),Vector3(0.115,0.04,0.135),JACKET_LIGHT)]
+	super._part(parent,label,boxes)
+
 func _raw_box(at: Vector3,size: Vector3,tint: Color,finish: String,bevel: float=-1.0) -> Array:
 	return [at,size,tint,finish,bevel]
 
@@ -97,6 +152,9 @@ func _box(at: Vector3,size: Vector3,tint: Color,finish: String="",bevel: float=-
 	var mapped := tint
 	if index >= 0:
 		mapped = Color(PALETTES[infected_kind][index])
+		if index < 3:
+			var cloth_tint := Color(["#687567","#84705c","#576671","#817e69"][outfit_variant])
+			mapped = mapped.lerp(cloth_tint,0.32 if outfit_variant!=0 else 0.0)
 		if index < 5:
 			mapped = mapped.darkened(appearance_variant*0.045)
 	return _raw_box(at,size,mapped,_finish(tint) if finish.is_empty() else finish,bevel)
@@ -338,6 +396,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var stagger := sin(t*2.0+0.5) if moving else sin(t)*0.35
 	var sway := (sin(t)*0.8+sin(2.0*t+0.4)*0.2) if moving else 0.0
 	var sway_scale := 0.14 if infected_kind == "walker" else 0.055 if runner else 0.09 if special else 0.045
+	sway_scale *= [0.86,1.0,1.14][appearance_variant]
 	var lean := 0.33 if runner else 0.24 if special else 0.16
 	var reach := 0.0
 	var impact := 1.0-IMPACT_REMAINING/float(ATTACK_DURATION[infected_kind])
@@ -369,7 +428,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var twist := lead*(0.25*windup-0.22*strike)*(0.35 if special or crawler else 1.0)
 	twist += lead*recoil*(0.10 if special else 0.23)
 	var gait_pitch := stagger*(0.025 if runner else 0.075 if special else 0.045)*(1.0 if moving else 0.0)
-	var torso_pitch := lerpf((0.05 if crawler else lean)+attack_lean+gait_pitch,0.08,collapse)+0.20*brace
+	var posture_bias := (float(appearance_variant)-1.0)*0.026 if not crawler and state not in ["attack","hurt"] else 0.0
+	var torso_pitch := lerpf((0.05 if crawler else lean)+attack_lean+gait_pitch+posture_bias,0.08,collapse)+0.20*brace
 	var weight_shift := sway*sway_scale*(1.0-collapse)
 	var inertial := inertia_angles*(1.0-collapse) if not downed and state not in ["attack","hurt"] else Vector3.ZERO
 	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift)+inertial,blend)

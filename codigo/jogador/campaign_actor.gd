@@ -51,7 +51,9 @@ func set_voxel_visual(enabled: bool) -> void:
 			voxel_visual = VoxelInfectedVisual.new()
 			voxel_visual.name = "VoxelInfected"
 			voxel_visual.infected_kind = infected_type
-			voxel_visual.appearance_variant = posmod(str(get_meta("id","")).hash(),3)
+			var appearance_seed := str(get_meta("id","")).hash()
+			voxel_visual.appearance_variant = posmod(appearance_seed,3)
+			voxel_visual.outfit_variant = posmod(floori(float(appearance_seed)/3.0),4)
 		voxel_visual.actor = self
 		add_child(voxel_visual)
 		if weapon != null:
