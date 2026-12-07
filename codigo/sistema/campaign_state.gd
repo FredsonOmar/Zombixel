@@ -1,6 +1,8 @@
 extends RefCounted
 ## Shared host authority. Presentation/physics/network belong to the parent world.
 const RATE := 1.5
+const BARRICADE_REPAIR_POINTS := 35.0
+const ENTRY_MIN_INTEGRITY := 0.0000001
 const MAX_PLAYERS := 8
 const PROXIMITY_VOICE_REACH := 18.0
 const GENERATION_VERSION: int = preload("res://codigo/mundo/world_layout.gd").GENERATION_VERSION
@@ -642,19 +644,20 @@ func repair_barricade(identity: String, id: String) -> bool:
 	if not barricades.has(id) or not _can_pay(identity, "repair") or not _valid_entry(identity, id, barricades[id].position):
 		return false
 	var entry: Dictionary = barricades[id]
-	if not entry.get("reinforced", false) or not _number(entry.health, 0.0000001, 99.999999999) or not entry_under_attack.is_valid():
+	if not entry.get("reinforced", false) or not _number(entry.health, ENTRY_MIN_INTEGRITY, 100.0) or entry.health >= 100.0 or not entry_under_attack.is_valid():
 		return false
 	var attacked: Variant = entry_under_attack.call(id)
 	if not attacked is bool or attacked:
 		return false
 	_pay(identity, "repair")
-	entry.health = 100.0
+	entry.health = minf(100.0, entry.health + BARRICADE_REPAIR_POINTS)
 	return true
 
 func damage_barricade(id: String, amount: float) -> void:
-	if barricades.has(id) and is_finite(amount) and amount > 0.0:
+	if barricades.has(id) and barricades[id].closed and is_finite(amount) and amount > 0.0:
 		barricades[id].health = maxf(0.0, barricades[id].health - amount)
-		if barricades[id].health <= 0.0:
+		# Do not leave a residual obstruction below the checkpoint's minimum.
+		if barricades[id].health < ENTRY_MIN_INTEGRITY:
 			barricades.erase(id)
 
 func _near(a: Vector3, b: Vector3, reach: float = 2.5) -> bool:
@@ -1202,7 +1205,7 @@ func _restore(data: Dictionary) -> Error:
 		box.cycle = int(raw.cycle)
 	for id in data.barricades:
 		var raw: Variant = data.barricades[id]
-		if not id is String or not _keys(raw, ["position", "health", "closed", "reinforced"]) or not _position(raw.position) or not raw.closed is bool or not raw.reinforced is bool or not _number(raw.health, 0.0000001, 100.0 if raw.reinforced else 30.0):
+		if not id is String or not _keys(raw, ["position", "health", "closed", "reinforced"]) or not _position(raw.position) or not raw.closed is bool or not raw.reinforced is bool or not _number(raw.health, ENTRY_MIN_INTEGRITY, 100.0 if raw.reinforced else 30.0):
 			return ERR_INVALID_DATA
 		var entry: Variant = _entry_position(id)
 		if not entry is Vector3 or entry.distance_to(_v3(raw.position)) > 0.25 or (raw.reinforced and not raw.closed):

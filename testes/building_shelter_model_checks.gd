@@ -31,6 +31,7 @@ func _run() -> void:
 		else:
 			_test_abandon_repair(c)
 			_test_entry_authority(c)
+			_test_progressive_repair(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -212,6 +213,47 @@ func _test_entry_authority(c) -> void:
 	check(restored.apply_dict(c.to_dict()) == OK and restored.barricades[id].position == entry, "canonical barricade survives checkpoint roundtrip")
 	c.setup(812)
 	check(c.barricades.is_empty(), "new campaign clears entry changes")
+
+func _test_progressive_repair(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var entry: Vector3 = building.entrance
+	c.set_position("a", entry)
+	c.set_position("b", entry)
+	c.construction_rules.repair = {"scrap": 1}
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	a.session.inventory.scrap = 2
+	b.session.inventory.scrap = 1
+	c.set_barricade("a", id, entry)
+	c.damage_barricade(id, 80.0)
+	check(c.barricades[id].health == 20.0, "heavy damage accumulates without resetting integrity")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.barricades[id].health == 20.0, "heavy damage persists across checkpoint")
+	check(c.repair_barricade("a", id) and c.barricades[id].health == 55.0 and a.session.inventory.scrap == 0, "one repair batch restores at most 35 integrity")
+	check(not c.repair_barricade("a", id) and c.barricades[id].health == 55.0, "insufficient materials leave partial repair untouched")
+	check(c.repair_barricade("b", id) and c.barricades[id].health == 90.0 and b.session.inventory.scrap == 0, "teammate can continue same partial repair with own resources")
+	b.session.inventory.scrap = 2
+	check(c.repair_barricade("b", id) and c.barricades[id].health == 100.0 and b.session.inventory.scrap == 1, "final repair caps at full integrity")
+	check(not c.repair_barricade("b", id) and b.session.inventory.scrap == 1, "full barricade does not waste materials")
+	c.damage_barricade(id, NAN)
+	c.damage_barricade(id, INF)
+	c.damage_barricade(id, -1.0)
+	check(c.barricades[id].health == 100.0, "invalid damage never changes barricade integrity")
+	c.damage_barricade(id, 99.99999995)
+	check(not c.barricades.has(id), "sub-save-precision residual integrity is destroyed")
+	c.set_entry_closed("a", id, entry, false)
+	c.damage_barricade(id, 10.0)
+	check(c.barricades.get(id, {}).get("health", -1.0) == 30.0, "open door does not absorb obstruction damage")
+	c.set_entry_closed("a", id, entry, true)
+	c.damage_barricade(id, 10.0)
+	check(c.barricades.get(id, {}).get("health", -1.0) == 20.0, "closed ordinary door takes obstruction damage")
+	c.setup(812)
+	check(c.barricades.is_empty(), "new campaign resets partial damage and repairs")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
