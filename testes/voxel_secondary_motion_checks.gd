@@ -48,4 +48,6 @@ func _run() -> void:
 	rig.reset_secondary_motion()
 	check(rig.pack_angles==Vector3.ZERO and rig.inertia_velocity==Vector3.ZERO and not rig.motion_initialized, "reset clears secondary motion history")
 	print("ACTOR MOTION RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
+	# Standard conclusion marker for the central regression parser.
+	print("RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

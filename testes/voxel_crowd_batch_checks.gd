@@ -187,4 +187,6 @@ func _run() -> void:
 	fast.release()
 	check(not vb.voxel_visual.crowd_external_pose and vb.voxel_visual.crowd_proxy.visible and vb.voxel_visual.crowd_proxy.mesh==pose_meshes[6],"fast VAT releases current pose to individual proxy")
 	print("CROWD BATCH RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
+	# Standard conclusion marker for the central regression parser.
+	print("RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

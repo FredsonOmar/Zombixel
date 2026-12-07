@@ -1904,4 +1904,6 @@ func _run() -> void:
 	check(not crowd_priority_rig.crowd_active and crowd_priority_rig.collapse_progress>0.0,"death restores collapse animation immediately")
 	crowd_priority_rig.set_physics_process(false)
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
+	# Standard conclusion marker for the central regression parser.
+	print("RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
