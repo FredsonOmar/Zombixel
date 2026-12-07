@@ -37,15 +37,19 @@ static func decode(layout: RefCounted,document: Variant) -> Dictionary:
 	if bytes.is_empty() or bytes.size()>MAX_BYTES or Marshalls.raw_to_base64(bytes)!=encoded:
 		return {}
 	var state: Variant=bytes_to_var(bytes)
-	if not state is Dictionary or state.get("version")!=4 or not state.get("origin") is Vector2 or not state.get("size") is Vector2i:
+	if not state is Dictionary or state.get("version") not in [4,5] or not state.get("origin") is Vector2 or not state.get("size") is Vector2i:
 		return {}
 	if not valid_window(layout,state.origin,state.size):
 		return {}
 	var grid:=GRID.new(layout,state.origin,state.size)
 	# Require the complete known schema before the typed hydraulic validator.
-	if state.size()!=grid.export_state().size():
+	var schema: Dictionary=grid.export_state()
+	if state.version==4:
+		for key in ["sediment_enabled","suspended","settled","foam_mass","sediment_input","sediment_out"]:
+			schema.erase(key)
+	if state.size()!=schema.size():
 		return {}
-	for key in grid.export_state():
+	for key in schema:
 		if not state.has(key): return {}
 	if not grid.restore_state(state):
 		return {}

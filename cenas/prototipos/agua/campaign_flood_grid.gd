@@ -47,6 +47,15 @@ var delta := PackedFloat64Array()
 # Diagnostic transport velocity from actual conservative face fluxes.
 var flow := PackedVector2Array()
 var contact_enabled := false
+# V40 optional conservative suspended/settled sediment tracer (kg).
+var sediment_enabled := false
+var suspended := PackedFloat64Array()
+var settled := PackedFloat64Array()
+var sediment_delta := PackedFloat64Array()
+var foam_mass := PackedFloat64Array() # visual scalar times water volume, not physical mass
+var foam_delta := PackedFloat64Array()
+var sediment_input := 0.0
+var sediment_out := 0.0
 var wetness := PackedFloat32Array()
 var solid := PackedByteArray()
 var chunk_cells: Dictionary = {}
@@ -71,6 +80,11 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 	water.resize(n)
 	delta.resize(n)
 	flow.resize(n)
+	suspended.resize(n)
+	settled.resize(n)
+	sediment_delta.resize(n)
+	foam_mass.resize(n)
+	foam_delta.resize(n)
 	wetness.resize(n)
 	solid.resize(n)
 	rain_exposed.resize(n)
@@ -327,6 +341,35 @@ func advance_weather(dt: float) -> int:
 		_step(STEP,true)
 	return steps
 
+func enable_sediments() -> void:
+	sediment_enabled=true
+
+func add_sediment(i: int,kg: float) -> bool:
+	if not sediment_enabled or i<0 or i>=water.size() or solid[i]!=0 or not is_finite(kg) or kg<0.0 or kg>100.0:
+		return false
+	settled[i]+=kg
+	sediment_input+=kg
+	return true
+
+func sediment_concentration(i: int) -> float:
+	return suspended[i]/maxf(water[i],0.000001)
+
+func foam_fraction(i: int) -> float:
+	return clampf(foam_mass[i]/maxf(water[i],0.000001),0.0,1.0)
+
+func _remove_tracers(i: int,amount: float,drain: bool) -> void:
+	if not sediment_enabled or amount<=0.0:
+		return
+	var fraction:=clampf(amount/maxf(water[i],0.000000000001),0.0,1.0)
+	var removed:=suspended[i]*fraction
+	suspended[i]-=removed
+	if drain:
+		sediment_out+=removed
+	else:
+		# Infiltration filters the particles back onto the bed.
+		settled[i]+=removed
+	foam_mass[i]*=1.0-fraction
+
 func surface_bed(i: int) -> float:
 	return (natural_bed[i] if natural_weather else weather_bed[i]) if weather_surface else bed[i]
 
@@ -354,8 +397,11 @@ func _step(sub: float, weather: bool) -> void:
 			rain_total+=roof_amount
 			input_total+=roof_amount
 	delta.fill(0.0)
-	if contact_enabled:
+	if contact_enabled or sediment_enabled:
 		flow.fill(Vector2.ZERO)
+	if sediment_enabled:
+		sediment_delta.fill(0.0)
+		foam_delta.fill(0.0)
 	for face in faces:
 		var a := face.x
 		var b := face.y
@@ -369,7 +415,15 @@ func _step(sub: float, weather: bool) -> void:
 		var amount := minf(water[donor]*0.25,0.65*pow(water[donor]/AREA,1.5)*sqrt(absf(h)/DX)*DX*sub)
 		delta[donor]-=amount
 		delta[receiver]+=amount
-		if contact_enabled:
+		if sediment_enabled:
+			var fraction:=amount/water[donor]
+			var kg:=suspended[donor]*fraction
+			var bubbles:=foam_mass[donor]*fraction
+			sediment_delta[donor]-=kg
+			sediment_delta[receiver]+=kg
+			foam_delta[donor]-=bubbles
+			foam_delta[receiver]+=bubbles
+		if contact_enabled or sediment_enabled:
 			var direction: Vector2=(center_at(receiver)-center_at(donor))/DX
 			var transport:=direction*amount/sub
 			flow[donor]+=transport
@@ -378,6 +432,9 @@ func _step(sub: float, weather: bool) -> void:
 			seam_transfer+=amount
 	for i in range(water.size()):
 		water[i]+=delta[i]
+		if sediment_enabled:
+			suspended[i]=maxf(0.0,suspended[i]+sediment_delta[i])
+			foam_mass[i]=maxf(0.0,foam_mass[i]+foam_delta[i])
 		var rate := ROAD_INFILTRATION if weather and paved[i]!=0 else INFILTRATION
 		var seep := minf(water[i],rate*AREA*sub)
 		if weather and soil_weather and soil_capacity[i]>0.0:
@@ -385,22 +442,42 @@ func _step(sub: float, weather: bool) -> void:
 			soil_water[i]-=minf(soil_water[i],SOIL_PERCOLATION_M_S*AREA*sub)
 			seep=minf(water[i],minf(soil_capacity[i]-soil_water[i],INFILTRATION*AREA*sub*lerpf(1.0,0.12,saturation(i))))
 			soil_water[i]+=seep
+		_remove_tracers(i,seep,false)
 		water[i]-=seep
 		infiltrated+=seep
 		if weather and drains.has(i):
 			var outflow := minf(maxf(0.0,water[i]-0.002*AREA),float(drains[i])*sub)
+			_remove_tracers(i,outflow,true)
 			water[i]-=outflow
 			drained_total+=outflow
 		if weather and soil_weather and distributed_drains.has(i) and not drains.has(i):
 			var outlet:=minf(maxf(0.0,water[i]-0.001*AREA),float(distributed_drains[i])*sub)
+			_remove_tracers(i,outlet,true)
 			water[i]-=outlet
 			drained_total+=outlet
 			distributed_out+=outlet
 		wetness[i]=maxf(wetness[i]*exp(-sub/150.0),smoothstep(0.001,0.018,water[i]/AREA))
 		if weather and soil_weather:
 			wetness[i]=maxf(wetness[i],saturation(i)*0.8)
-		if contact_enabled:
+		if contact_enabled or sediment_enabled:
 			flow[i]=(flow[i]/maxf(water[i],0.001)*DX*0.5).limit_length(2.0)
+		if sediment_enabled and solid[i]==0:
+			var speed:=flow[i].length()
+			var depth:=water[i]/AREA
+			# Bounded illustrative entrainment/deposition, not calibrated erosion.
+			if depth<0.0005:
+				settled[i]+=suspended[i]
+				suspended[i]=0.0
+				foam_mass[i]=0.0
+			else:
+				var entrain:=minf(settled[i],maxf(0.0,0.7*water[i]-suspended[i])*smoothstep(0.08,0.6,speed)*(1.0-exp(-sub*0.8)))
+				settled[i]-=entrain
+				suspended[i]+=entrain
+				var deposit:=suspended[i]*(1.0-exp(-sub*lerpf(0.35,0.025,smoothstep(0.02,0.4,speed))))
+				suspended[i]-=deposit
+				settled[i]+=deposit
+				var production:=smoothstep(0.12,0.7,speed)*smoothstep(0.015,0.12,depth)
+				foam_mass[i]=minf(water[i],foam_mass[i]*exp(-sub/4.0)+water[i]*production*sub*0.6)
 
 func sample_contact(foot: Vector3) -> Dictionary:
 	if not foot.is_finite():
@@ -447,6 +524,16 @@ func render_snapshot(key: Vector2i) -> Dictionary:
 		blocked.append(solid[i])
 	return {"positions":positions,"heights":heights,"depths":depths,"moisture":moisture,"solid":blocked}
 
+func sediment_budget() -> Dictionary:
+	var in_water:=0.0
+	var on_bed:=0.0
+	var bubbles:=0.0
+	for i in water.size():
+		in_water+=suspended[i]
+		on_bed+=settled[i]
+		bubbles+=foam_mass[i]
+	return {"input_kg":sediment_input,"suspended_kg":in_water,"settled_kg":on_bed,"out_kg":sediment_out,"error_kg":in_water+on_bed+sediment_out-sediment_input,"foam_volume_index":bubbles}
+
 func diagnostics() -> Dictionary:
 	var stored := 0.0
 	var blocked := 0.0
@@ -479,10 +566,10 @@ func diagnostic_image() -> Image:
 
 # Versioned, self-contained state for the same generated hydraulic window.
 func export_state() -> Dictionary:
-	return {"version":4,"soil_weather":soil_weather,"soil_water":soil_water.duplicate(),"distributed_drains":distributed_drains.duplicate(),"distributed_out":distributed_out,"wind":wind,"storm_enabled":storm_enabled,"storm_peak":storm_peak,"storm_duration":storm_duration,"storm_elapsed":storm_elapsed,"natural_weather":natural_weather,"roof_rain":roof_rain_total,"roof_out":roof_out_total,"weather_surface":weather_surface,"rain_total":rain_total,"drained_total":drained_total,"rain_rate":rain_rate,"weather_remainder":weather_remainder,"drains":drains.duplicate(),"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
+	return {"version":5,"sediment_enabled":sediment_enabled,"suspended":suspended.duplicate(),"settled":settled.duplicate(),"foam_mass":foam_mass.duplicate(),"sediment_input":sediment_input,"sediment_out":sediment_out,"soil_weather":soil_weather,"soil_water":soil_water.duplicate(),"distributed_drains":distributed_drains.duplicate(),"distributed_out":distributed_out,"wind":wind,"storm_enabled":storm_enabled,"storm_peak":storm_peak,"storm_duration":storm_duration,"storm_elapsed":storm_elapsed,"natural_weather":natural_weather,"roof_rain":roof_rain_total,"roof_out":roof_out_total,"weather_surface":weather_surface,"rain_total":rain_total,"drained_total":drained_total,"rain_rate":rain_rate,"weather_remainder":weather_remainder,"drains":drains.duplicate(),"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
 
 func restore_state(state: Dictionary) -> bool:
-	if state.get("version") not in [1,2,3,4] or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
+	if state.get("version") not in [1,2,3,4,5] or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
 		return false
 	if state.get("bed")!=bed or state.get("solid")!=solid:
 		return false
@@ -540,7 +627,7 @@ func restore_state(state: Dictionary) -> bool:
 	var peak:=0.0
 	var duration:=0.0
 	var elapsed:=0.0
-	if state.version==4:
+	if state.version>=4:
 		if not state.get("soil_weather") is bool or not state.get("soil_water") is PackedFloat64Array or state.soil_water.size()!=water.size() or not state.get("distributed_drains") is Dictionary or not state.get("wind") is Vector2 or not state.get("storm_enabled") is bool:
 			return false
 		soil_on=state.soil_weather
@@ -566,6 +653,40 @@ func restore_state(state: Dictionary) -> bool:
 				return false
 			pore_total+=pore[i]
 		if pore_total>state.infiltrated+0.000001 or (not soil_on and (pore_total>0.0 or not automatic.is_empty() or auto_out>0.0)):
+			return false
+	var tracer_on:=false
+	var suspended_candidate:=PackedFloat64Array()
+	var settled_candidate:=PackedFloat64Array()
+	var foam_candidate:=PackedFloat64Array()
+	suspended_candidate.resize(water.size())
+	settled_candidate.resize(water.size())
+	foam_candidate.resize(water.size())
+	var kg_input:=0.0
+	var kg_out:=0.0
+	if state.version==5:
+		if not state.get("sediment_enabled") is bool:
+			return false
+		tracer_on=state.sediment_enabled
+		for key in ["suspended","settled","foam_mass"]:
+			if not state.get(key) is PackedFloat64Array or state[key].size()!=water.size():
+				return false
+		for key in ["sediment_input","sediment_out"]:
+			if not state.get(key) is float or not is_finite(state[key]) or state[key]<0.0:
+				return false
+		suspended_candidate=state.suspended
+		settled_candidate=state.settled
+		foam_candidate=state.foam_mass
+		kg_input=state.sediment_input
+		kg_out=state.sediment_out
+		var kg_sum:=kg_out
+		for i in water.size():
+			var a:=suspended_candidate[i]
+			var b:=settled_candidate[i]
+			var f:=foam_candidate[i]
+			if not is_finite(a) or not is_finite(b) or not is_finite(f) or a<0.0 or b<0.0 or f<0.0 or f>w[i]+0.000000001 or (solid[i]!=0 and (a+b+f)>0.0) or (not tracer_on and a+b+f>0.0):
+				return false
+			kg_sum+=a+b
+		if absf(kg_sum-kg_input)>maxf(0.00000001,kg_input*0.000000001) or (not tracer_on and kg_input>0.0):
 			return false
 	var total := 0.0
 	for i in range(w.size()):
@@ -597,6 +718,12 @@ func restore_state(state: Dictionary) -> bool:
 	storm_peak=peak
 	storm_duration=duration
 	storm_elapsed=elapsed
+	sediment_enabled=tracer_on
+	suspended=suspended_candidate.duplicate()
+	settled=settled_candidate.duplicate()
+	foam_mass=foam_candidate.duplicate()
+	sediment_input=kg_input
+	sediment_out=kg_out
 	return true
 
 func write_state(path: String) -> bool:

@@ -1,7 +1,7 @@
 extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 ## Experimental adapter: water only, existing streamed ground and collision are retained.
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay.gdshader")
-const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v39.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v40.gdshader")
 var overlays: Dictionary = {}
 var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
@@ -13,6 +13,8 @@ var soil_image: Image
 var soil_texture: ImageTexture
 var flow_image: Image
 var flow_texture: ImageTexture
+var tracer_image: Image
+var tracer_texture: ImageTexture
 const CONTACT := preload("res://cenas/prototipos/agua/campaign_flood_contact.gd")
 var contact_fx: Node3D
 
@@ -26,6 +28,9 @@ func setup(model: RefCounted) -> void:
 	flow_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RGF)
 	flow_texture=ImageTexture.create_from_image(flow_image)
 	water_mat.set_shader_parameter("flow_field",flow_texture)
+	tracer_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RGF)
+	tracer_texture=ImageTexture.create_from_image(tracer_image)
+	water_mat.set_shader_parameter("tracer_field",tracer_texture)
 	contact_fx=CONTACT.new()
 	contact_fx.grid=grid
 	add_child(contact_fx)
@@ -118,11 +123,17 @@ func refresh_field() -> void:
 	water_mat.set_shader_parameter("rain_mm_h",grid.rain_rate if grid.weather_surface else 0.0)
 	water_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
 	if flow_texture!=null:
-		water_mat.set_shader_parameter("flow_enabled",grid.contact_enabled)
-		if grid.contact_enabled:
+		water_mat.set_shader_parameter("flow_enabled",grid.contact_enabled or grid.sediment_enabled)
+		if grid.contact_enabled or grid.sediment_enabled:
 			for i in grid.water.size():
 				flow_image.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.flow[i].x,grid.flow[i].y,0))
 			flow_texture.update(flow_image)
+	if tracer_texture!=null:
+		water_mat.set_shader_parameter("tracer_enabled",grid.sediment_enabled)
+		if grid.sediment_enabled:
+			for i in grid.water.size():
+				tracer_image.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.sediment_concentration(i),grid.foam_fraction(i),0))
+			tracer_texture.update(tracer_image)
 	if wet_mat!=null:
 		wet_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
 		wet_mat.set_shader_parameter("soil_enabled",grid.soil_weather)
