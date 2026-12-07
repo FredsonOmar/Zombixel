@@ -323,6 +323,24 @@ func _run() -> void:
 		for tick in range(12):
 			remote_rig._sample_infected_motion("walk",0.0,1.0/60.0,false)
 		check(remote_rig.inertia_angles.x>0.015 and absf(remote_rig.filtered_velocity.z-rig.filtered_velocity.z)<0.001,kind+" replicated motion stays smooth between packets")
+		# Identical inputs, including clamped delta and wraparound turns.
+		rig.reset_secondary_motion()
+		remote_rig.reset_secondary_motion()
+		rig.previous_yaw = 0.0
+		remote_rig.previous_yaw = 0.0
+		rig.preparation_fast_enabled = false
+		remote_rig.preparation_fast_enabled = true
+		var inertia_equivalent := true
+		for sample in range(180):
+			var time := float(sample)*0.1
+			var input_velocity := Vector3(sin(time)*6.0,cos(time),cos(time)*4.0)
+			var input_yaw := wrapf(time,-PI,PI)
+			var dt: float = [0.0,1.0/60.0,1.0/30.0,0.4][sample%4]
+			rig._update_infected_inertia(input_velocity,input_yaw,dt)
+			remote_rig._update_infected_inertia(input_velocity,input_yaw,dt)
+			inertia_equivalent = inertia_equivalent and rig.inertia_angles.is_equal_approx(remote_rig.inertia_angles) and rig.inertia_velocity.is_equal_approx(remote_rig.inertia_velocity) and rig.filtered_velocity.is_equal_approx(remote_rig.filtered_velocity)
+		check(inertia_equivalent,kind+" allocation-free inertia matches reference spring over 180 updates")
+		rig.preparation_fast_enabled = true
 	# Orthographic camera: screen edges still use the full pose and terrain solver.
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -1597,12 +1615,14 @@ func _run() -> void:
 	budget_rigs[2].actor.global_position = middle+Vector3(7,0,0)
 	var rank_driver: Node3D = budget_rigs[3]
 	rank_driver.ranking_shared_projection = false
+	rank_driver.preparation_fast_enabled = false
 	camera.get_viewport().set_meta(&"_voxel_infected_budget_stamp",-100)
 	rank_driver._refresh_animation_budget(camera)
 	var rank_snapshot: Array = []
 	for budget_rig in budget_rigs:
 		rank_snapshot.append([budget_rig.crowd_camera_tier,budget_rig.budget_interval,budget_rig.budget_slot,budget_rig.budget_dense,budget_rig.budget_smooth_priority,budget_rig.crowd_preferred])
 	rank_driver.ranking_shared_projection = true
+	rank_driver.preparation_fast_enabled = true
 	var rank_reuses: int = rank_driver.ranking_projection_reuses
 	camera.get_viewport().set_meta(&"_voxel_infected_budget_stamp",-100)
 	rank_driver._refresh_animation_budget(camera)

@@ -103,6 +103,11 @@ var crowd_enabled := true
 var crowd_preferred := false
 var crowd_fast_path_enabled := true
 var ranking_shared_projection := true
+# Experimental exact-equivalence path; dynamic FPS gain not established.
+var preparation_fast_enabled := false
+var preparation_hash_skips := 0
+var preparation_spring_reuses := 0
+var preparation_budget_reset_skips := 0
 var ranking_projection_reuses := 0
 var ranking_refreshes := 0
 var ranking_usec := 0
@@ -818,7 +823,10 @@ func _physics_process(delta: float) -> void:
 	# Preserve the original offscreen schedule. Within the near guard band,
 	# stagger less important actors when the number of visible rigs is high.
 	var interval := 1 if tier==0 else 2 if tier==1 else 4
-	var slot := posmod(int(str(actor.get_meta("id","")).hash()),interval)
+	var slot := 0
+	# Near scheduled rigs use budget_slot below; interval one needs no hash.
+	if not preparation_fast_enabled:
+		slot = posmod(int(str(actor.get_meta("id","")).hash()),interval)
 	var schedule_tick := lod_ticks
 	var urgent := state in ["attack","hurt"] or pivot_active or (downed and collapse_progress<1.0) or (not downed and collapse_progress>0.0)
 	var dense := false
@@ -831,6 +839,10 @@ func _physics_process(delta: float) -> void:
 		schedule_tick = Engine.get_physics_frames()
 		changed = changed or interval<budget_previous_interval
 		overdue = lod_elapsed>=maxf(delta,0.0)*interval
+	elif preparation_fast_enabled and interval>1:
+		slot = posmod(int(str(actor.get_meta("id","")).hash()),interval)
+	if preparation_fast_enabled and (tier==0 or interval==1):
+		preparation_hash_skips += 1
 	budget_previous_interval = interval
 	budget_previous_dense = dense
 	var smooth := budget_smoothing_enabled and budget_smooth_priority and dense and tier==0 and interval>1 and not downed and infected_kind!="crawler" and state in ["idle","walk","run","crouch_walk"]
@@ -944,11 +956,12 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 	for candidate in get_tree().get_nodes_in_group(BUDGET_GROUP):
 		if not candidate.is_physics_processing() or candidate.get_viewport()!=viewport or not candidate.animation_budget_enabled or not candidate.visible:
 			continue
-		candidate.budget_interval = 1
-		candidate.budget_slot = 0
-		candidate.budget_dense = false
-		candidate.budget_smooth_priority = false
-		candidate.crowd_preferred = false
+		if not preparation_fast_enabled:
+			candidate.budget_interval = 1
+			candidate.budget_slot = 0
+			candidate.budget_dense = false
+			candidate.budget_smooth_priority = false
+			candidate.crowd_preferred = false
 		var point := Vector2.ZERO
 		if ranking_shared_projection:
 			var world_point: Vector3 = candidate.global_position+Vector3.UP*0.55
@@ -964,8 +977,16 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 		candidate.crowd_camera_stamp = tick
 		candidate.crowd_camera_id = camera_id
 		if candidate.crowd_camera_tier!=0:
+			if preparation_fast_enabled:
+				candidate.budget_interval = 1
+				candidate.budget_slot = 0
+				candidate.budget_dense = false
+				candidate.budget_smooth_priority = false
+				candidate.crowd_preferred = false
 			outside.append(candidate)
 			continue
+		if preparation_fast_enabled:
+			preparation_budget_reset_skips += 1
 		if not ranking_shared_projection:
 			point = camera.unproject_position(candidate.global_position+Vector3.UP*0.55)
 		ranked.append([point.distance_squared_to(center),candidate.get_instance_id(),candidate])
@@ -1364,9 +1385,19 @@ func _update_infected_inertia(sample: Vector3,yaw: float,delta: float) -> void:
 		clampf(local_accel.z*0.015*gain,-0.17,0.17),
 		clampf(-turn*0.016*gain,-0.11,0.11),
 		clampf((-local_accel.x*0.013-turn*speed*0.007)*gain,-0.18,0.18))
-	var result := _spring(inertia_angles,inertia_velocity,target,frequency,dt)
-	inertia_angles = result[0]
-	inertia_velocity = result[1]
+	if preparation_fast_enabled:
+		# Same closed-form spring as the shared helper. Avoid temporary array
+		# allocation; keep both outputs based on the previous state.
+		var error := inertia_angles-target
+		var j := inertia_velocity+error*frequency
+		var decay := exp(-frequency*dt)
+		inertia_angles = target+(error+j*dt)*decay
+		inertia_velocity = (inertia_velocity-j*frequency*dt)*decay
+		preparation_spring_reuses += 1
+	else:
+		var result := _spring(inertia_angles,inertia_velocity,target,frequency,dt)
+		inertia_angles = result[0]
+		inertia_velocity = result[1]
 
 func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 	if downed or collapse_progress > 0.0 or state not in ["idle","walk","run","crouch_walk"]:

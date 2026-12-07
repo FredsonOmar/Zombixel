@@ -379,3 +379,19 @@ ABBA em quatro processos, 500 atores, Forward+ RX 6600, 30+240 ticks, sombras, a
 | Dupla A2 | 7,51 | 3,616 | 47 | 0 |
 
 Média aritmética do ranking 3,457 -> 3,112 ms/atualização (-10,0% observado), 18473 projeções redundantes eliminadas por execução otimizada. FPS médio 8,25 -> 9,17, sem comprovação causal devido à variação de carga e poucos quadros medidos. O teste de equivalência compara todos os campos de prioridade em 80 rigs no mesmo tick, incluindo atores fora da tela e atrás da câmera. 744/744 infectados, 25/25 MultiMesh aprovados; 136753 invariantes dinâmicos sem falhas por rodada, mesmos 157 retornos ao rig completo, 156 retornos ao compacto e 74 promoções urgentes. Logs motion_rank_double_*.log e motion_rank_shared_*.log. Regressão geral e inspeção visual pós-alteração pendentes. Próximo passo: eliminar escritas redundantes dos campos de orçamento e perfilar a preparação individual (movimento, inércia e transições), sem alterar a cadência de combate.
+
+
+### Preparação do rig — experimento sem alocações temporárias
+
+Variante experimental evita calcular o hash de identificação quando o slot é zero ou substituído pelo orçamento, evita cinco escritas de reset em candidatos próximos cujos campos são integralmente atribuídos na ordenação, e integra a mesma mola criticamente amortecida de inércia diretamente, sem Array temporário. A cadência, as equações, a geometria e os estados de combate não mudam. Quatro testes adicionais comparam ângulos, velocidades e filtragem por 180 atualizações em cada espécie, incluindo delta limitado e rotação através de PI. O teste de equivalência do ranking compara a versão de referência à variante otimizada.
+
+ABBA em quatro processos, RX 6600 Forward+, 500 atores, 30+240 ticks, sombras, perfil e auditoria ativos:
+
+| Modo | FPS | Preparação ms/tick | Ranking ms/atualização | P95 ms |
+|---|---:|---:|---:|---:|
+| Referência A1 | 9,26 | 2,818 | 2,850 | 178,128 |
+| Variante B1 | 6,86 | 3,026 | 3,124 | 263,962 |
+| Variante B2 | 7,61 | 2,846 | 2,965 | 167,960 |
+| Referência A2 | 7,39 | 3,134 | 3,029 | 211,683 |
+
+Preparação média 2,976 -> 2,936 ms/tick (diferença pequena); FPS médio observado 8,32 -> 7,24. Não há evidência de ganho global, e a carga externa também varia. Por prudência, preparação experimental DESATIVADA por padrão, tanto na campanha quanto no cenário motion. Para reproduzir após a alteração de default, adicionar --motion-fast-preparation; omitir para referência. Cada execução otimizada evitou 14365–14692 hashes, 13173–13470 arrays temporários e 18473–18906 resets de cinco campos. 748/748 testes infectados e 25/25 MultiMesh aprovados após alterar o default; quatro rodadas anteriores com 136753 invariantes sem falhas, 157 promoções, 156 retornos e 74 promoções urgentes cada. Logs motion_prepare_reference_*.log e motion_prepare_fast_*.log. Regressão geral e validação visual temporal pendentes. Próxima etapa: priorizar gargalos maiores, especialmente custo de representação em movimento e preparação em estados urgentes; não acumular micro-otimizações não comprovadas.

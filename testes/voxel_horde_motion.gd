@@ -30,6 +30,7 @@ var motion_vat := false
 var fast_vat := false
 var cached_clearance := true
 var shared_ranking := true
+var fast_preparation := false
 var motion_batch: Node3D
 var render_audits := 0
 var render_batched_sum := 0
@@ -49,6 +50,7 @@ func _ready() -> void:
 	heading_budget = not OS.get_cmdline_user_args().has("--motion-no-heading-budget")
 	cached_clearance = not OS.get_cmdline_user_args().has("--motion-no-clearance-cache")
 	shared_ranking = not OS.get_cmdline_user_args().has("--motion-no-shared-ranking")
+	fast_preparation = OS.get_cmdline_user_args().has("--motion-fast-preparation")
 	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
 	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
@@ -192,6 +194,10 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.crowd_heading_skips = 0
 		enemy.voxel_visual.cached_clearance_enabled = cached_clearance
 		enemy.voxel_visual.ranking_shared_projection = shared_ranking
+		enemy.voxel_visual.preparation_fast_enabled = fast_preparation
+		enemy.voxel_visual.preparation_hash_skips = 0
+		enemy.voxel_visual.preparation_spring_reuses = 0
+		enemy.voxel_visual.preparation_budget_reset_skips = 0
 		enemy.voxel_visual.ranking_projection_reuses = 0
 		enemy.voxel_visual.ranking_refreshes = 0
 		enemy.voxel_visual.ranking_usec = 0
@@ -284,6 +290,15 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	result["fast_vat"] = fast_vat
 	result["cached_clearance"] = cached_clearance
 	result["shared_ranking"] = shared_ranking
+	result["fast_preparation"] = fast_preparation
+	var hash_skips := 0
+	var spring_reuses := 0
+	var reset_skips := 0
+	for enemy in moving_actors:
+		hash_skips += int(enemy.voxel_visual.preparation_hash_skips)
+		spring_reuses += int(enemy.voxel_visual.preparation_spring_reuses)
+		reset_skips += int(enemy.voxel_visual.preparation_budget_reset_skips)
+	result.merge({"preparation_hash_skips":hash_skips,"preparation_spring_reuses":spring_reuses,"preparation_budget_reset_skips":reset_skips})
 	var projection_reuses := 0
 	var refreshes := 0
 	var ranking_us := 0
