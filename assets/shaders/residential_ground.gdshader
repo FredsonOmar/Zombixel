@@ -11,6 +11,13 @@ uniform float macro_strength = 0.16;
 uniform float fine_contrast = 1.0;
 // Patch size in source texture repeats. Smaller patches break long stamp runs.
 uniform float patch_tiles : hint_range(0.75, 4.0, 0.05) = 1.65;
+// Optional wet-surface response; zero preserves the dry material exactly.
+group_uniforms Wetness;
+uniform float wetness : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float wet_darkening : hint_range(0.0, 0.7, 0.01) = 0.38;
+uniform float wet_patch_scale : hint_range(0.1, 2.0, 0.05) = 0.45;
+uniform float wet_roughness : hint_range(0.08, 0.5, 0.01) = 0.19;
+group_uniforms;
 varying vec3 world_at;
 
 float value_noise(vec2 at) {
@@ -75,4 +82,21 @@ void fragment() {
 	NORMAL_MAP_DEPTH = clamp(normal_strength, 0.0, 1.0);
 	ROUGHNESS = clamp(irregular_sample(rough_map, uv, dx, dy, cell, weight).r, 0.65, 1.0);
 	SPECULAR = 0.25;
+	if (wetness > 0.0) {
+		// Stable world-space retention: broad drainage variation plus smaller patches.
+		// No artificial water depth or geometric puddles; those belong to hydrology.
+		float scale = max(wet_patch_scale, 0.1);
+		float retention = filtered_noise(at * scale + vec2(23.7, 81.2), footprint * scale) * 0.72
+			+ filtered_noise(at * scale * 3.1 + vec2(6.2, 43.5), footprint * scale * 3.1) * 0.28;
+		float moisture = clamp(wetness, 0.0, 1.0);
+		// Film forms in retentive areas first and spreads as moisture increases.
+		float film = smoothstep(0.08, 0.55, moisture - (1.0 - retention) * 0.44);
+		float soaked = moisture * mix(0.68, 1.0, retention);
+		// Wet porous surfaces absorb more light; the film smooths microrelief.
+		ALBEDO *= 1.0 - clamp(wet_darkening, 0.0, 0.7) * soaked;
+		ROUGHNESS = mix(ROUGHNESS, clamp(wet_roughness, 0.08, 0.5), film);
+		NORMAL_MAP_DEPTH *= mix(1.0, 0.38, film);
+		// Remain dielectric (METALLIC = 0). Native lights/probes supply reflections.
+		SPECULAR = mix(SPECULAR, 0.5, film);
+	}
 }
