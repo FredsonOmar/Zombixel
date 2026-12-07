@@ -486,3 +486,19 @@ Comparação com o solver articulado em condição nominal (sem IK, sem adaptaç
 | special | 17,060 | 1,757 |
 
 Média global 15,105 -> 1,169 mm (-92,3%). A primeira implementação teve erro de inferência do tipo de shift e, depois, falha no critério geométrico do crawler; corrigidos tipo explícito e sinal da contrarrotação do tronco. Validação final 771/771 infectados e 25/25 MultiMesh. Horda dinâmica de 500, 270 ticks, Forward+ RX6600: 138183 invariantes individuais e 171242 com VAT V3, zero falhas; 157 promoções, 156 demissões, 74 promoções urgentes e 385 retenções de recuperação por rodada. FPS 5,71 e 6,74 em apenas 31 quadros medidos por modo, sem comparação controlada de desempenho. Captura individual inspecionada estaticamente, com variedade de posturas; há sobreposições próprias do deslocamento imposto. Logs motion_landmark_match.log e motion_landmark_match_vat.log, captura horde_500_motion.png em .godot/horde_benchmark. O ganho mede aproximação nominal de articulações, não o salto real em todos os estados ou equivalência da silhueta. Cabeça ainda usa geometria simplificada, sem validação específica da superfície. Próximo foco: medir diferenças nas trocas reais, incluindo altura de contato, IK e movimento de recuperação. Regressão integral e avaliação visual temporal pendentes.
+
+
+### Apoio planar de proxies em rampas — experimental
+
+Opção --motion-ground-proxy: amostra normal do colisor do mundo a cada 0,10 s, na entrada do proxy ou após deslocamento de mais de 0,30 m. Rejeita ausência de contato próximo da raiz (45 mm) e normal.y<0,85. Calcula mínimo da projeção de vértices da malha de pose atual na normal, usando base transposta para yaw e escala não uniforme. Cache de vértices únicos por recurso. Corrige apenas altura visual, limitada a 0,12 unidade local (0,18 para crawler). Assume plano passando pela raiz; não representa degraus, bordas, piso em movimento, suspensão no ar, contato individual de pé ou interpolação entre rig e proxy. Não altera colisão, dano, topologia ou IA. A primeira validação falhou no crawler devido ao limite de 0,12; ampliado para 0,18 exclusivamente nessa espécie.
+
+779/779 testes infectados e 25/25 MultiMesh aprovados. Oito novas verificações: 32 amostras de pose/orientação por espécie sobre colisor inclinado 0,22 rad, comparação do mínimo de todos os vértices contra o plano físico e retorno ao piso plano; erro final inferior a 1 mm em todas as amostras. Logs em .godot/horde_validation/20261207-174446-781.
+
+Horda dinâmica 500 atores, 270 ticks, Forward+ RX6600, sombras, perfil e auditoria ativos. Duas execuções com controle plano e correção planar, 138183 invariantes sem falhas em cada, 156 demissões auditadas independentemente por vértices, 157 promoções, 74 urgentes, 385 retenções de recuperação. Métricas:
+
+| Modo | Erro médio na demissão | Erro máximo | Proxy ms/tick | FPS |
+|---|---:|---:|---:|---:|
+| Plano horizontal | 23,505 mm | 72,766 mm | 6,608 | 8,41 |
+| Compensação planar | 0,000044 mm | 0,000168 mm | 15,889 | 4,86 |
+
+Valores submilimétricos da compensação refletem precisão numérica no plano ideal, não precisão no mundo real. Raízes seguem rampa de 12% por movimento imposto, não física real de locomoção; a auditoria mede apoio do proxy recém-selecionado, não a diferença de posição em relação ao rig anterior. 17391 sondagens de chão e 65974 escritas de altura no modo experimental; custo proxy observado mais que dobrou. Apenas uma rodada por modo, 36 e 30 quadros medidos; FPS não é comparação causal controlada. Por custo e limitações, modo DESATIVADO por padrão. Logs motion_ground_flat.log e motion_ground_plane.log em .godot/horde_benchmark. Próximo foco: reduzir custo do suporte usando cache direcional/convex hull ou amostragem seletiva na transição, com erro geométrico limitado. VAT combinado com este modo, campanha real em terreno irregular, regressão integral e avaliação visual temporal ainda não validados. Nenhum save real alterado.

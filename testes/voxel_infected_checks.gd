@@ -1860,6 +1860,37 @@ func _run() -> void:
 				crowd_rig.cached_clearance_enabled = true
 				envelope_ok = envelope_ok and is_equal_approx(reference_y,crowd_rig._lowest_mesh_y()) and is_equal_approx(reference_stop,crowd_rig._lowest_mesh_y(reference_y+0.01))
 		check(envelope_ok,crowd_kind+" cached clearance matches live bounds through pose and LOD transitions")
+		# Actual collider ramp at x=10; compare every pose and four headings.
+		crowd_enemy.position = Vector3(10,0,0)
+		var slope_normal := Vector3(0,cos(pitch),sin(pitch))
+		var slope_before := 0.0
+		var slope_after := 0.0
+		var slope_ok := true
+		for sample in range(32):
+			crowd_rig._set_crowd_pose("walk",float(sample%8)/8.0,float(sample/8)*PI*0.5,1.0)
+			var proxy: MeshInstance3D = crowd_rig.crowd_proxy
+			var mesh: ArrayMesh = crowd_rig._crowd_mesh(crowd_rig.crowd_frame)
+			var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+			proxy.position.y = -mesh.get_aabb().position.y+0.003
+			var target := 0.003*slope_normal.dot(crowd_rig.global_basis.y)
+			var before_y := INF
+			for vertex in vertices:
+				before_y = minf(before_y,slope_normal.dot(proxy.to_global(vertex)-crowd_enemy.global_position))
+			crowd_rig._update_crowd_ground(1.0/60.0)
+			var after_y := INF
+			for vertex in vertices:
+				after_y = minf(after_y,slope_normal.dot(proxy.to_global(vertex)-crowd_enemy.global_position))
+			slope_before += absf(before_y-target)
+			slope_after += absf(after_y-target)
+			slope_ok = slope_ok and crowd_rig.crowd_ground_normal.dot(slope_normal)>0.999 and absf(after_y-target)<0.001
+		check(slope_ok and slope_after<slope_before*0.1,crowd_kind+" compact slope support matches physical plane across poses and headings")
+		print("CROWD GROUND ",JSON.stringify({"kind":crowd_kind,"samples":32,"before_mean_m":slope_before/32.0,"after_mean_m":slope_after/32.0}))
+		crowd_enemy.position = Vector3(15,0,0)
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		var flat_mesh: ArrayMesh = crowd_rig._crowd_mesh(crowd_rig.crowd_frame)
+		check(crowd_rig.crowd_ground_normal.is_equal_approx(Vector3.UP) and absf(crowd_rig.crowd_proxy.position.y+flat_mesh.get_aabb().position.y-0.003)<0.00001,crowd_kind+" compact support clears slope on flat ground")
+		crowd_rig._restore_crowd_rig()
+		crowd_enemy.position = middle
 		var saved_collision_layer := crowd_enemy.collision_layer
 		var saved_collision_mask := crowd_enemy.collision_mask
 		crowd_rig._set_crowd_pose("idle",0.0,0.0,1.0/60.0)

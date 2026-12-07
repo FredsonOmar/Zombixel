@@ -32,6 +32,10 @@ var cached_clearance := true
 var shared_ranking := true
 var fast_preparation := false
 var combined_proxy := false
+var ground_proxy := false
+var demotion_ground_error := 0.0
+var demotion_ground_max := 0.0
+var demotion_ground_count := 0
 var motion_batch: Node3D
 var render_audits := 0
 var render_batched_sum := 0
@@ -53,6 +57,7 @@ func _ready() -> void:
 	shared_ranking = not OS.get_cmdline_user_args().has("--motion-no-shared-ranking")
 	fast_preparation = OS.get_cmdline_user_args().has("--motion-fast-preparation")
 	combined_proxy = OS.get_cmdline_user_args().has("--motion-combined-proxy")
+	ground_proxy = OS.get_cmdline_user_args().has("--motion-ground-proxy")
 	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
 	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
@@ -97,6 +102,17 @@ func _validate_previous() -> void:
 					urgent_promotions += 1
 			elif not prior_proxy[i] and compact:
 				demotions += 1
+				# Independent vertex audit on the known physical ramp.
+				var normal := Vector3(-SLOPE,1,0).normalized()
+				var mesh: ArrayMesh = rig._crowd_mesh(rig.crowd_frame)
+				var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+				var minimum := INF
+				for vertex in vertices:
+					minimum = minf(minimum,normal.dot(rig.crowd_proxy.to_global(vertex)-enemy.global_position))
+				var error := absf(minimum-0.003*normal.dot(rig.global_basis.y))
+				demotion_ground_error += error
+				demotion_ground_max = maxf(demotion_ground_max,error)
+				demotion_ground_count += 1
 		prior_proxy[i] = compact
 		var p: Vector3 = enemy.position
 		max_slope_error = maxf(max_slope_error,absf(p.y-p.x*SLOPE))
@@ -197,6 +213,9 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.crowd_heading_budget_enabled = heading_budget
 		enemy.voxel_visual.crowd_heading_skips = 0
 		enemy.voxel_visual.crowd_combined_transform = combined_proxy
+		enemy.voxel_visual.crowd_ground_enabled = ground_proxy
+		enemy.voxel_visual.crowd_ground_samples = 0
+		enemy.voxel_visual.crowd_ground_adjustments = 0
 		enemy.voxel_visual.crowd_combined_writes = 0
 		enemy.voxel_visual.crowd_height_skips = 0
 		enemy.voxel_visual.cached_clearance_enabled = cached_clearance
@@ -224,6 +243,9 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	checks = 0
 	promotions = 0
 	demotions = 0
+	demotion_ground_error = 0.0
+	demotion_ground_max = 0.0
+	demotion_ground_count = 0
 	urgent_promotions = 0
 	urgent_checks = 0
 	min_proxies = count
@@ -339,6 +361,15 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		recovery_holds += int(enemy.voxel_visual.combat_recovery_holds)
 	result["combat_recovery_holds"] = recovery_holds
 	result["combined_proxy"] = combined_proxy
+	result["ground_proxy"] = ground_proxy
+	var ground_samples := 0
+	var ground_adjustments := 0
+	for enemy in moving_actors:
+		ground_samples += int(enemy.voxel_visual.crowd_ground_samples)
+		ground_adjustments += int(enemy.voxel_visual.crowd_ground_adjustments)
+	result.merge({"ground_samples":ground_samples,"ground_adjustments":ground_adjustments})
+	if audit_enabled and demotion_ground_count>0:
+		result.merge({"demotion_ground_count":demotion_ground_count,"demotion_ground_mean_m":demotion_ground_error/demotion_ground_count,"demotion_ground_max_m":demotion_ground_max})
 	var combined_writes := 0
 	var height_skips := 0
 	for enemy in moving_actors:

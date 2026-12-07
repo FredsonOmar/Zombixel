@@ -143,6 +143,13 @@ var motion_profile_full_ticks := 0
 var crowd_active := false
 var crowd_proxy: MeshInstance3D
 var crowd_frame := -1
+# Experimental planar grounding for compact meshes. No collision changes.
+var crowd_ground_enabled := false
+var crowd_ground_elapsed := 1.0
+var crowd_ground_normal := Vector3.UP
+var crowd_ground_origin := Vector3.ZERO
+var crowd_ground_samples := 0
+var crowd_ground_adjustments := 0
 var crowd_pose_updates := 0
 var crowd_mesh_swaps := 0
 # Opt-in ownership by the experimental VAT manager; default campaign unchanged.
@@ -773,6 +780,8 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,schedule
 		crowd_frame = -1
 		crowd_heading_elapsed = 0.0
 		crowd_heading_state = ""
+		crowd_ground_elapsed = 1.0
+		crowd_ground_normal = Vector3.UP
 		smoothing_active = false
 		reset_terrain_contact()
 		_reset_palm_contact()
@@ -830,6 +839,47 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,schedule
 		crowd_proxy.position.y = pending_height
 	crowd_heading_elapsed = 0.0
 	crowd_heading_state = state
+
+# Exact vertex support against a locally planar surface, in proxy-local
+# units. The transpose handles nonuniform species scale and current yaw.
+func _crowd_ground_height(mesh: ArrayMesh,normal: Vector3) -> float:
+	var flat := -mesh.get_aabb().position.y+0.003
+	var vertical := normal.dot(global_basis.y)
+	if vertical<=0.001 or normal.y>=0.99999:
+		return flat
+	var direction := crowd_proxy.global_basis.transposed()*normal/vertical
+	if not mesh.has_meta(&"_crowd_support_vertices"):
+		var vertices: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var unique := {}
+		for vertex in vertices:
+			unique[vertex] = true
+		var points := PackedVector3Array()
+		for vertex in unique:
+			points.append(vertex)
+		mesh.set_meta(&"_crowd_support_vertices",points)
+	var points: PackedVector3Array = mesh.get_meta(&"_crowd_support_vertices")
+	var minimum := INF
+	for point in points:
+		minimum = minf(minimum,direction.dot(point))
+	var limit := 0.18 if infected_kind=="crawler" else 0.12
+	return flat+clampf(0.003-minimum-flat,-limit,limit)
+
+func _update_crowd_ground(delta: float) -> void:
+	crowd_ground_elapsed += maxf(delta,0.0)
+	var origin := actor.global_position
+	if crowd_ground_elapsed>=0.10 or origin.distance_squared_to(crowd_ground_origin)>0.09:
+		crowd_ground_elapsed = 0.0
+		crowd_ground_origin = origin
+		crowd_ground_normal = Vector3.UP
+		var hit := _ground_probe(origin)
+		crowd_ground_samples += 1
+		if not hit.is_empty() and absf(float(hit.position.y)-origin.y)<0.045 and Vector3(hit.normal).y>=0.85:
+			crowd_ground_normal = hit.normal
+	var mesh := _crowd_mesh(crowd_frame)
+	var height := _crowd_ground_height(mesh,crowd_ground_normal)
+	if absf(crowd_proxy.position.y-height)>0.00001:
+		crowd_proxy.position.y = height
+		crowd_ground_adjustments += 1
 
 func set_crowd_external_pose(enabled: bool) -> void:
 	if crowd_external_pose==enabled:
@@ -904,6 +954,8 @@ func _physics_process(delta: float) -> void:
 			animation_lod = _camera_animation_lod(camera)
 		set_hit_flash(false)
 		_set_crowd_pose(state,phase,yaw,delta,true)
+		if crowd_ground_enabled:
+			_update_crowd_ground(delta)
 		# An ordinary locomotion state ends any earlier impact latch.
 		impact_latched = false
 		impact_direction = Vector3.ZERO
