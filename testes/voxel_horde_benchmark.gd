@@ -1,0 +1,169 @@
+extends Node3D
+## Isolated graphical workload; never enters the campaign or touches saves.
+const Actor = preload("res://codigo/jogador/campaign_actor.gd")
+const KINDS := ["walker","runner","crawler","special"]
+var authoritative := false
+var actors: Node3D
+var camera: Camera3D
+var warmup_frames := 60
+var sample_frames := 180
+var all_visible := false
+var smoke := false
+var capture_dir := ""
+var counts: Array[int] = [50,100,200,500]
+
+func simulation_paused() -> bool:
+	return true
+
+func condition_index() -> int:
+	return 0
+
+func _ready() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--warmup="):
+			warmup_frames = clampi(int(arg.get_slice("=",1)),10,600)
+		elif arg.begins_with("--samples="):
+			sample_frames = clampi(int(arg.get_slice("=",1)),10,1200)
+		elif arg=="--all-visible":
+			all_visible = true
+		elif arg=="--smoke":
+			smoke = true
+			warmup_frames = 10
+			sample_frames = 10
+		elif arg.begins_with("--capture-dir="):
+			capture_dir = arg.substr(14)
+	if DisplayServer.get_name()=="headless" and not smoke:
+		push_error("Graphical benchmark requires a display. Use --smoke only for headless validation.")
+		get_tree().quit(1)
+		return
+	Engine.max_fps = 0
+	if not smoke:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	_build_stage()
+	print("HORDE CONFIG ",JSON.stringify({"renderer":RenderingServer.get_current_rendering_method(),"adapter":RenderingServer.get_video_adapter_name(),"viewport":str(get_viewport().get_visible_rect().size),"all_visible":all_visible,"warmup":warmup_frames,"samples":sample_frames,"smoke":smoke}))
+	var results: Array = []
+	for count in counts:
+		var row: Dictionary = await _measure(count)
+		results.append(row)
+		print("HORDE SAMPLE ",JSON.stringify(row))
+		if row.has("error"):
+			get_tree().quit(1)
+			return
+	print("HORDE RESULT ",JSON.stringify({"samples":results.size(),"smoke":smoke,"results":results}))
+	get_tree().quit(0)
+
+func _build_stage() -> void:
+	actors = Node3D.new()
+	actors.name = "Actors"
+	add_child(actors)
+	var floor_body := StaticBody3D.new()
+	add_child(floor_body)
+	floor_body.position.y = -0.1
+	var floor_shape := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(80,0.2,80)
+	floor_shape.shape = shape
+	floor_body.add_child(floor_shape)
+	var floor_mesh := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = shape.size
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color("#626b58")
+	material.roughness = 0.94
+	mesh.material = material
+	floor_mesh.mesh = mesh
+	floor_body.add_child(floor_mesh)
+	var environment := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("#202930")
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("#d6e2ed")
+	env.ambient_light_energy = 0.45
+	environment.environment = env
+	add_child(environment)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-48,-35,0)
+	sun.light_energy = 1.4
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 60.0
+	add_child(sun)
+	camera = Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 12.0
+	camera.position = Vector3(19,21,19)
+	add_child(camera)
+	camera.look_at(Vector3.ZERO)
+	camera.current = true
+
+func _measure(count: int) -> Dictionary:
+	for child in actors.get_children():
+		actors.remove_child(child)
+		child.queue_free()
+	await get_tree().process_frame
+	var positions: Array[Vector3] = []
+	var width := ceili(sqrt(float(count)))
+	for x in range(width):
+		for z in range(width):
+			positions.append(Vector3((float(x)-(width-1)*0.5)*1.25,0,(float(z)-(width-1)*0.5)*1.25))
+	positions.sort_custom(func(a:Vector3,b:Vector3)->bool: return a.length_squared()<b.length_squared())
+	camera.size = float(width)*1.25*1.8+4.0 if all_visible else 12.0
+	var start_spawn := Time.get_ticks_usec()
+	for i in range(count):
+		var enemy := Actor.new()
+		enemy.actor_kind = "infected"
+		enemy.is_player = false
+		enemy.infected_type = KINDS[i%4]
+		enemy.set_meta("id","benchmark-"+str(i))
+		enemy.position = positions[i]
+		actors.add_child(enemy)
+		enemy.set_physics_process(false)
+		enemy.velocity = Vector3.ZERO
+		enemy.sprite.play("walk_south")
+		enemy.sprite.set_frame_and_progress(i%6,0.0)
+	var spawn_ms := float(Time.get_ticks_usec()-start_spawn)/1000.0
+	for frame in range(warmup_frames):
+		await get_tree().process_frame
+	var timings: Array[float] = []
+	var draws := 0.0
+	var primitives := 0.0
+	var objects := 0.0
+	var last := Time.get_ticks_usec()
+	for frame in range(sample_frames):
+		await get_tree().process_frame
+		if not smoke:
+			await RenderingServer.frame_post_draw
+		var now := Time.get_ticks_usec()
+		timings.append(float(now-last)/1000.0)
+		last = now
+		if not smoke:
+			draws += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+			primitives += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+			objects += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME)
+	var tiers := [0,0,0]
+	for enemy in actors.get_children():
+		if not is_instance_valid(enemy.voxel_visual):
+			return {"error":"missing infected visual","count":count}
+		tiers[enemy.voxel_visual.animation_lod] += 1
+	if all_visible and tiers[0]!=count:
+		return {"error":"all-visible framing failed","count":count,"tiers":tiers}
+	var result := {"count":count,"spawn_ms":spawn_ms,"tiers":tiers}
+	if not smoke:
+		timings.sort()
+		var mean := 0.0
+		for ms in timings:
+			mean += ms
+		mean /= timings.size()
+		result.merge({"mean_ms":mean,"p50_ms":timings[int(floor((timings.size()-1)*0.5))],"p95_ms":timings[int(floor((timings.size()-1)*0.95))],"fps":1000.0/maxf(mean,0.001),"draw_calls":draws/sample_frames,"primitives":primitives/sample_frames,"objects":objects/sample_frames})
+		if draws<=0.0 or primitives<=0.0:
+			return {"error":"renderer counters are zero","count":count}
+		if not capture_dir.is_empty():
+			var path := capture_dir.path_join("horde_"+str(count)+".png")
+			var err := get_viewport().get_texture().get_image().save_png(path)
+			if err!=OK:
+				return {"error":"capture failed: "+str(err),"path":path}
+			result["capture"] = path
+	return result
