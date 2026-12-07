@@ -1,7 +1,7 @@
 extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 ## Experimental adapter: water only, existing streamed ground and collision are retained.
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay_v53.gdshader")
-const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v63.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v64.gdshader")
 var overlays: Dictionary = {}
 var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
@@ -233,6 +233,7 @@ func _build_chunk(key: Vector2i) -> void:
 func refresh_field() -> void:
 	super.refresh_field()
 	water_mat.set_shader_parameter("rain_mm_h",grid.rain_rate if grid.weather_surface else 0.0)
+	water_mat.set_shader_parameter("wave_wind_m_s",grid.wind)
 	water_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
 	if flow_texture!=null:
 		water_mat.set_shader_parameter("flow_enabled",grid.contact_enabled or grid.sediment_enabled)
