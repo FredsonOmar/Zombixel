@@ -14,6 +14,8 @@ var hair_velocity := Vector3.ZERO
 var lod_previous_alert := ""
 var gait_weight := 0.0
 var gait_signature := Vector3.ZERO
+var stride_scale := 1.0
+var adaptive_stride := false
 # World probes inform presentation only; never change collision or root motion.
 var terrain_grade := Vector2.ZERO
 var terrain_step := 0.0
@@ -355,6 +357,7 @@ func _physics_process(delta: float) -> void:
 		phase = clampf(1.0-actor.attack_time/duration,0.0,1.0)
 	_capture_impact_travel(state,downed)
 	_sample_infected_motion(state,yaw,delta,downed)
+	_update_stride_scale(state,delta,downed)
 	# Hit feedback is never throttled, including off-screen damage and death.
 	set_hit_flash(sprite.modulate.r>0.95 and sprite.modulate.g<0.7)
 	var tier := _camera_animation_lod(get_viewport().get_camera_3d())
@@ -667,6 +670,37 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 			_clear_pivot()
 		_apply_terrain_contact(delta,state)
 
+# Preserve the original survivor solver; infected use a longer support lock
+# in the sagittal plane and release before a short leg would overextend.
+func _stride_anchor(i: int,at: Vector3,sole_forward: Vector3,body_forward: Vector3,support: float,moving: bool) -> Vector3:
+	if not adaptive_stride:
+		return super._stride_anchor(i,at,sole_forward,body_forward,support,moving)
+	var sole_at := at+sole_forward
+	if not moving or support<0.45:
+		anchored[i] = false
+		return at
+	if not anchored[i]:
+		if support<0.85:
+			return at
+		foot_anchors[i] = sole_at
+		anchored[i] = true
+	var drift := foot_anchors[i]-sole_at
+	drift.y = 0.0
+	var longitudinal := drift.dot(body_forward)
+	var lateral := (drift-body_forward*longitudinal).length()
+	if absf(longitudinal)>0.24*scale.z or lateral>0.09*scale.x:
+		anchored[i] = false
+		return at
+	var release := 1.0-smoothstep(0.16*scale.z,0.24*scale.z,absf(longitudinal))
+	var weight := smoothstep(0.45,0.85,support)*release
+	return at+body_forward*clampf(longitudinal,-0.16*scale.z,0.16*scale.z)*weight
+
+func _update_stride_scale(state: String,delta: float,downed: bool) -> void:
+	adaptive_stride = not downed and state in ["walk","run","crouch_walk"] and infected_kind!="crawler"
+	var reference := 4.6 if infected_kind=="runner" else 5.7 if infected_kind=="special" else 1.05
+	var target := clampf(sqrt(filtered_velocity.length()/reference),0.38,1.12) if adaptive_stride else 1.0
+	stride_scale = lerpf(stride_scale,target,1.0-exp(-maxf(delta,0.0)*10.0))
+
 # During the support portion of getting up, plant a hand only if the floor
 # is within the actual arm reach. Solve in the shoulder parent's local
 # metric to preserve limb lengths for nonuniformly scaled infected.
@@ -925,6 +959,9 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	twist += (local_impact.x if directional else lead)*recoil*(0.10 if special else 0.23)
 	var recoil_roll := -local_impact.x*recoil*(0.20 if special else 0.34) if directional else 0.0
 	var gait_pitch := stagger*(0.025 if runner else 0.075 if special else 0.045)*(1.0 if moving else 0.0)
+	if adaptive_stride and moving and clock>=0.0:
+		gait_pitch *= stride_scale
+		lean += 0.065*smoothstep(0.65,1.12,stride_scale) if runner or special else 0.0
 	var posture_bias := (float(appearance_variant)-1.0)*0.026 if not crawler and state not in ["attack","hurt"] else 0.0
 	posture_bias += individual_motion*0.025*gait_gain if not crawler else 0.0
 	var terrain_gain := gait_gain*(1.0-collapse) if moving and not downed and not pivot_active else 0.0
@@ -975,8 +1012,9 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		var stance := 0.52 if runner else 0.67 if special else 0.72 if limping else 0.60
 		var stride := _stride(cycle+0.5*i,stance)*gait_gain if moving else Vector2.ZERO
 		var gait := stride.x
-		var hip := gait*(0.76 if runner else 0.48 if special else 0.24 if limping else 0.40)
-		var knee := 0.07+stride.y*(0.90 if runner else 0.44 if special else 0.19 if limping else 0.52)
+		var amplitude := stride_scale if adaptive_stride and clock>=0.0 else 1.0
+		var hip := gait*(0.76 if runner else 0.48 if special else 0.24 if limping else 0.40)*amplitude
+		var knee := 0.07+stride.y*(0.90 if runner else 0.44 if special else 0.19 if limping else 0.52)*lerpf(0.45,1.0,amplitude)
 		# Increase clearance only during swing. Support feet retain normal IK.
 		var step_lift := stride.y*terrain_step*terrain_gain
 		if not crawler:

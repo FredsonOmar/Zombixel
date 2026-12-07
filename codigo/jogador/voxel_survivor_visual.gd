@@ -499,18 +499,8 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 		var support := 1.0-smoothstep(0.015,0.065,clearance)
 		# Keep a planted foot approximately still along the stride direction.
 		# Release before the short stylized legs would overextend.
+		at = _stride_anchor(i,at,sole_forward,body_forward,support,moving)
 		var sole_at := at + sole_forward
-		if moving and support > 0.8:
-			if not anchored[i] or sole_at.distance_to(foot_anchors[i]) > 0.13:
-				foot_anchors[i] = sole_at
-				anchored[i] = true
-			var anchor_delta := foot_anchors[i]-sole_at
-			var drift := anchor_delta.dot(body_forward)
-			var release := 1.0-smoothstep(0.08,0.13,anchor_delta.length())
-			at += body_forward*clampf(drift,-0.07,0.07)*support*release
-		else:
-			anchored[i] = false
-		sole_at = at + sole_forward
 		var hit := _ground_probe(sole_at)
 		contact_valid[i] = not hit.is_empty()
 		var offset := 0.0
@@ -547,6 +537,19 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
 	for i in range(2):
 		_solve_leg(i,targets[i],target_bases[i])
+
+func _stride_anchor(i: int,at: Vector3,sole_forward: Vector3,body_forward: Vector3,support: float,moving: bool) -> Vector3:
+	var sole_at := at+sole_forward
+	if moving and support>0.8:
+		if not anchored[i] or sole_at.distance_to(foot_anchors[i])>0.13:
+			foot_anchors[i] = sole_at
+			anchored[i] = true
+		var anchor_delta := foot_anchors[i]-sole_at
+		var drift := anchor_delta.dot(body_forward)
+		var release := 1.0-smoothstep(0.08,0.13,anchor_delta.length())
+		return at+body_forward*clampf(drift,-0.07,0.07)*support*release
+	anchored[i] = false
+	return at
 
 func _solve_leg(index: int, target: Vector3, ankle_basis: Basis) -> void:
 	# Analytic two-link IK in the sagittal plane. Bone lengths stay constant.

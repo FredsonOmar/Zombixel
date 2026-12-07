@@ -898,5 +898,45 @@ func _run() -> void:
 		a.gait_signature = Vector3(0.8,0.9,0.1)
 		a._physics_process(1.0)
 		check(a.shoulders[0].rotation.distance_to(attack_arm)<0.001,kind+" gait variation does not shift strike phase")
+	# Compare actual world-space sole drift on equal flat-floor trajectories.
+	for kind: String in ["walker","runner","special"]:
+		var enemy := make_enemy(group,kind,"stride-speed-"+kind)
+		var model = enemy.voxel_visual
+		var reference := 4.6 if kind=="runner" else 5.7 if kind=="special" else 1.05
+		model.filtered_velocity = Vector3.BACK*reference*0.25
+		model._update_stride_scale("walk",1.0,false)
+		var slow: float = model.stride_scale
+		model.filtered_velocity = Vector3.BACK*reference
+		model._update_stride_scale("walk",1.0,false)
+		check(absf(slow-0.5)<0.001 and absf(model.stride_scale-1.0)<0.001,kind+" stride amplitude adapts to measured speed")
+		var averages: Array[float] = []
+		var grounded := true
+		for mode in range(2):
+			var rig_actor := make_enemy(group,kind,"stride-drift-"+kind)
+			var stride_rig = rig_actor.voxel_visual
+			rig_actor.position = Vector3(80,0,100)
+			stride_rig.adaptive_stride = mode==1
+			stride_rig.stride_scale = 1.0
+			var speed := reference*0.5
+			var cycle_speed := speed/(0.48 if kind=="walker" else 0.90 if kind=="runner" else 0.75)
+			var total := 0.0
+			var samples := 0
+			var previous: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
+			for tick in range(180):
+				rig_actor.position.z += speed/60.0
+				stride_rig.apply_infected_pose("walk",fposmod(float(tick)*cycle_speed/60.0,1.0),0.0,1.0/60.0)
+				stride_rig._update_infected_contact(1.0/60.0,"walk",false)
+				for i in range(2):
+					var sole: Vector3 = stride_rig.feet[i].to_global(Vector3(0,-stride_rig.SOLE_DEPTH,stride_rig.SOLE_CENTER))
+					if tick>15 and absf(sole.y)<0.02 and absf(previous[i].y)<0.02:
+						total += Vector2(sole.x-previous[i].x,sole.z-previous[i].z).length()
+						samples += 1
+					previous[i] = sole
+					grounded = grounded and sole.y> -0.015
+			averages.append(total/maxi(samples,1))
+		print("STRIDE DRIFT ",JSON.stringify({"kind":kind,"before_m_per_tick":averages[0],"after_m_per_tick":averages[1]}))
+		check(averages[1]<averages[0] and grounded,kind+" stronger anchor reduces measured planted sole drift")
+		model._update_stride_scale("attack",1.0,true)
+		check(not model.adaptive_stride and absf(model.stride_scale-1.0)<0.001,kind+" combat disables adaptive stride")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
