@@ -13,6 +13,10 @@ var hair_angles := Vector3.ZERO
 var hair_velocity := Vector3.ZERO
 var lod_previous_alert := ""
 var gait_weight := 0.0
+# Preserve follow-through before replacing an articulated rig with a proxy.
+const COMBAT_RECOVERY_HOLD := 0.12
+var combat_recovery_remaining := 0.0
+var combat_recovery_holds := 0
 var gait_signature := Vector3.ZERO
 var stride_scale := 1.0
 var adaptive_stride := false
@@ -801,7 +805,17 @@ func _physics_process(delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	_refresh_animation_budget(camera)
 	var hit_feedback := sprite.modulate.r>0.95 and sprite.modulate.g<0.7
+	if downed:
+		combat_recovery_remaining = 0.0
+	elif state in ["attack","hurt"] or hit_feedback:
+		combat_recovery_remaining = COMBAT_RECOVERY_HOLD
+	else:
+		combat_recovery_remaining = maxf(0.0,combat_recovery_remaining-maxf(delta,0.0))
+	var recovering := combat_recovery_remaining>0.00001
 	var crowd_safe := not downed and collapse_progress<=0.0 and not hit_feedback and state in ["idle","walk","run","crouch_walk"]
+	if crowd_safe and recovering and crowd_enabled and crowd_preferred:
+		combat_recovery_holds += 1
+		crowd_safe = false
 	if crowd_enabled and crowd_preferred and crowd_safe and animation_budget_enabled and is_physics_processing():
 		# Cheap presentation path: no IK, joint hierarchy, spring or raycasts.
 		# The ranking already projects each actor every six physics ticks.
@@ -854,7 +868,7 @@ func _physics_process(delta: float) -> void:
 	if not preparation_fast_enabled:
 		slot = posmod(int(str(actor.get_meta("id","")).hash()),interval)
 	var schedule_tick := lod_ticks
-	var urgent := state in ["attack","hurt"] or pivot_active or (downed and collapse_progress<1.0) or (not downed and collapse_progress>0.0)
+	var urgent := state in ["attack","hurt"] or (recovering and tier==0) or pivot_active or (downed and collapse_progress<1.0) or (not downed and collapse_progress>0.0)
 	var dense := false
 	var overdue := false
 	if tier==0 and animation_budget_enabled and is_physics_processing() and is_instance_valid(camera):

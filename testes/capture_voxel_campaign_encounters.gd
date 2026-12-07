@@ -133,7 +133,17 @@ func _run() -> void:
 			await frames(1)
 		check(direction_ok and samples.size()>15 and enemy.attack_time<=0.0,kind+" committed heading remains stable through attack sequence")
 		check(aligned_at_impact and game.session.health==100.0-(20.0 if kind=="special" else 12.0),kind+" rendered body aligns at real impact and applies exactly one hit")
-		attack_sequences.append({"kind":kind,"samples":samples})
+		var recovery: Array[Dictionary] = []
+		var recovery_ok := true
+		var previous_remaining: float = enemy.voxel_visual.combat_recovery_remaining
+		for step in range(10):
+			await frames(1)
+			var rig: Node3D = enemy.voxel_visual
+			recovery_ok = recovery_ok and rig.body.visible and not rig.crowd_active and rig.combat_recovery_remaining<=previous_remaining+0.00001
+			previous_remaining = rig.combat_recovery_remaining
+			recovery.append({"tick":Engine.get_physics_frames(),"animation":str(enemy.sprite.animation),"remaining":previous_remaining,"torso_pitch":rig.torso.rotation.x,"left_arm":rig.shoulders[0].rotation.x,"right_arm":rig.shoulders[1].rotation.x,"health":game.session.health})
+		check(recovery_ok and previous_remaining==0.0 and game.session.health==100.0-(20.0 if kind=="special" else 12.0),kind+" recovery completes without repeated damage or hidden body")
+		attack_sequences.append({"kind":kind,"samples":samples,"recovery":recovery})
 		clear_enemies()
 		await frames(2)
 	var file := FileAccess.open("res://output/validation/voxel-campaign-encounters.json",FileAccess.WRITE)

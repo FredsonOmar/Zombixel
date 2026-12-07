@@ -1907,7 +1907,24 @@ func _run() -> void:
 	crowd_priority_rig._physics_process(1.0/60.0)
 	check(not crowd_priority_rig.crowd_active and crowd_priority_rig.body.visible and crowd_priority_rig.body_pose_updates>crowd_body_start and crowd_priority_rig.crowd_camera_reuses==camera_reuses_before+1,"attack restores articulated rig immediately with live camera")
 	crowd_priority_actor.sprite.play("walk_south")
+	crowd_priority_actor.attack_time = 0.0
+	var recovery_start: int = crowd_priority_rig.body_pose_updates
+	var recovered_smoothly := true
+	for tick in range(7):
+		crowd_priority_rig._physics_process(1.0/60.0)
+		recovered_smoothly = recovered_smoothly and not crowd_priority_rig.crowd_active and crowd_priority_rig.body.visible and crowd_priority_rig.body_pose_updates==recovery_start+tick+1
+	check(recovered_smoothly,"combat recovery keeps seven articulated updates before proxy demotion")
 	crowd_priority_rig._physics_process(1.0/60.0)
+	check(crowd_priority_rig.crowd_active and crowd_priority_rig.combat_recovery_remaining==0.0,"completed recovery releases full rig on eighth tick")
+	crowd_priority_actor.sprite.play("attack_south")
+	crowd_priority_actor.attack_time = 0.6
+	crowd_priority_rig._physics_process(1.0/60.0)
+	crowd_priority_actor.sprite.play("walk_south")
+	crowd_priority_rig._physics_process(1.0/60.0)
+	crowd_priority_actor.sprite.play("attack_south")
+	crowd_priority_actor.attack_time = 0.6
+	crowd_priority_rig._physics_process(1.0/60.0)
+	check(not crowd_priority_rig.crowd_active and is_equal_approx(crowd_priority_rig.combat_recovery_remaining,crowd_priority_rig.COMBAT_RECOVERY_HOLD),"new attack immediately refreshes recovery window")
 	crowd_priority_actor.active = false
 	crowd_priority_rig._physics_process(1.0/60.0)
 	check(not crowd_priority_rig.crowd_active and crowd_priority_rig.collapse_progress>0.0,"death restores collapse animation immediately")

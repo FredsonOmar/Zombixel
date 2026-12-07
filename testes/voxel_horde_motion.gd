@@ -85,6 +85,8 @@ func _validate_previous() -> void:
 			record(is_instance_valid(rig.crowd_proxy) and (rig.crowd_proxy.visible or (motion_vat and rig.crowd_external_pose)) and not rig.body.visible,"compact visibility "+str(i))
 		else:
 			record(rig.body.visible and (not is_instance_valid(rig.crowd_proxy) or not rig.crowd_proxy.visible),"full visibility "+str(i))
+		if rig.combat_recovery_remaining>0.00001:
+			record(not compact,"combat recovery prematurely compact "+str(i)+" tick "+str(tick))
 		if prior_urgent[i]:
 			urgent_checks += 1
 			record(not compact,"urgent actor remained compact "+str(i)+" tick "+str(tick))
@@ -332,6 +334,10 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	for enemy in moving_actors:
 		heading_skips += int(enemy.voxel_visual.crowd_heading_skips)
 	result["heading_skips"] = heading_skips
+	var recovery_holds := 0
+	for enemy in moving_actors:
+		recovery_holds += int(enemy.voxel_visual.combat_recovery_holds)
+	result["combat_recovery_holds"] = recovery_holds
 	result["combined_proxy"] = combined_proxy
 	var combined_writes := 0
 	var height_skips := 0
