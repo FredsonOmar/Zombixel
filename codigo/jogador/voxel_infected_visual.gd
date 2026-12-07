@@ -7,6 +7,10 @@ var outfit_variant := 0
 var jaw: Node3D
 var lod_previous_alert := ""
 var gait_weight := 0.0
+# World probes inform presentation only; never change collision or root motion.
+var terrain_grade := Vector2.ZERO
+var terrain_step := 0.0
+var terrain_preview_valid := false
 var pivot_active := false
 var pivot_progress := 0.0
 var pivot_foot := 0
@@ -337,12 +341,44 @@ func _physics_process(delta: float) -> void:
 	lod_elapsed = 0.0
 	ambient_clock += pose_delta
 	var pose_yaw := _pivot_yaw(state,yaw,pose_delta,downed,tier)
+	_sample_terrain_preview(state,pose_yaw,pose_delta,downed,tier)
 	apply_infected_pose(state,phase,pose_yaw,pose_delta,downed,alert,ambient_clock)
 	if tier==0:
 		_update_infected_contact(pose_delta,state,downed)
 	else:
 		reset_terrain_contact()
 		_reset_palm_contact()
+
+# Look ahead only for visible actors during locomotion. A discontinuity is
+# separated from a continuous ramp, so a stair does not create an extreme lean.
+func _sample_terrain_preview(state: String,yaw: float,delta: float,downed: bool,tier: int) -> void:
+	terrain_preview_valid = false
+	var grade := Vector2.ZERO
+	var step := 0.0
+	if tier==0 and not downed and collapse_progress<=0.0 and not pivot_active and state in ["walk","run","crouch_walk"]:
+		var origin := actor.global_position
+		var center := _ground_probe(origin)
+		if not center.is_empty() and absf(float(center.position.y)-origin.y)<0.045:
+			var orientation := Basis(Vector3.UP,yaw)
+			var normal: Vector3 = orientation.inverse()*Vector3(center.normal)
+			grade = Vector2(-normal.x,-normal.z)/maxf(normal.y,0.65)
+			grade = grade.limit_length(0.65)
+			var distance := clampf(0.17+filtered_velocity.length()*0.07,0.17,0.40)
+			var ahead := _ground_probe(origin+orientation.z*distance)
+			if not ahead.is_empty():
+				var rise := float(ahead.position.y)-float(center.position.y)
+				var discontinuity := rise-grade.y*distance
+				# Require a reachable surface, not a wall, drop or missing ground.
+				if rise>0.015 and discontinuity>0.018:
+					step = clampf(discontinuity,0.0,0.15)
+			terrain_preview_valid = true
+	if downed or tier!=0 or state in ["attack","hurt"] or pivot_active or (state in ["walk","run","crouch_walk"] and not terrain_preview_valid):
+		terrain_grade = Vector2.ZERO
+		terrain_step = 0.0
+	else:
+		var blend := 1.0-exp(-maxf(delta,0.0)*12.0)
+		terrain_grade = terrain_grade.lerp(grade,blend)
+		terrain_step = lerpf(terrain_step,step,blend)
 
 # Short alternating pivot steps for stationary / slow turns. A moving actor
 # keeps its normal gait; attack timing and authoritative facing stay untouched.
@@ -472,6 +508,9 @@ func _sample_infected_motion(state: String,yaw: float,delta: float,downed: bool)
 	if reset:
 		reset_secondary_motion()
 		_clear_pivot()
+		terrain_grade = Vector2.ZERO
+		terrain_step = 0.0
+		terrain_preview_valid = false
 		previous_yaw = yaw
 		motion_initialized = not downed and state not in ["attack","hurt"]
 		return
@@ -694,6 +733,10 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	twist += lead*recoil*(0.10 if special else 0.23)
 	var gait_pitch := stagger*(0.025 if runner else 0.075 if special else 0.045)*(1.0 if moving else 0.0)
 	var posture_bias := (float(appearance_variant)-1.0)*0.026 if not crawler and state not in ["attack","hurt"] else 0.0
+	var terrain_gain := gait_gain*(1.0-collapse) if moving and not downed and not pivot_active else 0.0
+	var terrain_lean := Vector3(terrain_grade.y*0.20,0,-terrain_grade.x*0.16)*terrain_gain
+	if crawler:
+		terrain_lean *= 0.35
 	var torso_pitch := lerpf((0.05 if crawler else lean)+attack_lean+gait_pitch+posture_bias,0.08,collapse)+0.20*brace
 	var weight_shift := sway*sway_scale*(1.0-collapse)
 	var inertial := inertia_angles*(1.0-collapse) if not downed and state not in ["attack","hurt"] else Vector3.ZERO
@@ -705,7 +748,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		ambient.y *= 1.0-gait_gain
 		ambient.z *= 1.0-gait_gain
 	var ambient_torso := Vector3(ambient.x*0.012,ambient.y*0.025,ambient.y*0.018)
-	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift)+inertial+ambient_torso,blend)
+	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift)+inertial+ambient_torso+terrain_lean,blend)
 	var expression := Vector3.ZERO
 	var opening := 0.04+0.035*float(appearance_variant)+0.025*(0.5+0.5*sin(t))
 	match alert:
@@ -730,7 +773,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	expression += Vector3(ambient.x*-0.006,ambient.y*0.045+pivot_head_lead,ambient.y*0.035)
 	var jaw_limit := 0.72 if special else 0.62
 	jaw.rotation.x = lerpf(jaw.rotation.x,clampf(opening,0.0,jaw_limit),blend)
-	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55,blend)
+	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55-terrain_lean*0.45,blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
 		var limping := infected_kind == "walker" and side == lead
@@ -739,6 +782,11 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		var gait := stride.x
 		var hip := gait*(0.76 if runner else 0.48 if special else 0.24 if limping else 0.40)
 		var knee := 0.07+stride.y*(0.90 if runner else 0.44 if special else 0.19 if limping else 0.52)
+		# Increase clearance only during swing. Support feet retain normal IK.
+		var step_lift := stride.y*terrain_step*terrain_gain
+		if not crawler:
+			knee += step_lift*3.4
+			hip -= step_lift*1.7
 		var arm := (-0.65 if i==0 else -0.29)-gait*(0.72 if runner else 0.13 if special else 0.28)
 		var elbow := -0.62 if runner else -0.23
 		if moving:
@@ -751,6 +799,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 			knee = 0.18+0.15*maxf(0.0,-drag)
 			arm = -1.10-0.52*gait
 			elbow = -0.35-0.48*maxf(0.0,gait)
+			# The reaching arm flexes a little more before a low ledge.
+			elbow -= terrain_step*terrain_gain*maxf(0.0,cos(t+PI*i))*1.5
 		var spread := 0.28 if special else 0.15
 		# Arms lag the torso slightly and open on turns to suggest balance.
 		arm -= inertial.x*0.30

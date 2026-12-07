@@ -658,5 +658,54 @@ func _run() -> void:
 		enemy.position.y = 0.8
 		model._pivot_yaw("idle",0.0,1.0/60.0,false,0)
 		check(not model.pivot_active,kind+" airborne turn skips planted feet")
+	# Real geometry: flat approach, a discrete low step, and continuous slope.
+	make_ground(group,Vector3(200,-0.10,0),Vector3(4,0.20,4))
+	make_ground(group,Vector3(200,0.05,0.68),Vector3(2,0.10,1.0))
+	await physics_frame
+	await physics_frame
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"grade-"+kind)
+		var model = enemy.voxel_visual
+		enemy.position = Vector3(10,0,0)
+		model.apply_infected_pose("walk",0.4,0.0,1.0)
+		var neutral: Vector3 = model.torso.rotation
+		model._sample_terrain_preview("walk",0.0,1.0,false,0)
+		model.apply_infected_pose("walk",0.4,0.0,1.0)
+		var downhill: float = model.torso.rotation.x
+		check(model.terrain_preview_valid and model.terrain_grade.y< -0.20 and absf(model.terrain_step)<0.001,kind+" distinguishes downhill ramp from discrete ledge")
+		model._sample_terrain_preview("walk",PI,1.0,false,0)
+		model.apply_infected_pose("walk",0.4,PI,1.0)
+		check(model.terrain_grade.y>0.20 and model.torso.rotation.x>neutral.x+0.012 and downhill<neutral.x-0.012,kind+" uphill and downhill produce opposite torso compensation")
+		model._sample_terrain_preview("walk",PI*0.5,1.0,false,0)
+		model.apply_infected_pose("walk",0.4,PI*0.5,1.0)
+		check(absf(model.terrain_grade.x)>0.20 and absf(model.terrain_grade.y)<0.001 and absf(model.torso.rotation.z-neutral.z)>0.01,kind+" cross slope changes lateral balance")
+		enemy.position = Vector3(200,0,0)
+		model.filtered_velocity = Vector3(0,0,1.6)
+		model._sample_terrain_preview("walk",0.0,1.0,false,0)
+		check(model.terrain_preview_valid and absf(model.terrain_grade.length())<0.001 and absf(model.terrain_step-0.10)<0.002,kind+" sees upcoming step before reaching it")
+		var max_gain := 0.0
+		var ground_ok := true
+		for tick in range(24):
+			var phase := float(tick)/24.0
+			model.terrain_step = 0.0
+			model.apply_infected_pose("walk",phase,0.0,1.0)
+			var baseline_angle: float = model.forearms[0].rotation.x if kind=="crawler" else model.shins[0].rotation.x
+			model.terrain_step = 0.10
+			model.apply_infected_pose("walk",phase,0.0,1.0)
+			var angle: float = model.forearms[0].rotation.x if kind=="crawler" else model.shins[0].rotation.x
+			max_gain = maxf(max_gain,absf(angle-baseline_angle))
+			ground_ok = ground_ok and absf(lowest_mesh(model))<0.012
+		check(max_gain>0.04 and ground_ok,kind+" anticipatory flexion increases without losing nominal ground support")
+		model._sample_terrain_preview("walk",PI,1.0,false,0)
+		check(model.terrain_step<0.001,kind+" does not anticipate step behind actor")
+		model._sample_terrain_preview("walk",0.0,1.0,false,0)
+		model._sample_terrain_preview("attack",0.0,1.0/60.0,false,0)
+		check(model.terrain_step==0.0 and model.terrain_grade==Vector2.ZERO and not model.terrain_preview_valid,kind+" attack cancels slope anticipation")
+		model._sample_terrain_preview("walk",0.0,1.0,false,0)
+		model._sample_terrain_preview("walk",0.0,1.0/60.0,false,2)
+		check(model.terrain_step==0.0 and not model.terrain_preview_valid,kind+" offscreen LOD skips preview")
+		enemy.position.y = 0.8
+		model._sample_terrain_preview("walk",0.0,1.0,false,0)
+		check(model.terrain_step==0.0 and not model.terrain_preview_valid and enemy.position.is_equal_approx(Vector3(200,0.8,0)),kind+" airborne preview clears without moving actor")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
