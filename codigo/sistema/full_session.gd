@@ -291,7 +291,14 @@ func study_manual(kind: String) -> bool:
 
 func effort_cost(action: String) -> float:
 	var base: float = float({"attack": 12.0, "normal": 12.0, "heavy": 28.0, "execution": 20.0, "sprint": 10.0, "dodge": 22.0, "push": 18.0}.get(action, 0.0))
-	return base * (0.6 if action == "push" and has_skill("combat_push") else 1.0) * (0.8 if has_skill("survival_effort") else 1.0)
+	return base * needs_effort_scale() * (0.6 if action == "push" and has_skill("combat_push") else 1.0) * (0.8 if has_skill("survival_effort") else 1.0)
+
+## Pure, bounded surcharge: existing actor/combat callers still own actual spending.
+func needs_effort_scale() -> float:
+	var threshold: float = ConteudoSessao.EFFORT_RESERVE_THRESHOLD
+	var hunger_deficit: float = clampf(1.0 - hunger / threshold, 0.0, 1.0)
+	var thirst_deficit: float = clampf(1.0 - thirst / threshold, 0.0, 1.0)
+	return 1.0 + hunger_deficit * ConteudoSessao.EFFORT_HUNGER_SURCHARGE + thirst_deficit * ConteudoSessao.EFFORT_THIRST_SURCHARGE
 
 func counter_window_duration() -> float:
 	return 0.7 if has_skill("combat_counter") else 0.0

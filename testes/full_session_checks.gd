@@ -30,6 +30,7 @@ func _run() -> void:
 	_test_skills(script)
 	_test_exploration_receipts(script)
 	_test_needs(script)
+	_test_effort_needs(script)
 	_test_infection(script)
 	_test_radio(script)
 	_test_documents(script)
@@ -259,6 +260,39 @@ func _test_needs(script: GDScript) -> void:
 	check(before == [s.minute, s.elapsed_minutes, s.hunger, s.thirst, s.health], "invalid time steps are harmless")
 	var fresh: Variant = script.new()
 	check(fresh.hunger == 100.0 and fresh.thirst == 100.0 and fresh.health == 100.0 and fresh.elapsed_minutes == 0.0, "new survivor restores needs clock and health")
+
+func _test_effort_needs(script: GDScript) -> void:
+	var s: Variant = script.new()
+	var base: float = s.effort_cost("sprint")
+	check(base == 10.0 and s.effort_cost("attack") == 12.0, "well supplied survivor preserves baseline effort")
+	s.hunger = 60.0
+	s.thirst = 60.0
+	check(is_equal_approx(s.effort_cost("sprint"), base), "moderate reserves preserve baseline effort")
+	s.hunger = 30.0
+	var hungry: float = s.effort_cost("sprint")
+	s.hunger = 60.0
+	s.thirst = 30.0
+	var thirsty: float = s.effort_cost("sprint")
+	check(hungry > base and thirsty > hungry, "dehydration costs more effort than equal hunger")
+	s.hunger = 30.0
+	var combined: float = s.effort_cost("sprint")
+	check(combined > thirsty and is_equal_approx(combined, base * 1.25), "combined deficits gradually increase sprint cost")
+	check(is_equal_approx(s.effort_cost("heavy"), 28.0 * 1.25) and is_equal_approx(s.effort_cost("dodge"), 22.0 * 1.25), "combat and evasion use the same physical effort penalty")
+	s.hunger = 0.0
+	s.thirst = 0.0
+	check(is_equal_approx(s.effort_cost("sprint"), base * 1.5) and s.effort_cost("unknown") == 0.0, "critical reserves cap the penalty without creating unknown action costs")
+	s.hunger = 30.0
+	s.thirst = 30.0
+	s.xp = 100
+	check(s.buy_skill("survival_effort") and is_equal_approx(s.effort_cost("sprint"), combined * 0.8), "effort training retains its relative benefit under deprivation")
+	var stamina_before: float = s.stamina
+	var reserves: Array = [s.hunger, s.thirst, s.inventory.duplicate(true)]
+	s.effort_cost("sprint")
+	s.effort_cost("attack")
+	check(stamina_before == s.stamina and reserves == [s.hunger, s.thirst, s.inventory], "effort queries never spend stamina or consume provisions")
+	check(s.consume("food") and s.consume("water") and is_equal_approx(s.effort_cost("sprint"), base * 0.8), "manual provisions restore baseline trained effort immediately")
+	var restored: Variant = script.new()
+	check(restored.apply_dict(s.to_dict()) == OK and is_equal_approx(restored.effort_cost("sprint"), s.effort_cost("sprint")), "existing save schema preserves derived effort without new fields")
 
 func _test_infection(script: GDScript) -> void:
 	var s: Variant = script.new()
