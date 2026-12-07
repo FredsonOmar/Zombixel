@@ -61,7 +61,7 @@ func run() -> void:
 	mat.set_shader_parameter("screen_reflections",false)
 	mat.set_shader_parameter("clock",3.0)
 	mat.set_shader_parameter("caustics_enabled",false)
-	check(mat.shader.resource_path.ends_with("v52.gdshader"),"new shader selected")
+	check(mat.shader.code.contains("uniform bool shore_stabilization"),"shore stabilization shader selected")
 	if not args.is_empty():
 		mat.set_shader_parameter("shore_stabilization",false)
 		await frames()
