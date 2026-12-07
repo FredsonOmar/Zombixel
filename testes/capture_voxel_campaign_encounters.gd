@@ -1,0 +1,75 @@
+extends "res://testes/campaign_playable_combat_checks.gd"
+## Controlled encounters in the production campaign, not a horde benchmark.
+## Run in an imported isolated copy with a distinct user:// directory.
+var encounter_samples: Array[Dictionary] = []
+
+func sample_actor(kind: String, label: String) -> void:
+	var rig: Node3D = enemy.voxel_visual
+	encounter_samples.append({"kind":kind,"stage":label,"position":[enemy.position.x,enemy.position.y,enemy.position.z],"animation":str(enemy.sprite.animation),"frame":enemy.sprite.frame,"attack_time":enemy.attack_time,"player_health":game.session.health,"physics_tick":Engine.get_physics_frames(),"body_pose_updates":rig.body_pose_updates})
+	await capture("voxel-"+kind+"-"+label)
+
+func _run() -> void:
+	node_added.connect(isolate_scene)
+	create_timer(90).timeout.connect(func(): push_error("VOXEL CAMPAIGN ENCOUNTERS TIMEOUT"); quit(1))
+	if DisplayServer.get_name()=="headless" or not OS.get_cmdline_user_args().has("--capture"):
+		push_error("Run encounter capture with a real renderer and --capture")
+		quit(1)
+		return
+	root.content_scale_size = Vector2i(640,360)
+	root.size = Vector2i(1280,720)
+	root.set_flag(Window.FLAG_NO_FOCUS,true)
+	root.mouse_passthrough = true
+	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	game.start_in_developer_mode = false
+	game.seed_override = 812
+	game.automatic_persistence = false
+	root.add_child(game)
+	current_scene = game
+	game.hud.set_details_visible(true)
+	clear_enemies()
+	enemy_id = str(game.campaign.layout.buildings[0].id)+"_guard"
+	await frames(8)
+	origin = game.player.position
+	for kind: String in ["walker","runner","crawler","special"]:
+		reset_combat()
+		spawn(Vector3(3.0,0,0),kind)
+		await frames(2)
+		var start: Vector3 = enemy.position
+		var initial_health: float = game.session.health
+		var walked := false
+		var windup := false
+		var visible_ok := true
+		var poses_before: int = enemy.voxel_visual.body_pose_updates
+		for step in range(420):
+			await frames(1)
+			if not is_instance_valid(enemy):
+				break
+			var rig: Node3D = enemy.voxel_visual
+			visible_ok = visible_ok and rig.body.visible and not rig.crowd_active and not enemy.sprite.visible
+			if not walked and enemy.position.distance_to(start)>0.25:
+				walked = true
+				await sample_actor(kind,"pursuit")
+			if not windup and enemy.attack_pending:
+				windup = true
+				await sample_actor(kind,"windup")
+			if game.session.health<initial_health:
+				await sample_actor(kind,"impact")
+				break
+		print("ENCOUNTER SUMMARY ",JSON.stringify({"kind":kind,"start_distance":start.distance_to(origin),"end_distance":enemy.position.distance_to(game.player.position),"player_damage":initial_health-game.session.health,"alert":enemy.alert_state,"attack_time":enemy.attack_time,"walked":walked,"windup":windup}))
+		check(walked,kind+" real AI moves toward survivor")
+		check(windup,kind+" real AI initiates attack windup")
+		check(visible_ok and enemy.voxel_visual.body_pose_updates>poses_before,kind+" articulated visual stays active during encounter")
+		check(game.session.health<initial_health,kind+" actual attack reaches campaign health ledger")
+		clear_enemies()
+		await frames(2)
+	var file := FileAccess.open("res://output/validation/voxel-campaign-encounters.json",FileAccess.WRITE)
+	if file==null:
+		check(false,"encounter manifest could not be written")
+	else:
+		file.store_string(JSON.stringify({"samples":encounter_samples,"seed":812,"limits":"One staged enemy per encounter; ambient spawns suppressed; actual actor AI, collisions and attacks; no FPS or temporal visual acceptance."},"",true,true))
+		file.close()
+		check(encounter_samples.size()==12,"all four encounters recorded pursuit, windup and impact")
+	game.free()
+	await process_frame
+	print("RESULT ",JSON.stringify({"passed":passed,"failed":failed}))
+	quit(0 if failed.is_empty() else 1)
