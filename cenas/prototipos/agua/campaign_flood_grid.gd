@@ -357,6 +357,15 @@ func sediment_concentration(i: int) -> float:
 func foam_fraction(i: int) -> float:
 	return clampf(foam_mass[i]/maxf(water[i],0.000001),0.0,1.0)
 
+# Illustrative foam retention in sheltered wet cells bordering solid obstacles.
+# Derived from the existing solid mask, so no new checkpoint fields are needed.
+func foam_lifetime(i: int,speed: float) -> float:
+	var x:=i%size.x
+	var z:=i/size.x
+	var adjacent: bool=(x>0 and solid[i-1]!=0) or (x+1<size.x and solid[i+1]!=0) or (z>0 and solid[i-size.x]!=0) or (z+1<size.y and solid[i+size.x]!=0)
+	if not adjacent or solid[i]!=0: return 4.0
+	return lerpf(4.0,6.0,1.0-smoothstep(0.06,0.35,speed))
+
 func _remove_tracers(i: int,amount: float,drain: bool) -> void:
 	if not sediment_enabled or amount<=0.0:
 		return
@@ -477,7 +486,7 @@ func _step(sub: float, weather: bool) -> void:
 				suspended[i]-=deposit
 				settled[i]+=deposit
 				var production:=smoothstep(0.12,0.7,speed)*smoothstep(0.015,0.12,depth)
-				foam_mass[i]=minf(water[i],foam_mass[i]*exp(-sub/4.0)+water[i]*production*sub*0.6)
+				foam_mass[i]=minf(water[i],foam_mass[i]*exp(-sub/foam_lifetime(i,speed))+water[i]*production*sub*0.6)
 
 func sample_contact(foot: Vector3) -> Dictionary:
 	if not foot.is_finite():
