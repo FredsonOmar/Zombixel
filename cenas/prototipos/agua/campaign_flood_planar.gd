@@ -67,6 +67,10 @@ func sync_lighting(camera: Camera3D) -> void:
 	if env!=null:
 		mirror.environment.ambient_light_color=env.ambient_light_color
 		mirror.environment.ambient_light_energy=env.ambient_light_energy
+		mirror.environment.sky=env.sky
+		mirror.environment.ambient_light_sky_contribution=env.ambient_light_sky_contribution
+		mirror.environment.ambient_light_source=Environment.AMBIENT_SOURCE_SKY if env.sky!=null and env.ambient_light_source==Environment.AMBIENT_SOURCE_SKY else Environment.AMBIENT_SOURCE_COLOR
+		mirror.environment.reflected_light_source=env.reflected_light_source
 	if is_instance_valid(source_sun):
 		if proxy_sun==null:
 			proxy_sun=DirectionalLight3D.new()
@@ -74,6 +78,9 @@ func sync_lighting(camera: Camera3D) -> void:
 		proxy_sun.global_transform=source_sun.global_transform
 		proxy_sun.light_color=source_sun.light_color
 		proxy_sun.light_energy=source_sun.light_energy
+		proxy_sun.light_specular=source_sun.light_specular
+		proxy_sun.light_angular_distance=source_sun.light_angular_distance
+		proxy_sun.light_negative=source_sun.light_negative
 		proxy_sun.visible=source_sun.is_visible_in_tree()
 		proxy_sun.shadow_enabled=false
 	elif is_instance_valid(proxy_sun):
