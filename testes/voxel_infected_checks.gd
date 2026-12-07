@@ -552,5 +552,61 @@ func _run() -> void:
 		model._physics_process(1.0)
 		remote.voxel_visual._physics_process(1.0)
 		check(remote.voxel_visual.lod_previous_alert=="confirm" and absf(remote.voxel_visual.jaw.rotation.x-model.jaw.rotation.x)<0.001,kind+" snapshot reproduces expression")
+	# Runtime ambient motion must not change gameplay or the strike pose.
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"ambient-"+kind)
+		var model = enemy.voxel_visual
+		var other := make_enemy(group,kind,"ambient-other-"+kind)
+		var same := make_enemy(group,kind,"ambient-"+kind)
+		check(model.ambient_seed==same.voxel_visual.ambient_seed and model.ambient_seed!=other.voxel_visual.ambient_seed,kind+" individual ambient rhythm is stable by id")
+		model.apply_infected_pose("idle",0.0,0.0,1.0)
+		var idle_hip: float = model.thighs[0].rotation.x
+		model.apply_infected_pose("walk",0.0,0.0,1.0/60.0)
+		check(model.gait_weight>0.0 and model.gait_weight<0.15 and absf(model.thighs[0].rotation.x-idle_hip)<0.025,kind+" first step ramps in without abrupt stride")
+		var previous: float = model.gait_weight
+		var monotonic := true
+		var grounded := true
+		for tick in range(18):
+			model.apply_infected_pose("walk",float(tick)/18.0,0.0,1.0/60.0)
+			monotonic = monotonic and model.gait_weight>=previous
+			previous = model.gait_weight
+			grounded = grounded and absf(lowest_mesh(model))<0.012
+		check(monotonic and grounded and model.gait_weight==1.0,kind+" acceleration reaches full grounded stride")
+		var stop_hip: float = model.thighs[0].rotation.x
+		model.apply_infected_pose("idle",0.0,0.0,1.0/60.0)
+		check(model.gait_weight<1.0 and model.gait_weight>0.85 and absf(model.thighs[0].rotation.x-stop_hip)<0.15,kind+" stopping preserves smooth joint recovery")
+		for tick in range(60):
+			model.apply_infected_pose("idle",0.0,0.0,1.0/60.0)
+		check(model.gait_weight==0.0 and absf(model.thighs[0].rotation.x-idle_hip)<0.001,kind+" gait settles fully at idle")
+		var min_pitch := INF
+		var max_pitch := -INF
+		var max_burst := 0.0
+		var quiet := 0
+		var step_delta := 0.0
+		var previous_head: Vector3 = model.head.rotation
+		var origin: Vector3 = enemy.global_position
+		for tick in range(600):
+			var clock := float(tick)/60.0
+			model.apply_infected_pose("idle",0.0,0.0,1.0/60.0,false,"idle",clock)
+			var sample: Vector3 = model._ambient_pose(clock)
+			min_pitch = minf(min_pitch,model.torso.rotation.x)
+			max_pitch = maxf(max_pitch,model.torso.rotation.x)
+			max_burst = maxf(max_burst,sample.z)
+			quiet += int(sample.z<0.001)
+			step_delta = maxf(step_delta,model.head.rotation.distance_to(previous_head))
+			previous_head = model.head.rotation
+		check(max_pitch-min_pitch>0.008 and max_pitch-min_pitch<0.06,kind+" independent breathing moves torso subtly")
+		check(max_burst>0.9 and quiet>480 and step_delta<0.03,kind+" sparse smooth muscular twitches")
+		check(enemy.global_position.is_equal_approx(origin),kind+" ambient animation never moves gameplay actor")
+		var impact: float = 1.0-0.12/float(model.ATTACK_DURATION[kind])
+		model.apply_infected_pose("attack",impact,0.0,1.0,false,"chase",0.0)
+		var strike: Vector3 = model.torso.rotation
+		var strike_head: Vector3 = model.head.rotation
+		model.apply_infected_pose("attack",impact,0.0,1.0,false,"chase",6.0)
+		check(model.torso.rotation.distance_to(strike)<0.001 and model.head.rotation.distance_to(strike_head)<0.001 and model.gait_weight==0.0,kind+" combat suppresses ambient motion")
+		model.apply_infected_pose("hurt",0.2,0.0,1.0,true,"chase",6.0)
+		var fallen: Vector3 = model.head.rotation
+		model.apply_infected_pose("hurt",0.2,0.0,1.0,true,"chase",8.0)
+		check(model.head.rotation.distance_to(fallen)<0.001 and absf(lowest_mesh(model)-0.003)<0.008,kind+" downed actor has no ambient twitch")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

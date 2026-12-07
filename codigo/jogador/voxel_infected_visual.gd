@@ -6,6 +6,9 @@ var appearance_variant := 0
 var outfit_variant := 0
 var jaw: Node3D
 var lod_previous_alert := ""
+var gait_weight := 0.0
+var ambient_clock := 0.0
+var ambient_seed := 0.0
 const OUTFITS := ["utility_jacket","work_shirt","hoodie","vest"]
 var enemy_initialized := false
 var collapse_progress := 0.0
@@ -41,6 +44,7 @@ func _ready() -> void:
 		infected_kind = "walker"
 	appearance_variant = posmod(appearance_variant,3)
 	outfit_variant = posmod(outfit_variant,OUTFITS.size())
+	ambient_seed = float(posmod(str(actor.get_meta("id","")).hash(),997))/997.0 if is_instance_valid(actor) else float(appearance_variant)/3.0
 	if materials.is_empty():
 		_build_materials()
 	_build_worn_materials()
@@ -323,7 +327,8 @@ func _physics_process(delta: float) -> void:
 		return
 	var pose_delta := lod_elapsed
 	lod_elapsed = 0.0
-	apply_infected_pose(state,phase,yaw,pose_delta,downed,alert)
+	ambient_clock += pose_delta
+	apply_infected_pose(state,phase,yaw,pose_delta,downed,alert,ambient_clock)
 	if tier==0:
 		_update_infected_contact(pose_delta,state,downed)
 	else:
@@ -509,12 +514,26 @@ func _stride(cycle: float,stance: float) -> Vector2:
 	var recovery := (p-stance)/(1.0-stance)
 	return Vector2(cos(PI*recovery),sin(PI*recovery))
 
-func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle") -> void:
+# Slow independent breathing and occasional short, smoothly enveloped twitches.
+# Cosmetic only: the local clock never feeds the AI, gait phase or combat timer.
+func _ambient_pose(clock: float) -> Vector3:
+	var breathing := sin(TAU*(clock/(2.7+ambient_seed*1.2)+ambient_seed))
+	var period := 5.2+ambient_seed*3.8
+	var window := fposmod(clock+ambient_seed*period,period)
+	var burst := smoothstep(0.0,0.09,window)*(1.0-smoothstep(0.12,0.48,window))
+	var twitch := burst*sin(window*TAU*5.0)
+	return Vector3(breathing,twitch,burst)
+
+func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle",clock: float=-1.0) -> void:
 	var attacking := state == "attack" and not downed
 	# Faster response during the strike keeps the silhouette close to the hit timer.
 	var blend := 1.0 if not enemy_initialized else 1.0-exp(-maxf(delta,0.0)*(28.0 if attacking else 13.0))
-	enemy_initialized = true
 	var moving := state in ["walk","run","crouch_walk"]
+	var gait_target := 1.0 if moving and not downed else 0.0
+	var ramp := 0.14 if infected_kind=="runner" else 0.24 if infected_kind=="special" else 0.19
+	gait_weight = gait_target if not enemy_initialized or attacking or state=="hurt" or downed else move_toward(gait_weight,gait_target,maxf(delta,0.0)/ramp)
+	enemy_initialized = true
+	var gait_gain := smoothstep(0.0,1.0,gait_weight)
 	var runner := infected_kind == "runner"
 	var crawler := infected_kind == "crawler"
 	var special := infected_kind == "special"
@@ -524,9 +543,9 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	if moving and infected_kind == "walker":
 		cycle += sin(t)*0.055+sin(2.0*t+0.4)*0.018
 		t = cycle*TAU
-	var swing := sin(t) if moving else 0.0
-	var stagger := sin(t*2.0+0.5) if moving else sin(t)*0.35
-	var sway := (sin(t)*0.8+sin(2.0*t+0.4)*0.2) if moving else 0.0
+	var swing := sin(t)*gait_gain if moving else 0.0
+	var stagger := sin(t*2.0+0.5)*gait_gain if moving else sin(t)*0.35
+	var sway := (sin(t)*0.8+sin(2.0*t+0.4)*0.2)*gait_gain if moving else 0.0
 	var sway_scale := 0.14 if infected_kind == "walker" else 0.055 if runner else 0.09 if special else 0.045
 	sway_scale *= [0.86,1.0,1.14][appearance_variant]
 	var lean := 0.33 if runner else 0.24 if special else 0.16
@@ -564,7 +583,15 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var torso_pitch := lerpf((0.05 if crawler else lean)+attack_lean+gait_pitch+posture_bias,0.08,collapse)+0.20*brace
 	var weight_shift := sway*sway_scale*(1.0-collapse)
 	var inertial := inertia_angles*(1.0-collapse) if not downed and state not in ["attack","hurt"] else Vector3.ZERO
-	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift)+inertial,blend)
+	var ambient := Vector3.ZERO
+	if clock>=0.0 and not downed and state in ["idle","walk","run","crouch_walk"]:
+		ambient = _ambient_pose(clock)*(1.0-collapse)
+		# Keep the crawler's hand reach and the walking silhouette stable.
+		ambient *= 0.45 if crawler else 1.0
+		ambient.y *= 1.0-gait_gain
+		ambient.z *= 1.0-gait_gain
+	var ambient_torso := Vector3(ambient.x*0.012,ambient.y*0.025,ambient.y*0.018)
+	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift)+inertial+ambient_torso,blend)
 	var expression := Vector3.ZERO
 	var opening := 0.04+0.035*float(appearance_variant)+0.025*(0.5+0.5*sin(t))
 	match alert:
@@ -586,6 +613,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	if downed or collapse_progress>0.0:
 		expression *= 1.0-collapse
 		opening = lerpf(opening,0.10,collapse)
+	expression += Vector3(ambient.x*-0.006,ambient.y*0.045,ambient.y*0.035)
 	var jaw_limit := 0.72 if special else 0.62
 	jaw.rotation.x = lerpf(jaw.rotation.x,clampf(opening,0.0,jaw_limit),blend)
 	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55,blend)
@@ -593,7 +621,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		var side := -1.0 if i==0 else 1.0
 		var limping := infected_kind == "walker" and side == lead
 		var stance := 0.52 if runner else 0.67 if special else 0.72 if limping else 0.60
-		var stride := _stride(cycle+0.5*i,stance) if moving else Vector2.ZERO
+		var stride := _stride(cycle+0.5*i,stance)*gait_gain if moving else Vector2.ZERO
 		var gait := stride.x
 		var hip := gait*(0.76 if runner else 0.48 if special else 0.24 if limping else 0.40)
 		var knee := 0.07+stride.y*(0.90 if runner else 0.44 if special else 0.19 if limping else 0.52)
@@ -603,8 +631,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 			elbow -= stride.y*(0.22 if runner else 0.10)
 		if crawler:
 			# Arms pull while the legs trail; offset the dragging cycle from the arm reach.
-			gait = sin(t+PI*i+0.18*i) if moving else 0.0
-			var drag := sin(t+PI*i-0.55) if moving else 0.0
+			gait = sin(t+PI*i+0.18*i)*gait_gain if moving else 0.0
+			var drag := sin(t+PI*i-0.55)*gait_gain if moving else 0.0
 			hip = -0.12+0.13*drag
 			knee = 0.18+0.15*maxf(0.0,-drag)
 			arm = -1.10-0.52*gait
@@ -613,6 +641,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		# Arms lag the torso slightly and open on turns to suggest balance.
 		arm -= inertial.x*0.30
 		spread += absf(inertial.z)*0.28
+		# Brief asymmetric shoulder twitch, suppressed as locomotion takes over.
+		spread += ambient.x*0.004+ambient.z*(0.026 if side==lead else 0.006)
 		if attacking:
 			var primary := side == lead or special
 			var pull := 0.35 if crawler else 0.28 if primary else -0.12
@@ -651,7 +681,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		forearms[i].rotation = Vector3(authored_elbows[i],0,0)
 		hands[i].rotation = Vector3.ZERO
 		if crawler:
-			palm_support[i] = smoothstep(-0.35,0.35,-cos(t+PI*i)) if moving else 1.0
+			palm_support[i] = lerpf(1.0,smoothstep(-0.35,0.35,-cos(t+PI*i)),gait_gain) if moving else 1.0
 	var target_height := lerpf(0.21+0.013*absf(swing) if crawler else reach,0.20,collapse)
 	# The joint angles are already blended; applying a second height lag makes boots float or sink.
 	pelvis.position.y = lerpf(pelvis.position.y,target_height,blend) if crawler or collapse_progress > 0.0 else target_height
