@@ -119,7 +119,7 @@ Não é obrigatório completar todas as etapas em uma ordem fixa.
 | Momento | Comportamento de referência | Critério de experiência proposto |
 |---|---|---|
 | Início | Sobrevivente ao ar livre, sem abrigo nem mapa físico; semente identificável | O jogador consegue distinguir posição inicial de base segura e escolher uma primeira ação sem usar DEV. |
-| Exploração e coleta | Recipientes compartilhados, inventário limitado; conhecimento cartográfico individual | A origem do recurso, o que entrou na mochila e o motivo de uma recusa são compreensíveis; mapa não revela locais desconhecidos. |
+| Exploração e coleta | Saque dos recipientes por sobrevivente, inventário limitado; conhecimento cartográfico individual | A origem do recurso, o que entrou na mochila e o motivo de uma recusa são compreensíveis; mapa não revela locais desconhecidos. |
 | Decisão sob pressão | Tempo, necessidades, combate e exposição; mapa não pausa o mundo no solo | O jogador entende quando continua exposto, quando precisa recuar e se uma ação teve efeito. |
 | Abrigo | Inspeção física, ausência de infectados e cama colocada; barricadas não são pré-requisito de ativação | Cada impedimento é apresentado em linguagem clara; ativar a base não concede proteção que não existe. |
 | Infecção e hospital | Dose transportável; tratamento pelo próprio paciente, sem encerrar a expedição | A obtenção da cura e a recuperação da infecção são distinguíveis; não se promete vitória definitiva. |
@@ -139,3 +139,103 @@ transforma esses critérios em observações reproduzíveis. A duração das
 expedições, o ritmo de escassez, a dificuldade inicial e a quantidade de
 orientação ainda são questões de design: esta rodada não fixa metas
 numéricas nem modifica as regras de jogo.
+
+
+## Progressão, escassez e risco/recompensa (TASK-024, rodada 2)
+
+Base de regras: `5d41b19`. Valores são parâmetros existentes ou cálculos
+derivados, não metas aprovadas. A progressão proposta é horizontal:
+ganhar opções e eficiência sem eliminar a vulnerabilidade do sobrevivente.
+As fases abaixo são momentos de experiência, não níveis obrigatórios.
+
+| Fase | Decisão central | Recompensa | Risco a preservar |
+|---|---|---|---|
+| Primeira saída | Priorizar água, alimento, proteção ou orientação | Suprimentos e descoberta | Mochila limitada, exposição e retorno incerto |
+| Autonomia | Escolher abrigo e rotas alternativas | Estoque, descanso e oficina | Custo de instalação e manutenção; ameaças externas |
+| Especialização | Investir XP e buscar manuais úteis ao estilo de jogo | Eficiência em combate, furtividade, sobrevivência ou oficina | Escolhas concorrentes e necessidade de sair da base |
+| Expedição de alto risco | Decidir se vale avançar até áreas médicas ou de outros recursos | Cura, equipamentos e materiais | Consumo durante o deslocamento, infecção e perda de carga |
+| Continuidade | Reabastecer, reparar, replanejar ou mudar de base | Conhecimento e capacidade logística | Estoque não equivale a invulnerabilidade |
+
+### Orçamento de sobrevivência: referência quantitativa
+
+No modelo `full_session.gd` a escala é 1,5 minuto de jogo por segundo
+simulado. A tabela supõe tempo ativo na escala normal, personagem sem
+habilidades, necessidades inicialmente em 100 e nenhum consumo. Não
+representa tempo de parede durante pausas, sono acelerado, tela de
+carregamento ou sessão desconectada.
+
+| Evento | Segundos simulados | Minutos no jogo |
+|---|---:|---:|
+| Sede chega a 50 (0,16 ponto/s) | 312,5 | 468,75 |
+| Fome chega a 50 (0,10 ponto/s) | 500 | 750 |
+| Sede chega a zero | 625 | 937,5 |
+| Fome chega a zero | 1.000 | 1.500 |
+| Infecção inicial de 1 chega a 35 | 226,67 | 340 |
+| Infecção inicial de 1 chega a 80 | 526,67 | 790 |
+| Infecção inicial de 1 chega a 100 | 660 | 990 |
+| Imunidade após cura (4.320 minutos) | 2.880 | 4.320 |
+
+Alimento recupera até 35 pontos de saciedade; água, até 40 de hidratação;
+medicamento, até 35 de saúde. Uma água corresponde a 250 segundos de
+drenagem normal se aproveitada integralmente; um alimento, 350 segundos.
+A habilidade Racionamento reduz ambas as drenagens a 80% do valor base,
+aumentando a duração teórica de cada recurso em 25%. Resistência reduz
+a progressão da infecção em 20%, sem conceder imunidade. A cura zera
+a infecção e concede imunidade temporária.
+
+Sono seguro no abrigo suspende o consumo das necessidades, mas não
+a evolução da infecção. Abaixo de 35% de infecção, a cura natural
+ordinária depende de fome e sede acima de 50; a recuperação durante
+sono seguro tem regra própria. A partir de 35% a mobilidade é reduzida
+a 70% e a partir de 80% a 30%; limites e recuperação do vigor também
+diminuem. O relógio fatal pode tornar o retorno mais difícil justamente
+quando ele é mais necessário.
+
+### Economia e progressão existentes
+
+- Mochila: 12 unidades no modelo; armas equipadas não ocupam essas
+  unidades. O estoque de abrigo progride de 24 para 40, 64 e 96 unidades,
+  com custos sucessivos de 8, 16 e 24 sucatas.
+- XP: 2 por primeira visita válida a uma célula e 8 por primeiro POI
+  válido reconhecido pelo sistema; a recompensa independe do mapa físico,
+  mas o mapa só registra o conhecimento quando disponível. Repetição
+  da visita não remunera novamente. Sobrevivência fora do abrigo rende
+  1 XP por 30 segundos elegíveis; combate aceita até 1 XP por chamada
+  válida de concessão.
+- Existem 19 habilidades: 15 compradas com XP (8 ou 14 por nó) e quatro
+  especiais obtidas por estudo de manuais. O estudo exige abrigo ativo,
+  presença nele e manual no estoque; não basta coletá-lo.
+- Saque pessoal: cada sobrevivente mantém a própria depleção dos
+  recipientes e recebe conteúdo por ciclo determinístico. O estoque
+  da base é compartilhado. Recipientes têm intervalos gerados entre
+  720 e 2.400 minutos do jogo (8 a 26 min 40 s simulados à escala
+  normal). A renovação não deve revelar automaticamente a situação
+  de um recipiente distante ao mapa pessoal.
+- Hospital: o recipiente `hospital_cure` contém uma dose por ciclo,
+  não uma dose única para toda a campanha. Outros recipientes médicos
+  têm probabilidade de 10% de incluir cura em ciclos posteriores ao
+  inicial; portanto não documentar o hospital como única fonte possível.
+
+Fontes: [dados de sessão](../../dados/itens/conteudo_sessao.gd),
+[modelo de sobrevivência](../../codigo/sistema/full_session.gd)
+(`tick`, `_tick_needs`, `consume`, `award_exploration`, `buy_skill`,
+`study_manual`), [geografia e loot](../../codigo/mundo/world_layout.gd)
+(`_add_container`, `refill_contents`),
+[estado da campanha](../../codigo/sistema/campaign_state.gd)
+(`tick`, `_refill`).
+
+### Hipóteses de balanceamento a testar, não mudanças autorizadas
+
+| Hipótese | Sinal de desequilíbrio | Medida a colher |
+|---|---|---|
+| Água condiciona o alcance da saída | Sede inevitavelmente zera antes do primeiro suprimento ou nunca importa | Tempo até primeira água; sede mínima; margem no retorno |
+| Espaço gera decisões | Todas as escolhas cabem sempre ou itens essenciais não cabem | Ocupação máxima, itens recusados e motivo da escolha |
+| Especialização muda comportamento | Uma única árvore domina todos os estilos | XP por fonte, primeira compra, ações e recursos gastos |
+| Infecção cria urgência recuperável | Cura trivial ou tratamento inalcançável antes da morte | Tempo até tratamento, estágio ao chegar, deslocamento restante |
+| Base sustenta novas saídas | Esperar renovação domina a exploração ou estoque só cresce | Saldo de recursos por expedição, espera, manutenção e deslocamento |
+| Coop mantém decisões individuais | Entrar novamente duplica itens ou suprimentos crescem sem contrapartida | Estoque por jogador, consumo por pessoa, transferências e reconexão |
+
+Primeiro medir a base em campanhas normais; só depois propor alterações de
+taxas, quantidades, intervalos ou custos. Não usar uma única semente
+como evidência de equilíbrio global. Ver
+[roteiro de balanceamento](CHECKLIST.md#roteiro-de-balanceamento-task-024).

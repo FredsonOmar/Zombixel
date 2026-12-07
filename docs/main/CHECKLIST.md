@@ -81,7 +81,7 @@ prova de uma expedição normal completa.
 | EXP-05 | Com sobrevivente infectado e dose obtida, consumir a cura | Infecção zerada e imunidade aplicada; campanha continua | `campaign_state_checks.gd` |
 | EXP-06 | Em cenário descartável de coop, derrubar e reanimar um sobrevivente; testar separadamente a morte definitiva | Estados e ações de recuperação distinguíveis; perda definitiva não é revertida por checkpoint antigo | `campaign_state_checks.gd`, `campaign_authority_lifecycle_checks.gd` |
 | EXP-07 | Salvar uma campanha ativa, alterar o estado e recarregar; repetir o cenário com falha controlada de leitura/escrita | Progresso consistente com o checkpoint válido; erro visível sem mutação parcial ou perda do último arquivo íntegro | `campaign_checkpoint_checks.gd`, `campaign_authority_lifecycle_checks.gd` |
-| EXP-08 | Em sessão privada, comparar uma ação de coleta/consumo e descoberta entre host e convidado | Inventários e mapas permanecem individuais; host resolve efeitos compartilhados | `campaign_coop_runtime_checks.gd`, `campaign_map_full_checks.gd` |
+| EXP-08 | Em sessão privada, comparar uma ação de coleta/consumo e descoberta entre host e convidado | Inventários, mapas e saque pessoal permanecem individuais; host resolve efeitos compartilhados | `campaign_coop_runtime_checks.gd`, `campaign_map_full_checks.gd` |
 
 ### Registro mínimo por execução
 
@@ -105,3 +105,37 @@ prova de uma expedição normal completa.
 
 Aprovação humana e eventual ajuste de regras ficam pendentes. A revisão
 documental verifica apenas o escopo, as referências e a integridade do diff.
+
+
+## Roteiro de balanceamento (TASK-024)
+
+**Estado: protocolo proposto, sem medições de gameplay nesta rodada.**
+Comparar pelo menos três sementes fixas escolhidas e registradas antes da
+execução, repetir em solo e incluir uma sessão privada com dois jogadores.
+Manter a mesma versão de geração, revisão, modo normal e método de
+registro. Usar fixtures apenas em verificações isoladas de fronteiras.
+
+| ID | Cenário | Evidência ou métrica | Suíte existente de referência |
+|---|---|---|---|
+| BAL-01 | Primeira saída sem abrigo | Tempo até primeiro suprimento, valores mínimos de fome/sede, motivo de retorno | `full_campaign_runtime_checks.gd`, `full_session_checks.gd` |
+| BAL-02 | Coleta com mochila próxima do limite | Unidades aceitas/recusadas, ocupação e decisão de prioridade | `full_session_checks.gd`, `physical_personal_loot_checks.gd` |
+| BAL-03 | Repetir rota, fabricar mapa e visitar área nova | XP por fonte; nenhum prêmio duplicado por revisita ou troca de mapa | `physical_map_progression_checks.gd` |
+| BAL-04 | Comparar estilos e primeira habilidade | Custo, pré-requisitos, benefício real e dificuldade residual | `full_session_checks.gd` |
+| BAL-05 | Infecção inicial, deslocamento e tratamento | Estágios, tempo ativo, mobilidade e margem até 100%; imunidade pós-cura | `full_session_checks.gd`, `campaign_state_checks.gd` |
+| BAL-06 | Retornar à base, depositar, reparar e realizar nova saída | Saldo por recurso, custos, tempo de espera e capacidade | `full_session_checks.gd`, `building_shelter_runtime_checks.gd` |
+| BAL-07 | Reabrir recipiente após intervalo; comparar host e convidado | Ciclo, saque pessoal, depósito comum, ausência de duplicação por reconexão | `physical_personal_loot_checks.gd`, `campaign_coop_runtime_checks.gd` |
+| BAL-08 | Comparar descanso seguro e espera fora da base | Relógio simulado, necessidades, infecção, XP e saldo de recursos | `full_session_checks.gd`, `campaign_state_checks.gd` |
+
+### Registro por expedição
+
+Registrar semente, jogador, modo, horário inicial/final do jogo, segundos
+simulados ativos, duração de parede separada, inventário antes/depois,
+coleta e consumo por tipo, XP por fonte, saúde, fome, sede, infecção,
+vigor, motivo da volta ou falha e intervenções de fixture. Para recursos
+compartilhados, separar consumo, transferência e saque pessoal.
+
+Comparar medianas e intervalos observados por cenário; não transformar
+as fórmulas teóricas da V2 em resultados medidos. Um resultado só
+pode ser classificado como equilíbrio aprovado depois de revisão
+humana dos trade-offs; invariantes funcionais como ausência de
+duplicação podem ser reprovados objetivamente.
