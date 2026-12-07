@@ -86,6 +86,9 @@ func run() -> void:
 		cam.current=true
 		adapter.set_process(false)
 		var mat: ShaderMaterial=adapter.water_mat
+		# V43 checks the original procedural caustic diagnostic. V90+ has a
+		# separate projected-caustics suite with actual directional lighting.
+		mat.set_shader_parameter("projected_caustics",false)
 		mat.set_shader_parameter("shallow_optics",false)
 		mat.set_shader_parameter("caustics_enabled",false)
 		mat.set_shader_parameter("reflection_quality",1)
