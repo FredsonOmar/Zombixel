@@ -1107,6 +1107,14 @@ func _run() -> void:
 		var support_frames := 0
 		var swing_frames := 0
 		var max_root_error := 0.0
+		var min_twist := 0.0
+		var max_twist := 0.0
+		var min_drag: Array[float] = [1.0,1.0]
+		var max_drag: Array[float] = [0.0,0.0]
+		var load_matches := 0
+		var load_samples := 0
+		var min_torso_x := 0.0
+		var max_torso_x := 0.0
 		for tick in range(180):
 			var expected := origin+Vector3(0,0,float(tick)*0.012)
 			enemy.position = expected
@@ -1114,7 +1122,17 @@ func _run() -> void:
 			crawl_rig.apply_infected_pose("walk",phase,0.0,1.0/60.0,false,"chase",float(tick)/60.0)
 			crawl_rig._update_infected_contact(1.0/60.0,"walk",false)
 			min_body = minf(min_body,lowest_mesh(crawl_rig))
+			min_twist = minf(min_twist,crawl_rig.crawl_twist)
+			max_twist = maxf(max_twist,crawl_rig.crawl_twist)
+			min_torso_x = minf(min_torso_x,crawl_rig.torso.position.x)
+			max_torso_x = maxf(max_torso_x,crawl_rig.torso.position.x)
+			var support_difference: float = crawl_rig.palm_support[1]-crawl_rig.palm_support[0]
+			if absf(support_difference)>0.8:
+				load_samples += 1
+				load_matches += int(support_difference*crawl_rig.crawl_load>0.2)
 			for i in range(2):
+				min_drag[i] = minf(min_drag[i],crawl_rig.crawl_drag[i])
+				max_drag[i] = maxf(max_drag[i],crawl_rig.crawl_drag[i])
 				var glove_mesh: MeshInstance3D = crawl_rig.hands[i].get_node("Glove")
 				var bottom := (glove_mesh.global_transform*glove_mesh.mesh.get_aabb()).position.y
 				min_glove = minf(min_glove,bottom)
@@ -1130,5 +1148,11 @@ func _run() -> void:
 		check(support_frames>30 and swing_frames>30,"crawler variant "+str(variant)+" retains alternating hand support")
 		check(maximum_reach_error<0.001 and max_root_error<0.0001,"crawler variant "+str(variant)+" preserves limb lengths and physical path")
 		print("CRAWL CLEARANCE ",JSON.stringify({"variant":variant,"min_glove_m":min_glove,"min_body_m":min_body,"support_frames":support_frames,"swing_frames":swing_frames}))
+		check(min_twist< -0.025 and max_twist>0.025 and max_twist-min_twist<=0.111,"crawler variant "+str(variant)+" alternates bounded longitudinal hip roll")
+		check(load_samples>100 and float(load_matches)/maxi(load_samples,1)>0.75 and min_torso_x< -0.008 and max_torso_x>0.008,"crawler variant "+str(variant)+" shifts toward loaded arm")
+		check(min_drag[0]<0.15 and min_drag[1]<0.15 and max_drag[0]>0.85 and max_drag[1]>0.85,"crawler variant "+str(variant)+" both trailing legs alternate flexion and extension")
+		print("CRAWL MOTION ",JSON.stringify({"variant":variant,"hip_roll_range_deg":rad_to_deg(max_twist-min_twist),"torso_travel_m":max_torso_x-min_torso_x,"load_matches":load_matches,"load_samples":load_samples}))
+		crawl_rig.apply_infected_pose("attack",0.5,0.0,1.0,false,"chase",0.0)
+		check(crawl_rig.crawl_load==0.0 and crawl_rig.crawl_twist==0.0 and crawl_rig.crawl_drag==[0.0,0.0],"crawler variant "+str(variant)+" attack clears extra crawl layers")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

@@ -23,6 +23,9 @@ var waist: Node3D
 var waist_motion := Vector3.ZERO
 var shoulder_motion := 0.0
 var shoulder_rest: Array[Vector3] = []
+var crawl_load := 0.0
+var crawl_twist := 0.0
+var crawl_drag: Array[float] = [0.0,0.0]
 # World probes inform presentation only; never change collision or root motion.
 var terrain_grade := Vector2.ZERO
 var terrain_step := 0.0
@@ -1002,10 +1005,18 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	# Compose the prone crawler pose with a horizontal-axis fall. All rotations
 	# remain visual; ground clearance is still resolved from the mesh envelope.
 	var base_pitch := lerpf(1.38 if crawler else 0.0,0.0,collapse)
+	# The prone body rolls about its longitudinal axis, opposite the reaching arm.
+	# Drive the cue from the same phase as palm support, not a separate clock.
+	var crawl_gain := gait_gain if crawler and moving and not downed and collapse_progress<=0.0 and clock>=0.0 else 0.0
+	var crawl_target := (smoothstep(-0.35,0.35,cos(t))-smoothstep(-0.35,0.35,-cos(t)))*crawl_gain
+	crawl_load = lerpf(crawl_load,crawl_target,blend) if crawl_gain>0.0 else 0.0
+	crawl_twist = lerpf(crawl_twist,-crawl_load*0.055,blend) if crawl_gain>0.0 else 0.0
 	if directional:
 		pelvis.basis = Basis(fall_axis,PI*0.5*collapse)*Basis(Vector3.RIGHT,base_pitch)
 	else:
 		pelvis.rotation = Vector3(base_pitch,0,-PI*0.5*collapse)
+		if crawl_gain>0.0:
+			pelvis.basis = Basis(Vector3.RIGHT,base_pitch)*Basis(Vector3.UP,crawl_twist)
 	var attack_lean := -0.20*windup+(0.36 if special else 0.24)*strike
 	var twist := lead*(0.25*windup-0.22*strike)*(0.35 if special or crawler else 1.0)
 	twist += (local_impact.x if directional else lead)*recoil*(0.10 if special else 0.23)
@@ -1033,7 +1044,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		var load_gain := gait_gain*clampf(stride_scale,0.0,1.0)
 		load_balance = (right.x-left.x)/maxf(left.x+right.x,0.35)*load_gain
 		landing_compression = maxf(left.y,right.y)*(0.020 if runner else 0.032 if special else 0.016)*load_gain
-	torso.position.x = lerpf(torso.position.x,load_balance*(0.019 if runner else 0.028 if special else 0.023),blend)
+	torso.position.x = lerpf(torso.position.x,load_balance*(0.019 if runner else 0.028 if special else 0.023)+crawl_load*0.018,blend)
 	var torso_pitch := lerpf((0.05 if crawler else lean)+attack_lean+gait_pitch+posture_bias,0.08,collapse)+0.20*brace
 	torso_pitch += rise_kneel*(0.10 if crawler else 0.24)
 	var weight_shift := sway*sway_scale*(1.0-collapse)
@@ -1053,7 +1064,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	waist_motion = waist_motion.lerp(waist_target,blend) if spine_gain>0.0 else Vector3.ZERO
 	waist.rotation = waist_motion
 	shoulder_motion = lerpf(shoulder_motion,-sin(t)*spine_gain,blend) if spine_gain>0.0 else 0.0
-	var chest_counter := Vector3(-waist_motion.x*0.6,-waist_motion.y*1.65,-waist_motion.z*0.6)
+	var chest_counter := Vector3(-waist_motion.x*0.6,-waist_motion.y*1.65-crawl_twist*0.55,-waist_motion.z*0.6)
 	var ambient_torso := Vector3(ambient.x*0.012,ambient.y*0.025,ambient.y*0.018)
 	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift+recoil_roll-load_balance*0.055)+inertial+ambient_torso+terrain_lean+chest_counter,blend)
 	var expression := Vector3.ZERO
@@ -1104,8 +1115,12 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 			# Arms pull while the legs trail; offset the dragging cycle from the arm reach.
 			gait = sin(t+PI*i+0.18*i)*gait_gain if moving else 0.0
 			var drag := sin(t+PI*i-0.55)*gait_gain if moving else 0.0
-			hip = -0.12+0.13*drag
-			knee = 0.18+0.15*maxf(0.0,-drag)
+			# Trailing leg bends after the opposite arm pulls; a longer extension
+			# phase makes the feet drag rather than mimic upright walking.
+			var recovery := smoothstep(-0.15,0.75,cos(t+PI*i-0.65))*crawl_gain
+			crawl_drag[i] = lerpf(crawl_drag[i],recovery,blend) if crawl_gain>0.0 else 0.0
+			hip = -0.12+0.13*drag-0.075*crawl_drag[i]
+			knee = 0.18+0.15*maxf(0.0,-drag)+0.16*crawl_drag[i]
 			arm = -1.10-0.52*gait
 			elbow = -0.35-0.48*maxf(0.0,gait)
 			# The reaching arm flexes a little more before a low ledge.
@@ -1156,7 +1171,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		gait_knees[i] = lerpf(gait_knees[i],knee,blend)
 		thighs[i].rotation = Vector3(gait_hips[i],0,0)
 		shins[i].rotation = Vector3(gait_knees[i],0,0)
-		feet[i].rotation = Vector3(-thighs[i].rotation.x-shins[i].rotation.x,0,0)
+		feet[i].rotation = Vector3(-thighs[i].rotation.x-shins[i].rotation.x+0.08*crawl_drag[i],0,0)
 		reach = maxf(reach,THIGH_LENGTH*cos(thighs[i].rotation.x)+SHIN_LENGTH*cos(thighs[i].rotation.x+shins[i].rotation.x)+SOLE_DEPTH)
 		authored_shoulders[i] = authored_shoulders[i].lerp(Vector3(arm,0,side*spread),blend)
 		authored_elbows[i] = lerpf(authored_elbows[i],elbow,blend)
