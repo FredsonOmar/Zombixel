@@ -102,6 +102,14 @@ const CROWD_PHASES := 8
 var crowd_enabled := true
 var crowd_preferred := false
 var crowd_fast_path_enabled := true
+var crowd_heading_budget_enabled := true
+var crowd_heading_elapsed := 0.0
+var crowd_heading_state := ""
+var crowd_heading_skips := 0
+var visual_cached_clip: StringName = &""
+var visual_cached_frames: SpriteFrames
+var visual_cached_state := ""
+var visual_cached_count := 1
 var crowd_park_body_enabled := true
 var crowd_body_parked := false
 var crowd_saved_body_transform := Transform3D.IDENTITY
@@ -109,6 +117,12 @@ var crowd_camera_tier := 0
 var crowd_camera_stamp := -100
 var crowd_camera_id := 0
 var crowd_camera_reuses := 0
+# Opt-in diagnostics; disabled during campaign play.
+var motion_profile_enabled := false
+var motion_profile_proxy_usec := 0
+var motion_profile_full_usec := 0
+var motion_profile_proxy_ticks := 0
+var motion_profile_full_ticks := 0
 var crowd_active := false
 var crowd_proxy: MeshInstance3D
 var crowd_frame := -1
@@ -642,7 +656,7 @@ func _crowd_mesh(frame: int) -> ArrayMesh:
 	crowd_pose_cache[key] = mesh
 	return mesh
 
-func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float) -> void:
+func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,scheduled_heading: bool = false) -> void:
 	if not is_instance_valid(crowd_proxy):
 		crowd_proxy = MeshInstance3D.new()
 		crowd_proxy.name = "CrowdProxy"
@@ -653,6 +667,8 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float) -> void
 		crowd_proxy.rotation.y = body.rotation.y
 		crowd_active = true
 		crowd_frame = -1
+		crowd_heading_elapsed = 0.0
+		crowd_heading_state = ""
 		smoothing_active = false
 		reset_terrain_contact()
 		_reset_palm_contact()
@@ -674,8 +690,19 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float) -> void
 			crowd_mesh_swaps += 1
 		crowd_proxy.position.y = -pose_mesh.get_aabb().position.y+0.003
 		crowd_pose_updates += 1
-	if absf(wrapf(yaw-crowd_proxy.rotation.y,-PI,PI))>0.001:
-		crowd_proxy.rotation.y = lerp_angle(crowd_proxy.rotation.y,yaw,1.0-exp(-maxf(delta,0.0)*18.0))
+	var current_yaw := crowd_proxy.rotation.y
+	var error := absf(wrapf(yaw-current_yaw,-PI,PI))
+	# Compact actors retain every pose change; only small heading writes
+	# are coalesced to 30 Hz. Sharp turns/state changes remain immediate.
+	crowd_heading_elapsed += maxf(delta,0.0)
+	var interval := 1.0/30.0
+	if scheduled_heading and crowd_heading_budget_enabled and state==crowd_heading_state and error<0.25 and crowd_heading_elapsed+0.000001<interval:
+		crowd_heading_skips += 1
+		return
+	if error>0.001:
+		crowd_proxy.rotation.y = lerp_angle(current_yaw,yaw,1.0-exp(-crowd_heading_elapsed*18.0))
+	crowd_heading_elapsed = 0.0
+	crowd_heading_state = state
 
 func set_crowd_external_pose(enabled: bool) -> void:
 	if crowd_external_pose==enabled:
@@ -707,11 +734,17 @@ func _restore_crowd_rig() -> bool:
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(actor) or not is_instance_valid(actor.sprite):
 		return
+	var profile_start := Time.get_ticks_usec() if motion_profile_enabled else 0
 	var sprite: AnimatedSprite3D = actor.sprite
-	var clip := str(sprite.animation)
-	var state := clip.trim_suffix("_"+clip.get_slice("_",clip.get_slice_count("_")-1))
-	var count := maxi(sprite.sprite_frames.get_frame_count(clip),1)
-	var phase := (float(sprite.frame)+sprite.frame_progress)/float(count)
+	var clip := sprite.animation
+	if clip!=visual_cached_clip or sprite.sprite_frames!=visual_cached_frames:
+		visual_cached_clip = clip
+		visual_cached_frames = sprite.sprite_frames
+		var name := str(clip)
+		visual_cached_state = name.trim_suffix("_"+name.get_slice("_",name.get_slice_count("_")-1))
+		visual_cached_count = maxi(sprite.sprite_frames.get_frame_count(clip),1)
+	var state := visual_cached_state
+	var phase := (float(sprite.frame)+sprite.frame_progress)/float(visual_cached_count)
 	var direction: Vector3 = actor.world_to_walk(actor.facing)
 	var yaw := atan2(direction.x,direction.z) if direction.length_squared()>0.001 else (crowd_proxy.rotation.y if crowd_active else body.rotation.y)
 	var downed: bool = not actor.active or actor.knockdown_time>0.0
@@ -733,7 +766,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			animation_lod = _camera_animation_lod(camera)
 		set_hit_flash(false)
-		_set_crowd_pose(state,phase,yaw,delta)
+		_set_crowd_pose(state,phase,yaw,delta,true)
 		# An ordinary locomotion state ends any earlier impact latch.
 		impact_latched = false
 		impact_direction = Vector3.ZERO
@@ -743,6 +776,9 @@ func _physics_process(delta: float) -> void:
 		impact_travel = travel.limit_length(12.0) if motion_initialized and state!="idle" and displacement.length()<=0.75 else Vector3.ZERO
 		last_actor_position = root_position
 		motion_initialized = true
+		if motion_profile_enabled:
+			motion_profile_proxy_usec += Time.get_ticks_usec()-profile_start
+			motion_profile_proxy_ticks += 1
 		return
 	var tier := _camera_animation_lod(camera)
 	var promoted := _restore_crowd_rig()
@@ -785,6 +821,9 @@ func _physics_process(delta: float) -> void:
 	if not changed and not overdue and interval>1 and (schedule_tick+slot)%interval!=0:
 		if smooth:
 			_advance_pose_smoothing(delta)
+		if motion_profile_enabled:
+			motion_profile_full_usec += Time.get_ticks_usec()-profile_start
+			motion_profile_full_ticks += 1
 		return
 	_prepare_pose_smoothing(smooth and not changed)
 	body_pose_updates += 1
@@ -813,6 +852,9 @@ func _physics_process(delta: float) -> void:
 	_end_contact_probes()
 	if smooth and not changed and not pivot_active:
 		_finish_pose_smoothing(maxf(delta,0.0)*interval)
+	if motion_profile_enabled:
+		motion_profile_full_usec += Time.get_ticks_usec()-profile_start
+		motion_profile_full_ticks += 1
 
 func _prepare_pose_smoothing(continuing: bool) -> void:
 	if not continuing:

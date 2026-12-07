@@ -293,3 +293,21 @@ Comparação ABBA em quatro processos separados, RX 6600 / Forward+, 500 atores,
 | Hierarquia anexada A2 | 4,70 | 212,739 | 299,159 | 5,972 |
 
 Média das duas fases por modo: controlador 6,810 para 2,024 ms/tick (-70,3%); FPS aritmético 4,21 para 7,07 (+68,1%). Resultados sujeitos à carga externa e aos poucos quadros renderizados por fase (30–34), não comprovação de ganho causal exato. Em cada execução, 136753 verificações repetidas sem falhas, 157 promoções, 156 demissões, 74 promoções urgentes. Testes direcionados: 727/727 infectados (oito novos testes de isolamento e restauração para os quatro tipos) e 17/17 MultiMesh. Reproduzir cenário motion com --motion-no-park para o controle; padrão usa isolamento. Logs motion_attached_*.log e motion_park_*.log em .godot/horde_benchmark. Ainda longe de 60 FPS em deslocamento; falta perfil do custo das poses completas e renderização dinâmica. Regressão geral e inspeção visual específica pós-alteração pendentes; não confundir este teste com a campanha real.
+
+
+### Perfil dinâmico e orçamento de orientação
+
+Diagnóstico opcional --motion-profile mede tempo dos callbacks de proxy e rig completo, inclusive ranking, com relógio de microssegundos. Com 500 atores e 270 ticks comandados, sombras ligadas: proxy 8,589 ms/tick, rig completo 6,718 ms/tick, controlador 2,358 ms/tick, auditoria 1,482 ms/tick, 6,15 FPS. Sem sombras: proxy 7,534, completo 6,195, controlador 2,024, auditoria 1,308 ms/tick, 6,66 FPS. O perfil inclui aquecimento e callbacks adicionais na última janela de renderização; não é decomposição exclusiva do tempo de GPU. A diferença de sombras isoladamente não explica o gargalo. Logs motion_profile_shadow.log e motion_profile_no_shadow.log.
+
+O caminho compacto preserva as trocas de fase e acompanha os estados a cada tick, mas acumula delta para pequenas mudanças de orientação (erro <0,25 rad) com intervalo de 1/30 s. Curvas acentuadas e mudança de estado ignoram o limite. Rig completo mantém comportamento anterior. Cache de nome do estado e número de quadros invalida ao mudar clip ou recurso SpriteFrames (assume recursos de animação estáticos durante jogo). O controle --motion-no-heading-budget mantém a mesma versão do cache, isolando o orçamento de orientação.
+
+ABBA, 500 atores, Forward+, 30+240 ticks, sombras e auditoria ligadas:
+
+| Modo | FPS | Proxy ms/tick | P95 ms | Orientações coalescidas |
+|---|---:|---:|---:|---:|
+| Sem limite A1 | 5,67 | 8,043 | 240,544 | 0 |
+| Limite B1 | 7,43 | 6,879 | 187,538 | 58701 |
+| Limite B2 | 10,43 | 6,271 | 164,616 | 59145 |
+| Sem limite A2 | 8,67 | 6,779 | 193,589 | 0 |
+
+Médias aritméticas: 7,17 -> 8,93 FPS (+24,6% observado), custo proxy 7,411 -> 6,575 ms/tick (-11,3% observado). 136753 invariantes sem falhas por execução, 157 promoções e 156 retornos, 74 promoções urgentes em cada. Variação de carga e 31–44 quadros por fase limitam a inferência de ganho causal. 739/739 testes infectados e 17/17 MultiMesh aprovados; 12 novos testes garantem manutenção de fase, integração temporal e curvas acentuadas. Logs motion_heading_full_*.log e motion_heading_budget_*.log. A orientação compacta é agora amostrada a 30 Hz em curvas pequenas, podendo ser perceptível; qualidade temporal e regressão geral ainda pendentes. Próximo passo: reduzir custo do rig completo e da sincronização de transformações, além de avaliar VAT dinâmico.

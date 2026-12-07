@@ -1742,6 +1742,19 @@ func _run() -> void:
 		check(crowd_rig.crowd_pose_updates==crowd_updates_before,crowd_kind+" unchanged proxy phase reuses mesh")
 		crowd_rig._set_crowd_pose("walk",0.25,0.0,1.0/60.0)
 		check(crowd_rig.crowd_frame>0 and crowd_rig.crowd_pose_updates==crowd_updates_before+1,crowd_kind+" moving proxy follows sprite phase")
+		# Coalesce only small headings; pose frames and sharp turns stay immediate.
+		crowd_rig._set_crowd_pose("walk",0.25,0.0,1.0/60.0)
+		var heading_before: float = crowd_part.rotation.y
+		var heading_skips_before: int = crowd_rig.crowd_heading_skips
+		var heading_frame_before: int = crowd_rig.crowd_frame
+		crowd_rig._set_crowd_pose("walk",0.5,heading_before+0.1,1.0/60.0,true)
+		check(crowd_rig.crowd_heading_skips==heading_skips_before+1 and is_equal_approx(crowd_part.rotation.y,heading_before) and crowd_rig.crowd_frame!=heading_frame_before,crowd_kind+" heading budget never throttles pose frames")
+		crowd_rig._set_crowd_pose("walk",0.5,heading_before+0.1,1.0/60.0,true)
+		check(is_equal_approx(crowd_part.rotation.y,heading_before+0.1*(1.0-exp(-18.0/30.0))),crowd_kind+" heading update integrates accumulated time")
+		var sharp_before: float = crowd_part.rotation.y
+		crowd_rig._set_crowd_pose("walk",0.5,sharp_before+0.9,1.0/60.0,true)
+		check(crowd_part.rotation.y>sharp_before+0.1 and crowd_rig.crowd_heading_skips==heading_skips_before+1,crowd_kind+" sharp turn bypasses heading budget")
+		crowd_rig._set_crowd_pose("walk",0.25,0.0,1.0/60.0)
 		var prior_proxy_mesh: Mesh = crowd_part.mesh
 		var swaps_before: int = crowd_rig.crowd_mesh_swaps
 		crowd_rig.set_crowd_external_pose(true)

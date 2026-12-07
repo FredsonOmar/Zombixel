@@ -23,6 +23,9 @@ var audit_usec := 0
 var drive_usec := 0
 var audit_enabled := true
 var park_body := true
+var profile_motion := false
+var motion_shadows := true
+var heading_budget := true
 
 func _ready() -> void:
 	counts.assign([500])
@@ -30,6 +33,9 @@ func _ready() -> void:
 	sample_frames = 240
 	audit_enabled = not OS.get_cmdline_user_args().has("--motion-no-audit")
 	park_body = not OS.get_cmdline_user_args().has("--motion-no-park")
+	profile_motion = OS.get_cmdline_user_args().has("--motion-profile")
+	motion_shadows = not OS.get_cmdline_user_args().has("--motion-no-shadows")
+	heading_budget = not OS.get_cmdline_user_args().has("--motion-no-heading-budget")
 	process_physics_priority = -100
 	set_physics_process(false)
 	super._ready()
@@ -126,6 +132,7 @@ func _physics_process(delta: float) -> void:
 func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	if mode!="animated_shadows":
 		return {"error":"motion workload currently supports individual proxies only"}
+	sun.shadow_enabled = motion_shadows
 	moving_actors = actors.get_children()
 	origins.clear()
 	prior_proxy.clear()
@@ -137,6 +144,13 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.set_physics_process(true)
 		enemy.voxel_visual.crowd_fast_path_enabled = true
 		enemy.voxel_visual.crowd_park_body_enabled = park_body
+		enemy.voxel_visual.crowd_heading_budget_enabled = heading_budget
+		enemy.voxel_visual.crowd_heading_skips = 0
+		enemy.voxel_visual.motion_profile_enabled = profile_motion
+		enemy.voxel_visual.motion_profile_proxy_usec = 0
+		enemy.voxel_visual.motion_profile_full_usec = 0
+		enemy.voxel_visual.motion_profile_proxy_ticks = 0
+		enemy.voxel_visual.motion_profile_full_ticks = 0
 		enemy.sprite.play("walk_south")
 	tick = 0
 	errors.clear()
@@ -178,6 +192,24 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	timings.sort()
 	var mean := total/maxi(timings.size(),1)
 	var result := {"count":count,"mode":mode+"_motion","spawn_ms":spawn_ms,"physics_ticks":tick,"sample_frames":timings.size(),"checks":checks,"failed":errors,"promotions":promotions,"demotions":demotions,"urgent_promotions":urgent_promotions,"urgent_checks":urgent_checks,"min_proxies":min_proxies,"max_proxies":max_proxies,"total_actor_travel_m":moved_distance,"max_root_slope_error":max_slope_error,"mean_ms":mean,"fps":1000.0/maxf(mean,0.001),"audit_enabled":audit_enabled,"park_body":park_body,"audit_ms_per_tick":float(audit_usec)/maxi(tick,1)/1000.0,"drive_ms_per_tick":float(drive_usec)/maxi(movement_ticks,1)/1000.0}
+	result["shadows"] = motion_shadows
+	result["heading_budget"] = heading_budget
+	var heading_skips := 0
+	for enemy in moving_actors:
+		heading_skips += int(enemy.voxel_visual.crowd_heading_skips)
+	result["heading_skips"] = heading_skips
+	if profile_motion:
+		var proxy_us := 0
+		var full_us := 0
+		var proxy_ticks := 0
+		var full_ticks := 0
+		for enemy in moving_actors:
+			var rig = enemy.voxel_visual
+			proxy_us += int(rig.motion_profile_proxy_usec)
+			full_us += int(rig.motion_profile_full_usec)
+			proxy_ticks += int(rig.motion_profile_proxy_ticks)
+			full_ticks += int(rig.motion_profile_full_ticks)
+		result.merge({"proxy_ms_per_tick":float(proxy_us)/maxi(tick,1)/1000.0,"full_ms_per_tick":float(full_us)/maxi(tick,1)/1000.0,"proxy_callbacks":proxy_ticks,"full_callbacks":full_ticks,"proxy_us_per_callback":float(proxy_us)/maxi(proxy_ticks,1),"full_us_per_callback":float(full_us)/maxi(full_ticks,1)})
 	if not audit_enabled:
 		# Missing measurements must not appear as zero failures/transitions.
 		for field in ["promotions","demotions","urgent_promotions","urgent_checks","min_proxies","max_proxies","max_root_slope_error"]:
