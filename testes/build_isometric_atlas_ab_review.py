@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
-def build(folder, outside_tolerance=0, prefix="isometric-atlas"):
+def build(folder, outside_tolerance=0, prefix="isometric-atlas", global_change=False):
     m=json.loads((folder/"manifest.json").read_text(encoding="utf-8"))
     font=ImageFont.truetype("arial.ttf",20)
     zoom=Image.new("RGB",(1920,1984),"#202824")
@@ -31,7 +31,7 @@ def build(folder, outside_tolerance=0, prefix="isometric-atlas"):
             outside.paste(0,box)
             outside_counts.append(sum(outside.histogram()[1:]))
             outside_max.append(outside.getextrema()[1])
-            assert outside_max[-1]<=outside_tolerance,(direction,r["frame"],bounds,box,outside_max[-1])
+            assert global_change or outside_max[-1]<=outside_tolerance,(direction,r["frame"],bounds,box,outside_max[-1])
             red,green,blue=diff.crop(box).split()
             mask=ImageChops.lighter(ImageChops.lighter(red,green),blue)
             counts.append(mask.width*mask.height-mask.histogram()[0])
@@ -53,7 +53,7 @@ def build(folder, outside_tolerance=0, prefix="isometric-atlas"):
         ticks=[r["tick"] for r in seq]
         durations=[max(20,round((b-a)*1000/60)) for a,b in zip(ticks,ticks[1:])]+[max(20,round((ticks[-1]-ticks[-2])*1000/60))]
         crops[0].save(folder/f"{prefix}-{direction}-ab.gif",save_all=True,append_images=crops[1:],duration=durations,loop=0,disposal=2)
-        stats[direction]={"pairs":len(seq),"min_changed_pixels":min(counts),"max_changed_pixels":max(counts),"outside_changed_pixels_max":max(outside_counts),"outside_channel_delta_max":max(outside_max),"outside_tolerance":outside_tolerance,"ticks":ticks}
+        stats[direction]={"pairs":len(seq),"min_changed_pixels":min(counts),"max_changed_pixels":max(counts),"outside_changed_pixels_max":max(outside_counts),"outside_channel_delta_max":max(outside_max),"outside_tolerance":None if global_change else outside_tolerance,"global_change":global_change,"ticks":ticks}
     zoom.save(folder/f"{prefix}-ab-zoom.png")
     wide.save(folder/f"{prefix}-ab-game.png")
     (folder/"pixel-audit.json").write_text(json.dumps(stats,indent=2))
@@ -64,5 +64,6 @@ if __name__=="__main__":
     parser.add_argument("folder",type=Path)
     parser.add_argument("--outside-tolerance", type=int, choices=(0,1), default=0)
     parser.add_argument("--prefix", default="isometric-atlas")
+    parser.add_argument("--global-change", action="store_true", help="Allow full-scene visual changes; still report outside-region differences")
     args=parser.parse_args()
-    build(args.folder,args.outside_tolerance,args.prefix)
+    build(args.folder,args.outside_tolerance,args.prefix,args.global_change)
