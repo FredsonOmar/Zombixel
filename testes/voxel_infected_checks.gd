@@ -437,5 +437,43 @@ func _run() -> void:
 		var original = combinations.values()[0]
 		var copy := make_enemy(group,kind,str(original.get_meta("id")))
 		check(copy.voxel_visual.outfit_variant==original.voxel_visual.outfit_variant and copy.voxel_visual.torso.get_node("Jacket").mesh==original.voxel_visual.torso.get_node("Jacket").mesh and copy.voxel_visual.head.get_node("InfectedFace").mesh==original.voxel_visual.head.get_node("InfectedFace").mesh,kind+" replicated identity shares wardrobe meshes")
+	# Worn material maps are bounded shared resources; no mesh nodes or animated noise.
+	var rig = enemies[0].voxel_visual
+	var maps_ok := true
+	var hashes := {}
+	var wear_count := 0
+	for region: String in rig.WEAR_REGIONS:
+		for variant in range(3):
+			var key: String = rig._wear_key(region,variant)
+			var mat: StandardMaterial3D = rig.materials[key]
+			var albedo := mat.albedo_texture.get_image()
+			var roughness := mat.roughness_texture.get_image()
+			var low := 1.0
+			var high := 0.0
+			for y in range(0,albedo.get_height(),3):
+				for x in range(0,albedo.get_width(),3):
+					var r := roughness.get_pixel(x,y).r
+					low = minf(low,r)
+					high = maxf(high,r)
+			maps_ok = maps_ok and albedo.has_mipmaps() and roughness.has_mipmaps()
+			maps_ok = maps_ok and albedo.get_width()==96 and roughness.get_width()==96
+			maps_ok = maps_ok and high-low>0.08 and low>=0.60 and high<=1.0
+			maps_ok = maps_ok and mat.vertex_color_use_as_albedo and mat.roughness==1.0
+			hashes[hash(albedo.get_data())] = true
+			wear_count += 1
+	check(maps_ok and wear_count==12 and hashes.size()==12,"12 distinct mipmapped albedo and roughness pairs")
+	var jacket: MeshInstance3D = rig.torso.get_node("Jacket")
+	var thigh: MeshInstance3D = rig.thighs[0].get_node("Thigh")
+	var boot: MeshInstance3D = rig.feet[0].get_node("Boot")
+	var face: MeshInstance3D = rig.head.get_node("InfectedFace")
+	check(jacket.mesh.surface_get_material(0)==rig.materials[rig._wear_key("cloth",rig.appearance_variant)],"jacket uses localized fabric wear")
+	check(thigh.mesh.surface_get_material(0)==rig.materials[rig._wear_key("mud_cloth",rig.appearance_variant)],"trousers use stronger ground dirt")
+	check(boot.mesh.surface_get_material(0)==rig.materials[rig._wear_key("leather",rig.appearance_variant)],"boots use worn leather")
+	check(face.mesh.surface_get_material(0)==rig.materials[rig._wear_key("skin",rig.appearance_variant)],"face uses subdued skin variation")
+	var survivor = load("res://codigo/jogador/voxel_survivor_visual.gd").new()
+	group.add_child(survivor)
+	survivor.set_physics_process(false)
+	check(survivor.torso.get_node("Jacket").mesh.surface_get_material(0)==rig.materials["cloth"] and rig.materials["cloth"].roughness_texture==null,"infected wear does not modify survivor materials")
+	check(replica.voxel_visual.torso.get_node("Jacket").mesh.surface_get_material(0)==jacket.mesh.surface_get_material(0),"identical infected share worn material resources")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

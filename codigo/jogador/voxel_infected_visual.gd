@@ -39,6 +39,9 @@ func _ready() -> void:
 		infected_kind = "walker"
 	appearance_variant = posmod(appearance_variant,3)
 	outfit_variant = posmod(outfit_variant,OUTFITS.size())
+	if materials.is_empty():
+		_build_materials()
+	_build_worn_materials()
 	super._ready()
 	# Infected are civilians, not copies of the equipped survivor.
 	for node: Node3D in [backpack,torso.get_node("Harness"),crowbar,head.get_node("FaceAndCap")]:
@@ -108,6 +111,65 @@ func _ready() -> void:
 		flash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		flash_material.disable_receive_shadows = true
 
+# Small shared PBR maps, generated once, never per actor or per frame.
+# UVs are local to articulated parts, so stains move with the clothes.
+const WEAR_REGIONS := ["cloth","mud_cloth","leather","skin"]
+const WEAR_RESOLUTION := 96
+
+static func _wear_key(region: String,variant: int) -> String:
+	return "infected_"+region+"_"+str(variant)
+
+func _build_worn_materials() -> void:
+	if materials.has(_wear_key("cloth",0)):
+		return
+	for region: String in WEAR_REGIONS:
+		for variant in range(3):
+			var base: String = "cloth" if region=="mud_cloth" else region
+			var mat := (materials[base] as StandardMaterial3D).duplicate() as StandardMaterial3D
+			mat.resource_name = _wear_key(region,variant)
+			mat.uv1_scale = Vector3(0.55,0.55,1.0)
+			mat.uv1_offset = Vector3(0.13*variant,0.21*variant,0)
+			mat.roughness = 1.0
+			var albedo := Image.create(WEAR_RESOLUTION,WEAR_RESOLUTION,false,Image.FORMAT_RGB8)
+			var roughness := Image.create(WEAR_RESOLUTION,WEAR_RESOLUTION,false,Image.FORMAT_RGB8)
+			for y in range(WEAR_RESOLUTION):
+				for x in range(WEAR_RESOLUTION):
+					var u := TAU*float(x)/float(WEAR_RESOLUTION)
+					var v := TAU*float(y)/float(WEAR_RESOLUTION)
+					var shift := float(variant)*1.71
+					# Seamless multi-scale patches and short broken fibers; no animated noise.
+					var field := sin(u+sin(v*2.0+shift)*0.75+shift)*cos(v+shift)+0.32*sin(3.0*u-2.0*v+shift)+0.14*cos(7.0*u+5.0*v)
+					var stain := smoothstep(0.16,0.78,field)
+					var edge := smoothstep(0.42,0.56,field)*(1.0-smoothstep(0.56,0.70,field))
+					var grain := float(posmod(x*37+y*73+x*y*17+variant*11,29))/28.0
+					var fiber := float((x+y)%2)
+					var color := Color.WHITE
+					var rough := 0.9
+					match region:
+						"cloth","mud_cloth":
+							var mud := region=="mud_cloth"
+							color = Color(0.91,0.90,0.87).lerp(Color(0.52,0.46,0.37) if mud else Color(0.65,0.60,0.52),stain*(0.92 if mud else 0.78))
+							# Short abrasions expose lighter fibers inside worn patches.
+							var abrasion := smoothstep(0.78,0.98,cos(19.0*u+3.0*sin(v*4.0+shift)))*smoothstep(0.35,0.8,field)
+							color = color.lerp(Color(0.98,0.96,0.90),edge*0.42+fiber*0.045+grain*0.035+abrasion*0.24)
+							rough = lerpf(0.85,0.98,stain)
+						"leather":
+							color = Color(0.94,0.92,0.88).lerp(Color(0.53,0.47,0.40),stain*0.86)
+							color = color.lerp(Color(0.99,0.95,0.86),edge*0.36+grain*0.035)
+							rough = lerpf(0.66,0.94,stain)
+						"skin":
+							color = Color(0.98,0.96,0.93).lerp(Color(0.76,0.72,0.69),stain*0.65)
+							color = color.lerp(Color(0.97,0.95,0.90),grain*0.08)
+							rough = lerpf(0.77,0.91,stain)
+					albedo.set_pixel(x,y,color)
+					roughness.set_pixel(x,y,Color(rough,rough,rough))
+			albedo.generate_mipmaps()
+			roughness.generate_mipmaps()
+			mat.albedo_texture = ImageTexture.create_from_image(albedo)
+			mat.roughness_texture = ImageTexture.create_from_image(roughness)
+			mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+			materials[mat.resource_name] = mat
+
 # Replace the shared jacket geometry without creating extra draw nodes.
 # The skeleton and contact surfaces remain identical across clothing variants.
 func _part(parent: Node3D,label: String,boxes: Array) -> void:
@@ -141,6 +203,18 @@ func _part(parent: Node3D,label: String,boxes: Array) -> void:
 			_box(Vector3(0,-0.07,0),Vector3(0.102,0.15,0.12),SKIN),
 			_box(Vector3(0,0,0),Vector3(0.112,0.085,0.13),JACKET_DARK),
 			_box(Vector3(0,-0.04,0),Vector3(0.115,0.04,0.135),JACKET_LIGHT)]
+	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Mutation","Claws"]:
+		var worn: Array = []
+		for source: Array in boxes:
+			var spec := source.duplicate()
+			var region: String = spec[3]
+			# Keep eyes, hair and metal accents readable at gameplay scale.
+			if region in WEAR_REGIONS and not (label=="InfectedFace" and (region=="cloth" or spec[2]==Color("#c2bdb0"))):
+				if region=="cloth" and label in ["Thigh","Shin","BeltAndHips"]:
+					region = "mud_cloth"
+				spec[3] = _wear_key(region,appearance_variant)
+			worn.append(spec)
+		boxes = worn
 	super._part(parent,label,boxes)
 
 func _raw_box(at: Vector3,size: Vector3,tint: Color,finish: String,bevel: float=-1.0) -> Array:
