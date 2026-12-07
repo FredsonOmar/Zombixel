@@ -54,6 +54,48 @@ func _record_visual_floor_contact() -> void:
 var legacy_infected_extras: Array[Sprite3D] = []
 var legacy_weapon_layers := 1
 var legacy_weapon_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+var status_cue: Label3D
+var feedback_detailed := false
+
+# The original label's text and visibility remain the replicated contract.
+# Rendering policy is local, so the client's F1 setting cannot change snapshots.
+func refresh_infected_feedback(detailed: bool) -> void:
+	feedback_detailed = detailed
+	if is_player or not is_instance_valid(status):
+		return
+	var show_name := detailed and active and status.visible and infected_type!="special" and not attack_pending and alert_state!="confirm" and knockdown_time<=0.0
+	var target_layers := 1 if show_name else 0
+	if status.layers!=target_layers:
+		status.layers = target_layers
+	var alpha := 1.0 if show_name else 0.0
+	if status.modulate.a!=alpha:
+		status.modulate.a = alpha
+	if status.outline_modulate.a!=alpha:
+		status.outline_modulate.a = alpha
+	if not is_instance_valid(status_cue):
+		return
+	var cue := ""
+	var tint := Color.WHITE
+	var height := 0.95 if infected_type=="crawler" else 1.60
+	if active and status.visible:
+		if knockdown_time>0.0:
+			cue = "E"
+			tint = Color("#eee5c6")
+			height = 0.48
+		elif attack_pending:
+			cue = "!"
+			tint = Color("#ff9b82")
+		elif alert_state=="confirm":
+			cue = "?"
+			tint = Color("#ffe0a1")
+	if status_cue.text!=cue:
+		status_cue.text = cue
+	if status_cue.modulate!=tint:
+		status_cue.modulate = tint
+	if status_cue.position.y!=height:
+		status_cue.position.y = height
+	if status_cue.visible==cue.is_empty():
+		status_cue.visible = not cue.is_empty()
 
 func _ready() -> void:
 	super._ready()
@@ -67,6 +109,20 @@ func _ready() -> void:
 			if child is Sprite3D:
 				legacy_infected_extras.append(child)
 	set_voxel_visual(true)
+	if not is_player:
+		status.pixel_size = 0.0045
+		status.outline_size = 5
+		if infected_type!="special":
+			status_cue = Label3D.new()
+			status_cue.name = "CombatCue"
+			status_cue.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			status_cue.font_size = 32
+			status_cue.pixel_size = 0.0075
+			status_cue.outline_size = 6
+			status_cue.outline_modulate = Color("#191815")
+			status_cue.visible = false
+			add_child(status_cue)
+		refresh_infected_feedback(false)
 
 func set_voxel_visual(enabled: bool) -> void:
 	# The same sprite remains the animation clock and fallback presentation.
@@ -347,6 +403,8 @@ func _physics_process(delta: float) -> void:
 			status.visible = false
 		else:
 			status.text = "! GOLPE" if attack_pending else "! CONFIRMANDO" if alert_state == "confirm" else "CAÍDO • [Espaço/E] finalizar" if knockdown_time > 0.0 else ("CORREDOR" if infected_type == "runner" else "RASTEJANTE" if infected_type == "crawler" else "ANDARILHO")
+	if not is_player:
+		refresh_infected_feedback(feedback_detailed)
 	if stun_time <= 0.0:
 		sprite.modulate = Color.WHITE if is_player else Color("#e4b4a0") if infected_type == "runner" else Color("#aab9cb") if infected_type == "crawler" else Color("#c0c8a6")
 	if weapon != null:

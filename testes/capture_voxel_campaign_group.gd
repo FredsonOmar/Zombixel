@@ -11,6 +11,7 @@ var shot_verified := false
 var shot_tick := -1
 var shot_hp := 0
 var shot_ammo := 0
+const Codec = preload("res://codigo/sistema/campaign_snapshot_codec.gd")
 
 func group_capture(tick: int) -> void:
 	close_view.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -70,6 +71,8 @@ func _run() -> void:
 	var was_pending := [false,false,false,false]
 	var peak_pending := 0
 	var visible_ok := true
+	var feedback_ok := true
+	var cue_samples := 0
 	var max_damage := 0.0
 	var old_health: float = game.session.health
 	var damage_events: Array[Dictionary] = []
@@ -91,6 +94,13 @@ func _run() -> void:
 			if finished[i]>0 and a.attack_time<=0.0 and rig.combat_recovery_remaining<=0.0:
 				recovered[i] = true
 			visible_ok = visible_ok and a.active and rig.body.visible and not rig.crowd_active and not a.sprite.visible
+			if a.infected_type=="special":
+				feedback_ok = feedback_ok and a.status_cue==null and not a.status.visible
+			else:
+				var expected := "!" if a.attack_pending else "?" if a.alert_state=="confirm" else ""
+				feedback_ok = feedback_ok and a.status.layers==0 and a.status.outline_modulate.a==0.0 and a.status_cue.text==expected and a.status_cue.visible==not expected.is_empty()
+				if not expected.is_empty():
+					cue_samples += 1
 			row.append({"kind":kinds[i],"position":[a.position.x,a.position.y,a.position.z],"pending":a.attack_pending,"attack_time":a.attack_time,"animation":str(a.sprite.animation),"recovery":rig.combat_recovery_remaining,"yaw":rig.body.rotation.y,"torso_pitch":rig.torso.rotation.x,"pose_updates":rig.body_pose_updates})
 		peak_pending = maxi(peak_pending,pending)
 		if game.session.health<old_health:
@@ -120,6 +130,7 @@ func _run() -> void:
 	check(peak_pending>=3,"three or more attacks overlap")
 	check(started==[1,1,1,1] and finished==[1,1,1,1],"each real AI commits and resolves exactly one attack")
 	check(visible_ok,"all four articulated bodies remain visible")
+	check(feedback_ok and cue_samples>0,"compact cues follow every live attack and confirmation without hidden name outlines")
 	check(recovered==[true,true,true,true],"all four complete visual recovery")
 	check(game.session.health==(56.0 if interrupt_runner else 44.0),"combined attacks debit expected HP")
 	if interrupt_runner:
@@ -137,9 +148,27 @@ func _run() -> void:
 		check(enemy.health==enemy_hp-35 and game.combat.magazine==ammo-1,"real shot hits recovered runner in group")
 		check(enemy.voxel_visual.flash_active and enemy.voxel_visual.body.visible,"hit feedback reaches runner rig")
 		group_capture(90)
+		# Detail mode is local; the authoritative label payload stays unchanged.
+		var before_snapshot: Dictionary = Codec.enemy_snapshot(enemy)
+		game.hud.set_details_visible(true)
+		game._refresh_world_labels()
+		check(enemy.status.layers==1 and enemy.status.modulate.a==1.0 and Codec.enemy_snapshot(enemy)==before_snapshot,"F1 detail name remains available without changing snapshot")
+		game.hud.set_details_visible(false)
+		game._refresh_world_labels()
+		check(enemy.status.layers==0 and enemy.status.outline_modulate.a==0.0 and Codec.enemy_snapshot(enemy)==before_snapshot,"F1 hides both name and outline without changing snapshot")
+		enemy.knock_down(3.5)
+		await frames(2)
+		aim(enemy.position)
+		game.hud.refresh()
+		check(enemy.status_cue.visible and enemy.status_cue.text=="E" and enemy.status.text.contains("finalizar"),"downed enemy retains compact execution cue and full semantic prompt")
+		group_capture(94)
+		var replica_snapshot: Dictionary = Codec.enemy_snapshot(enemy)
+		Codec.apply_enemy_snapshot(actors[0],replica_snapshot)
+		game._refresh_world_labels()
+		check(actors[0].status_cue.visible and actors[0].status_cue.text=="E" and not actors[0].is_physics_processing(),"replicated downed state renders local execution cue")
 	var file := FileAccess.open("res://output/validation/"+("voxel-group-interrupt.json" if interrupt_runner else "voxel-group.json"),FileAccess.WRITE)
 	if file!=null:
-		file.store_string(JSON.stringify({"seed":812,"timeline":timeline,"frames":saved_frames,"damage_events":damage_events,"peak_pending":peak_pending,"interrupt_runner":interrupt_runner,"shot_tick":shot_tick,"shot_verified":shot_verified}, "",true,true))
+		file.store_string(JSON.stringify({"seed":812,"timeline":timeline,"frames":saved_frames,"damage_events":damage_events,"peak_pending":peak_pending,"interrupt_runner":interrupt_runner,"shot_tick":shot_tick,"shot_verified":shot_verified,"cue_samples":cue_samples}, "",true,true))
 		file.close()
 	check(file!=null,"group manifest written")
 	close_view.free()

@@ -301,7 +301,7 @@ func _refresh_world_labels() -> void:
 		for label: Label3D in node.find_children("*", "Label3D", true, false):
 			label.modulate.a = 1.0 if detailed or node.position.distance_to(player.position) < 2.5 else 0.0
 	for enemy: CharacterBody3D in enemies:
-		enemy.status.modulate.a = 1.0 if detailed or enemy.attack_pending or enemy.alert_state == "confirm" or enemy.knockdown_time > 0 else 0.0
+		enemy.refresh_infected_feedback(detailed)
 
 func _exit_tree() -> void:
 	# Detached normal enemies are owned by this sandbox, not the SceneTree.
