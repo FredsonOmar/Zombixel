@@ -21,6 +21,9 @@ func run() -> void:
 			quit(1)
 			return
 		await create_timer(35.0).timeout
+	for child in audio.get_children():
+		child.stop()
 	audio.queue_free()
 	await process_frame
+	OS.delay_msec(150)
 	quit()
