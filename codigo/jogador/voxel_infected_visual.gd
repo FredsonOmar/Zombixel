@@ -393,7 +393,45 @@ func _set_geometry_lod(coarse: bool) -> void:
 				flat[4] = 0.0
 				boxes.append(flat)
 			coarse_meshes[source] = _mesh_for_boxes(boxes) if not boxes.is_empty() else source
-		enemy_meshes[i].mesh = coarse_meshes[source]
+		var reduced: ArrayMesh = coarse_meshes[source]
+		# All coarse geometry is opaque. Keep the same triangle positions
+		# and surface ordering in the depth/shadow pass, but fuse vertices.
+		if reduced!=source and reduced.shadow_mesh==null:
+			_build_shadow_mesh(reduced)
+		enemy_meshes[i].mesh = reduced
+
+func _build_shadow_mesh(source: ArrayMesh) -> void:
+	# Surface correspondence is required by the renderer. Do not combine
+	# surfaces or change triangle topology, and never mutate visible arrays.
+	for surface in range(source.get_surface_count()):
+		var material := source.surface_get_material(surface) as StandardMaterial3D
+		if material==null or material.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:
+			return
+	var shadow := ArrayMesh.new()
+	for surface in range(source.get_surface_count()):
+		var arrays := source.surface_get_arrays(surface)
+		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		var unique := PackedVector3Array()
+		var remap := PackedInt32Array()
+		remap.resize(vertices.size())
+		var lookup := {}
+		for i in range(vertices.size()):
+			var point := vertices[i]
+			if not lookup.has(point):
+				lookup[point] = unique.size()
+				unique.append(point)
+			remap[i] = int(lookup[point])
+		var shadow_indices := PackedInt32Array()
+		shadow_indices.resize(indices.size())
+		for i in range(indices.size()):
+			shadow_indices[i] = remap[indices[i]]
+		var shadow_arrays := []
+		shadow_arrays.resize(Mesh.ARRAY_MAX)
+		shadow_arrays[Mesh.ARRAY_VERTEX] = unique
+		shadow_arrays[Mesh.ARRAY_INDEX] = shadow_indices
+		shadow.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,shadow_arrays)
+	source.shadow_mesh = shadow
 
 # Physical cloth gaps, not transparent decals. Keep the joints, feet and palm
 # contact geometry unchanged; all pieces are merged into the existing part mesh.

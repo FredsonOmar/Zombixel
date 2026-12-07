@@ -1437,5 +1437,63 @@ func _run() -> void:
 	test_actor.position = middle
 	test_rig._physics_process(1.0/60.0)
 	check(geometry_reentry and test_rig.animation_lod==0 and not test_rig.coarse_detail_active,"camera guard band restores original geometry immediately")
+	# Native shadow proxies must preserve the exact ordered triangle vertices
+	# of each coarse source, not just its envelope or triangle count.
+	var shadow_total_vertices := 0
+	var source_total_vertices := 0
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"shadow-"+kind)
+		var twin := make_enemy(group,kind,"shadow-"+kind)
+		var shadow_rig = enemy.voxel_visual
+		var shadow_twin = twin.voxel_visual
+		var exact := true
+		var compact := true
+		var shared := true
+		var source_vertices := 0
+		var shadow_vertices := 0
+		var original_modes: Array[int] = []
+		for part: MeshInstance3D in shadow_rig.enemy_meshes:
+			original_modes.append(part.cast_shadow)
+		shadow_rig._set_geometry_lod(true)
+		shadow_twin._set_geometry_lod(true)
+		for i in range(shadow_rig.enemy_meshes.size()):
+			var mesh_part: MeshInstance3D = shadow_rig.enemy_meshes[i]
+			var reduced: ArrayMesh = mesh_part.mesh
+			var proxy: ArrayMesh = reduced.shadow_mesh
+			shared = shared and proxy!=null and shadow_twin.enemy_meshes[i].mesh.shadow_mesh==proxy
+			if proxy==null or proxy.get_surface_count()!=reduced.get_surface_count():
+				exact = false
+				continue
+			exact = exact and proxy.get_aabb().is_equal_approx(reduced.get_aabb()) and mesh_part.cast_shadow==original_modes[i]
+			for surface in range(reduced.get_surface_count()):
+				var source_arrays := reduced.surface_get_arrays(surface)
+				var proxy_arrays := proxy.surface_get_arrays(surface)
+				var vertices: PackedVector3Array = source_arrays[Mesh.ARRAY_VERTEX]
+				var positions: PackedVector3Array = proxy_arrays[Mesh.ARRAY_VERTEX]
+				var indices: PackedInt32Array = source_arrays[Mesh.ARRAY_INDEX]
+				var proxy_indices: PackedInt32Array = proxy_arrays[Mesh.ARRAY_INDEX]
+				source_vertices += vertices.size()
+				shadow_vertices += positions.size()
+				compact = compact and positions.size()<=vertices.size()
+				for attribute in range(Mesh.ARRAY_MAX):
+					if attribute!=Mesh.ARRAY_VERTEX and attribute!=Mesh.ARRAY_INDEX:
+						compact = compact and (proxy_arrays[attribute]==null or proxy_arrays[attribute].size()==0)
+				if indices.size()!=proxy_indices.size():
+					exact = false
+					continue
+				for index in range(indices.size()):
+					exact = exact and vertices[indices[index]]==positions[proxy_indices[index]]
+		check(exact,kind+" shadow proxy retains exact triangles, bounds and cast settings")
+		check(compact and shadow_vertices<source_vertices*0.5,kind+" shadow proxy fuses vertices and omits unused attributes")
+		check(shared,kind+" shadow proxy shared across identical infected")
+		shadow_rig._set_geometry_lod(false)
+		var restored_shadow := true
+		for i in range(shadow_rig.enemy_meshes.size()):
+			restored_shadow = restored_shadow and shadow_rig.enemy_meshes[i].mesh==shadow_rig.full_detail_meshes[i] and shadow_rig.enemy_meshes[i].cast_shadow==original_modes[i]
+		check(restored_shadow,kind+" near shadow retains original geometry and settings")
+		shadow_total_vertices += shadow_vertices
+		source_total_vertices += source_vertices
+		print("SHADOW BENCHMARK ",JSON.stringify({"kind":kind,"source_vertices":source_vertices,"proxy_vertices":shadow_vertices}))
+	print("SHADOW TOTAL ",JSON.stringify({"source_vertices":source_total_vertices,"proxy_vertices":shadow_total_vertices}))
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
