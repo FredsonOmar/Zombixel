@@ -65,6 +65,8 @@ func run() -> void:
 	adapter.set_process(false)
 	var mat: ShaderMaterial=adapter.water_mat
 	mat.set_shader_parameter("clock",3.0)
+	# V64 regression isolates the original instantaneous wind response.
+	if mat.shader.code.contains("uniform bool gusty_waves"): mat.set_shader_parameter("gusty_waves",false)
 	check(mat.shader.code.contains("uniform bool irregular_waves"),"irregular wave shader selected")
 	check(grid.set_wind(Vector2(8,6)),"valid wind accepted")
 	adapter.refresh_field()

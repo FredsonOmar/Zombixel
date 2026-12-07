@@ -1,7 +1,7 @@
 extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 ## Experimental adapter: water only, existing streamed ground and collision are retained.
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay_v53.gdshader")
-const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v64.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v65.gdshader")
 var overlays: Dictionary = {}
 var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
@@ -46,6 +46,14 @@ func sync_sky_reflection(camera: Camera3D) -> void:
 		if env==null: env=camera.get_world_3d().environment
 	sky_reflection.sync(water_mat,env,sky_sun if is_instance_valid(sky_sun) else automatic_sun,sky_moon)
 var automatic_timer:=0.0
+var filtered_wave_wind:=Vector2.ZERO
+
+func advance_wave_wind(dt: float) -> void:
+	if not is_finite(dt) or dt<=0.0: return
+	# Analytic first-order response; independent of frame subdivision.
+	filtered_wave_wind=filtered_wave_wind.lerp(grid.wind,1.0-exp(-dt/1.2))
+	if filtered_wave_wind.distance_to(grid.wind)<0.0001: filtered_wave_wind=grid.wind
+	water_mat.set_shader_parameter("wave_wind_filtered",filtered_wave_wind)
 
 func set_automatic_planar(active: bool,sun: DirectionalLight3D=null) -> void:
 	automatic_planar=active
@@ -131,6 +139,8 @@ func setup(model: RefCounted) -> void:
 	super.setup(model)
 	position = Vector3(grid.origin.x, 0.0, grid.origin.y)
 	water_mat.shader = OPTICS
+	filtered_wave_wind=grid.wind
+	water_mat.set_shader_parameter("wave_wind_filtered",filtered_wave_wind)
 	water_mat.set_shader_parameter("state_field", texture)
 	water_mat.set_shader_parameter("grid_size", Vector2(grid.size))
 	water_mat.set_shader_parameter("world_origin",grid.origin)
@@ -287,6 +297,7 @@ func _sync_rain() -> void:
 
 func _process(dt: float) -> void:
 	super._process(dt)
+	advance_wave_wind(dt)
 	if not chunks.is_empty(): sync_sky_reflection(get_viewport().get_camera_3d())
 	if automatic_planar:
 		automatic_timer-=dt
