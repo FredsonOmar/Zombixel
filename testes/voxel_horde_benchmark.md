@@ -190,3 +190,17 @@ Terminal recuperado. Corrigidos dois problemas do validador PowerShell: pipeline
 | MultiMesh por malha exata | 8,12 | 123,126 | 189,917 | 1503,40 | 646180 |
 
 452 proxies em ambos os modos. MultiMesh agrupou 308 em 123 lotes; 144 permaneceram individuais. Sincronização média de 5,507 ms, 7798 escritas e 2052 reaproveitamentos em 32 sincronizações. Draw calls caíram 3,01%, mas primitivas cresceram 7,42% (possível efeito do culling agregado) e o FPS caiu nesta amostra. A diferença de carga entre as fases e o P95 elevado exigem repetição e contrabalanceamento para estimar o efeito causal. Não habilitar MultiMesh na campanha. Próxima investigação: reduzir cardinalidade de lotes sem sacrificar diversidade visual, melhorar granularidade espacial e comparar com ordem invertida. Capturas e logs reais em .godot/horde_validation/20261207-160539-764; inspeção visual e regressão geral ainda pendentes.
+
+
+### Comparações contrabalanceadas ABBA
+
+RX 6600, Forward+, 500 atores, 30 quadros de aquecimento e 60 amostras por fase. Dois processos separados; não comparar os valores absolutos entre processos como efeito causal. A ordem ABBA reduz, mas não elimina, o efeito de aquecimento e carga externa.
+
+| Experimento | A1 individual FPS | B1 FPS | B2 FPS | A2 individual FPS |
+|---|---:|---:|---:|---:|
+| MultiMesh global por malha exata | 19,26 | 13,89 | 25,61 | 77,83 |
+| MultiMesh espacial, célula 8 m, mínimo 3 | 54,21 | 39,36 | 29,59 | 71,51 |
+
+Global: 121–131 lotes, 308–315 atores agrupados, 3,54–4,69 ms de sincronização; aproximadamente 1503 draws e 646 mil primitivas, contra 1552 draws e 602 mil primitivas individuais. Espacial: nenhum lote elegível nesta distribuição, todos os 452 proxies permanecem individuais, sincronização desperdiça 2,61–2,77 ms. A versão espacial evita agrupamento de atores distantes e restaura todos os membros abaixo do limite; as 15 verificações do MultiMesh passaram no Forward+. Não ativar nenhuma variante na campanha. A cardinalidade das combinações de pose/variante é o obstáculo central do agrupamento por malha exata nesta população. Investigar animação por shader com dados por instância ou reduzir custo dos proxies individuais; não reduzir diversidade sem comparação visual.
+
+Reprodução: `--compare-batches-balanced --count=500 --warmup=30 --samples=60` e `--compare-spatial-batches --count=500 --warmup=30 --samples=60`. Logs .godot/horde_benchmark/balanced_500.log e spatial_500.log. O pico de 77,83 FPS não comprova 60 FPS sustentados: P95 da fase foi 20,34 ms; as demais fases variaram consideravelmente. Regressão geral e inspeção visual pendentes.

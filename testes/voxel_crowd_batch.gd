@@ -2,6 +2,9 @@ extends Node3D
 ## Experimental benchmark-only batching of identical crowd pose meshes.
 ## One viewport/world; the original proxy remains the fallback for singletons.
 var actors: Node3D
+# Zero cell size keeps the original global grouping for A/B comparisons.
+var cell_size := 0.0
+var min_batch_size := 2
 var batches: Dictionary = {}
 var suppressed: Array[MeshInstance3D] = []
 var batched_actors := 0
@@ -41,6 +44,9 @@ func sync() -> void:
 			fallback_count += 1
 			continue
 		var key := "%s:%s:%s" % [proxy.mesh.get_instance_id(),proxy.layers,proxy.cast_shadow]
+		if cell_size>0.0:
+			var p := proxy.global_position
+			key += ":%d:%d:%d" % [floori(p.x/cell_size),floori(p.y/cell_size),floori(p.z/cell_size)]
 		if not grouped.has(key):
 			grouped[key] = []
 		grouped[key].append(proxy)
@@ -51,8 +57,8 @@ func sync() -> void:
 	sync_count += 1
 	for key in grouped:
 		var members: Array = grouped[key]
-		if members.size()<2:
-			singleton_count += 1
+		if members.size()<maxi(2,min_batch_size):
+			singleton_count += members.size()
 			continue
 		var first: MeshInstance3D = members[0]
 		var entry: Dictionary = batches.get(key,{})
@@ -130,8 +136,9 @@ func sync() -> void:
 		if entry["last"]==sync_count:
 			continue
 		var instance: MultiMeshInstance3D = entry["node"]
-		instance.visible = false
-		instance.multimesh.visible_instance_count = 0
+		if instance.visible:
+			instance.visible = false
+			instance.multimesh.visible_instance_count = 0
 		if sync_count-int(entry["last"])>KEEP_UNUSED_FRAMES:
 			instance.queue_free()
 			batches.erase(key)

@@ -72,7 +72,7 @@ try {
     if ($infected.checks -lt 674) { throw 'Unexpectedly low infected check count' }
     # Resource readback may not work on the dummy renderer; use real Forward+.
     $batch = Invoke-GodotValidation -Name 'batch-checks' -Arguments @('--path','.','--rendering-method','forward_plus','--resolution','640x360','--quit-after','600','--script','res://testes/voxel_crowd_batch_checks.gd') -Marker 'CROWD BATCH RESULT'
-    if ($batch.checks -ne 13) { throw 'Unexpected MultiMesh check count' }
+    if ($batch.checks -ne 15) { throw 'Unexpected MultiMesh check count' }
     $report = [ordered]@{ revision = $revision; infected = $infected; batch = $batch }
     if (-not $TestsOnly) {
         $comparison = Invoke-GodotValidation -Name 'benchmark' -Arguments @('--path','.','--rendering-method','forward_plus','--resolution','1280x720','res://testes/voxel_horde_benchmark.tscn','--','--compare-batches',"--count=$Count","--warmup=$Warmup","--samples=$Samples","--capture-dir=$logDir") -Marker 'HORDE RESULT'

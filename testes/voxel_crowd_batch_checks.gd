@@ -94,5 +94,22 @@ func _run() -> void:
 	check(manager.batched_actors==2 and manager.batch_count==1,"cached batch can be reused")
 	manager.release()
 	check(a.voxel_visual.crowd_proxy.visible and c.voxel_visual.crowd_proxy.visible and not b.voxel_visual.crowd_proxy.visible and not manager.is_processing() and manager.batches.is_empty(),"release restores live proxies and stops processing")
+	# Same mesh, but distant actors should never share a spatial batch.
+	var spatial = CrowdBatch.new()
+	spatial.actors = actors
+	spatial.cell_size = 8.0
+	spatial.min_batch_size = 3
+	stage.add_child(spatial)
+	spatial.set_process(false)
+	a.position = Vector3(0,0,0)
+	c.position = Vector3(0.4,0,0)
+	var nearby := make_proxy(actors,other_mesh,Vector3(0.8,0,0))
+	var distant := make_proxy(actors,other_mesh,Vector3(32,0,0))
+	spatial.sync()
+	check(spatial.batched_actors==3 and spatial.batch_count==1 and distant.voxel_visual.crowd_proxy.visible,"spatial batches keep distant geometry individual")
+	nearby.position.x += 32.0
+	spatial.sync()
+	check(spatial.batched_actors==0 and a.voxel_visual.crowd_proxy.visible and nearby.voxel_visual.crowd_proxy.visible,"below-minimum spatial groups restore all members")
+	spatial.release()
 	print("CROWD BATCH RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

@@ -45,6 +45,10 @@ func _run() -> void:
 			modes.assign(["animated_no_crowd_shadows","animated_shadows"])
 		elif arg=="--compare-batches":
 			modes.assign(["animated_shadows","animated_batched_shadows"])
+		elif arg=="--compare-batches-balanced":
+			modes.assign(["animated_shadows","animated_batched_shadows","animated_batched_shadows","animated_shadows"])
+		elif arg=="--compare-spatial-batches":
+			modes.assign(["animated_shadows","animated_spatial_batched_shadows","animated_spatial_batched_shadows","animated_shadows"])
 		elif arg=="--profile-poses":
 			profile_poses = true
 		elif arg=="--profile-probes":
@@ -225,9 +229,12 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 			enemy.sprite.pause()
 	# Experimental only: do not register the manager in the campaign.
 	var batch_manager: Node3D
-	if mode=="animated_batched_shadows":
+	if mode in ["animated_batched_shadows","animated_spatial_batched_shadows"]:
 		batch_manager = CrowdBatch.new()
 		batch_manager.actors = actors
+		if mode=="animated_spatial_batched_shadows":
+			batch_manager.cell_size = 8.0
+			batch_manager.min_batch_size = 3
 		add_child(batch_manager)
 	for frame in range(warmup_frames):
 		await get_tree().process_frame
