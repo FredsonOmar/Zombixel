@@ -110,6 +110,12 @@ func _run() -> void:
 		var impact_arm := 0.0
 		var impact_lean := 0.0
 		var grounded := true
+		var neutral_wrist: Vector3 = rig.body.to_local(rig.hands[lead_index].global_position)
+		var neutral_head: Vector3 = rig.body.to_local(rig.head.global_position)
+		var prep_wrist := Vector3.ZERO
+		var strike_wrist := Vector3.ZERO
+		var prep_head := Vector3.ZERO
+		var brace_wrist := Vector3.ZERO
 		var ticks := int(ceil(duration*60.0))
 		for tick in range(ticks+1):
 			enemy.attack_time = maxf(0.0,duration-float(tick)/60.0)
@@ -120,9 +126,13 @@ func _run() -> void:
 			if tick == int(duration*0.44*60.0):
 				prep_arm = rig.shoulders[lead_index].rotation.x
 				prep_lean = rig.torso.rotation.x
+				prep_wrist = rig.body.to_local(rig.hands[lead_index].global_position)
+				prep_head = rig.body.to_local(rig.head.global_position)
 			if tick == int(ceil((duration-0.12)*60.0)):
 				impact_arm = rig.shoulders[lead_index].rotation.x
 				impact_lean = rig.torso.rotation.x
+				strike_wrist = rig.body.to_local(rig.hands[lead_index].global_position)
+				brace_wrist = rig.body.to_local(rig.hands[1-lead_index].global_position)
 			if kind=="crawler":
 				grounded = grounded and absf(lowest_mesh(rig)-0.003)<0.008
 		check(early_arm>neutral_arm+0.30 and early_lean<neutral_lean-0.08,kind+" early attack cue visibly retracts arm and loads torso before strike")
@@ -130,6 +140,9 @@ func _run() -> void:
 		check(rig.shoulders[lead_index].rotation.x > impact_arm+0.10,kind+" strike follows through into recovery")
 		if kind=="crawler":
 			check(grounded,"crawler remains grounded during attack")
+			print("CRAWLER STRIKE ",JSON.stringify({"prep_wrist_z":prep_wrist.z,"impact_wrist_z":strike_wrist.z,"neutral_wrist_z":neutral_wrist.z,"prep_head_lift":prep_head.y-neutral_head.y,"impact_wrist_y":strike_wrist.y,"brace_wrist_y":brace_wrist.y}))
+			check(strike_wrist.z>neutral_wrist.z+0.15 and strike_wrist.z>prep_wrist.z+0.25,"crawler striking wrist reaches forward beyond idle and preparation")
+			check(prep_head.y>neutral_head.y+0.07 and absf(strike_wrist.y-brace_wrist.y)>0.04,"crawler windup raises head and separates striking and bracing arms")
 		enemy.sprite.play("idle_south")
 		rig.apply_infected_pose("idle",0.0,0.0,1.0)
 		check(absf(rig.shoulders[lead_index].rotation.x-(-1.10 if kind=="crawler" else -0.65 if lead_index==0 else -0.29))<0.001,kind+" idle returns after attack")
