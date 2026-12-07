@@ -810,7 +810,6 @@ func _reset_palm_contact() -> void:
 func _apply_crawler_contact(state: String) -> void:
 	var wrist_targets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
 	var wrist_bases: Array[Basis] = [Basis.IDENTITY,Basis.IDENTITY]
-	var weights: Array[float] = [0.0,0.0]
 	var unit := scale.y
 	var arm_length := 0.34*unit-0.001
 	var drop := 0.0
@@ -841,9 +840,20 @@ func _apply_crawler_contact(state: String) -> void:
 		var palm_basis := Basis(right,-along,normal)
 		var target: Vector3 = hit.position+normal*0.004-palm_basis*PALM_CENTER*unit
 		target = wrist.lerp(target,weight)
+		var hand_basis := hands[i].global_basis.orthonormalized().slerp(palm_basis,weight)
+		# Swing hands also need clearance. Project the glove envelope
+		# onto the detected support plane before solving the wrist position.
+		var glove := hands[i].get_node("Glove") as MeshInstance3D
+		var bounds := glove.mesh.get_aabb()
+		var minimum := INF
+		for corner in range(8):
+			var vertex := glove.transform*bounds.get_endpoint(corner)
+			minimum = minf(minimum,(hand_basis*vertex*unit).dot(normal))
+		var plane_height := (target-Vector3(hit.position)).dot(normal)+minimum
+		var clearance_target := 0.004+0.012*(1.0-weight)
+		target += normal*maxf(0.0,clearance_target-plane_height)
 		wrist_targets[i] = target
-		wrist_bases[i] = palm_basis
-		weights[i] = weight
+		wrist_bases[i] = hand_basis
 		var offset := target-shoulders[i].global_position
 		var horizontal := Vector2(offset.x,offset.z).length()
 		var vertical := sqrt(maxf(0.0,arm_length*arm_length-horizontal*horizontal))
@@ -857,10 +867,10 @@ func _apply_crawler_contact(state: String) -> void:
 		clearance = minf(clearance,(part.global_transform*part.mesh.get_aabb()).position.y-global_position.y)
 	pelvis.position.y -= minf(drop,minf(0.075,maxf(0.0,clearance-0.003)))/unit
 	for i in range(2):
-		if palm_valid[i] and weights[i]>0.001:
-			_solve_crawler_arm(i,wrist_targets[i],wrist_bases[i],weights[i])
+		if palm_valid[i]:
+			_solve_crawler_arm(i,wrist_targets[i],wrist_bases[i])
 
-func _solve_crawler_arm(i: int,target: Vector3,palm_basis: Basis,weight: float) -> void:
+func _solve_crawler_arm(i: int,target: Vector3,palm_basis: Basis) -> void:
 	var shoulder := shoulders[i]
 	var elbow := forearms[i]
 	var wrist := hands[i]
@@ -887,8 +897,8 @@ func _solve_crawler_arm(i: int,target: Vector3,palm_basis: Basis,weight: float) 
 	var lower_basis := Basis(axis,-lower_direction,axis.cross(-lower_direction))
 	shoulder.basis = (shoulder.get_parent().global_basis.inverse()*upper_basis).orthonormalized()
 	elbow.basis = (shoulder.global_basis.inverse()*lower_basis).orthonormalized()
-	var hand_local := (elbow.global_basis.inverse()*palm_basis).orthonormalized()
-	wrist.basis = Basis.IDENTITY.slerp(hand_local,weight)
+	# Orientation was blended in world space before the clearance projection.
+	wrist.basis = (elbow.global_basis.inverse()*palm_basis).orthonormalized()
 
 func set_hit_flash(enabled: bool) -> void:
 	if enabled == flash_active:

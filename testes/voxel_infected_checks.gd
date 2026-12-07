@@ -1075,7 +1075,7 @@ func _run() -> void:
 				crawler_reference._update_infected_contact(1.0/60.0,"walk",false)
 				crawler_floor_delta = maxf(crawler_floor_delta,absf(lowest_mesh(spine_rig)-lowest_mesh(crawler_reference)))
 				crawler_min_floor = minf(crawler_min_floor,lowest_mesh(spine_rig))
-				valid = valid and spine_rig.palm_valid.has(true) and crawler_floor_delta<0.001
+				valid = valid and spine_rig.palm_valid.has(true) and crawler_floor_delta<0.001 and crawler_min_floor>= -0.005
 			else:
 				valid = valid and lowest_mesh(spine_rig)>= -0.015
 			valid = valid and absf(spine_rig.forearms[0].position.length()-0.18)<0.001
@@ -1089,5 +1089,46 @@ func _run() -> void:
 		print("SPINE BENCHMARK ",JSON.stringify({"kind":kind,"waist_range_deg":rad_to_deg(max_waist-min_waist),"opposed_samples":counter_samples,"shoulder_travel_m":max_shoulder-min_shoulder,"sole_change_m":max_sole_change}))
 		spine_rig.apply_infected_pose("attack",0.5,0.0,1.0,false,"chase",0.0)
 		check(spine_rig.waist.rotation==Vector3.ZERO and spine_rig.shoulders[0].position==spine_rig.shoulder_rest[0] and enemy.position.is_equal_approx(Vector3(100,0,100)),kind+" combat resets extra spine layer without root motion")
+	# Sample three different looks and a moving root; both the loaded and
+	# unloaded glove must remain above the flat support plane.
+	for variant in range(3):
+		var identifier := ""
+		for candidate in range(30):
+			identifier = "crawler-clearance-"+str(candidate)
+			if posmod(identifier.hash(),3)==variant:
+				break
+		var enemy := make_enemy(group,"crawler",identifier)
+		enemy.position = Vector3(100+variant,0,100)
+		var crawl_rig = enemy.voxel_visual
+		var origin: Vector3 = enemy.position
+		var min_glove := INF
+		var min_body := INF
+		var maximum_reach_error := 0.0
+		var support_frames := 0
+		var swing_frames := 0
+		var max_root_error := 0.0
+		for tick in range(180):
+			var expected := origin+Vector3(0,0,float(tick)*0.012)
+			enemy.position = expected
+			var phase := float(tick%60)/60.0
+			crawl_rig.apply_infected_pose("walk",phase,0.0,1.0/60.0,false,"chase",float(tick)/60.0)
+			crawl_rig._update_infected_contact(1.0/60.0,"walk",false)
+			min_body = minf(min_body,lowest_mesh(crawl_rig))
+			for i in range(2):
+				var glove_mesh: MeshInstance3D = crawl_rig.hands[i].get_node("Glove")
+				var bottom := (glove_mesh.global_transform*glove_mesh.mesh.get_aabb()).position.y
+				min_glove = minf(min_glove,bottom)
+				if crawl_rig.palm_support[i]>0.95 and absf(bottom)<0.025:
+					support_frames += 1
+				if crawl_rig.palm_support[i]<0.05 and bottom>= -0.002:
+					swing_frames += 1
+				var upper_error: float = absf(crawl_rig.shoulders[i].global_position.distance_to(crawl_rig.forearms[i].global_position)-0.18*crawl_rig.scale.y)
+				var lower_error: float = absf(crawl_rig.forearms[i].global_position.distance_to(crawl_rig.hands[i].global_position)-0.16*crawl_rig.scale.y)
+				maximum_reach_error = maxf(maximum_reach_error,maxf(upper_error,lower_error))
+			max_root_error = maxf(max_root_error,enemy.position.distance_to(expected))
+		check(min_glove>= -0.005 and min_body>= -0.005,"crawler moving variant "+str(variant)+" avoids flat floor penetration")
+		check(support_frames>30 and swing_frames>30,"crawler variant "+str(variant)+" retains alternating hand support")
+		check(maximum_reach_error<0.001 and max_root_error<0.0001,"crawler variant "+str(variant)+" preserves limb lengths and physical path")
+		print("CRAWL CLEARANCE ",JSON.stringify({"variant":variant,"min_glove_m":min_glove,"min_body_m":min_body,"support_frames":support_frames,"swing_frames":swing_frames}))
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
