@@ -1532,5 +1532,50 @@ func _run() -> void:
 	var reuse_delta: int = probe_rig.terrain_ray_reuse-shared_rays
 	check(reuse_delta==120 and ray_delta==480 and not probe_rig.contact_probe_scope,"replica walking shares one of five physical probes per tick")
 	print("PROBE BENCHMARK ",JSON.stringify({"actual_rays":ray_delta,"avoided_rays":reuse_delta,"ticks":120}))
+	# Compare the analytic minimum to all eight transformed corners,
+	# including arbitrary orientations, nonuniform scales and offsets.
+	var projection_rng := RandomNumberGenerator.new()
+	projection_rng.seed = 104004
+	var projection_error := 0.0
+	var projection_bounds_ok := true
+	var benchmark_bounds: Array[AABB] = []
+	var benchmark_poses: Array[Transform3D] = []
+	var benchmark_axes: Array[Vector3] = []
+	for sample in range(2048):
+		var bound := AABB(Vector3(projection_rng.randf_range(-0.2,0.2),projection_rng.randf_range(-0.2,0.2),projection_rng.randf_range(-0.2,0.2)),Vector3(projection_rng.randf_range(0.01,0.4),projection_rng.randf_range(0.01,0.4),projection_rng.randf_range(0.01,0.4)))
+		var orientation := Basis.from_euler(Vector3(projection_rng.randf_range(-PI,PI),projection_rng.randf_range(-PI,PI),projection_rng.randf_range(-PI,PI)))
+		var pose := Transform3D(orientation.scaled(Vector3(projection_rng.randf_range(0.5,1.5),projection_rng.randf_range(0.5,1.5),projection_rng.randf_range(0.5,1.5))),Vector3(projection_rng.randf_range(-0.2,0.2),projection_rng.randf_range(-0.2,0.2),projection_rng.randf_range(-0.2,0.2)))
+		var axis := Vector3(projection_rng.randf_range(-1.0,1.0),projection_rng.randf_range(-1.0,1.0),projection_rng.randf_range(-1.0,1.0)).normalized()
+		var brute := INF
+		for corner in range(8):
+			brute = minf(brute,(pose*bound.get_endpoint(corner)).dot(axis))
+		var fast: float = probe_rig._projected_minimum(bound,pose,axis)
+		projection_error = maxf(projection_error,absf(brute-fast))
+		projection_bounds_ok = projection_bounds_ok and is_finite(fast)
+		benchmark_bounds.append(bound)
+		benchmark_poses.append(pose)
+		benchmark_axes.append(axis)
+	var brute_checksum := 0.0
+	var fast_checksum := 0.0
+	var brute_start := Time.get_ticks_usec()
+	for iteration in range(16):
+		for sample in range(2048):
+			var brute := INF
+			var bound := benchmark_bounds[sample]
+			var pose := benchmark_poses[sample]
+			var axis := benchmark_axes[sample]
+			for corner in range(8):
+				brute = minf(brute,(pose*bound.get_endpoint(corner)).dot(axis))
+			brute_checksum += brute
+	var brute_us := Time.get_ticks_usec()-brute_start
+	var fast_start := Time.get_ticks_usec()
+	for iteration in range(16):
+		for sample in range(2048):
+			fast_checksum += probe_rig._projected_minimum(benchmark_bounds[sample],benchmark_poses[sample],benchmark_axes[sample])
+	var fast_us := Time.get_ticks_usec()-fast_start
+	check(absf(brute_checksum-fast_checksum)<0.001,"projection benchmark accumulates equivalent results")
+	print("PROJECTION TIMING ",JSON.stringify({"samples":32768,"brute_us":brute_us,"fast_us":fast_us}))
+	check(projection_bounds_ok and projection_error<0.000001,"analytic palm projection matches eight-corner reference across 2048 transformed bounds")
+	print("PROJECTION BENCHMARK ",JSON.stringify({"samples":2048,"max_error_m":projection_error,"previous_corners_per_mesh":8,"new_corners_per_mesh":1}))
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

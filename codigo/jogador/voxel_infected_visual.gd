@@ -34,6 +34,9 @@ var look_direction := Vector3.ZERO
 var neck_angles := Vector3.ZERO
 var neck_velocity := Vector3.ZERO
 var eyelids: Array[MeshInstance3D] = []
+var lid_pivots: Array[Node3D] = []
+var glove_meshes: Array[MeshInstance3D] = []
+var trailing_meshes: Array[MeshInstance3D] = []
 var eyelid_closure: Array[float] = [0.0,0.0]
 var brows: Array[Node3D] = []
 var cheeks: Array[Node3D] = []
@@ -178,6 +181,7 @@ func _ready() -> void:
 		var lid := _joint(head,"LidPivot",Vector3(side*0.077,0.199 if i==0 else 0.189,0.166))
 		_part(lid,"Eyelid",[_raw_box(Vector3(0,-0.015,0),Vector3(0.052,0.030,0.009),shade.lerp(flesh,0.45),"skin",0.002)])
 		eyelids.append(lid.get_node("Eyelid") as MeshInstance3D)
+		lid_pivots.append(lid)
 		lid.scale.y = 0.03
 		# Reuse the former fixed brow and cheek volumes as separate facial
 		# joints. Their neutral silhouette and materials remain unchanged.
@@ -255,6 +259,8 @@ func _ready() -> void:
 	torso.position -= waist.position
 	for shoulder in shoulders:
 		shoulder_rest.append(shoulder.position)
+	for hand in hands:
+		glove_meshes.append(hand.get_node("Glove") as MeshInstance3D)
 	# A cervical pivot carries the existing head and all face attachments.
 	neck_pivot = _joint(torso,"CervicalPivot",head.position)
 	head.reparent(neck_pivot,false)
@@ -263,6 +269,8 @@ func _ready() -> void:
 	for part: MeshInstance3D in find_children("*","MeshInstance3D",true,false):
 		enemy_meshes.append(part)
 		full_detail_meshes.append(part.mesh as ArrayMesh)
+		if part.name not in ["Sleeve","Forearm","Glove","Fingers","Claws"]:
+			trailing_meshes.append(part)
 	if flash_material == null:
 		flash_material = StandardMaterial3D.new()
 		flash_material.albedo_color = Color(0.9,0.16,0.12,0.26)
@@ -621,7 +629,7 @@ func _update_eyelids(state: String,alert: String,clock: float,delta: float,downe
 		var asymmetry := float(appearance_variant-1)*0.035*(1.0 if i==0 else -1.0)
 		var target := clampf(lerpf(base+asymmetry,1.0,blink),0.03,1.0)
 		eyelid_closure[i] = lerpf(eyelid_closure[i],target,1.0-exp(-maxf(delta,0.0)*42.0))
-		(eyelids[i].get_parent() as Node3D).scale.y = maxf(0.03,eyelid_closure[i])
+		lid_pivots[i].scale.y = maxf(0.03,eyelid_closure[i])
 
 # Small facial joint displacements approximate expression without deforming
 # the eye sockets, changing AI, or allocating per-frame geometry.
@@ -1086,8 +1094,8 @@ func _apply_crawler_contact(state: String) -> void:
 	var arm_length := 0.34*unit-0.001
 	var drop := 0.0
 	var moving := state != "idle"
+	var forward := body.global_basis.z.normalized()
 	for i in range(2):
-		var forward := body.global_basis.z.normalized()
 		var wrist := hands[i].global_position
 		var at := wrist+forward*0.034*unit
 		var weight := palm_support[i]
@@ -1115,16 +1123,11 @@ func _apply_crawler_contact(state: String) -> void:
 		var hand_basis := hands[i].global_basis.orthonormalized().slerp(palm_basis,weight)
 		# Swing hands also need clearance. Project the glove envelope
 		# onto the detected support plane before solving the wrist position.
-		var glove := hands[i].get_node("Glove") as MeshInstance3D
-		var minimum := INF
+		var glove := glove_meshes[i]
 		var digit_mesh := finger_meshes[i]
 		var digit_transform := finger_pivots[i].transform*digit_mesh.transform
-		for part: MeshInstance3D in [glove,digit_mesh]:
-			var local_transform := glove.transform if part==glove else digit_transform
-			var bounds := part.mesh.get_aabb()
-			for corner in range(8):
-				var vertex := local_transform*bounds.get_endpoint(corner)
-				minimum = minf(minimum,(hand_basis*vertex*unit).dot(normal))
+		var projection := hand_basis.transposed()*normal*unit
+		var minimum := minf(_projected_minimum(glove.mesh.get_aabb(),glove.transform,projection),_projected_minimum(digit_mesh.mesh.get_aabb(),digit_transform,projection))
 		var plane_height := (target-Vector3(hit.position)).dot(normal)+minimum
 		var clearance_target := 0.004+0.012*(1.0-weight)
 		target += normal*maxf(0.0,clearance_target-plane_height)
@@ -1136,15 +1139,22 @@ func _apply_crawler_contact(state: String) -> void:
 		drop = maxf(drop,maxf(0.0,-offset.y-vertical)*weight)
 	# Preserve the low trailing body; limit any downward compensation to clearance
 	# available under non-arm geometry on the actor's reference plane.
-	var clearance := INF
-	for part: MeshInstance3D in enemy_meshes:
-		if part.name in ["Sleeve","Forearm","Glove","Fingers","Claws"]:
-			continue
-		clearance = minf(clearance,(part.global_transform*part.mesh.get_aabb()).position.y-global_position.y)
-	pelvis.position.y -= minf(drop,minf(0.075,maxf(0.0,clearance-0.003)))/unit
+	# With no requested drop, the clearance scan cannot change the result.
+	if drop>0.0:
+		var clearance := INF
+		var floor_y := global_position.y
+		for part: MeshInstance3D in trailing_meshes:
+			clearance = minf(clearance,(part.global_transform*part.mesh.get_aabb()).position.y-floor_y)
+		pelvis.position.y -= minf(drop,minf(0.075,maxf(0.0,clearance-0.003)))/unit
 	for i in range(2):
 		if palm_valid[i]:
 			_solve_crawler_arm(i,wrist_targets[i],wrist_bases[i])
+
+# Exact support function of a transformed AABB. Select the extremal
+# corner in local space instead of transforming all eight corners.
+static func _projected_minimum(bounds: AABB,at: Transform3D,axis: Vector3) -> float:
+	var local_axis := at.basis.transposed()*axis
+	return (at*bounds.get_support(-local_axis)).dot(axis)
 
 func _solve_crawler_arm(i: int,target: Vector3,palm_basis: Basis) -> void:
 	var shoulder := shoulders[i]
@@ -1254,15 +1264,14 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	rise_support = smoothstep(0.04,0.22,rise_phase)*(1.0-smoothstep(0.48,0.77,rise_phase)) if rising else 0.0
 	rise_kneel = smoothstep(0.12,0.40,rise_phase)*(1.0-smoothstep(0.56,0.97,rise_phase)) if rising else 0.0
 	rise_contact = false
-	body.rotation.y = yaw if pivot_active else lerp_angle(body.rotation.y,yaw,blend)
-	body.rotation.x = 0.0
-	body.rotation.z = 0.0
+	body.rotation = Vector3(0.0,yaw if pivot_active else lerp_angle(body.rotation.y,yaw,blend),0.0)
 	var directional := impact_direction.length_squared()>0.001 and (state=="hurt" or downed or collapse_progress>0.0)
-	var local_impact := body.global_basis.inverse()*impact_direction
-	local_impact.y = 0.0
-	local_impact = local_impact.normalized()
+	var local_impact := Vector3.ZERO
+	if directional:
+		local_impact = body.global_basis.inverse()*impact_direction
+		local_impact.y = 0.0
+		local_impact = local_impact.normalized()
 	var fall_direction := local_impact if directional else Vector3.RIGHT
-	var fall_axis := Vector3(fall_direction.z,0,-fall_direction.x).normalized()
 	rise_hand = 1 if fall_direction.x>0.15 else 0 if fall_direction.x< -0.15 else (0 if appearance_variant%2==0 else 1)
 	if attacking:
 		# Prepare, accelerate, then follow through; no damage or root-motion changes.
@@ -1285,11 +1294,12 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	crawl_load = lerpf(crawl_load,crawl_target,blend) if crawl_gain>0.0 else 0.0
 	crawl_twist = lerpf(crawl_twist,-crawl_load*0.055,blend) if crawl_gain>0.0 else 0.0
 	if directional:
+		var fall_axis := Vector3(fall_direction.z,0,-fall_direction.x).normalized()
 		pelvis.basis = Basis(fall_axis,PI*0.5*collapse)*Basis(Vector3.RIGHT,base_pitch)
+	elif crawl_gain>0.0:
+		pelvis.basis = Basis(Vector3.RIGHT,base_pitch)*Basis(Vector3.UP,crawl_twist)
 	else:
 		pelvis.rotation = Vector3(base_pitch,0,-PI*0.5*collapse)
-		if crawl_gain>0.0:
-			pelvis.basis = Basis(Vector3.RIGHT,base_pitch)*Basis(Vector3.UP,crawl_twist)
 	var attack_lean := -0.20*windup+(0.36 if special else 0.24)*strike
 	var twist := lead*(0.25*windup-0.22*strike)*(0.35 if special or crawler else 1.0)
 	twist += (local_impact.x if directional else lead)*recoil*(0.10 if special else 0.23)
@@ -1450,8 +1460,10 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		gait_knees[i] = lerpf(gait_knees[i],knee,blend)
 		thighs[i].rotation = Vector3(gait_hips[i],0,0)
 		shins[i].rotation = Vector3(gait_knees[i],0,0)
-		feet[i].rotation = Vector3(-thighs[i].rotation.x-shins[i].rotation.x+0.08*crawl_drag[i],0,0)
-		reach = maxf(reach,THIGH_LENGTH*cos(thighs[i].rotation.x)+SHIN_LENGTH*cos(thighs[i].rotation.x+shins[i].rotation.x)+SOLE_DEPTH)
+		var hip_angle := gait_hips[i]
+		var knee_angle := gait_knees[i]
+		feet[i].rotation = Vector3(-hip_angle-knee_angle+0.08*crawl_drag[i],0,0)
+		reach = maxf(reach,THIGH_LENGTH*cos(hip_angle)+SHIN_LENGTH*cos(hip_angle+knee_angle)+SOLE_DEPTH)
 		authored_shoulders[i] = authored_shoulders[i].lerp(Vector3(arm,0,side*spread),blend)
 		authored_elbows[i] = lerpf(authored_elbows[i],elbow,blend)
 		# Small scapular glide retains overlap with the sleeve/chest seam.

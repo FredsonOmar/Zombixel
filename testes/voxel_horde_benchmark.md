@@ -75,3 +75,11 @@ Comparação sequencial dentro do mesmo processo, com os mesmos 100 atores e par
 | Ativado | 12000 | 1,897 | 8,165 | 6,940 | 17,003 |
 
 Economia determinística de 20% das consultas nesta carga de réplicas caminhando; redução observada de 8,8% no tempo das etapas. O teste é sequencial, sujeito a variação temporal. Não representa ganho confirmado de FPS. A execução gráfica completa com 100 atores, 20 quadros de aquecimento e 30 amostras, registrou 3,28 FPS (305,303 ms), ante 3,64 FPS na rodada anterior; não houve melhoria de FPS confirmada. A máquina não estava dedicada exclusivamente ao benchmark. Testes específicos: 660/660 infectados e 11/11 movimento secundário do sobrevivente. A regressão geral permanece pendente.
+
+## Simplificação de cálculos da pose
+
+Redução de escritas redundantes nas rotações, reutilização dos ângulos das pernas e referências às malhas, cálculo de impacto somente quando direcional, exclusão da varredura de folga corporal quando não há descida solicitada. A projeção mínima da mão usa AABB.get_support para selecionar um único canto extremo, mantendo a geometria de contato.
+
+Testes de equivalência: 2048 caixas transformadas e orientações arbitrárias, erro máximo observado de 0 m na comparação com a enumeração de oito cantos. Microbenchmark de 32768 projeções equivalentes: 39,115 ms por enumeração e 28,343 ms pelo método nativo (27,5% de redução observada). 662/662 verificações dos infectados passaram.
+
+Perfil gráfico das etapas, 100 atores, 20 ticks de aquecimento e 60 amostras: antes 14,508 ms; primeira versão 15,992 ms; versão final com get_support 22,856 ms. O custo de antecipação (não alterado nesta etapa) também variou de 1,527 para 2,967 ms, indicando condições diferentes entre rodadas. Não há redução confirmada no tempo total ou no FPS. Próximo passo: orçamento de atualização por importância visual para evitar a espiral de ticks físicos acumulados, com prioridade para combate e contato próximo.
