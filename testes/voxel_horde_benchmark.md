@@ -102,3 +102,26 @@ Comparação sequencial no mesmo processo, com 100 atores, sombras ativas, 20 qu
 12 atores a 60 Hz, 88 a 12 Hz. Normalizando pelo número de ticks: 100 versus 29,58 avaliações/tick. Ambos os modos mantiveram 911264 primitivas por quadro em média. Teste adicional de 200 atores com orçamento ativo: 7,45 FPS, 134,239 ms por quadro, P95 153,838 ms, 232 ticks em 30 quadros; 12 atores a 60 Hz e 188 a 10 Hz. Ainda não escala a hordas muito grandes. Não é resultado da campanha, nem garantia de FPS sustentado. A avaliação visual da cadência reduzida e regressão geral permanecem pendentes.
 
 Teste automatizado com 80 atores em callbacks reais de física: 1740/4800 avaliações em 60 ticks; 12 protegidos, 68 a 15 Hz; maior tempo acumulado antes de avaliação de 0,05 s. Ataque e queda imediatos e restauração da frequência após redução da horda verificados. 667/667 verificações dos infectados passaram.
+
+## Hordas densas e interpolação seletiva
+
+```powershell
+& $env:GODOT_BIN --path . --rendering-method forward_plus --resolution 1280x720 res://testes/voxel_horde_benchmark.tscn -- --compare-dense --count=200 --warmup=20 --samples=30
+& $env:GODOT_BIN --path . --rendering-method forward_plus --resolution 1280x720 res://testes/voxel_horde_benchmark.tscn -- --count=500 --warmup=10 --samples=20
+```
+
+A partir de 120 atores no tier 0, os 12 centrais mantêm o caminho integral; os demais podem usar intervalos até 12 ticks. Na categoria densa, antevisão do terreno, tecido e detalhes faciais são reduzidos, mas a resolução de contato continua nas avaliações de pose. Até 24 atores adicionais recebem prioridade para interpolação da cabeça e dos ombros (exceto Crawler); pés e braços de apoio não são interpolados. A interpolação usa o estado avaliado anterior para alimentar o solver, sem realimentar a pose exibida. Mudanças de estado e combate interrompem a interpolação. As demais articulações podem parecer entrecortadas, especialmente a 5–6 Hz.
+
+A interpolação ampla de cinco articulações em todos os atores secundários teve custo excessivo (7,18 FPS versus 20,37 FPS sem interpolação na mesma rodada de 200 atores); foi substituída pela versão seletiva. Na rodada final de 200 atores, 30 amostras por modo, sombras ativas:
+
+| Modo | FPS | Quadro médio (ms) | P95 (ms) | Poses/tick | Interpolações |
+|---|---:|---:|---:|---:|---:|
+| Orçamento anterior | 9,97 | 100,291 | 197,125 | 43,34 | 0 |
+| Denso sem suavização | 59,33 | 16,855 | 19,920 | 30,80 | 0 |
+| Denso seletivo | 75,45 | 13,253 | 17,780 | 30,83 | 390 |
+
+Não atribuir a diferença de FPS entre os dois modos densos à interpolação: a carga da máquina variou entre fases. O ganho observado é preliminar; a frequência de pose integral caiu de 10 para 6 Hz nos atores secundários. Ambos mantiveram cerca de 1553 draw calls e 1,81 milhão de primitivas por quadro.
+
+500 atores: 3,01 FPS, 332,515 ms/quadro, P95 373,960 ms, 160 ticks físicos, 14892 avaliações de pose e 2492 interpolações. Tiers 400/95/5. Ainda insuficiente para essa carga, inclusive por causa dos atores nos guard bands e do custo de atualização por rig. Prioridade seguinte: separar o orçamento de poses da área de guarda de sombras e implementar representação de multidões de menor custo.
+
+Testes: 674/674 verificações dos infectados, incluindo equivalência no ponto intermediário, término, recuperação do estado avaliado, cancelamento e callbacks com 120 atores. Nessa carga houve 800 interpolações de atores em pé e nenhuma de Crawler em 60 ticks; 24 vagas de prioridade, 108 atores densos. A inspeção visual em movimento e a regressão geral continuam pendentes.

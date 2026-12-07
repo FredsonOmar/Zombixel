@@ -91,6 +91,20 @@ const BUDGET_STAMP := &"_voxel_infected_budget_stamp"
 const BUDGET_PROTECTED := 12
 const BUDGET_OTHER_PER_TICK := 20
 const BUDGET_MAX_INTERVAL := 6
+const DENSE_BUDGET_MAX_INTERVAL := 12
+var dense_budget_enabled := true
+var budget_dense := false
+var budget_smoothing_enabled := true
+const DENSE_SMOOTH_LIMIT := 24
+var budget_smooth_priority := false
+var smoothing_joints: Array[Node3D] = []
+var smoothing_from: Array[Vector3] = []
+var smoothing_to: Array[Vector3] = []
+var smoothing_active := false
+var smoothing_elapsed := 0.0
+var smoothing_duration := 0.0
+var smoothing_updates := 0
+var budget_previous_dense := false
 var animation_budget_enabled := true
 var budget_interval := 1
 var budget_slot := 0
@@ -277,6 +291,12 @@ func _ready() -> void:
 	neck_pivot = _joint(torso,"CervicalPivot",head.position)
 	head.reparent(neck_pivot,false)
 	head.position = Vector3.ZERO
+	# Arms and head are independent of foot contact on upright infected.
+	# Crawlers and recovery poses never interpolate their support arms.
+	smoothing_joints.assign([head,shoulders[0],shoulders[1]])
+	for joint in smoothing_joints:
+		smoothing_from.append(Vector3.ZERO)
+		smoothing_to.append(Vector3.ZERO)
 	# Cache node references once; flash never mutates shared mesh materials.
 	for part: MeshInstance3D in find_children("*","MeshInstance3D",true,false):
 		enemy_meshes.append(part)
@@ -558,15 +578,25 @@ func _physics_process(delta: float) -> void:
 	var interval := 1 if tier==0 else 2 if tier==1 else 4
 	var slot := posmod(int(str(actor.get_meta("id","")).hash()),interval)
 	var schedule_tick := lod_ticks
+	var urgent := state in ["attack","hurt"] or pivot_active or (downed and collapse_progress<1.0) or (not downed and collapse_progress>0.0)
+	var dense := false
+	var overdue := false
 	if tier==0 and animation_budget_enabled and is_physics_processing() and is_instance_valid(camera):
-		var urgent := state in ["attack","hurt"] or pivot_active or (downed and collapse_progress<1.0) or (not downed and collapse_progress>0.0)
 		interval = 1 if urgent else budget_interval
+		dense = budget_dense and not urgent and not downed
+		changed = changed or dense!=budget_previous_dense
 		slot = budget_slot
 		schedule_tick = Engine.get_physics_frames()
-		changed = changed or interval<budget_previous_interval or lod_elapsed>=maxf(delta,0.0)*interval
+		changed = changed or interval<budget_previous_interval
+		overdue = lod_elapsed>=maxf(delta,0.0)*interval
 	budget_previous_interval = interval
-	if not changed and interval>1 and (schedule_tick+slot)%interval!=0:
+	budget_previous_dense = dense
+	var smooth := budget_smoothing_enabled and budget_smooth_priority and dense and tier==0 and interval>1 and not downed and infected_kind!="crawler" and state in ["idle","walk","run","crouch_walk"]
+	if not changed and not overdue and interval>1 and (schedule_tick+slot)%interval!=0:
+		if smooth:
+			_advance_pose_smoothing(delta)
 		return
+	_prepare_pose_smoothing(smooth and not changed)
 	body_pose_updates += 1
 	var pose_delta := lod_elapsed
 	lod_elapsed = 0.0
@@ -576,21 +606,58 @@ func _physics_process(delta: float) -> void:
 	# aim_direction is already replicated. It describes heading, not a
 	# guaranteed visible target; never query the player through walls.
 	look_direction = actor.aim_direction if tier==0 else Vector3.ZERO
-	_sample_terrain_preview(state,pose_yaw,pose_delta,downed,tier)
+	_sample_terrain_preview(state,pose_yaw,pose_delta,downed,1 if dense else tier)
 	# Resolve loose geometry before the pose's low-body clearance calculation.
-	_update_fabric_motion(state,pose_delta,downed,tier,_ambient_wind() if tier==0 else Vector3.ZERO)
+	_update_fabric_motion(state,pose_delta,downed,1 if dense else tier,_ambient_wind() if tier==0 and not dense else Vector3.ZERO)
 	if not downed and state in ["walk","run","crouch_walk"]:
 		phase = _individual_gait_phase(phase)
 	# Outside both visibility guard bands, settle small facial/hand joints
 	# once per state transition. Combat and collapse retain their pose updates.
-	var detailed := tier==0 or changed or state in ["attack","hurt"] or collapse_progress>0.0
-	apply_infected_pose(state,phase,pose_yaw,pose_delta,downed,alert,ambient_clock,detailed,tier==0)
+	var detailed := (tier==0 and not dense) or changed or state in ["attack","hurt"] or collapse_progress>0.0
+	apply_infected_pose(state,phase,pose_yaw,pose_delta,downed,alert,ambient_clock,detailed,tier==0 and not dense)
 	if tier==0:
 		_update_infected_contact(pose_delta,state,downed)
 	else:
 		reset_terrain_contact()
 		_reset_palm_contact()
 	_end_contact_probes()
+	if smooth and not changed and not pivot_active:
+		_finish_pose_smoothing(maxf(delta,0.0)*interval)
+
+func _prepare_pose_smoothing(continuing: bool) -> void:
+	if not continuing:
+		smoothing_active = false
+		return
+	for i in range(smoothing_joints.size()):
+		var joint := smoothing_joints[i]
+		smoothing_from[i] = joint.rotation
+		# Feed the last evaluated pose, not the interpolated display pose,
+		# back to the procedural solver on the next evaluation.
+		if smoothing_active:
+			joint.rotation = smoothing_to[i]
+	smoothing_active = false
+
+func _finish_pose_smoothing(duration: float) -> void:
+	for i in range(smoothing_joints.size()):
+		var joint := smoothing_joints[i]
+		smoothing_to[i] = joint.rotation
+		joint.rotation = smoothing_from[i]
+	smoothing_duration = maxf(duration,0.0001)
+	smoothing_elapsed = 0.0
+	smoothing_active = true
+
+func _advance_pose_smoothing(delta: float) -> void:
+	if not smoothing_active:
+		return
+	smoothing_elapsed = minf(smoothing_duration,smoothing_elapsed+maxf(delta,0.0))
+	var weight := smoothing_elapsed/smoothing_duration
+	for i in range(smoothing_joints.size()):
+		var a := smoothing_from[i]
+		var b := smoothing_to[i]
+		smoothing_joints[i].rotation = Vector3(lerp_angle(a.x,b.x,weight),lerp_angle(a.y,b.y,weight),lerp_angle(a.z,b.z,weight))
+	smoothing_updates += 1
+	if weight>=1.0:
+		smoothing_active = false
 
 # One viewport-local ranking per six physics ticks, not one sort per rig.
 # The viewport owns the timestamp, so unloading a scene cannot retain rigs.
@@ -598,6 +665,8 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 	if not animation_budget_enabled or not is_physics_processing() or not is_instance_valid(camera):
 		budget_interval = 1
 		budget_slot = 0
+		budget_dense = false
+		budget_smooth_priority = false
 		return
 	var viewport := get_viewport()
 	var tick := Engine.get_physics_frames()
@@ -614,6 +683,8 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 			continue
 		candidate.budget_interval = 1
 		candidate.budget_slot = 0
+		candidate.budget_dense = false
+		candidate.budget_smooth_priority = false
 		if candidate._camera_animation_lod(camera)!=0:
 			continue
 		var point: Vector2 = camera.unproject_position(candidate.global_position+Vector3.UP*0.55)
@@ -623,11 +694,15 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 
 func _assign_pose_budget(ranked: Array) -> void:
 	var remaining := maxi(0,ranked.size()-BUDGET_PROTECTED)
+	var dense_horde := ranked.size()>=120
 	var interval := clampi(ceili(float(remaining)/BUDGET_OTHER_PER_TICK),1,BUDGET_MAX_INTERVAL)
+	var dense_interval := clampi(ceili(float(remaining)/BUDGET_OTHER_PER_TICK),1,DENSE_BUDGET_MAX_INTERVAL)
 	for i in range(ranked.size()):
 		var rig: Node3D = ranked[i][2]
-		rig.budget_interval = 1 if i<BUDGET_PROTECTED else interval
-		rig.budget_slot = 0 if i<BUDGET_PROTECTED else posmod(i-BUDGET_PROTECTED,interval)
+		rig.budget_dense = dense_horde and rig.dense_budget_enabled and i>=BUDGET_PROTECTED
+		rig.budget_smooth_priority = rig.budget_dense and i<BUDGET_PROTECTED+DENSE_SMOOTH_LIMIT
+		rig.budget_interval = 1 if i<BUDGET_PROTECTED else dense_interval if rig.budget_dense else interval
+		rig.budget_slot = 0 if i<BUDGET_PROTECTED else posmod(i-BUDGET_PROTECTED,rig.budget_interval)
 
 func _begin_contact_probes() -> void:
 	contact_probe_scope = true

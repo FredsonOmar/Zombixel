@@ -1635,5 +1635,68 @@ func _run() -> void:
 	check(urgent_rig.budget_interval==1,"budget recovers full quality when active horde shrinks")
 	urgent_rig.set_physics_process(false)
 	print("POSE BUDGET ",JSON.stringify({"actors":80,"ticks":60,"protected":protected.size(),"throttled":throttled.size(),"updates":budget_evaluations,"baseline":4800,"max_gap_s":budget_max_gap}))
+	# Dense-horde interpolation is restricted to upper-body non-support joints.
+	var smooth_enemy := make_enemy(group,"walker","smooth-budget")
+	smooth_enemy.position = middle
+	var smooth_rig = smooth_enemy.voxel_visual
+	smooth_rig.apply_infected_pose("walk",0.0,0.0,1.0/60.0,false,"idle",0.0)
+	var old_head: Vector3 = smooth_rig.head.rotation
+	var old_foot: Transform3D = smooth_rig.feet[0].transform
+	smooth_rig._prepare_pose_smoothing(true)
+	smooth_rig.head.rotation = old_head+Vector3(0.2,0.3,0.1)
+	var goal: Vector3 = smooth_rig.head.rotation
+	smooth_rig._finish_pose_smoothing(0.1)
+	check(smooth_rig.head.rotation.distance_to(old_head)<0.00001 and smooth_rig.smoothing_active,"smoothing starts at the displayed pose rather than snapping")
+	smooth_rig._advance_pose_smoothing(0.05)
+	check(smooth_rig.head.rotation.distance_to(old_head.lerp(goal,0.5))<0.0001 and smooth_rig.feet[0].transform==old_foot,"upper body interpolation reaches midpoint without changing feet")
+	smooth_rig._advance_pose_smoothing(0.05)
+	check(smooth_rig.head.rotation.distance_to(goal)<0.0001 and not smooth_rig.smoothing_active,"interpolation reaches evaluated target")
+	smooth_rig._prepare_pose_smoothing(true)
+	smooth_rig.head.rotation = goal+Vector3(0.1,0,0)
+	smooth_rig._finish_pose_smoothing(0.1)
+	smooth_rig._prepare_pose_smoothing(true)
+	check(smooth_rig.head.rotation.distance_to(goal+Vector3(0.1,0,0))<0.0001,"solver resumes from evaluated pose, not display interpolation")
+	smooth_rig._prepare_pose_smoothing(false)
+	check(not smooth_rig.smoothing_active,"urgent state transition cancels interpolation")
+	# Real callbacks: grow the previous horde beyond the dense threshold.
+	for budget_rig in budget_rigs:
+		budget_rig.actor.active = true
+		budget_rig.actor.sprite.play("walk_south")
+		budget_rig.set_physics_process(true)
+	for i in range(40):
+		var dense_actor := make_enemy(group,kinds[i%4],"dense-budget-"+str(i))
+		dense_actor.position = middle+Vector3(float(i%8-4)*0.8,0,float(i/8-2)*0.8)
+		dense_actor.sprite.play("walk_south")
+		dense_actor.voxel_visual.set_physics_process(true)
+		budget_rigs.append(dense_actor.voxel_visual)
+	for tick in range(18):
+		await physics_frame
+	var dense_count := 0
+	var priority_count := 0
+	var dense_smooth_start := 0
+	var crawler_smooth_start := 0
+	for budget_rig in budget_rigs:
+		dense_count += int(budget_rig.budget_dense)
+		priority_count += int(budget_rig.budget_smooth_priority)
+		if budget_rig.infected_kind=="crawler":
+			crawler_smooth_start += budget_rig.smoothing_updates
+		else:
+			dense_smooth_start += budget_rig.smoothing_updates
+	for tick in range(60):
+		await physics_frame
+	var dense_smooth_end := 0
+	var crawler_smooth_end := 0
+	var dense_contact_ok := true
+	for budget_rig in budget_rigs:
+		if budget_rig.infected_kind=="crawler":
+			crawler_smooth_end += budget_rig.smoothing_updates
+		else:
+			dense_smooth_end += budget_rig.smoothing_updates
+		if budget_rig.budget_dense:
+			dense_contact_ok = dense_contact_ok and budget_rig.budget_interval==6 and not budget_rig.coarse_detail_active
+		budget_rig.set_physics_process(false)
+	check(dense_count==108 and dense_contact_ok,"120 visible actors activate dense budget without coarse meshes")
+	check(priority_count==24 and dense_smooth_end-dense_smooth_start>300 and dense_smooth_end-dense_smooth_start<=24*60 and crawler_smooth_end==crawler_smooth_start,"dense callbacks limit interpolation to priority upright upper bodies and never crawler support arms")
+	print("DENSE SMOOTHING ",JSON.stringify({"actors":120,"dense":dense_count,"priority":priority_count,"upright_interpolations":dense_smooth_end-dense_smooth_start,"crawler_interpolations":crawler_smooth_end-crawler_smooth_start}))
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

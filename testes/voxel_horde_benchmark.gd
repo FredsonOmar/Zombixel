@@ -38,6 +38,8 @@ func _run() -> void:
 			modes.assign(MODES)
 		elif arg=="--compare-budget":
 			modes.assign(["animated_unbudgeted_shadows","animated_shadows"])
+		elif arg=="--compare-dense":
+			modes.assign(["animated_previous_shadows","animated_dense_unsmoothed_shadows","animated_shadows"])
 		elif arg=="--profile-poses":
 			profile_poses = true
 		elif arg=="--profile-probes":
@@ -208,6 +210,8 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	for enemy in actors.get_children():
 		enemy.voxel_visual.visible = visible_meshes
 		enemy.voxel_visual.animation_budget_enabled = mode!="animated_unbudgeted_shadows"
+		enemy.voxel_visual.dense_budget_enabled = mode!="animated_previous_shadows"
+		enemy.voxel_visual.budget_smoothing_enabled = mode!="animated_dense_unsmoothed_shadows"
 		enemy.voxel_visual.set_physics_process(animated)
 		if animated:
 			enemy.sprite.play("walk_south")
@@ -223,8 +227,10 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	var process_ms := 0.0
 	var first_physics := Engine.get_physics_frames()
 	var pose_start := 0
+	var smooth_start := 0
 	for enemy in actors.get_children():
 		pose_start += int(enemy.voxel_visual.body_pose_updates)
+		smooth_start += int(enemy.voxel_visual.smoothing_updates)
 	var last := Time.get_ticks_usec()
 	for frame in range(sample_frames):
 		await get_tree().process_frame
@@ -241,17 +247,19 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 			process_ms += Performance.get_monitor(Performance.TIME_PROCESS)*1000.0
 	var tiers := [0,0,0]
 	var pose_end := 0
+	var smooth_end := 0
 	var budget_histogram := {}
 	for enemy in actors.get_children():
 		if not is_instance_valid(enemy.voxel_visual):
 			return {"error":"missing infected visual","count":count}
 		tiers[enemy.voxel_visual.animation_lod] += 1
 		pose_end += int(enemy.voxel_visual.body_pose_updates)
+		smooth_end += int(enemy.voxel_visual.smoothing_updates)
 		var key := str(enemy.voxel_visual.budget_interval)
 		budget_histogram[key] = int(budget_histogram.get(key,0))+1
 	if all_visible and tiers[0]!=count:
 		return {"error":"all-visible framing failed","count":count,"tiers":tiers}
-	var result := {"count":count,"mode":mode,"spawn_ms":spawn_ms,"tiers":tiers,"physics_ticks":Engine.get_physics_frames()-first_physics,"body_pose_updates":pose_end-pose_start,"budget_intervals":budget_histogram}
+	var result := {"count":count,"mode":mode,"spawn_ms":spawn_ms,"tiers":tiers,"physics_ticks":Engine.get_physics_frames()-first_physics,"body_pose_updates":pose_end-pose_start,"smoothing_updates":smooth_end-smooth_start,"budget_intervals":budget_histogram}
 	if not smoke:
 		timings.sort()
 		var mean := 0.0
