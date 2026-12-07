@@ -14,6 +14,7 @@ var drip_texture: ImageTexture
 var drip_routes: Dictionary={}
 var drip_selected: Array[int]=[]
 var residual_drips_enabled:=true
+var canopy_wetness=preload("res://cenas/prototipos/agua/campaign_canopy_wetness.gd").new()
 var rain_shelter_image: Image
 var rain_shelter_texture: ImageTexture
 const RAIN_SHELTER:=preload("res://cenas/prototipos/agua/campaign_rain_shelter.gd")
@@ -377,9 +378,11 @@ func sync(stream_chunks: Dictionary) -> void:
 				surfaces.append(node)
 				node.material_overlay = wet_mat
 		overlays[key] = {"chunk": chunk, "surfaces": surfaces}
+		canopy_wetness.bind_chunk(key,chunk,grid)
 	refresh_field()
 
 func _restore_overlay(key: Vector2i) -> void:
+	canopy_wetness.release_chunk(key)
 	var previous: Dictionary = overlays[key]
 	for node in previous.surfaces:
 		if is_instance_valid(node) and node.material_overlay == wet_mat:
@@ -445,6 +448,7 @@ func refresh_field() -> void:
 	if rain_material!=null:
 		_sync_rain()
 		update_rain_detail()
+	canopy_wetness.update(grid)
 	# A deep injected volume must not be clipped by the original dry mesh AABB.
 	if chunks.is_empty():
 		return
