@@ -172,6 +172,21 @@ func sync_sky_reflection(camera: Camera3D) -> void:
 		env=camera.environment
 		if env==null: env=camera.get_world_3d().environment
 	sky_reflection.sync(water_mat,env,sky_sun if is_instance_valid(sky_sun) else automatic_sun,sky_moon)
+	if rain_material!=null:
+		var light: DirectionalLight3D=sky_sun if is_instance_valid(sky_sun) else automatic_sun
+		if is_instance_valid(sky_moon) and sky_moon.visible and (not is_instance_valid(light) or not light.visible or sky_moon.light_energy>light.light_energy):
+			light=sky_moon
+		var direct:=Vector3.ZERO
+		var direction:=Vector3.UP
+		if is_instance_valid(light) and light.visible:
+			direction=light.global_transform.basis.z.normalized()
+			direct=Vector3(light.light_color.r,light.light_color.g,light.light_color.b)*light.light_energy
+		var ambient:=Vector3(0.45,0.45,0.45)
+		if env!=null:
+			ambient=Vector3(env.ambient_light_color.r,env.ambient_light_color.g,env.ambient_light_color.b)*env.ambient_light_energy
+		rain_material.set_shader_parameter("splash_light_dir",direction)
+		rain_material.set_shader_parameter("splash_light_color",direct)
+		rain_material.set_shader_parameter("splash_ambient",ambient)
 var automatic_timer:=0.0
 var filtered_wave_wind:=Vector2.ZERO
 

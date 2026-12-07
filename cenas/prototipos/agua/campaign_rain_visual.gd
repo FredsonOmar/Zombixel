@@ -1,6 +1,6 @@
 extends RefCounted
 ## Visual-only GPU animated instances. No physics bodies or per-drop CPU updates.
-const SHADER := preload("res://cenas/prototipos/agua/campaign_rain_particles.gdshader")
+const SHADER := preload("res://cenas/prototipos/agua/campaign_rain_particles_v73.gdshader")
 const MAX_SAMPLES := 1200
 const MAX_EAVES := 256
 const MAX_INSTANCES := MAX_SAMPLES*2+MAX_EAVES
@@ -64,8 +64,26 @@ static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, cho
 	var mm:=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.use_custom_data=true
-	var quad:=QuadMesh.new()
-	quad.size=Vector2.ONE
+	# Two sheets per instance: the original streak/ring and an optional crown.
+	# The shader collapses the second sheet for non-splash instances.
+	var arrays:=[]
+	arrays.resize(Mesh.ARRAY_MAX)
+	var verts:=PackedVector3Array()
+	var uv:=PackedVector2Array()
+	var uv2:=PackedVector2Array()
+	var idx:=PackedInt32Array()
+	for layer in 2:
+		var start:=verts.size()
+		verts.append_array(PackedVector3Array([Vector3(-0.5,-0.5,0),Vector3(0.5,-0.5,0),Vector3(-0.5,0.5,0),Vector3(0.5,0.5,0)]))
+		uv.append_array(PackedVector2Array([Vector2(0,1),Vector2(1,1),Vector2(0,0),Vector2(1,0)]))
+		for j in 4: uv2.append(Vector2(float(layer),0))
+		idx.append_array(PackedInt32Array([start,start+2,start+1,start+1,start+2,start+3]))
+	arrays[Mesh.ARRAY_VERTEX]=verts
+	arrays[Mesh.ARRAY_TEX_UV]=uv
+	arrays[Mesh.ARRAY_TEX_UV2]=uv2
+	arrays[Mesh.ARRAY_INDEX]=idx
+	var quad:=ArrayMesh.new()
+	quad.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	mm.mesh=quad
 	mm.instance_count=samples.size()
 	for i in samples.size():
