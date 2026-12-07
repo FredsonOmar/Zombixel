@@ -467,7 +467,10 @@ func _run() -> void:
 	var boot: MeshInstance3D = rig.feet[0].get_node("Boot")
 	var face: MeshInstance3D = rig.head.get_node("InfectedFace")
 	check(jacket.mesh.surface_get_material(0)==rig.materials[rig._wear_key("cloth",rig.appearance_variant)],"jacket uses localized fabric wear")
-	check(thigh.mesh.surface_get_material(0)==rig.materials[rig._wear_key("mud_cloth",rig.appearance_variant)],"trousers use stronger ground dirt")
+	var mud_found := false
+	for surface in range(thigh.mesh.get_surface_count()):
+		mud_found = mud_found or thigh.mesh.surface_get_material(surface)==rig.materials[rig._wear_key("mud_cloth",rig.appearance_variant)]
+	check(mud_found,"trousers use stronger ground dirt")
 	check(boot.mesh.surface_get_material(0)==rig.materials[rig._wear_key("leather",rig.appearance_variant)],"boots use worn leather")
 	check(face.mesh.surface_get_material(0)==rig.materials[rig._wear_key("skin",rig.appearance_variant)],"face uses subdued skin variation")
 	var survivor = load("res://codigo/jogador/voxel_survivor_visual.gd").new()
@@ -475,5 +478,47 @@ func _run() -> void:
 	survivor.set_physics_process(false)
 	check(survivor.torso.get_node("Jacket").mesh.surface_get_material(0)==rig.materials["cloth"] and rig.materials["cloth"].roughness_texture==null,"infected wear does not modify survivor materials")
 	check(replica.voxel_visual.torso.get_node("Jacket").mesh.surface_get_material(0)==jacket.mesh.surface_get_material(0),"identical infected share worn material resources")
+	# Confirm the torn sections actually expose inset skin, with staggered cloth
+	# edges, rather than relying on the material color or surface order.
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"torn-"+kind)
+		var model = enemy.voxel_visual
+		var arm_index := 0 if model.appearance_variant%2==0 else 1
+		var leg_index := 1-arm_index
+		var sleeve: MeshInstance3D = model.shoulders[arm_index].get_node("Sleeve")
+		var intact: MeshInstance3D = model.shoulders[1-arm_index].get_node("Sleeve")
+		var torn_leg: MeshInstance3D = model.thighs[leg_index].get_node("Thigh")
+		var intact_leg: MeshInstance3D = model.thighs[1-leg_index].get_node("Thigh")
+		var skin: Material = model.materials[model._wear_key("skin",model.appearance_variant)]
+		var cloth: Material = model.materials[model._wear_key("cloth",model.appearance_variant)]
+		var mud: Material = model.materials[model._wear_key("mud_cloth",model.appearance_variant)]
+		check(sleeve.mesh.get_surface_count()==2 and intact.mesh.get_surface_count()==1 and sleeve.mesh.surface_get_material(0)==skin,kind+" asymmetric sleeve exposes skin geometry")
+		check(torn_leg.mesh.get_surface_count()==2 and intact_leg.mesh.get_surface_count()==1 and torn_leg.mesh.surface_get_material(0)==skin,kind+" asymmetric trouser tear exposes skin geometry")
+		var hem_levels := {}
+		for surface in range(sleeve.mesh.get_surface_count()):
+			if sleeve.mesh.surface_get_material(surface)==cloth:
+				var vertices: PackedVector3Array = sleeve.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+				for v in vertices:
+					if absf(v.z)>0.07 and v.y< -0.09:
+						hem_levels[roundi(v.y*1000.0)] = true
+		check(hem_levels.size()>=6,kind+" sleeve has multiple actual ragged edge heights")
+		var gap_clear := true
+		for surface in range(torn_leg.mesh.get_surface_count()):
+			if torn_leg.mesh.surface_get_material(surface)==mud:
+				var vertices: PackedVector3Array = torn_leg.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+				for v in vertices:
+					if absf(v.x)<0.019 and absf(v.z)>0.071 and v.y< -0.122 and v.y> -0.154:
+						gap_clear = false
+		check(gap_clear,kind+" central trouser tear has physical cloth gap")
+		var jacket_mesh: MeshInstance3D = model.torso.get_node("Jacket")
+		var repair := false
+		for surface in range(jacket_mesh.mesh.get_surface_count()):
+			if jacket_mesh.mesh.surface_get_material(surface)==cloth:
+				var vertices: PackedVector3Array = jacket_mesh.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+				for v in vertices:
+					if v.z< -0.129 and absf(v.y-0.168)<0.006 and v.x< -0.025:
+						repair = true
+		check(repair,kind+" raised repair stitches integrated into jacket mesh")
+		check(model.enemy_meshes.size()==(19 if kind=="special" else 15),kind+" damaged clothing preserves mesh node count")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

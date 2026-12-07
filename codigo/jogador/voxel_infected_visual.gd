@@ -203,6 +203,7 @@ func _part(parent: Node3D,label: String,boxes: Array) -> void:
 			_box(Vector3(0,-0.07,0),Vector3(0.102,0.15,0.12),SKIN),
 			_box(Vector3(0,0,0),Vector3(0.112,0.085,0.13),JACKET_DARK),
 			_box(Vector3(0,-0.04,0),Vector3(0.115,0.04,0.135),JACKET_LIGHT)]
+	boxes = _distress_clothing(parent,label,boxes)
 	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Mutation","Claws"]:
 		var worn: Array = []
 		for source: Array in boxes:
@@ -216,6 +217,48 @@ func _part(parent: Node3D,label: String,boxes: Array) -> void:
 			worn.append(spec)
 		boxes = worn
 	super._part(parent,label,boxes)
+
+# Physical cloth gaps, not transparent decals. Keep the joints, feet and palm
+# contact geometry unchanged; all pieces are merged into the existing part mesh.
+func _distress_clothing(parent: Node3D,label: String,boxes: Array) -> Array:
+	var torn_side := -1.0 if appearance_variant%2==0 else 1.0
+	if label=="Sleeve" and signf(parent.position.x)==torn_side:
+		# The exposed arm is narrower than the sleeve; the hem stops at three
+		# different heights so the missing cloth is visible in silhouette.
+		var result := [
+			_box(Vector3(0,-0.095,0),Vector3(0.097,0.21,0.115),SKIN),
+			_box(Vector3(0,-0.035,0),Vector3(0.14,0.075,0.16),JACKET_LIGHT)]
+		var hems := [-0.112,-0.166,-0.135] if appearance_variant!=1 else [-0.158,-0.102,-0.146]
+		for i in range(3):
+			var bottom: float = hems[i]
+			var top := -0.058
+			var x := float(i-1)*0.041
+			result.append(_box(Vector3(x,(top+bottom)*0.5,0),Vector3(0.043,top-bottom,0.151),JACKET, "cloth",0.004))
+		return result
+	if label=="Thigh" and signf(parent.position.x)==-torn_side:
+		# Two uneven cloth panels around a missing strip, with an inset leg
+		# underneath. Retain the original knee reinforcement.
+		var result := [
+			_box(Vector3(0,-0.12,0),Vector3(0.104,0.25,0.129),SKIN),
+			boxes[1]]
+		var upper_edges := [-0.085,-0.116,-0.072]
+		var lower_edges := [-0.137,-0.160,-0.125]
+		for i in range(3):
+			var x := float(i-1)*0.045
+			var upper: float = upper_edges[i]
+			var lower: float = lower_edges[i]
+			result.append(_box(Vector3(x,(-0.005+upper)*0.5,0),Vector3(0.046,-0.005-upper,0.165),PANTS,"cloth",0.004))
+			result.append(_box(Vector3(x,(-0.245+lower)*0.5,0),Vector3(0.046,lower+0.245,0.165),PANTS_DARK,"cloth",0.004))
+		return result
+	if label=="Jacket":
+		var result := boxes.duplicate()
+		# Raised repair patch and three broad stitches on the back, readable
+		# without another material or decal pass.
+		result.append(_box(Vector3(-0.078,0.135,-0.117),Vector3(0.10,0.084,0.016),JACKET_DARK,"cloth",0.004))
+		for i in range(3):
+			result.append(_box(Vector3(-0.110+float(i)*0.032,0.168,-0.127),Vector3(0.019,0.009,0.008),JACKET_LIGHT,"cloth",0.002))
+		return result
+	return boxes
 
 func _raw_box(at: Vector3,size: Vector3,tint: Color,finish: String,bevel: float=-1.0) -> Array:
 	return [at,size,tint,finish,bevel]
