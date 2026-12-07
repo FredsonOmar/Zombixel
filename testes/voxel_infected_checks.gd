@@ -757,5 +757,42 @@ func _run() -> void:
 		check(model.cloth_velocity==Vector3.ZERO and model.hair_velocity==Vector3.ZERO and model.cloth_flap.rotation==Vector3.ZERO,kind+" offscreen LOD clears fabric work")
 		check(enemy.global_position.is_equal_approx(origin),kind+" fabric motion preserves gameplay position")
 		context.weather = 0
+	# Preserve momentum direction across a fall even when facing changes.
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"directional-impact-"+kind)
+		var model = enemy.voxel_visual
+		var origin: Vector3 = enemy.global_position
+		var directions := [Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD]
+		var directional_ok := true
+		var grounded := true
+		var recovery_ok := true
+		var stable := true
+		for direction: Vector3 in directions:
+			model.apply_infected_pose("walk",0.0,0.0,1.0)
+			model.filtered_velocity = direction*2.0
+			model._capture_impact_travel("walk",false)
+			model._capture_impact_travel("hurt",false)
+			directional_ok = directional_ok and model.impact_direction.dot(direction)>0.999
+			model.filtered_velocity = -direction*2.0
+			for tick in range(18):
+				model._capture_impact_travel("hurt",true)
+				model.apply_infected_pose("hurt",0.2,float(tick)*0.08,1.0/60.0,true)
+				grounded = grounded and absf(lowest_mesh(model)-0.003)<0.008
+				stable = stable and model.impact_direction.dot(direction)>0.999
+			var lying: Vector3 = model.pelvis.global_basis.y.normalized()
+			directional_ok = directional_ok and lying.dot(direction)>0.995
+			for tick in range(24):
+				model._capture_impact_travel("idle",false)
+				model.apply_infected_pose("idle",0.0,1.36,1.0/60.0,false)
+			model._capture_impact_travel("idle",false)
+			recovery_ok = recovery_ok and not model.impact_latched and model.impact_direction==Vector3.ZERO and model.collapse_progress==0.0
+		check(directional_ok,kind+" four directional falls align with prior world momentum")
+		check(grounded and stable,kind+" falls keep floor contact and latch direction")
+		check(recovery_ok and enemy.global_position.is_equal_approx(origin),kind+" directional recovery clears history without root motion")
+		model.filtered_velocity = Vector3.ZERO
+		model._capture_impact_travel("idle",false)
+		model._capture_impact_travel("hurt",true)
+		model.apply_infected_pose("hurt",0.2,0.0,1.0,true)
+		check(model.impact_direction==Vector3.ZERO and model.pelvis.rotation.z< -1.5,kind+" stationary impact keeps lateral fallback")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

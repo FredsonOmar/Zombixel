@@ -30,6 +30,10 @@ var ambient_seed := 0.0
 const OUTFITS := ["utility_jacket","work_shirt","hoodie","vest"]
 var enemy_initialized := false
 var collapse_progress := 0.0
+# Presentation-only direction, latched at the beginning of a reaction.
+var impact_travel := Vector3.ZERO
+var impact_direction := Vector3.ZERO
+var impact_latched := false
 # Orthographic framing: preserve every on-screen silhouette, not just nearby actors.
 var animation_lod := 0
 var lod_elapsed := 0.0
@@ -337,6 +341,7 @@ func _physics_process(delta: float) -> void:
 	if state == "attack":
 		var duration: float = ATTACK_DURATION[infected_kind]
 		phase = clampf(1.0-actor.attack_time/duration,0.0,1.0)
+	_capture_impact_travel(state,downed)
 	_sample_infected_motion(state,yaw,delta,downed)
 	# Hit feedback is never throttled, including off-screen damage and death.
 	set_hit_flash(sprite.modulate.r>0.95 and sprite.modulate.g<0.7)
@@ -562,6 +567,23 @@ func _camera_animation_lod(camera: Camera3D) -> int:
 		return 1
 	return 2
 
+# There is no replicated damage-source direction. Preserve the last measured
+# motion as a visual momentum cue instead of guessing the attacker's location.
+func _capture_impact_travel(state: String,downed: bool) -> void:
+	if downed or state=="hurt":
+		if not impact_latched:
+			impact_latched = true
+			# Store world direction so a facing update during the fall cannot spin
+			# the collapse into another direction.
+			var travel := Vector3(impact_travel.x,0,impact_travel.z)
+			impact_direction = travel.normalized() if travel.length()>0.35 else Vector3.ZERO
+		return
+	if collapse_progress>0.0:
+		return
+	impact_latched = false
+	impact_direction = Vector3.ZERO
+	impact_travel = filtered_velocity if state in ["walk","run","crouch_walk"] else Vector3.ZERO
+
 func _sample_infected_motion(state: String,yaw: float,delta: float,downed: bool) -> void:
 	var position := actor.global_position
 	var displacement := position-last_actor_position
@@ -778,6 +800,15 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	collapse_progress = move_toward(collapse_progress,1.0 if downed else 0.0,maxf(delta,0.0)/transition_time)
 	var collapse := smoothstep(0.0,1.0,collapse_progress)
 	var brace := sin(collapse_progress*PI)
+	body.rotation.y = yaw if pivot_active else lerp_angle(body.rotation.y,yaw,blend)
+	body.rotation.x = 0.0
+	body.rotation.z = 0.0
+	var directional := impact_direction.length_squared()>0.001 and (state=="hurt" or downed or collapse_progress>0.0)
+	var local_impact := body.global_basis.inverse()*impact_direction
+	local_impact.y = 0.0
+	local_impact = local_impact.normalized()
+	var fall_direction := local_impact if directional else Vector3.RIGHT
+	var fall_axis := Vector3(fall_direction.z,0,-fall_direction.x).normalized()
 	if attacking:
 		# Prepare, accelerate, then follow through; no damage or root-motion changes.
 		windup = smoothstep(0.0,0.43,phase)*(1.0-smoothstep(0.48,impact-0.07,phase))
@@ -787,15 +818,19 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var recoil := 0.0
 	if state == "hurt" and not downed:
 		recoil = smoothstep(0.0,0.18,phase)*(1.0-smoothstep(0.24,1.0,phase))
-		lean -= recoil*(0.23 if special else 0.40)
-		stagger = lead*recoil*(0.45 if special else 1.0)
-	body.rotation.y = yaw if pivot_active else lerp_angle(body.rotation.y,yaw,blend)
-	body.rotation.x = 0.0
-	body.rotation.z = 0.0
-	pelvis.rotation = Vector3(lerpf(1.38 if crawler else 0.0,0.0,collapse),0,-PI*0.5*collapse)
+		lean += recoil*(0.23 if special else 0.40)*(local_impact.z if directional else -1.0)
+		stagger = (local_impact.x if directional else lead)*recoil*(0.45 if special else 1.0)
+	# Compose the prone crawler pose with a horizontal-axis fall. All rotations
+	# remain visual; ground clearance is still resolved from the mesh envelope.
+	var base_pitch := lerpf(1.38 if crawler else 0.0,0.0,collapse)
+	if directional:
+		pelvis.basis = Basis(fall_axis,PI*0.5*collapse)*Basis(Vector3.RIGHT,base_pitch)
+	else:
+		pelvis.rotation = Vector3(base_pitch,0,-PI*0.5*collapse)
 	var attack_lean := -0.20*windup+(0.36 if special else 0.24)*strike
 	var twist := lead*(0.25*windup-0.22*strike)*(0.35 if special or crawler else 1.0)
-	twist += lead*recoil*(0.10 if special else 0.23)
+	twist += (local_impact.x if directional else lead)*recoil*(0.10 if special else 0.23)
+	var recoil_roll := -local_impact.x*recoil*(0.20 if special else 0.34) if directional else 0.0
 	var gait_pitch := stagger*(0.025 if runner else 0.075 if special else 0.045)*(1.0 if moving else 0.0)
 	var posture_bias := (float(appearance_variant)-1.0)*0.026 if not crawler and state not in ["attack","hurt"] else 0.0
 	var terrain_gain := gait_gain*(1.0-collapse) if moving and not downed and not pivot_active else 0.0
@@ -813,7 +848,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		ambient.y *= 1.0-gait_gain
 		ambient.z *= 1.0-gait_gain
 	var ambient_torso := Vector3(ambient.x*0.012,ambient.y*0.025,ambient.y*0.018)
-	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift)+inertial+ambient_torso+terrain_lean,blend)
+	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift+recoil_roll)+inertial+ambient_torso+terrain_lean,blend)
 	var expression := Vector3.ZERO
 	var opening := 0.04+0.035*float(appearance_variant)+0.025*(0.5+0.5*sin(t))
 	match alert:
@@ -830,7 +865,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		expression = Vector3(-0.10*windup+0.12*strike,0,0)
 		opening = 0.08+0.32*windup+0.55*strike
 	elif state=="hurt":
-		expression = Vector3(-0.09*recoil,0,0)
+		expression = Vector3(-0.09*recoil,0,recoil_roll*0.35)
 		opening = 0.07+0.23*recoil
 	if downed or collapse_progress>0.0:
 		expression *= 1.0-collapse
@@ -886,7 +921,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 				knee += 0.14*windup+0.07*strike
 		if recoil > 0.0:
 			# Brace asymmetrically without changing the actor's authoritative position.
-			arm -= recoil*(0.25 if side == lead else 0.48)
+			var reaction_side := signf(local_impact.x) if directional and absf(local_impact.x)>0.2 else lead
+			arm -= recoil*(0.25 if side == reaction_side else 0.48)
 			elbow -= recoil*0.34
 			spread += recoil*(0.12 if special else 0.25)
 			if not crawler:
@@ -894,7 +930,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		if collapse_progress > 0.0:
 			hip = lerpf(hip,-0.14+0.18*i,collapse)-0.25*brace
 			knee = lerpf(knee,0.28+0.13*i,collapse)+0.50*brace
-			arm = lerpf(arm,-0.24-0.32*i,collapse)-brace*(0.60 if i==0 else 0.25)
+			var brace_side := -signf(fall_direction.x) if directional and absf(fall_direction.x)>0.2 else -1.0
+			arm = lerpf(arm,-0.24-0.32*i,collapse)-brace*(0.60 if side==brace_side else 0.25)
 			elbow = lerpf(elbow,-0.52,collapse)-0.26*brace
 			spread += 0.22*brace
 		# Keep the authored joint history separate from last frame's IK solution.
