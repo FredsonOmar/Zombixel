@@ -253,6 +253,7 @@ func _infected_roundtrip(identity: String) -> void:
 	check(shown != null, "client receives the actual interested infected identity")
 	if shown != null:
 		check(shown.attack_pending and shown.attack_time == enemy.attack_time and shown.status.text == "! GOLPE" and shown.sprite.animation == enemy.sprite.animation and shown.aim_direction == enemy.aim_direction and shown.facing == enemy.facing and shown.velocity == enemy.velocity, "ENet infected snapshot reproduces attack windup animation telegraph aim facing and velocity without client AI")
+		check(is_instance_valid(shown.status_cue) and shown.status_cue.visible and shown.status_cue.text=="!" and shown.status.layers==0 and shown.status.outline_modulate.a==0.0, "ENet committed attack renders compact warning without duplicate name outline")
 		var instance: int = shown.get_instance_id()
 		enemy.receive_melee(1)
 		enemy._physics_process(0.01)
@@ -264,6 +265,12 @@ func _infected_roundtrip(identity: String) -> void:
 		check(after != null and after.get_instance_id() == instance, "repeated infected snapshots reuse a stable actor and animation player instead of recreating every 150ms")
 		if after != null:
 			check(after.knockdown_time == enemy.knockdown_time and after.stun_time == enemy.stun_time and not after.attack_pending and is_equal_approx(after.sprite.rotation.z, PI / 2) and after.sprite.position.y == enemy.sprite.position.y and after.status.text.contains("CAÍDO") and after.sprite.animation.begins_with("hurt"), "real melee knockdown replicates timers fallen pose hurt animation and execution prompt on the existing client actor")
+			check(after.status_cue.visible and after.status_cue.text=="E" and after.status.layers==0, "ENet knockdown replaces warning with compact execution cue")
+			client_game.hud.set_details_visible(false)
+			client_game._refresh_world_labels()
+			check(after.status_cue.visible and after.status_cue.text=="E" and after.status.outline_modulate.a==0.0 and host_game.hud.details_visible, "client F1 setting remains local and never hides execution cue")
+			client_game.hud.set_details_visible(true)
+			client_game._refresh_world_labels()
 			var health: float = client_game.session.health
 			var point: Vector3 = after.position
 			after._physics_process(2.0)

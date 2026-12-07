@@ -634,3 +634,26 @@ Novo capture_voxel_campaign_group.gd, executado na cópia isolada .godot/campaig
 A inspeção do confronto anterior mostrou sobreposição de nomes/avisos e contornos pretos residuais: a política antiga alterava alpha de modulate, mas não de outline_modulate. campaign_actor.gd mantém status.text e status.visible como contrato semântico de snapshots; a apresentação local usa camada de renderização 0 e alpha de texto/contorno 0 quando nome não deve aparecer. F1 ainda mostra nomes menores (pixel_size 0,0045 vs 0,009) quando ativos e sem aviso prioritário. Novo Label3D CombatCue, apenas não especiais: ! coral durante attack_pending, ? âmbar durante confirmação, E claro durante knockdown (prioritário), invisível no restante e em morte. Mantém teste de profundidade; não torna o alvo visível através de paredes. Especial permanece sem label, conforme regra de design. Atualização após física do ator e refresh de labels da campanha (inclui aplicação de snapshots); setters somente quando necessário. Nenhum campo de rede, dano, IA ou geometria alterado.
 
 Validação final: 853 infectados +25 MultiMesh (logs .godot/horde_validation/20261207-183628-348), 38/38 confronto controle e 32/32 interrupção (70), 73/73 combate completo, 23/23 codec e 42/42 combate jogável. Total 1086/1086 verificações direcionadas; 267 amostras de cue ativo (140 controle,127 interrupção) incluídas na auditoria agregada dos 688 estados de atores. Ataques/dano mantêm os ticks relativos e HP final da versão anterior. F1 não altera dicionário de snapshot; knockdown mantém texto semântico de finalizar e E local, inclusive ao aplicar snapshot a outro ator sem física. Não substitui teste real ENet. As 96 capturas temporais e 4 GIFs renovados; comparação antes/depois voxel-group-label-comparison.png, baseline group-label-before em output/validation da cópia importada. Inspeção da prancha próxima: remoção dos textos largos e contornos residuais clara, porém alguns marcadores e corpos ainda se ocluem (especialmente crawler atrás de runner); não há prova de legibilidade perfeita no zoom normal. Logs voxel-group-compact-cues.log, voxel-group-compact-interrupt.log e campaign_*_checks-compact-cues.log. Mudança de expedition_campaign.gd restrita ao refresh de labels, worktree isolado, sem merge ou alteração de saves reais. Apoio experimental desativado. Próximo foco: regressão integral/ENet e avaliação de legibilidade dos marcadores no zoom normal, evitando novas mudanças de interface sem evidência.
+
+
+### Regressão acumulada — ENet e primeiro lote da suíte integral
+
+Produção inalterada desde 2ef4ad1. Três verificações acrescentadas a campaign_coop_runtime_checks.gd: aviso compacto durante ataque replicado, troca para E após knockdown, independência do F1 cliente/host sem ocultar a finalização. Suíte real de dois mundos físicos separados e ENet loopback 127.0.0.1 no mesmo processo, sem autoridade local dos infectados no cliente: 55/55, 60,287 s, log campaign-coop-compact-cues.log na cópia importada. Não é teste entre duas máquinas, nem valida renderização gráfica do cliente.
+
+Descoberta oficial .regression/run.py: 96 suítes Godot, sem Blender nesta revisão. Primeiro lote com executor e parser oficiais reutilizados na cópia isolada já importada (não execução integral oficial nem importação fria nesta etapa). Resultados finais:
+| Suíte | Verificações |
+|---|---:|
+| actor_animation_test | 14 |
+| voxel_secondary_motion_checks | 11 |
+| campaign_network_checks | 39 |
+| campaign_authority_lifecycle_checks | 27 |
+| campaign_integration_guards_checks | 135 |
+| campaign_session_checks | 140 |
+| campaign_state_checks | 109 |
+| full_session_checks | 338 |
+| full_campaign_hud_checks | 81 |
+| campaign_snapshot_codec_checks | 23 |
+| needs_effort_checks | 27 |
+| campaign_coop_runtime_checks | 55 |
+
+12/96 suítes concluídas neste lote, 999 verificações aprovadas, 84 restantes no relatório incremental (não soma validações direcionadas anteriores). Duas suítes inicialmente excederam o limite de 65s (integration_guards, state), passaram com 150s (106,701s e 106,777s); full_session inicialmente reprovou duas proteções de caminho, pois exige res:// dentro de .regression/state/. Cópia física já isolada movida temporariamente para .regression/state/task004-isolated-validation, sem remover guardas, e restaurada ao caminho original em finally; full_session passou 338/338. user:// personalizado e distinto do projeto principal preservado. Relatórios por suíte e summary.json em .godot/campaign_validation_75d8e9d/task004-regression; helper local não versionado .godot/task004_regression.py permite retomar por nome com limite ajustável TASK004_SUITE_TIMEOUT e TASK004_COPY. Relatório registra base de produção 2ef4ad1 e extensão de três asserts ENet. Próximo lote: consultar remaining de summary.json, priorizar combate, runtime, HUD e streaming, depois demais suites. Não contar timeouts sem marcador como aprovação; parser oficial pode exigir tratamento explícito dos marcadores específicos de voxel. Não há merge ou regressão integral concluída.
