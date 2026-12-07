@@ -12,6 +12,14 @@ var rain_exposed := PackedByteArray()
 var paved := PackedByteArray()
 var weather_bed := PackedFloat64Array()
 var weather_surface := false
+# V33 subgrid relief and roof collection are explicit, reproducible model options.
+var natural_weather := true
+var natural_bed := PackedFloat64Array()
+var roof_targets := PackedInt32Array()
+var roof_weights: Dictionary = {}
+var roof_unrouted_cells := 0
+var roof_rain_total := 0.0
+var roof_out_total := 0.0
 var rain_rate := 0.0
 var rain_total := 0.0
 var drained_total := 0.0
@@ -51,6 +59,9 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 	rain_exposed.resize(n)
 	paved.resize(n)
 	weather_bed.resize(n)
+	natural_bed.resize(n)
+	roof_targets.resize(n)
+	roof_targets.fill(-2)
 	var walls: Array[Rect2] = []
 	var roofs: Array[Rect2] = []
 	var roads: Array[Rect2] = []
@@ -80,6 +91,10 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 			for tree: Vector3 in layout.vegetation_data(Vector2i(cx,cz)):
 				if window.grow(1.0).has_point(Vector2(tree.x,tree.z)):
 					tree_points.append(Vector2(tree.x,tree.z))
+	var micro := FastNoiseLite.new()
+	micro.seed=int(layout.seed_value)
+	micro.frequency=0.31
+	micro.fractal_octaves=2
 	for z in range(size.y):
 		for x in range(size.x):
 			var i := z*size.x+x
@@ -122,6 +137,11 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 						paved[i]=1
 						break
 			weather_bed[i]=maxf(bed[i],0.012) if paved[i]!=0 else bed[i]
+			# Nonnegative virtual micro-ridges represent subgrid storage contrast;
+			# never lower the optical surface beneath the actual opaque ground.
+			var noise := clampf(0.5+0.7*micro.get_noise_2d(p.x,p.y),0.0,1.0)
+			natural_bed[i]=weather_bed[i]+noise*(0.009 if paved[i]!=0 else 0.018)
+	_build_roof_routes(roofs)
 	for z in range(size.y):
 		for x in range(size.x):
 			var i := z*size.x+x
@@ -129,6 +149,47 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 				_add_face(i,i+1)
 			if z+1<size.y:
 				_add_face(i,i+size.x)
+
+# Approximate drainage toward the nearest rectangular eave, not an invented gutter.
+# A roof cell whose eave is outside the domain is accounted as an external outlet.
+func _build_roof_routes(roofs: Array[Rect2]) -> void:
+	for i in range(water.size()):
+		var p := center_at(i)
+		for roof in roofs:
+			if not roof.has_point(p):
+				continue
+			var edges := [p-roof.position,roof.end-p]
+			var distance := INF
+			var eave := p
+			for side in range(4):
+				var d: float=edges[side/2][side%2]
+				if d<distance:
+					distance=d
+					eave=p
+					if side==0: eave.x=roof.position.x-DX
+					elif side==1: eave.y=roof.position.y-DX
+					elif side==2: eave.x=roof.end.x+DX
+					else: eave.y=roof.end.y+DX
+			var target := -1
+			var local := (eave-origin)/DX
+			if Rect2(Vector2.ZERO,Vector2(size)).has_point(local):
+				var base := Vector2i(local.floor())
+				var best := INF
+				for z in range(maxi(0,base.y-3),mini(size.y,base.y+4)):
+					for x in range(maxi(0,base.x-3),mini(size.x,base.x+4)):
+						var j := z*size.x+x
+						if rain_exposed[j]==0:
+							continue
+						var dist := center_at(j).distance_squared_to(eave)
+						if dist<best and dist<=2.25:
+							best=dist
+							target=j
+			roof_targets[i]=target
+			if target>=0:
+				roof_weights[target]=int(roof_weights.get(target,0))+1
+			else:
+				roof_unrouted_cells+=1
+			break
 
 func center_at(i: int) -> Vector2:
 	return origin+Vector2(float(i%size.x)+0.5,float(i/size.x)+0.5)*DX
@@ -186,10 +247,10 @@ func advance_weather(dt: float) -> int:
 	return steps
 
 func surface_bed(i: int) -> float:
-	return weather_bed[i] if weather_surface else bed[i]
+	return (natural_bed[i] if natural_weather else weather_bed[i]) if weather_surface else bed[i]
 
 func _step(sub: float, weather: bool) -> void:
-	var floor_heights := weather_bed if weather_surface else bed
+	var floor_heights := (natural_bed if natural_weather else weather_bed) if weather_surface else bed
 	if weather and rain_rate>0.0:
 		var amount := rain_rate*0.001/3600.0*AREA*sub
 		for i in range(water.size()):
@@ -198,6 +259,19 @@ func _step(sub: float, weather: bool) -> void:
 				rain_total+=amount
 				input_total+=amount
 				wetness[i]=maxf(wetness[i],clampf(rain_rate/20.0,0.0,1.0))
+		if natural_weather:
+			var roof_amount := 0.0
+			for target in roof_weights:
+				var runoff := amount*int(roof_weights[target])
+				water[target]+=runoff
+				roof_amount+=runoff
+				wetness[target]=1.0
+			var outside := amount*roof_unrouted_cells
+			roof_out_total+=outside
+			roof_amount+=outside
+			roof_rain_total+=roof_amount
+			rain_total+=roof_amount
+			input_total+=roof_amount
 	delta.fill(0.0)
 	for face in faces:
 		var a := face.x
@@ -262,7 +336,7 @@ func diagnostics() -> Dictionary:
 			blocked+=water[i]
 		elif water[i]/AREA>0.002:
 			wet+=1
-	return {"stored_m3":stored,"input_m3":input_total,"infiltrated_m3":infiltrated,"rain_m3":rain_total,"drained_m3":drained_total,"error_m3":stored+infiltrated+drained_total-input_total,"solid_m3":blocked,"minimum_m3":min_volume,"wet_cells":wet,"seam_faces":seam_faces.size(),"seam_transfer_m3":seam_transfer,"wall_cells":wall_cells,"bank_cells":bank_cells,"chunks":chunk_cells.size()}
+	return {"stored_m3":stored,"input_m3":input_total,"infiltrated_m3":infiltrated,"rain_m3":rain_total,"drained_m3":drained_total,"roof_rain_m3":roof_rain_total,"roof_out_m3":roof_out_total,"error_m3":stored+infiltrated+drained_total+roof_out_total-input_total,"solid_m3":blocked,"minimum_m3":min_volume,"wet_cells":wet,"seam_faces":seam_faces.size(),"seam_transfer_m3":seam_transfer,"wall_cells":wall_cells,"bank_cells":bank_cells,"chunks":chunk_cells.size()}
 
 func diagnostic_image() -> Image:
 	var img := Image.create_empty(size.x,size.y,false,Image.FORMAT_RGB8)
@@ -278,10 +352,10 @@ func diagnostic_image() -> Image:
 
 # Versioned, self-contained state for the same generated hydraulic window.
 func export_state() -> Dictionary:
-	return {"version":2,"weather_surface":weather_surface,"rain_total":rain_total,"drained_total":drained_total,"rain_rate":rain_rate,"weather_remainder":weather_remainder,"drains":drains.duplicate(),"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
+	return {"version":3,"natural_weather":natural_weather,"roof_rain":roof_rain_total,"roof_out":roof_out_total,"weather_surface":weather_surface,"rain_total":rain_total,"drained_total":drained_total,"rain_rate":rain_rate,"weather_remainder":weather_remainder,"drains":drains.duplicate(),"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
 
 func restore_state(state: Dictionary) -> bool:
-	if state.get("version") not in [1,2] or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
+	if state.get("version") not in [1,2,3] or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
 		return false
 	if state.get("bed")!=bed or state.get("solid")!=solid:
 		return false
@@ -298,7 +372,7 @@ func restore_state(state: Dictionary) -> bool:
 	var remainder: float=0.0
 	var outlets: Dictionary={}
 	var use_weather_bed := false
-	if state.version==2:
+	if state.version>=2:
 		if not state.get("weather_surface") is bool:
 			return false
 		use_weather_bed=state.weather_surface
@@ -315,12 +389,26 @@ func restore_state(state: Dictionary) -> bool:
 		for i in outlets:
 			if not i is int or i<0 or i>=water.size() or solid[i]!=0 or not outlets[i] is float or not is_finite(outlets[i]) or outlets[i]<=0.0 or outlets[i]>MAX_DRAIN_M3_S:
 				return false
+	var roof_rain := 0.0
+	var roof_out := 0.0
+	var natural := false
+	if state.version==3:
+		if not state.get("natural_weather") is bool:
+			return false
+		natural=state.natural_weather
+		for key in ["roof_rain","roof_out"]:
+			if not state.get(key) is float or not is_finite(state[key]) or state[key]<0.0:
+				return false
+		roof_rain=state.roof_rain
+		roof_out=state.roof_out
+		if roof_out>roof_rain or roof_rain>rain or (not natural and roof_rain>0.0):
+			return false
 	var total := 0.0
 	for i in range(w.size()):
 		if not is_finite(w[i]) or w[i]<0.0 or (solid[i]!=0 and w[i]!=0.0) or not is_finite(m[i]) or m[i]<0.0 or m[i]>1.0:
 			return false
 		total+=w[i]
-	if absf(total+state.infiltrated+drained-state.input)>maxf(0.000001,state.input*0.000000001):
+	if absf(total+state.infiltrated+drained+roof_out-state.input)>maxf(0.000001,state.input*0.000000001):
 		return false
 	water=w.duplicate()
 	wetness=m.duplicate()
@@ -333,6 +421,9 @@ func restore_state(state: Dictionary) -> bool:
 	weather_remainder=remainder
 	drains=outlets.duplicate()
 	weather_surface=use_weather_bed
+	natural_weather=natural
+	roof_rain_total=roof_rain
+	roof_out_total=roof_out
 	return true
 
 func write_state(path: String) -> bool:

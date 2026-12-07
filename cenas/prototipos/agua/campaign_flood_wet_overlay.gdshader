@@ -3,6 +3,8 @@ render_mode unshaded, blend_mix, depth_draw_never, shadows_disabled;
 uniform sampler2D state_field : filter_linear, repeat_disable;
 uniform vec2 field_origin;
 uniform vec2 field_extent;
+uniform sampler2D exposure_field : filter_nearest, repeat_disable;
+uniform bool natural_weather=false;
 varying vec2 field_uv;
 varying float up_facing;
 void vertex() {
@@ -20,5 +22,8 @@ void fragment() {
 	// Visual fade only: the hydraulic boundary remains closed and conservative.
 	vec2 margin = min(field_uv, vec2(1.0)-field_uv)*field_extent;
 	float edge = smoothstep(0.0,2.0,min(margin.x,margin.y));
-	ALPHA = 0.30 * wet * edge;
+	// Pavement darkens more than soil under rain; the actual water film carries specular.
+	float pavement=texture(exposure_field,field_uv).g;
+	float darkening=natural_weather?mix(0.30,0.42,pavement):0.30;
+	ALPHA = darkening * wet * edge;
 }

@@ -1,9 +1,10 @@
 extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 ## Experimental adapter: water only, existing streamed ground and collision are retained.
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay.gdshader")
-const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v31.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v33.gdshader")
 var overlays: Dictionary = {}
 var wet_mat: ShaderMaterial
+var exposure_texture: ImageTexture
 
 func setup(model: RefCounted) -> void:
 	super.setup(model)
@@ -11,12 +12,19 @@ func setup(model: RefCounted) -> void:
 	water_mat.shader = OPTICS
 	water_mat.set_shader_parameter("state_field", texture)
 	water_mat.set_shader_parameter("grid_size", Vector2(grid.size))
+	water_mat.set_shader_parameter("world_origin",grid.origin)
+	var exposure := Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RG8)
+	for i in grid.water.size():
+		exposure.set_pixel(i%grid.size.x,i/grid.size.x,Color(float(grid.rain_exposed[i]),float(grid.paved[i]),0.0))
+	exposure_texture=ImageTexture.create_from_image(exposure)
+	water_mat.set_shader_parameter("exposure_field",exposure_texture)
 	water_mat.render_priority = 1
 	wet_mat = ShaderMaterial.new()
 	wet_mat.shader = WET
 	wet_mat.set_shader_parameter("state_field", texture)
 	wet_mat.set_shader_parameter("field_origin", grid.origin)
 	wet_mat.set_shader_parameter("field_extent", Vector2(grid.size) * grid.DX)
+	wet_mat.set_shader_parameter("exposure_field",exposure_texture)
 
 func sync(stream_chunks: Dictionary) -> void:
 	var wanted: Array = []
@@ -78,6 +86,10 @@ func _build_chunk(key: Vector2i) -> void:
 
 func refresh_field() -> void:
 	super.refresh_field()
+	water_mat.set_shader_parameter("rain_mm_h",grid.rain_rate if grid.weather_surface else 0.0)
+	water_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
+	if wet_mat!=null:
+		wet_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
 	# A deep injected volume must not be clipped by the original dry mesh AABB.
 	if chunks.is_empty():
 		return

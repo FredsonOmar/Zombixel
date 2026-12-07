@@ -26,6 +26,8 @@ func run() -> void:
 	var dimensions := Vector2i(96,48)
 	var grid = GRID.new(layout,at,dimensions)
 	var control = GRID.new(layout,at,dimensions)
+	grid.natural_weather=false
+	control.natural_weather=false
 	var exposed := 0
 	var sheltered := 0
 	var road := 0
@@ -73,6 +75,8 @@ func run() -> void:
 	var legacy = GRID.new(layout,at,dimensions)
 	var v1: Dictionary=legacy.export_state()
 	v1.version=1
+	for key in ["natural_weather","roof_rain","roof_out"]:
+		v1.erase(key)
 	for key in ["weather_surface","rain_total","drained_total","rain_rate","weather_remainder","drains"]:
 		v1.erase(key)
 	check(legacy.restore_state(v1),"v1 state remains readable")
@@ -87,6 +91,7 @@ func run() -> void:
 	check(stream.advance_local_flood_weather(1.0)==0,"weather off by default")
 	check(stream.configure_local_flood_weather(200.0),"stream rain enabled")
 	var model=stream.flood_grid
+	model.natural_weather=false
 	var adapter=stream.flood_renderer
 	check(model.set_drain(drain,0.005),"stream drain configured")
 	var env := Environment.new()
