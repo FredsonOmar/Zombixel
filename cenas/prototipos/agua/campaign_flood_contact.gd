@@ -9,6 +9,7 @@ const SPLASH := preload("res://cenas/prototipos/agua/campaign_step_splash.gdshad
 var wave_events := PackedVector4Array()
 var wave_motion := PackedVector4Array()
 var wave_flow := PackedVector4Array()
+var wave_transport := PackedVector4Array()
 var grid: RefCounted
 var tracks: Dictionary={}
 var effects: Array[Dictionary]=[]
@@ -26,6 +27,7 @@ func advance(dt: float,samples: Array[Dictionary]) -> void:
 			e.node.free()
 			effects.remove_at(i)
 		else:
+			if e.splash: advance_foam(e,dt)
 			e.node.material_override.set_shader_parameter("age",e.age/e.life)
 	var seen: Dictionary={}
 	for s in samples:
@@ -123,7 +125,8 @@ func _emit(point: Vector3,heading: Vector2,s: Dictionary,splash: bool,speed: flo
 	n.position=Vector3(point.x-grid.origin.x,(s.surface if splash else s.ground)+0.014,point.z-grid.origin.y)
 	if not splash: n.rotation.y=atan2(heading.x,heading.y)
 	mat.set_shader_parameter("age",elapsed/(1.35 if splash else 45.0))
-	effects.append({"node":n,"age":elapsed,"life":1.35 if splash else 45.0,"key":grid.layout.chunk_key(Vector2(point.x,point.z)),"splash":splash,"heading":heading,"speed":speed,"depth":s.depth,"strength":strength,"flow":Vector2(s.get("flow",Vector2.ZERO)).limit_length(1.5),"walls":reflection_faces(Vector2(n.position.x,n.position.z)) if splash else PackedVector4Array()})
+	effects.append({"node":n,"age":elapsed,"life":1.35 if splash else 45.0,"key":grid.layout.chunk_key(Vector2(point.x,point.z)),"splash":splash,"heading":heading,"speed":speed,"depth":s.depth,"strength":strength,"flow":Vector2(s.get("flow",Vector2.ZERO)).limit_length(1.5),"drift":Vector2.ZERO,"distance":0.0,"walls":reflection_faces(Vector2(n.position.x,n.position.z)) if splash else PackedVector4Array()})
+	if splash and elapsed>0.0: advance_foam(effects.back(),elapsed,true)
 	emitted+=1
 
 func prune() -> void:
@@ -163,11 +166,14 @@ func sync_waves(material: ShaderMaterial) -> void:
 	wave_events.resize(WAVE_LIMIT)
 	wave_motion.resize(WAVE_LIMIT)
 	wave_flow.resize(WAVE_LIMIT)
+	wave_transport.resize(WAVE_LIMIT)
 	wave_walls.resize(WAVE_LIMIT*WALL_LIMIT)
 	wave_walls.fill(Vector4.ZERO)
 	wave_events.fill(Vector4.ZERO)
 	wave_motion.fill(Vector4.ZERO)
 	wave_flow.fill(Vector4.ZERO)
+	wave_transport.fill(Vector4.ZERO)
+	var transporting:=false
 	var flowing:=false
 	var count:=0
 	for i in range(effects.size()-1,-1,-1):
@@ -179,6 +185,9 @@ func sync_waves(material: ShaderMaterial) -> void:
 		var v: Vector2=e.get("flow",Vector2.ZERO)
 		wave_flow[count]=Vector4(v.x,v.y,0,0)
 		flowing=flowing or v.length_squared()>0.0001
+		var drift: Vector2=e.drift
+		wave_transport[count]=Vector4(drift.x,drift.y,e.distance,0.0)
+		transporting=transporting or drift.length_squared()>0.0001 or e.distance>0.01
 		for j in e.walls.size():
 			wave_walls[count*WALL_LIMIT+j]=e.walls[j]
 		count+=1
@@ -190,6 +199,9 @@ func sync_waves(material: ShaderMaterial) -> void:
 	if material.shader.code.contains("uniform vec4 contact_flow[16]"):
 		material.set_shader_parameter("contact_flow",wave_flow)
 		material.set_shader_parameter("contact_flow_active",flowing)
+	if material.shader.code.contains("uniform vec4 contact_transport[16]"):
+		material.set_shader_parameter("contact_transport",wave_transport)
+		material.set_shader_parameter("contact_transport_active",transporting)
 	material.set_shader_parameter("contact_count",count)
 
 # Same bounded horizontal kinematics as the shader; local hydraulic coordinates.
@@ -226,3 +238,32 @@ func splash_stop(source: Vector2,velocity: Vector2) -> float:
 					leave=minf(leave,maxf(a,b))
 			if valid and enter<=leave: stop=minf(stop,enter)
 	return stop
+
+# Read-only integration of the visual foam centre in local grid space.
+# Bounded steps and displacement; no write to hydraulic state.
+func foam_cell(p: Vector2) -> Vector2i:
+	return Vector2i((p/grid.DX).floor())
+
+func foam_wet(c: Vector2i) -> bool:
+	if c.x<0 or c.y<0 or c.x>=grid.size.x or c.y>=grid.size.y: return false
+	var i: int=c.y*grid.size.x+c.x
+	return grid.solid[i]==0 and grid.water[i]/grid.AREA>=0.002
+
+func advance_foam(e: Dictionary,dt: float,captured: bool=false) -> void:
+	var p: Vector3=e.node.position
+	var source:=Vector2(p.x,p.z)
+	var drift: Vector2=e.drift
+	var steps:=clampi(ceili(dt/0.05),1,27)
+	var h:=dt/steps
+	for j in steps:
+		var a:=foam_cell(source+drift)
+		if not foam_wet(a): break
+		var v: Vector2=e.flow if captured else (grid.flow[a.y*grid.size.x+a.x] if grid.contact_enabled else Vector2.ZERO)
+		var next: Vector2=(drift+v.limit_length(1.5)*h*0.8).limit_length(0.75)
+		var b:=foam_cell(source+next)
+		if not foam_wet(b): break
+		if a.x!=b.x and a.y!=b.y:
+			if not foam_wet(Vector2i(a.x,b.y)) or not foam_wet(Vector2i(b.x,a.y)): break
+		e.distance=minf(1.62,float(e.distance)+drift.distance_to(next))
+		drift=next
+	e.drift=drift
