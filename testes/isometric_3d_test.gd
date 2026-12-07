@@ -31,7 +31,57 @@ func tap(code: Key) -> void:
 	key(code, false)
 	await frames(2)
 
+func _camera_checks() -> void:
+	var controller = load("res://codigo/apresentacao/camera_isometrica.gd")
+	var rig := Node3D.new()
+	root.add_child(rig)
+	var actor := Node3D.new()
+	rig.add_child(actor)
+	actor.position = Vector3(8.0, 0.0, 4.0)
+	var camera: Camera3D = controller.build(rig)
+	var offset := Vector3(10.0, 16.0, 9.8)
+	controller.follow(camera, actor, 1.0 / 60.0)
+	check(camera.global_position.is_equal_approx(actor.global_position + offset), "camera snaps to initial spawn")
+	var basis := camera.global_basis
+	var initial := camera.global_position
+	actor.position.x += 1.0
+	controller.follow(camera, actor, 1.0 / 60.0)
+	check(camera.global_position.x > initial.x and camera.global_position.x < initial.x + 1.0, "camera eases towards a moving actor")
+	check(camera.global_basis.is_equal_approx(basis), "camera maintains fixed orientation")
+	for i in range(59):
+		controller.follow(camera, actor, 1.0 / 60.0)
+	check(camera.global_position.distance_to(actor.global_position + offset) < 0.002, "camera settles after stopping")
+	var slow: Camera3D = controller.build(rig)
+	var fast: Camera3D = controller.build(rig)
+	controller.follow(slow, actor, 1.0 / 30.0)
+	controller.follow(fast, actor, 1.0 / 120.0)
+	actor.position.z += 1.0
+	for i in range(6):
+		controller.follow(slow, actor, 1.0 / 30.0)
+	for i in range(24):
+		controller.follow(fast, actor, 1.0 / 120.0)
+	check(slow.global_position.distance_to(fast.global_position) < 0.0001, "camera damping is independent of tick rate")
+	for i in range(20):
+		actor.position.x += 0.8
+		controller.follow(camera, actor, 1.0 / 60.0)
+	check(camera.global_position.distance_to(actor.global_position + offset) <= 1.601, "camera lag remains bounded during fast movement")
+	actor.position += Vector3(20.0, 0.0, 20.0)
+	controller.follow(camera, actor)
+	check(camera.global_position.is_equal_approx(actor.global_position + offset), "camera snaps after teleport")
+	var replacement := Node3D.new()
+	rig.add_child(replacement)
+	replacement.position = actor.position + Vector3(0.5, 0.0, 0.0)
+	controller.follow(camera, replacement)
+	check(camera.global_position.is_equal_approx(replacement.global_position + offset), "camera resets when the tracked actor changes")
+	check(camera.projection == Camera3D.PROJECTION_ORTHOGONAL and is_equal_approx(camera.size, 18.5), "camera preserves original orthographic framing")
+	rig.free()
+
 func _run() -> void:
+	_camera_checks()
+	if "--camera-only" in OS.get_cmdline_user_args():
+		print("RESULT ", JSON.stringify({"passed":passed,"failed":failed}))
+		quit(0 if failed.is_empty() else 1)
+		return
 	create_timer(30).timeout.connect(func(): push_error("ISOMETRIC TEST TIMEOUT"); quit(2))
 	var packed := load("res://cenas/prototipos/isometric_3d.tscn") as PackedScene
 	game = packed.instantiate()
