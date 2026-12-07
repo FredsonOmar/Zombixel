@@ -102,6 +102,9 @@ const CROWD_PHASES := 8
 var crowd_enabled := true
 var crowd_preferred := false
 var crowd_fast_path_enabled := true
+var crowd_park_body_enabled := true
+var crowd_body_parked := false
+var crowd_saved_body_transform := Transform3D.IDENTITY
 var crowd_camera_tier := 0
 var crowd_camera_stamp := -100
 var crowd_camera_id := 0
@@ -654,6 +657,12 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float) -> void
 		reset_terrain_contact()
 		_reset_palm_contact()
 		_clear_pivot()
+		# Hidden render hierarchy must not inherit every root movement.
+		# Preserve local pose, keep ownership and resources in the tree.
+		if crowd_park_body_enabled:
+			crowd_saved_body_transform = body.transform
+			body.top_level = true
+			crowd_body_parked = true
 	var frame := 0
 	if state in ["walk","run","crouch_walk"]:
 		frame = 1+mini(CROWD_PHASES-1,floori(_individual_gait_phase(phase)*CROWD_PHASES))
@@ -684,8 +693,12 @@ func _restore_crowd_rig() -> bool:
 	crowd_active = false
 	crowd_external_pose = false
 	crowd_proxy.visible = false
-	body.visible = true
+	if crowd_body_parked:
+		body.top_level = false
+		body.transform = crowd_saved_body_transform
+		crowd_body_parked = false
 	body.rotation.y = crowd_proxy.rotation.y
+	body.visible = true
 	enemy_initialized = false
 	motion_initialized = false
 	lod_elapsed = 0.0
@@ -700,7 +713,7 @@ func _physics_process(delta: float) -> void:
 	var count := maxi(sprite.sprite_frames.get_frame_count(clip),1)
 	var phase := (float(sprite.frame)+sprite.frame_progress)/float(count)
 	var direction: Vector3 = actor.world_to_walk(actor.facing)
-	var yaw := atan2(direction.x,direction.z) if direction.length_squared()>0.001 else body.rotation.y
+	var yaw := atan2(direction.x,direction.z) if direction.length_squared()>0.001 else (crowd_proxy.rotation.y if crowd_active else body.rotation.y)
 	var downed: bool = not actor.active or actor.knockdown_time>0.0
 	if state == "attack":
 		var duration: float = ATTACK_DURATION[infected_kind]

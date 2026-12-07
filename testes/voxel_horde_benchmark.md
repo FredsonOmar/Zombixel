@@ -277,3 +277,19 @@ Reprodução:
 & $env:GODOT_BIN --path . --rendering-method forward_plus --resolution 1280x720 res://testes/voxel_horde_motion.tscn -- --count=500 --warmup=30 --samples=240
 ```
 Adicionar --motion-no-audit para medir sem as verificações de invariantes; os campos não medidos são omitidos. Logs motion_500.log, motion_500_audit.log, motion_500_no_audit.log e captura horde_500_motion.png em .godot/horde_benchmark. Não alterar a campanha com base no FPS estático. Próxima etapa: isolar custo de propagação de transformações das hierarquias ocultas, atualização de orientação/pose e renderização quando as raízes mudam; otimizar e repetir a carga dinâmica. Regressão geral pendente. Nenhum código da campanha alterado nesta etapa.
+
+
+### Isolamento da hierarquia oculta durante deslocamento
+
+O corpo articulado oculto passa a usar top_level durante a representação compacta, mantendo a transformação local original em cache. A árvore permanece anexada para preservar propriedade, recursos e ciclo de vida; apenas deixa de herdar transformações globais da raiz em movimento. Ao promover o ator, restaura a transformação local e a orientação do proxy antes de tornar o corpo visível. Sem alteração de colisões ou IA. Quando não há direção de movimento, o yaw é obtido do proxy ativo, não do corpo estacionado.
+
+Comparação ABBA em quatro processos separados, RX 6600 / Forward+, 500 atores, 30 ticks de aquecimento + 240 ticks de amostra, auditoria habilitada:
+
+| Modo | FPS | Média ms/quadro | P95 ms | Controlador ms/tick |
+|---|---:|---:|---:|---:|
+| Hierarquia anexada A1 | 3,71 | 269,582 | 362,220 | 7,649 |
+| Hierarquia isolada B1 | 6,27 | 159,388 | 210,186 | 2,164 |
+| Hierarquia isolada B2 | 7,86 | 127,231 | 175,050 | 1,884 |
+| Hierarquia anexada A2 | 4,70 | 212,739 | 299,159 | 5,972 |
+
+Média das duas fases por modo: controlador 6,810 para 2,024 ms/tick (-70,3%); FPS aritmético 4,21 para 7,07 (+68,1%). Resultados sujeitos à carga externa e aos poucos quadros renderizados por fase (30–34), não comprovação de ganho causal exato. Em cada execução, 136753 verificações repetidas sem falhas, 157 promoções, 156 demissões, 74 promoções urgentes. Testes direcionados: 727/727 infectados (oito novos testes de isolamento e restauração para os quatro tipos) e 17/17 MultiMesh. Reproduzir cenário motion com --motion-no-park para o controle; padrão usa isolamento. Logs motion_attached_*.log e motion_park_*.log em .godot/horde_benchmark. Ainda longe de 60 FPS em deslocamento; falta perfil do custo das poses completas e renderização dinâmica. Regressão geral e inspeção visual específica pós-alteração pendentes; não confundir este teste com a campanha real.

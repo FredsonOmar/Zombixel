@@ -1750,7 +1750,14 @@ func _run() -> void:
 		crowd_rig.set_crowd_external_pose(false)
 		check(crowd_part.mesh==crowd_rig._crowd_mesh(0) and crowd_rig.crowd_mesh_swaps==swaps_before+1,crowd_kind+" external VAT fallback restores current mesh")
 		crowd_rig.set_crowd_external_pose(true)
+		var parked_body: Transform3D = crowd_rig.body.global_transform
+		var parked_local: Transform3D = crowd_rig.crowd_saved_body_transform
+		var proxy_before: Vector3 = crowd_part.global_position
+		crowd_enemy.position += Vector3(2.0,0.3,-1.0)
+		check(crowd_rig.crowd_body_parked and crowd_rig.body.top_level and crowd_rig.body.global_transform.is_equal_approx(parked_body) and crowd_part.global_position.is_equal_approx(proxy_before+Vector3(2.0,0.3,-1.0)),crowd_kind+" hidden hierarchy stays stationary while proxy follows actor")
+		var expected_body: Transform3D = crowd_rig.global_transform*parked_local
 		check(crowd_rig._restore_crowd_rig() and crowd_rig.body.visible and not crowd_part.visible and not crowd_rig.crowd_active and not crowd_rig.crowd_external_pose,crowd_kind+" restores articulated geometry")
+		check(not crowd_rig.body.top_level and not crowd_rig.crowd_body_parked and crowd_rig.body.global_position.is_equal_approx(expected_body.origin) and crowd_rig.body.scale.is_equal_approx(parked_local.basis.get_scale()),crowd_kind+" restored hierarchy inherits current world position and local scale")
 		check(crowd_enemy.collision_layer==saved_collision_layer and crowd_enemy.collision_mask==saved_collision_mask,crowd_kind+" collision configuration is unchanged")
 		crowd_enemy.queue_free()
 		crowd_twin.queue_free()

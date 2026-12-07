@@ -22,12 +22,14 @@ var movement_ticks := 0
 var audit_usec := 0
 var drive_usec := 0
 var audit_enabled := true
+var park_body := true
 
 func _ready() -> void:
 	counts.assign([500])
 	warmup_frames = 30
 	sample_frames = 240
 	audit_enabled = not OS.get_cmdline_user_args().has("--motion-no-audit")
+	park_body = not OS.get_cmdline_user_args().has("--motion-no-park")
 	process_physics_priority = -100
 	set_physics_process(false)
 	super._ready()
@@ -134,6 +136,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		prior_urgent.append(false)
 		enemy.voxel_visual.set_physics_process(true)
 		enemy.voxel_visual.crowd_fast_path_enabled = true
+		enemy.voxel_visual.crowd_park_body_enabled = park_body
 		enemy.sprite.play("walk_south")
 	tick = 0
 	errors.clear()
@@ -174,7 +177,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		total += ms
 	timings.sort()
 	var mean := total/maxi(timings.size(),1)
-	var result := {"count":count,"mode":mode+"_motion","spawn_ms":spawn_ms,"physics_ticks":tick,"sample_frames":timings.size(),"checks":checks,"failed":errors,"promotions":promotions,"demotions":demotions,"urgent_promotions":urgent_promotions,"urgent_checks":urgent_checks,"min_proxies":min_proxies,"max_proxies":max_proxies,"total_actor_travel_m":moved_distance,"max_root_slope_error":max_slope_error,"mean_ms":mean,"fps":1000.0/maxf(mean,0.001),"audit_enabled":audit_enabled,"audit_ms_per_tick":float(audit_usec)/maxi(tick,1)/1000.0,"drive_ms_per_tick":float(drive_usec)/maxi(movement_ticks,1)/1000.0}
+	var result := {"count":count,"mode":mode+"_motion","spawn_ms":spawn_ms,"physics_ticks":tick,"sample_frames":timings.size(),"checks":checks,"failed":errors,"promotions":promotions,"demotions":demotions,"urgent_promotions":urgent_promotions,"urgent_checks":urgent_checks,"min_proxies":min_proxies,"max_proxies":max_proxies,"total_actor_travel_m":moved_distance,"max_root_slope_error":max_slope_error,"mean_ms":mean,"fps":1000.0/maxf(mean,0.001),"audit_enabled":audit_enabled,"park_body":park_body,"audit_ms_per_tick":float(audit_usec)/maxi(tick,1)/1000.0,"drive_ms_per_tick":float(drive_usec)/maxi(movement_ticks,1)/1000.0}
 	if not audit_enabled:
 		# Missing measurements must not appear as zero failures/transitions.
 		for field in ["promotions","demotions","urgent_promotions","urgent_checks","min_proxies","max_proxies","max_root_slope_error"]:
