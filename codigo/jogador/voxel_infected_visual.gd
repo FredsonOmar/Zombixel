@@ -148,6 +148,14 @@ var crowd_ground_enabled := false
 var crowd_ground_pruned := true
 var crowd_ground_reuse_enabled := true
 var crowd_ground_physics_enabled := true
+var crowd_ground_edge_guard_enabled := false
+var crowd_ground_edge_valid := false
+var crowd_ground_edge_planar := false
+var crowd_ground_edge_origin := Vector3.ZERO
+var crowd_ground_edge_normal := Vector3.UP
+var crowd_ground_edge_elapsed := 1.0
+var crowd_ground_edge_probes := 0
+var crowd_ground_edge_rejections := 0
 var crowd_ground_from_physics := false
 var crowd_ground_physics_reuses := 0
 var crowd_ground_cache_frame := -1
@@ -798,6 +806,7 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,schedule
 		crowd_ground_normal = Vector3.UP
 		crowd_ground_cache_frame = -1
 		crowd_ground_from_physics = false
+		crowd_ground_edge_valid = false
 		smoothing_active = false
 		reset_terrain_contact()
 		_reset_palm_contact()
@@ -901,6 +910,38 @@ func _crowd_ground_height(mesh: ArrayMesh,normal: Vector3) -> float:
 	var limit := 0.18 if infected_kind=="crawler" else 0.12
 	return flat+clampf(0.003-minimum-flat,-limit,limit)
 
+# Conservative four-point neighborhood check. This rejects extrapolation
+# of a sloped plane at sampled discontinuities; it is not per-foot IK.
+func _crowd_guard_ground(origin: Vector3,normal: Vector3,delta: float) -> Vector3:
+	if not crowd_ground_edge_guard_enabled or normal.y>=0.99999:
+		crowd_ground_edge_valid = false
+		return normal
+	crowd_ground_edge_elapsed += maxf(delta,0.0)
+	if not crowd_ground_edge_valid or crowd_ground_edge_elapsed>=0.10 or origin.distance_squared_to(crowd_ground_edge_origin)>0.0064 or normal.dot(crowd_ground_edge_normal)<0.99999:
+		crowd_ground_edge_valid = true
+		crowd_ground_edge_elapsed = 0.0
+		crowd_ground_edge_origin = origin
+		crowd_ground_edge_normal = normal
+		crowd_ground_edge_planar = true
+		var radius := 0.55 if infected_kind=="crawler" else 0.30
+		var low := INF
+		var high := -INF
+		for direction in [Vector3.RIGHT,Vector3.LEFT,Vector3.FORWARD,Vector3.BACK]:
+			var hit := _ground_probe(origin+direction*radius)
+			crowd_ground_edge_probes += 1
+			if hit.is_empty() or Vector3(hit.normal).dot(normal)<0.995:
+				crowd_ground_edge_planar = false
+				break
+			var residual := normal.dot(Vector3(hit.position)-origin)
+			low = minf(low,residual)
+			high = maxf(high,residual)
+			if absf(residual)>0.045 or high-low>0.025:
+				crowd_ground_edge_planar = false
+				break
+		if not crowd_ground_edge_planar:
+			crowd_ground_edge_rejections += 1
+	return normal if crowd_ground_edge_planar else Vector3.UP
+
 func _update_crowd_ground(delta: float) -> void:
 	crowd_ground_elapsed += maxf(delta,0.0)
 	var origin := actor.global_position
@@ -914,7 +955,7 @@ func _update_crowd_ground(delta: float) -> void:
 		crowd_ground_origin = origin
 		crowd_ground_from_physics = true
 		crowd_ground_physics_reuses += 1
-	elif crowd_ground_from_physics or crowd_ground_elapsed>=0.10 or origin.distance_squared_to(crowd_ground_origin)>0.09:
+	elif crowd_ground_from_physics or crowd_ground_elapsed>=0.10 or origin.distance_squared_to(crowd_ground_origin)>0.09 or (crowd_ground_edge_guard_enabled and absf(crowd_ground_normal.dot(origin-crowd_ground_origin))>0.025):
 		crowd_ground_from_physics = false
 		crowd_ground_elapsed = 0.0
 		crowd_ground_origin = origin
@@ -923,22 +964,23 @@ func _update_crowd_ground(delta: float) -> void:
 		crowd_ground_samples += 1
 		if not hit.is_empty() and absf(float(hit.position.y)-origin.y)<0.045 and Vector3(hit.normal).y>=0.85:
 			crowd_ground_normal = hit.normal
+	var support_normal := _crowd_guard_ground(origin,crowd_ground_normal,delta) if crowd_ground_enabled else crowd_ground_normal
 	var height := 0.0
 	if crowd_ground_reuse_enabled:
 		var proxy_basis := crowd_proxy.global_basis
 		var root_basis := global_basis
-		if crowd_ground_cache_frame==crowd_frame and crowd_ground_cache_normal==crowd_ground_normal and crowd_ground_cache_basis==proxy_basis and crowd_ground_cache_root_basis==root_basis:
+		if crowd_ground_cache_frame==crowd_frame and crowd_ground_cache_normal==support_normal and crowd_ground_cache_basis==proxy_basis and crowd_ground_cache_root_basis==root_basis:
 			height = crowd_ground_cache_height
 			crowd_ground_reuses += 1
 		else:
-			height = _crowd_ground_height(_crowd_mesh(crowd_frame),crowd_ground_normal)
+			height = _crowd_ground_height(_crowd_mesh(crowd_frame),support_normal)
 			crowd_ground_cache_frame = crowd_frame
 			crowd_ground_cache_basis = proxy_basis
 			crowd_ground_cache_root_basis = root_basis
-			crowd_ground_cache_normal = crowd_ground_normal
+			crowd_ground_cache_normal = support_normal
 			crowd_ground_cache_height = height
 	else:
-		height = _crowd_ground_height(_crowd_mesh(crowd_frame),crowd_ground_normal)
+		height = _crowd_ground_height(_crowd_mesh(crowd_frame),support_normal)
 	if absf(crowd_proxy.position.y-height)>0.00001:
 		crowd_proxy.position.y = height
 		crowd_ground_adjustments += 1

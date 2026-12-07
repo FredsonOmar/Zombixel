@@ -1755,6 +1755,11 @@ func _run() -> void:
 	check(dense_count==108 and dense_contact_ok,"120 visible actors activate dense budget without coarse meshes")
 	check(priority_count==24 and dense_smooth_end-dense_smooth_start>300 and dense_smooth_end-dense_smooth_start<=24*60 and crawler_smooth_end==crawler_smooth_start,"dense callbacks limit interpolation to priority upright upper bodies and never crawler support arms")
 	print("DENSE SMOOTHING ",JSON.stringify({"actors":120,"dense":dense_count,"priority":priority_count,"upright_interpolations":dense_smooth_end-dense_smooth_start,"crawler_interpolations":crawler_smooth_end-crawler_smooth_start}))
+	# Isolated ramp with a raised landing on one side and a void on the other.
+	make_ground(group,Vector3(-20,-0.10*cos(pitch),-0.10*sin(pitch)),Vector3(3,0.20,3),pitch)
+	make_ground(group,Vector3(-17.5,-0.02,0),Vector3(2,0.20,3))
+	await physics_frame
+	await physics_frame
 	# Compact crowd meshes must share resources and never replace collision.
 	for crowd_kind: String in kinds:
 		var crowd_enemy := make_enemy(group,crowd_kind,"crowd-check-"+crowd_kind)
@@ -1966,8 +1971,31 @@ func _run() -> void:
 		crowd_rig._update_crowd_ground(1.0/60.0)
 		check(not crowd_rig.crowd_ground_from_physics and crowd_rig.crowd_ground_samples==physical_rays+2,crowd_kind+" stale tick falls back to ray")
 		print("CROWD PHYSICS GROUND ",JSON.stringify({"kind":crowd_kind,"contacts":24,"max_height_error_m":physical_error}))
+		# Verify the effective support normal, rather than assuming every
+		# nearby collider is an extension of the center ray's plane.
+		crowd_rig.crowd_ground_edge_guard_enabled = true
+		crowd_enemy.position = Vector3(-20,0,0)
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(crowd_rig.crowd_ground_edge_planar and crowd_rig.crowd_ground_cache_normal.dot(slope_normal)>0.999,crowd_kind+" interior ramp retains planar support")
+		var edge_rays: int = crowd_rig.crowd_ground_edge_probes
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(crowd_rig.crowd_ground_edge_probes==edge_rays,crowd_kind+" stationary edge guard reuses its neighborhood")
+		crowd_enemy.position.x = -21.42
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(not crowd_rig.crowd_ground_edge_planar and crowd_rig.crowd_ground_normal.dot(slope_normal)>0.999 and crowd_rig.crowd_ground_cache_normal==Vector3.UP,crowd_kind+" void at ramp edge rejects plane extrapolation")
+		crowd_enemy.position.x = -18.58
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(not crowd_rig.crowd_ground_edge_planar and crowd_rig.crowd_ground_cache_normal==Vector3.UP,crowd_kind+" raised landing rejects incompatible plane")
+		crowd_enemy.position = Vector3(-20,0,0)
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(crowd_rig.crowd_ground_edge_planar and crowd_rig.crowd_ground_cache_normal.dot(slope_normal)>0.999,crowd_kind+" return to ramp interior restores support")
+		var step_rays: int = crowd_rig.crowd_ground_samples
+		crowd_enemy.position.y += 0.08
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(crowd_rig.crowd_ground_samples==step_rays+1 and crowd_rig.crowd_ground_cache_normal==Vector3.UP,crowd_kind+" vertical discontinuity invalidates cached center ray immediately")
 		crowd_rig._restore_crowd_rig()
 		crowd_rig.crowd_ground_enabled = false
+		crowd_rig.crowd_ground_edge_guard_enabled = false
 		crowd_enemy.velocity = Vector3.ZERO
 		crowd_enemy.position = middle
 		var saved_collision_layer := crowd_enemy.collision_layer

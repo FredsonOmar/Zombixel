@@ -37,6 +37,7 @@ var ground_pruned := true
 var ground_reuse := true
 var slide_motion := false
 var ground_physics := true
+var ground_edge_guard := false
 var physical_floor_ticks := 0
 var demotion_ground_error := 0.0
 var demotion_ground_max := 0.0
@@ -67,6 +68,7 @@ func _ready() -> void:
 	ground_reuse = not OS.get_cmdline_user_args().has("--motion-ground-no-reuse")
 	slide_motion = OS.get_cmdline_user_args().has("--motion-slide")
 	ground_physics = not OS.get_cmdline_user_args().has("--motion-ground-no-physics")
+	ground_edge_guard = OS.get_cmdline_user_args().has("--motion-ground-edge-guard")
 	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
 	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
@@ -242,6 +244,9 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.crowd_ground_pruned = ground_pruned
 		enemy.voxel_visual.crowd_ground_reuse_enabled = ground_reuse
 		enemy.voxel_visual.crowd_ground_physics_enabled = ground_physics
+		enemy.voxel_visual.crowd_ground_edge_guard_enabled = ground_edge_guard
+		enemy.voxel_visual.crowd_ground_edge_probes = 0
+		enemy.voxel_visual.crowd_ground_edge_rejections = 0
 		enemy.voxel_visual.crowd_ground_physics_reuses = 0
 		enemy.voxel_visual.crowd_ground_reuses = 0
 		enemy.voxel_visual.crowd_ground_point_visits = 0
@@ -403,6 +408,14 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	result["ground_reuse"] = ground_reuse
 	result["slide_motion"] = slide_motion
 	result["ground_physics"] = ground_physics
+	result["ground_edge_guard"] = ground_edge_guard
+	var edge_probes := 0
+	var edge_rejections := 0
+	for enemy in moving_actors:
+		edge_probes += int(enemy.voxel_visual.crowd_ground_edge_probes)
+		edge_rejections += int(enemy.voxel_visual.crowd_ground_edge_rejections)
+	result["ground_edge_probes"] = edge_probes
+	result["ground_edge_rejections"] = edge_rejections
 	result["physical_floor_ticks"] = physical_floor_ticks
 	var contact_reuses := 0
 	for enemy in moving_actors:
