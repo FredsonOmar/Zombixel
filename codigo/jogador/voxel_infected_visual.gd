@@ -35,6 +35,12 @@ var neck_angles := Vector3.ZERO
 var neck_velocity := Vector3.ZERO
 var eyelids: Array[MeshInstance3D] = []
 var eyelid_closure: Array[float] = [0.0,0.0]
+var brows: Array[Node3D] = []
+var cheeks: Array[Node3D] = []
+var brow_rest: Array[Vector3] = []
+var cheek_rest: Array[Vector3] = []
+var face_tension: Array[float] = [0.0,0.0]
+const FACIAL_INTENSITY := {"walker":0.76,"runner":0.90,"crawler":0.66,"special":1.0}
 const LID_PROFILE := {
 	"walker": Vector3(0.20,0.40,5.4),
 	"runner": Vector3(0.06,0.19,3.6),
@@ -124,13 +130,11 @@ func _ready() -> void:
 		_raw_box(Vector3(0,0.19,0),Vector3(0.32,0.205,0.28),flesh,"skin",0.03),
 		_raw_box(Vector3(0,0.080,-0.050),Vector3(0.23,0.065,0.14),shade,"skin"),
 		_raw_box(Vector3(0,0.088,0.105),Vector3(0.17,0.035,0.075),Color("#38332f"),"skin"),
-		_raw_box(Vector3(-0.078,0.144,0.137),Vector3(0.105,0.10,0.035),shade,"skin"),
-		_raw_box(Vector3(0.078,0.144,0.137),Vector3(0.105,0.10,0.035),pale,"skin"),
+
 		_raw_box(Vector3(-0.077,0.185,0.158),Vector3(0.045,0.025,0.012),eyes,"skin"),
 		_raw_box(Vector3(0.077,0.175,0.158),Vector3(0.045,0.025,0.012),eyes,"skin"),
 		_raw_box(Vector3(0,0.125,0.166),Vector3(0.045,0.064,0.037),flesh,"skin"),
-		_raw_box(Vector3(-0.077,0.208,0.150),Vector3(0.067,0.016,0.026),shade,"skin"),
-		_raw_box(Vector3(0.077,0.198,0.150),Vector3(0.067,0.016,0.026),shade,"skin"),
+
 		_raw_box(Vector3(0,0.095,0.146),Vector3(0.107,0.014,0.018),Color("#b3ad92"),"skin"),
 		_raw_box(Vector3(-0.164,0.13,0),Vector3(0.038,0.082,0.09),shade,"skin"),
 		_raw_box(Vector3(0.164,0.13,0),Vector3(0.038,0.082,0.09),shade,"skin")]
@@ -161,6 +165,16 @@ func _ready() -> void:
 		_part(lid,"Eyelid",[_raw_box(Vector3(0,-0.015,0),Vector3(0.052,0.030,0.009),shade.lerp(flesh,0.45),"skin",0.002)])
 		eyelids.append(lid.get_node("Eyelid") as MeshInstance3D)
 		lid.scale.y = 0.03
+		# Reuse the former fixed brow and cheek volumes as separate facial
+		# joints. Their neutral silhouette and materials remain unchanged.
+		var brow := _joint(head,"BrowPivot",Vector3(side*0.077,0.208 if i==0 else 0.198,0.150))
+		_part(brow,"Brow",[_raw_box(Vector3.ZERO,Vector3(0.067,0.016,0.026),shade,"skin")])
+		brows.append(brow)
+		brow_rest.append(brow.position)
+		var cheek := _joint(head,"CheekPivot",Vector3(side*0.078,0.144,0.137))
+		_part(cheek,"Cheek",[_raw_box(Vector3.ZERO,Vector3(0.105,0.10,0.035),shade if i==0 else pale,"skin")])
+		cheeks.append(cheek)
+		cheek_rest.append(cheek.position)
 	if appearance_variant==2:
 		# Root overlaps the fixed hair cap, tips remain free.
 		hair_lock = _joint(head,"HairLockPivot",Vector3(-0.166,0.24,-0.065))
@@ -334,7 +348,7 @@ func _part(parent: Node3D,label: String,boxes: Array) -> void:
 			_box(Vector3(0,0,0),Vector3(0.112,0.085,0.13),JACKET_DARK),
 			_box(Vector3(0,-0.04,0),Vector3(0.115,0.04,0.135),JACKET_LIGHT)]
 	boxes = _distress_clothing(parent,label,boxes)
-	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Jaw","Mutation","Claws","ClothFlap","Fingers","Eyelid"]:
+	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Jaw","Mutation","Claws","ClothFlap","Fingers","Eyelid","Brow","Cheek"]:
 		var worn: Array = []
 		for source: Array in boxes:
 			var spec := source.duplicate()
@@ -495,6 +509,34 @@ func _update_eyelids(state: String,alert: String,clock: float,delta: float,downe
 		var target := clampf(lerpf(base+asymmetry,1.0,blink),0.03,1.0)
 		eyelid_closure[i] = lerpf(eyelid_closure[i],target,1.0-exp(-maxf(delta,0.0)*42.0))
 		(eyelids[i].get_parent() as Node3D).scale.y = maxf(0.03,eyelid_closure[i])
+
+# Small facial joint displacements approximate expression without deforming
+# the eye sockets, changing AI, or allocating per-frame geometry.
+func _update_face_tension(state: String,alert: String,delta: float,downed: bool,windup: float,strike: float,recoil: float) -> void:
+	var intensity: float = FACIAL_INTENSITY[infected_kind]
+	var target := 0.12
+	if alert=="confirm":
+		target = -0.42
+	elif alert=="investigate":
+		target = -0.18
+	elif alert=="chase":
+		target = 0.48
+	if state=="attack":
+		target = lerpf(0.18,1.0,maxf(windup*0.65,strike))
+	elif state=="hurt":
+		target = lerpf(0.12,0.90,recoil)
+	if downed:
+		target = 0.0
+	var dominant := 0 if appearance_variant%2==0 else 1
+	for i in range(2):
+		var side := -1.0 if i==0 else 1.0
+		var asym := 1.0 if i==dominant else 0.73
+		var value := target*intensity*(asym if target>0.0 else 1.0)
+		face_tension[i] = lerpf(face_tension[i],value,1.0-exp(-maxf(delta,0.0)*24.0))
+		var tension := face_tension[i]
+		brows[i].rotation.z = side*clampf(tension*0.23,-0.12,0.23)
+		brows[i].position = brow_rest[i]+Vector3(0,-tension*0.005,0)
+		cheeks[i].position = cheek_rest[i]+Vector3(-side*maxf(tension,0.0)*0.003,maxf(tension,0.0)*0.006,maxf(tension,0.0)*0.003)
 
 # Anticipate heading changes with a separate cervical joint and damped spring.
 func _update_neck_pose(state: String,alert: String,clock: float,delta: float,downed: bool) -> void:
@@ -1210,6 +1252,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var jaw_limit := 0.72 if special else 0.62
 	jaw.rotation.x = lerpf(jaw.rotation.x,clampf(opening,0.0,jaw_limit),blend)
 	_update_eyelids(state,alert,clock,delta,downed,windup,strike,recoil)
+	_update_face_tension(state,alert,delta,downed,windup,strike,recoil)
 	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65-rise_kneel*0.13,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55-terrain_lean*0.45+Vector3(0,waist_motion.y*0.35,load_balance*0.028),blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0

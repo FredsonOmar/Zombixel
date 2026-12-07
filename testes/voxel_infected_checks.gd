@@ -61,7 +61,7 @@ func _run() -> void:
 		var rig = enemy.voxel_visual
 		check(rig != null and rig.visible and not enemy.sprite.visible,kind+" campaign model replaces sprite")
 		check(rig.infected_kind==kind and not rig.torso.has_node("Harness") and not rig.torso.has_node("PackPivot") and not rig.head.has_node("FaceAndCap"),kind+" has distinct civilian geometry")
-		check(rig.enemy_meshes.size()==(23 if kind=="special" else 21)+int(rig.appearance_variant==2),kind+" expected mesh count")
+		check(rig.enemy_meshes.size()==(27 if kind=="special" else 25)+int(rig.appearance_variant==2),kind+" expected mesh count")
 		check(enemy.get_node("AwarenessFeedback")==enemy.status,kind+" existing gameplay feedback retained")
 		rig.apply_infected_pose("walk",0.25,0.0,1.0)
 		check(absf(rig.shoulders[0].rotation.x-rig.shoulders[1].rotation.x)>0.08,kind+" asymmetric arms")
@@ -427,7 +427,7 @@ func _run() -> void:
 			for surface in range(jacket.mesh.get_surface_count()):
 				geometry.append(jacket.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX])
 			shapes[hash(geometry)] = true
-			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(23 if kind=="special" else 21)+int(rig.appearance_variant==2)
+			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(27 if kind=="special" else 25)+int(rig.appearance_variant==2)
 			for sample in range(12):
 				rig.apply_infected_pose("walk",float(sample)/12.0,0.0,1.0)
 				contact_ok = contact_ok and absf(lowest_mesh(rig))<0.012
@@ -521,7 +521,7 @@ func _run() -> void:
 					if v.z< -0.129 and absf(v.y-0.168)<0.006 and v.x< -0.025:
 						repair = true
 		check(repair,kind+" raised repair stitches integrated into jacket mesh")
-		check(model.enemy_meshes.size()==(23 if kind=="special" else 21)+int(model.appearance_variant==2),kind+" damaged clothing preserves mesh node count")
+		check(model.enemy_meshes.size()==(27 if kind=="special" else 25)+int(model.appearance_variant==2),kind+" damaged clothing preserves mesh node count")
 	# Exercise actual face geometry and replicated alert state.
 	for kind: String in kinds:
 		var enemy := make_enemy(group,kind,"expression-"+kind)
@@ -1289,5 +1289,41 @@ func _run() -> void:
 		check(minf(lid_rig.eyelid_closure[0],lid_rig.eyelid_closure[1])>0.89,kind+" downed pose closes eyelids")
 		print("BLINK BENCHMARK ",JSON.stringify({"kind":kind,"blinks_36s":blink_times.size(),"shortest_s":shortest,"longest_s":longest,"peak_closure":peak,"idle_closure":idle_closure}))
 	check(idle_lids.runner<idle_lids.walker and idle_lids.walker<idle_lids.crawler and idle_lids.crawler<idle_lids.special,"species have distinct resting eye apertures")
+	# Validate actual facial geometry and the attack-driven expression layer.
+	var expression_peaks := {}
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"facial-"+kind)
+		var face_rig = enemy.voxel_visual
+		enemy.position = Vector3(100,0,100)
+		var origin: Vector3 = enemy.position
+		face_rig.apply_infected_pose("idle",0.0,0.0,1.0,false,"confirm")
+		var raised_y: float = face_rig.brows[0].position.y
+		var raised_rotation: float = face_rig.brows[0].rotation.z
+		check(raised_y>face_rig.brow_rest[0].y and raised_rotation>0.04,kind+" confirmation raises inner eyebrow")
+		var peak_phase: float = 1.0-0.12/face_rig.ATTACK_DURATION[kind]-0.06
+		face_rig.apply_infected_pose("attack",peak_phase,0.0,1.0,false,"chase")
+		var max_brow: float = maxf(absf(face_rig.brows[0].rotation.z),absf(face_rig.brows[1].rotation.z))
+		var min_brow: float = minf(absf(face_rig.brows[0].rotation.z),absf(face_rig.brows[1].rotation.z))
+		expression_peaks[kind] = max_brow
+		var inner_left: Vector3 = face_rig.brows[0].transform*Vector3(0.03,0,0)
+		var outer_left: Vector3 = face_rig.brows[0].transform*Vector3(-0.03,0,0)
+		check(max_brow>0.14 and max_brow<=0.231 and max_brow-min_brow>0.03 and inner_left.y<outer_left.y,kind+" strike produces asymmetric inward brow contraction")
+		var cheek_max := 0.0
+		var cheek_ok := true
+		for i in range(2):
+			var cheek_offset: Vector3 = face_rig.cheeks[i].position-face_rig.cheek_rest[i]
+			cheek_max = maxf(cheek_max,cheek_offset.length())
+			var mesh_part: MeshInstance3D = face_rig.cheeks[i].get_node("Cheek")
+			var brow_part: MeshInstance3D = face_rig.brows[i].get_node("Brow")
+			var extent: AABB = face_rig.cheeks[i].transform*mesh_part.transform*mesh_part.mesh.get_aabb()
+			cheek_ok = cheek_ok and cheek_offset.y>0.002 and cheek_offset.length()<0.008 and extent.end.z<0.164 and face_rig.enemy_meshes.has(mesh_part) and face_rig.enemy_meshes.has(brow_part)
+		check(cheek_ok,kind+" cheek volumes contract without covering eyes and remain in hit feedback")
+		var tension_before: float = face_rig.face_tension[0]
+		face_rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0)
+		check(face_rig.face_tension[0]<tension_before and face_rig.face_tension[0]>0.15,kind+" expression relaxes gradually")
+		face_rig.apply_infected_pose("hurt",0.2,0.0,1.0,true)
+		check(absf(face_rig.face_tension[0])<0.001 and face_rig.brows[0].position.distance_to(face_rig.brow_rest[0])<0.001 and enemy.position.is_equal_approx(origin) and absf(lowest_mesh(face_rig)-0.003)<0.008,kind+" downed face relaxes without root displacement")
+		print("FACIAL BENCHMARK ",JSON.stringify({"kind":kind,"brow_peak_deg":rad_to_deg(max_brow),"asymmetry_deg":rad_to_deg(max_brow-min_brow),"cheek_displacement_m":cheek_max}))
+	check(expression_peaks.crawler<expression_peaks.walker and expression_peaks.walker<expression_peaks.runner and expression_peaks.runner<expression_peaks.special,"species have distinct attack expression intensities")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
