@@ -1905,11 +1905,35 @@ func _run() -> void:
 			slope_ok = slope_ok and crowd_rig.crowd_ground_normal.dot(slope_normal)>0.999 and absf(after_y-target)<0.001
 		check(slope_ok and slope_after<slope_before*0.1,crowd_kind+" compact slope support matches physical plane across poses and headings")
 		print("CROWD GROUND ",JSON.stringify({"kind":crowd_kind,"samples":32,"before_mean_m":slope_before/32.0,"after_mean_m":slope_after/32.0}))
+		# On an unchanged ramp pose, reuse the exact result, but invalidate
+		# when the phase, yaw, scale, surface or representation changes.
+		crowd_rig.crowd_ground_enabled = true
+		crowd_rig._set_crowd_pose("idle",0.0,0.0,1.0)
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		var support_reuses_before: int = crowd_rig.crowd_ground_reuses
+		var support_queries_before: int = crowd_rig.crowd_ground_queries
+		var support_writes_before: int = crowd_rig.crowd_ground_adjustments
+		var support_y: float = crowd_rig.crowd_proxy.position.y
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(crowd_rig.crowd_ground_reuses==support_reuses_before+1 and crowd_rig.crowd_ground_queries==support_queries_before and crowd_rig.crowd_ground_adjustments==support_writes_before and is_equal_approx(support_y,crowd_rig.crowd_proxy.position.y),crowd_kind+" unchanged ground support avoids scan and height write")
+		var cache_ok := true
+		for change in range(3):
+			var before_queries: int = crowd_rig.crowd_ground_queries
+			match change:
+				0: crowd_rig._set_crowd_pose("walk",0.4,0.0,1.0)
+				1: crowd_rig._set_crowd_pose("walk",0.4,PI*0.5,1.0)
+				2: crowd_rig.scale *= Vector3(1.07,1.02,0.97)
+			crowd_rig._update_crowd_ground(1.0/60.0)
+			var current_mesh: ArrayMesh = crowd_rig._crowd_mesh(crowd_rig.crowd_frame)
+			cache_ok = cache_ok and crowd_rig.crowd_ground_queries==before_queries+1 and absf(crowd_rig.crowd_proxy.position.y-crowd_rig._crowd_ground_height(current_mesh,slope_normal))<0.00001
+		crowd_rig.scale /= Vector3(1.07,1.02,0.97)
+		check(cache_ok,crowd_kind+" support cache invalidates for phase yaw and scale")
 		crowd_enemy.position = Vector3(15,0,0)
 		crowd_rig._update_crowd_ground(1.0/60.0)
 		var flat_mesh: ArrayMesh = crowd_rig._crowd_mesh(crowd_rig.crowd_frame)
 		check(crowd_rig.crowd_ground_normal.is_equal_approx(Vector3.UP) and absf(crowd_rig.crowd_proxy.position.y+flat_mesh.get_aabb().position.y-0.003)<0.00001,crowd_kind+" compact support clears slope on flat ground")
 		crowd_rig._restore_crowd_rig()
+		crowd_rig.crowd_ground_enabled = false
 		crowd_enemy.position = middle
 		var saved_collision_layer := crowd_enemy.collision_layer
 		var saved_collision_mask := crowd_enemy.collision_mask

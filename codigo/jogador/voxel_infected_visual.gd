@@ -146,6 +146,13 @@ var crowd_frame := -1
 # Experimental planar grounding for compact meshes. No collision changes.
 var crowd_ground_enabled := false
 var crowd_ground_pruned := true
+var crowd_ground_reuse_enabled := true
+var crowd_ground_cache_frame := -1
+var crowd_ground_cache_basis := Basis.IDENTITY
+var crowd_ground_cache_root_basis := Basis.IDENTITY
+var crowd_ground_cache_normal := Vector3.UP
+var crowd_ground_cache_height := 0.0
+var crowd_ground_reuses := 0
 var crowd_ground_point_visits := 0
 var crowd_ground_queries := 0
 const CROWD_SUPPORT_SLOPE_LIMIT := 0.75
@@ -786,6 +793,7 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,schedule
 		crowd_heading_state = ""
 		crowd_ground_elapsed = 1.0
 		crowd_ground_normal = Vector3.UP
+		crowd_ground_cache_frame = -1
 		smoothing_active = false
 		reset_terrain_contact()
 		_reset_palm_contact()
@@ -809,7 +817,10 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,schedule
 			crowd_proxy.mesh = pose_mesh
 			crowd_mesh_swaps += 1
 		var height := -pose_mesh.get_aabb().position.y+0.003
-		if crowd_combined_transform:
+		if crowd_ground_enabled and crowd_ground_reuse_enabled:
+			# Grounding writes the final height after heading has settled.
+			pass
+		elif crowd_combined_transform:
 			height_changed = crowd_proxy.position.y!=height
 			pending_height = height
 			if not height_changed:
@@ -897,8 +908,22 @@ func _update_crowd_ground(delta: float) -> void:
 		crowd_ground_samples += 1
 		if not hit.is_empty() and absf(float(hit.position.y)-origin.y)<0.045 and Vector3(hit.normal).y>=0.85:
 			crowd_ground_normal = hit.normal
-	var mesh := _crowd_mesh(crowd_frame)
-	var height := _crowd_ground_height(mesh,crowd_ground_normal)
+	var height := 0.0
+	if crowd_ground_reuse_enabled:
+		var proxy_basis := crowd_proxy.global_basis
+		var root_basis := global_basis
+		if crowd_ground_cache_frame==crowd_frame and crowd_ground_cache_normal==crowd_ground_normal and crowd_ground_cache_basis==proxy_basis and crowd_ground_cache_root_basis==root_basis:
+			height = crowd_ground_cache_height
+			crowd_ground_reuses += 1
+		else:
+			height = _crowd_ground_height(_crowd_mesh(crowd_frame),crowd_ground_normal)
+			crowd_ground_cache_frame = crowd_frame
+			crowd_ground_cache_basis = proxy_basis
+			crowd_ground_cache_root_basis = root_basis
+			crowd_ground_cache_normal = crowd_ground_normal
+			crowd_ground_cache_height = height
+	else:
+		height = _crowd_ground_height(_crowd_mesh(crowd_frame),crowd_ground_normal)
 	if absf(crowd_proxy.position.y-height)>0.00001:
 		crowd_proxy.position.y = height
 		crowd_ground_adjustments += 1

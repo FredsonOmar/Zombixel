@@ -520,3 +520,18 @@ ABBA em quatro processos, 500 atores, Forward+ RX6600, 30+240 ticks, sombras, pe
 | Integral A2 | 4,47 | 16,455 | 170,383 |
 
 Médias: 170,38->35,40 pontos/consulta (-79,2%); custo total dos proxies 15,600->13,653 ms/tick (-12,5% observado); FPS 4,76->5,36, sem prova causal de ganho global com apenas 30 quadros medidos por rodada e variação de carga. 120659 consultas de suporte e 17391 raycasts em cada execução, 138183 invariantes sem falhas em cada rodada (552732 no total); 156 demissões auditadas por rodada, erro máximo de apoio 0,000168 mm em todos os modos no plano ideal. A poda não resolve o custo restante de sondagens, consultas repetidas nem escritas de altura. Logs motion_support_all_*.log e motion_support_pruned_*.log; testes em .godot/horde_validation/20261207-174814-340. Próximo foco: evitar recalcular suporte quando fase e orientação não mudam, e reduzir sondagens usando normal de contato física válida ou amostragem seletiva. Sem validação de degraus, VAT combinado, campanha real, regressão integral ou inspeção visual nesta etapa.
+
+
+### Apoio planar V3 — reaproveitamento temporal exato
+
+Cache por rig da última altura calculada, indexado pela fase e pelas bases globais do proxy e da raiz e pela normal amostrada. Assume aparência e malhas imutáveis durante a vida do ator, como no catálogo atual. Invalida ao entrar na representação compacta; sem aproximação angular. A altura final é escrita após o ajuste de yaw, evitando a escrita intermediária da altura horizontal em trocas de fase. Mantida tolerância de escrita de 0,00001 unidade local. --motion-ground-proxy ativa V3; --motion-ground-no-reuse seleciona V2. O apoio em rampas permanece desativado por padrão na campanha. Oito novos testes de cache/invalidacao (fase, yaw, escala) e testes anteriores de rampa/retorno ao plano: 791 infectados + 25 MultiMesh aprovados.
+
+ABBA, 500 atores, Forward+ RX6600, 30+240 ticks, sombras, perfil e auditoria ativos:
+| Modo | FPS | Proxy ms/tick | Consultas |
+|---|---:|---:|---:|
+| V2 A1 | 4,539 | 14,505 | 120659 |
+| V3 B1 | 4,932 | 14,888 | 66844 |
+| V3 B2 | 5,142 | 12,178 | 66844 |
+| V2 A2 | 5,384 | 15,364 | 120659 |
+
+Médias 14,934->13,533 ms/tick (-9,4% observado), FPS 4,962->5,037 (inconclusivo); 53815 consultas evitadas (-44,6%) por execução, cerca de 2,37 milhões de visitas em vez de 4,27 milhões. Raycasts ainda 17391, escritas finais ~65950 (não inclui escritas intermediárias evitadas). 138183 invariantes sem falhas por rodada; 156 demissões auditadas por execução, erro máximo V3 0,001576 mm no plano ideal. Somente 30 quadros por rodada, carga externa variável. Teste adicional com VAT V3 + apoio V3: 170302 invariantes sem falhas, 34 auditorias pós-renderização, 48 lotes, 5,451 FPS, mesmos 53815 reaproveitamentos e erro máximo 0,001576 mm. Não confirma precisão de cada slot GPU nem ganho de FPS causal. Total 723034 invariantes nas cinco rodadas. Logs motion_support_cache_scan_*.log, motion_support_cache_reuse_*.log e motion_support_cache_vat.log; testes .godot/horde_validation/20261207-175141-940. Captura horde_500_motion_vat_fast.png gerada, não inspecionada. Próximo foco: reduzir sondagens físicas e custo de suporte em movimento, com verificação de normal física válida e limites de cache em descontinuidades. Degraus, campanha real, regressão integral e validação visual temporal pendentes.

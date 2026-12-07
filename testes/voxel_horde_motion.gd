@@ -34,6 +34,7 @@ var fast_preparation := false
 var combined_proxy := false
 var ground_proxy := false
 var ground_pruned := true
+var ground_reuse := true
 var demotion_ground_error := 0.0
 var demotion_ground_max := 0.0
 var demotion_ground_count := 0
@@ -60,6 +61,7 @@ func _ready() -> void:
 	combined_proxy = OS.get_cmdline_user_args().has("--motion-combined-proxy")
 	ground_proxy = OS.get_cmdline_user_args().has("--motion-ground-proxy")
 	ground_pruned = not OS.get_cmdline_user_args().has("--motion-ground-all-points")
+	ground_reuse = not OS.get_cmdline_user_args().has("--motion-ground-no-reuse")
 	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
 	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
@@ -217,6 +219,8 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.crowd_combined_transform = combined_proxy
 		enemy.voxel_visual.crowd_ground_enabled = ground_proxy
 		enemy.voxel_visual.crowd_ground_pruned = ground_pruned
+		enemy.voxel_visual.crowd_ground_reuse_enabled = ground_reuse
+		enemy.voxel_visual.crowd_ground_reuses = 0
 		enemy.voxel_visual.crowd_ground_point_visits = 0
 		enemy.voxel_visual.crowd_ground_queries = 0
 		enemy.voxel_visual.crowd_ground_samples = 0
@@ -368,6 +372,11 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	result["combined_proxy"] = combined_proxy
 	result["ground_proxy"] = ground_proxy
 	result["ground_pruned"] = ground_pruned
+	result["ground_reuse"] = ground_reuse
+	var support_reuses := 0
+	for enemy in moving_actors:
+		support_reuses += int(enemy.voxel_visual.crowd_ground_reuses)
+	result["ground_reuses"] = support_reuses
 	var point_visits := 0
 	var ground_queries := 0
 	for enemy in moving_actors:
