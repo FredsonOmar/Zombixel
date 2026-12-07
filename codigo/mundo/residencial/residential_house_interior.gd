@@ -129,9 +129,9 @@ static func build(house: Node3D) -> Node3D:
 	# Set posts on the slab rather than over the void; the lower landing keeps
 	# its separate rail at its own elevation.
 	var upper_guard: Node3D = group(upper, "StairwellGuard")
-	rail(upper_guard, at(7.08,UPPER_Y+0.95,5.65), at(7.08,UPPER_Y+0.95,10.43), metal, trim)
-	rail(upper_guard, at(4.42,UPPER_Y+0.95,5.52), at(5.74,UPPER_Y+0.95,5.52), metal, trim)
-	rail(upper_guard, at(4.42,UPPER_Y+0.95,10.43), at(7.08,UPPER_Y+0.95,10.43), metal, trim)
+	guard_span(upper_guard, at(7.08,UPPER_Y+0.95,5.65), at(7.08,UPPER_Y+0.95,10.43), metal, trim)
+	guard_span(upper_guard, at(4.42,UPPER_Y+0.95,5.52), at(5.74,UPPER_Y+0.95,5.52), metal, trim)
+	guard_span(upper_guard, at(4.42,UPPER_Y+0.95,10.43), at(7.08,UPPER_Y+0.95,10.43), metal, trim)
 	interior.set_meta("plan", "residential-interior-plan-01/proposal-v3.json")
 	interior.set_meta("stair_collision", "Convex inclined support under authored treads; capsule traversal tested separately")
 	return interior
@@ -310,6 +310,13 @@ static func solid_support_mesh(points: PackedVector3Array) -> ArrayMesh:
 			tool.add_vertex(point)
 	tool.generate_tangents()
 	return tool.commit()
+
+# The upper guards are horizontal. A visible continuous metal crossbar
+# prevents the short gameplay capsule from passing between the posts.
+static func guard_span(parent: Node3D, a: Vector3, b: Vector3, metal: Material, timber: Material) -> void:
+	rail(parent, a, b, metal, timber)
+	var span: Vector3 = (b - a).abs()
+	box(parent, "GuardCrossbar", Vector3(maxf(span.x, 0.035), 0.055, maxf(span.z, 0.035)), (a + b) * 0.5 - Vector3.UP * 0.50, metal)
 
 static func rail(parent: Node3D, a: Vector3, b: Vector3, metal: Material, timber: Material) -> void:
 	var length: float = a.distance_to(b)

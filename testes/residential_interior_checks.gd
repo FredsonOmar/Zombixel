@@ -97,6 +97,38 @@ func run() -> void:
 	await physics_frame
 	var entered_workshop: bool = await walk(actor, point(7.5, 0, 12.4), 150)
 	check(entered_workshop and actor.position.z > 3.25, "native capsule passes from house corridor into workshop with bench out of the route")
+	# Use the actual isometric actor capsule dimensions for the door network.
+	capsule.radius = 0.24
+	capsule.height = 0.80
+	for route: Array in [
+		["kitchen / living", 0.30, Vector2(1.45, 3.55), Vector2(1.45, 5.0)],
+		["kitchen / dining", 0.30, Vector2(4.75, 2.15), Vector2(6.55, 2.15)],
+		["dining / hall", 0.30, Vector2(6.85, 3.65), Vector2(6.85, 5.0)],
+		["ground bathroom", 0.30, Vector2(7.5, 6.65), Vector2(9.3, 6.65)],
+		["laundry", 0.30, Vector2(7.5, 8.45), Vector2(9.3, 8.45)],
+		["bedroom two", 3.22, Vector2(5.2, 2.85), Vector2(3.0, 2.85)],
+		["bedroom three", 3.22, Vector2(5.2, 2.85), Vector2(7.5, 2.85)],
+		["main bedroom", 3.22, Vector2(5.0, 5.05), Vector2(3.2, 5.05)],
+		["upper bathroom", 3.22, Vector2(7.5, 6.65), Vector2(9.3, 6.65)],
+		["linen room", 3.22, Vector2(7.5, 10.25), Vector2(9.3, 10.25)],
+	]:
+		var a: Vector2 = route[2]
+		var b: Vector2 = route[3]
+		var floor_y: float = route[1]
+		actor.position = point(a.x, floor_y + 0.42, a.y)
+		actor.velocity = Vector3.ZERO
+		await physics_frame
+		var outbound: bool = await walk(actor, point(b.x, 0, b.y), 100)
+		check(outbound and absf(actor.position.y - floor_y - 0.4) < 0.08, "%s: capsule enters room" % route[0])
+		var inbound: bool = await walk(actor, point(a.x, 0, a.y), 100)
+		check(inbound and absf(actor.position.y - floor_y - 0.4) < 0.08, "%s: capsule returns to origin" % route[0])
+	# A short actor must not squeeze between the upper guard posts.
+	var guard_depth: float = 5.65 + (10.43 - 5.65) * 4.5 / 9.0
+	actor.position = point(7.50, 3.64, guard_depth)
+	actor.velocity = Vector3.ZERO
+	await physics_frame
+	var crossed_guard: bool = await walk(actor, point(6.55, 0, guard_depth), 100)
+	check(not crossed_guard and actor.position.x > point(7.08, 0, guard_depth).x and actor.position.y > 3.55, "short capsule is stopped by stairwell guard before falling")
 	actor.free()
 	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "interior does not replace campaign entry or player controller")
 	var hoop: Node3D = house.get_node("GarageBasketballHoop")
