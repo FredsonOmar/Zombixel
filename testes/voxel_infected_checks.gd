@@ -258,5 +258,68 @@ func _run() -> void:
 		enemy.position.y = 0.8
 		rig._update_infected_contact(1.0/60.0,"walk",false)
 		check(not rig.contact_valid.has(true),kind+" airborne replica does not plant feet")
+	# Inertia is presentation only and uses the replicated velocity on clients.
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"inertia-"+kind)
+		var rig = enemy.voxel_visual
+		enemy.position = Vector3(20,0,0)
+		rig.apply_infected_pose("idle",0.0,0.0,1.0)
+		var rest_torso: float = rig.torso.rotation.x
+		var rest_head: float = rig.head.rotation.x
+		rig._sample_infected_motion("idle",0.0,1.0/60.0,false)
+		enemy.velocity = Vector3(0,0,3.6)
+		for tick in range(12):
+			rig._sample_infected_motion("walk",0.0,1.0/60.0,false)
+		check(rig.inertia_angles.x>0.015,kind+" forward acceleration drives inertia")
+		rig.apply_infected_pose("idle",0.0,0.0,1.0)
+		check(rig.torso.rotation.x>rest_torso+0.01 and rig.head.rotation.x<rest_head-0.005,kind+" torso leans and head compensates")
+		for tick in range(120):
+			rig._sample_infected_motion("walk",0.0,1.0/60.0,false)
+		enemy.velocity = Vector3.ZERO
+		for tick in range(15):
+			rig._sample_infected_motion("idle",0.0,1.0/60.0,false)
+		check(rig.inertia_angles.x< -0.015,kind+" braking reverses lean")
+		for tick in range(180):
+			rig._sample_infected_motion("idle",0.0,1.0/60.0,false)
+		check(rig.inertia_angles.length()<0.001,kind+" settles at rest")
+		rig.previous_yaw = PI-0.01
+		rig._update_infected_inertia(Vector3.ZERO,-PI+0.01,1.0/60.0)
+		check(absf(rig.inertia_angles.y)<0.002,kind+" turn uses shortest angular path")
+		rig.reset_secondary_motion()
+		rig._sample_infected_motion("idle",0.0,1.0/60.0,false)
+		for tick in range(15):
+			var yaw := float(tick)*0.08
+			enemy.velocity = Vector3(sin(yaw),0,cos(yaw))*3.6
+			rig._sample_infected_motion("walk",yaw,1.0/60.0,false)
+		check(absf(rig.inertia_angles.z)>0.015 and rig.inertia_angles.length()<0.28,kind+" turns lean within safe bounds")
+		check(enemy.position.is_equal_approx(Vector3(20,0,0)),kind+" inertia never changes gameplay position")
+		enemy.position.x += 2.0
+		rig._sample_infected_motion("walk",0.0,1.0/60.0,false)
+		check(rig.inertia_angles==Vector3.ZERO and rig.filtered_velocity==Vector3.ZERO,kind+" teleport clears motion history")
+		for tick in range(12):
+			rig._sample_infected_motion("walk",0.0,1.0/60.0,false)
+		rig._sample_infected_motion("attack",0.0,1.0/60.0,false)
+		check(rig.inertia_angles==Vector3.ZERO and not rig.motion_initialized,kind+" attack resets locomotion inertia")
+		rig._sample_infected_motion("hurt",0.0,1.0/60.0,true)
+		check(not rig.motion_initialized and rig.inertia_velocity==Vector3.ZERO,kind+" knockdown clears inertia")
+		# The authoritative actor uses measured displacement, even with an unrelated velocity.
+		enemy.set_physics_process(true)
+		enemy.velocity = Vector3.ZERO
+		rig._sample_infected_motion("idle",0.0,1.0/60.0,false)
+		for tick in range(12):
+			enemy.position.z += 0.06
+			rig._sample_infected_motion("walk",0.0,1.0/60.0,false)
+		enemy.set_physics_process(false)
+		check(rig.inertia_angles.x>0.015 and rig.filtered_velocity.z>2.0,kind+" host samples actual displacement")
+		# Actual codec packet supplies velocity; no fake per-tick displacement on the replica.
+		var remote := make_enemy(group,kind,"inertia-remote-"+kind)
+		var remote_rig = remote.voxel_visual
+		enemy.velocity = Vector3(0,0,3.6)
+		enemy.sprite.play("walk_south")
+		Codec.apply_enemy_snapshot(remote,Codec.enemy_snapshot(enemy))
+		remote_rig._sample_infected_motion("walk",0.0,1.0/60.0,false)
+		for tick in range(12):
+			remote_rig._sample_infected_motion("walk",0.0,1.0/60.0,false)
+		check(remote_rig.inertia_angles.x>0.015 and absf(remote_rig.filtered_velocity.z-rig.filtered_velocity.z)<0.001,kind+" replicated motion stays smooth between packets")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

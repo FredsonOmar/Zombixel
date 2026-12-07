@@ -108,10 +108,48 @@ func _physics_process(delta: float) -> void:
 	if state == "attack":
 		var duration: float = ATTACK_DURATION[infected_kind]
 		phase = clampf(1.0-actor.attack_time/duration,0.0,1.0)
+	_sample_infected_motion(state,yaw,delta,downed)
 	apply_infected_pose(state,phase,yaw,delta,downed)
 	_update_infected_contact(delta,state,downed)
 	# Preserve the authoritative hit feedback without duplicating sprite art.
 	set_hit_flash(sprite.modulate.r>0.95 and sprite.modulate.g<0.7)
+
+func _sample_infected_motion(state: String,yaw: float,delta: float,downed: bool) -> void:
+	var position := actor.global_position
+	var displacement := position-last_actor_position
+	# Snapshot clients move in discrete packets, not every physics tick.
+	# Use their existing replicated velocity to avoid a false acceleration spike.
+	var reset := not motion_initialized or downed or state in ["attack","hurt"] or displacement.length()>0.75
+	last_actor_position = position
+	if reset:
+		reset_secondary_motion()
+		previous_yaw = yaw
+		motion_initialized = not downed and state not in ["attack","hurt"]
+		return
+	var sample := displacement/maxf(delta,0.0001) if actor.is_physics_processing() else actor.velocity
+	if not actor.is_physics_processing() and state=="idle":
+		sample = Vector3.ZERO
+	_update_infected_inertia(sample,yaw,delta)
+
+func _update_infected_inertia(sample: Vector3,yaw: float,delta: float) -> void:
+	var dt := clampf(delta,0.0001,0.25)
+	var previous := filtered_velocity
+	filtered_velocity = filtered_velocity.lerp(Vector3(sample.x,0,sample.z).limit_length(12.0),1.0-exp(-dt*9.0))
+	var acceleration := (filtered_velocity-previous)/dt
+	var local_accel := Basis(Vector3.UP,yaw).inverse()*acceleration
+	var speed := filtered_velocity.length()
+	var turn := clampf(wrapf(yaw-previous_yaw,-PI,PI)/dt,-7.0,7.0)
+	previous_yaw = yaw
+	# Heavy special settles more slowly; crawler remains low to its support hands.
+	var gain := 1.15 if infected_kind=="runner" else 1.3 if infected_kind=="special" else 0.45 if infected_kind=="crawler" else 1.0
+	var frequency := 8.5 if infected_kind=="special" else 15.0 if infected_kind=="runner" else 12.0
+	var target := Vector3(
+		clampf(local_accel.z*0.015*gain,-0.17,0.17),
+		clampf(-turn*0.016*gain,-0.11,0.11),
+		clampf((-local_accel.x*0.013-turn*speed*0.007)*gain,-0.18,0.18))
+	var result := _spring(inertia_angles,inertia_velocity,target,frequency,dt)
+	inertia_angles = result[0]
+	inertia_velocity = result[1]
 
 func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 	if downed or collapse_progress > 0.0 or state not in ["idle","walk","run","crouch_walk"]:
@@ -287,8 +325,9 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var gait_pitch := stagger*(0.025 if runner else 0.075 if special else 0.045)*(1.0 if moving else 0.0)
 	var torso_pitch := lerpf((0.05 if crawler else lean)+attack_lean+gait_pitch,0.08,collapse)+0.20*brace
 	var weight_shift := sway*sway_scale*(1.0-collapse)
-	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift),blend)
-	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6),blend)
+	var inertial := inertia_angles*(1.0-collapse) if not downed and state not in ["attack","hurt"] else Vector3.ZERO
+	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift)+inertial,blend)
+	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)-inertial*0.55,blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
 		var limping := infected_kind == "walker" and side == lead
@@ -310,6 +349,9 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 			arm = -1.10-0.52*gait
 			elbow = -0.35-0.48*maxf(0.0,gait)
 		var spread := 0.28 if special else 0.15
+		# Arms lag the torso slightly and open on turns to suggest balance.
+		arm -= inertial.x*0.30
+		spread += absf(inertial.z)*0.28
 		if attacking:
 			var primary := side == lead or special
 			var pull := 0.35 if crawler else 0.28 if primary else -0.12
