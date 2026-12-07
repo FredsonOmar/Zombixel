@@ -36,7 +36,7 @@ def descobrir_testes(raiz):
         fonte = caminho.read_text(encoding="utf-8")
         protocolo = "cement" if "CEMENT SACK GODOT:" in fonte else "masonry" if "GODOT MASONRY IMPORT FAILURES:" in fonte else "json" if "RESULT " in fonte else "checks"
         suites.append({"nome": caminho.stem, "script": relativo, "protocolo": protocolo,
-                       "grafico": caminho.stem == "prototype_checks", "argumentos": [],
+                       "grafico": caminho.stem in ("prototype_checks", "voxel_crowd_batch_checks"), "argumentos": [],
                        "tipo": "recursos" if caminho.stem in ("cement_sack_godot_checks", "masonry_godot_checks", "realistic_site_checks", "site_dressing_checks") else "gameplay", "motor": "godot"})
         if caminho.stem == "cart_physics_checks":
             suites.append({**suites[-1], "nome": "cart_physics_checks_loaded", "argumentos": ["--loaded"]})
@@ -85,7 +85,10 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
                     comando = comando_blender(executavel, suite["script"])
                 else:
                     comando = [str(godot), "--path", str(copia), "--fixed-fps", "60", "--audio-driver", "Dummy"]
-                    if not suite["grafico"]:
+                    if suite["nome"] == "voxel_crowd_batch_checks":
+                        # MultiMesh buffer readback requires a real renderer.
+                        comando += ["--rendering-method", "forward_plus", "--resolution", "640x360"]
+                    elif not suite["grafico"]:
                         comando.append("--headless")
                     comando += ["--script", "res://" + suite["script"], "--log-file", str(resultados / (suite["nome"] + "-engine.log"))]
                     if suite["argumentos"]:

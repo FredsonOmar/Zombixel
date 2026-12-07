@@ -36,6 +36,31 @@ class TesteValidacao(unittest.TestCase):
                 self.assertEqual([limit for command, limit in calls if "--import" in command], [1200])
                 self.assertEqual([limit for command, limit in calls if "--script" in command], [240])
 
+    def test_multimesh_usa_renderizador_real(self):
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        calls = []
+        def execute(command, cwd, limit, log):
+            calls.append(list(command))
+            text = "4.7.2.stable\n" if "--version" in command else "" if "--import" in command else 'PASS fixture\nRESULT {"passed":["fixture"],"failed":[]}\n'
+            return {"codigo": 0, "texto": text, "timeout": False, "segundos": 0.01}
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory)
+            (root/"testes").mkdir()
+            for name in ("voxel_crowd_batch_checks", "ordinary_checks"):
+                (root/"testes"/(name+".gd")).write_text("extends SceneTree\n# RESULT ", encoding="utf-8")
+            with patch.object(runner, "executar_processo", side_effect=execute):
+                code, report = runner.executar_regressao(root, "fixture-godot.exe")
+            self.assertEqual(code, 0, report)
+            batch = next(c for c in calls if "res://testes/voxel_crowd_batch_checks.gd" in c)
+            ordinary = next(c for c in calls if "res://testes/ordinary_checks.gd" in c)
+            self.assertNotIn("--headless", batch)
+            self.assertEqual(batch[batch.index("--rendering-method")+1], "forward_plus")
+            self.assertIn("--headless", ordinary)
+
     def test_marcador_e_contagem_reais_sao_obrigatorios(self):
         caminho = Path(__file__).with_name("run.py")
         self.assertTrue(caminho.is_file(), "Runner ainda não implementado")
