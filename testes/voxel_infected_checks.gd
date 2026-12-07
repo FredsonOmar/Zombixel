@@ -983,5 +983,48 @@ func _run() -> void:
 		loaded.apply_infected_pose("hurt",0.2,0.0,1.0,true,"chase",0.0)
 		check(loaded.landing_compression==0.0 and loaded.load_balance==0.0 and absf(lowest_mesh(loaded)-0.003)<0.008,kind+" collapse clears stance compression")
 		check(enemy.position.is_equal_approx(Vector3(100,0,100)),kind+" weight transfer does not move physical actor")
+	# Compare rolling boots with the flat-contact reference at the same phase.
+	for kind: String in ["walker","runner","special"]:
+		var enemy := make_enemy(group,kind,"ankle-roll-"+kind)
+		var control := make_enemy(group,kind,"ankle-roll-"+kind)
+		enemy.position = Vector3(100,0,100)
+		control.position = enemy.position
+		var rolling = enemy.voxel_visual
+		var flat = control.voxel_visual
+		rolling.adaptive_stride = true
+		flat.adaptive_stride = true
+		var heel_max := 0.0
+		var toe_max := 0.0
+		var edge_error := 0.0
+		var lowest_boot := INF
+		var samples := 0
+		var lengths := true
+		for tick in range(120):
+			var phase := float(tick%60)/60.0
+			rolling.apply_infected_pose("walk",phase,0.0,1.0/60.0,false,"idle",0.0)
+			flat.apply_infected_pose("walk",phase,0.0,1.0/60.0,false,"idle",0.0)
+			flat.foot_roll[0] = 0.0
+			flat.foot_roll[1] = 0.0
+			rolling._update_infected_contact(1.0/60.0,"walk",false)
+			flat._update_infected_contact(1.0/60.0,"walk",false)
+			for i in range(2):
+				var foot: Node3D = rolling.feet[i]
+				var angle := -asin(clampf(foot.global_basis.z.normalized().y,-1.0,1.0))
+				heel_max = maxf(heel_max,-angle)
+				toe_max = maxf(toe_max,angle)
+				var rolling_boot: MeshInstance3D = foot.get_node("Boot")
+				lowest_boot = minf(lowest_boot,(rolling_boot.global_transform*rolling_boot.mesh.get_aabb()).position.y)
+				if absf(angle)>0.05:
+					var sole_edge := Vector3(0,-rolling.SOLE_DEPTH,rolling.SOLE_CENTER+signf(angle)*0.12)
+					edge_error = maxf(edge_error,foot.to_global(sole_edge).distance_to(flat.feet[i].to_global(sole_edge)))
+					samples += 1
+				lengths = lengths and absf(foot.position.length()-0.22)<0.001
+		check(heel_max>0.06 and toe_max>0.10 and samples>10,kind+" actual ankle alternates heel strike and toe push")
+		check(lowest_boot>= -0.012 and edge_error<0.006 and lengths,kind+" rolling boot retains support edge and limb length")
+		var start_angle: float = rolling._foot_roll_angle(0.0,0.6)
+		check(absf(rolling._foot_roll_angle(1.0,0.6)-start_angle)<0.00001 and absf(rolling._foot_roll_angle(0.3,0.6))<0.0001,kind+" roll cycle closes smoothly with flat midstance")
+		print("ANKLE BENCHMARK ",JSON.stringify({"kind":kind,"heel_degrees":rad_to_deg(heel_max),"toe_degrees":rad_to_deg(toe_max),"edge_error_m":edge_error,"lowest_boot_m":lowest_boot,"samples":samples}))
+		rolling.apply_infected_pose("attack",0.5,0.0,1.0,false,"chase",0.0)
+		check(rolling.foot_roll==[0.0,0.0] and enemy.position.is_equal_approx(Vector3(100,0,100)),kind+" attack cancels ankle roll without moving actor")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

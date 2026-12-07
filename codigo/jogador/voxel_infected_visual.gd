@@ -18,6 +18,7 @@ var stride_scale := 1.0
 var adaptive_stride := false
 var load_balance := 0.0
 var landing_compression := 0.0
+var foot_roll: Array[float] = [0.0,0.0]
 # World probes inform presentation only; never change collision or root motion.
 var terrain_grade := Vector2.ZERO
 var terrain_step := 0.0
@@ -711,6 +712,20 @@ func _stance_loading(phase: float,stance: float) -> Vector2:
 	var impact := smoothstep(0.0,0.075,p)*(1.0-smoothstep(0.075,0.23,p))
 	return Vector2(load,impact)
 
+# Periodic heel strike, flat support and toe-off. The late swing prepares
+# the heel for the next cycle without discontinuity at phase zero.
+func _foot_roll_angle(phase: float,stance: float) -> float:
+	var p := fposmod(phase,1.0)
+	var heel := 1.0-smoothstep(0.0,0.17,p)
+	heel += smoothstep(0.85,1.0,p)
+	var toe := smoothstep(stance*0.65,stance,p)*(1.0-smoothstep(stance,lerpf(stance,1.0,0.42),p))
+	var heel_angle := 0.23 if infected_kind=="runner" else 0.15 if infected_kind=="walker" else 0.18
+	var toe_angle := 0.34 if infected_kind=="runner" else 0.24 if infected_kind=="walker" else 0.29
+	return toe*toe_angle-heel*heel_angle
+
+func _contact_ankle_pitch(index: int,support: float) -> float:
+	return foot_roll[index]*smoothstep(0.12,0.85,support)
+
 func _contact_pelvis_drop() -> float:
 	return landing_compression
 
@@ -1037,6 +1052,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		var side := -1.0 if i==0 else 1.0
 		var limping := infected_kind == "walker" and side == lead
 		var stance := 0.52 if runner else 0.67 if special else 0.72 if limping else 0.60
+		foot_roll[i] = _foot_roll_angle(cycle+0.5*i,stance)*gait_gain*clampf(stride_scale,0.0,1.0) if weight_enabled else 0.0
 		var stride := _stride(cycle+0.5*i,stance)*gait_gain if moving else Vector2.ZERO
 		var gait := stride.x
 		var amplitude := stride_scale if adaptive_stride and clock>=0.0 else 1.0

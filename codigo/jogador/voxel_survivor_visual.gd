@@ -519,6 +519,14 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 		var sole_local := Vector3(0,-SOLE_DEPTH,SOLE_CENTER)
 		var sole_adjust := -(body_basis*(ankle_basis*sole_local-sole_local)).y
 		at.y += ground_offsets[i]+sole_adjust
+		# Roll about the supporting edge of the boot, not the ankle origin.
+		# Default pitch is zero, so the survivor keeps its original behavior.
+		var pitch := _contact_ankle_pitch(i,support) if contact_valid[i] else 0.0
+		if absf(pitch)>0.0001:
+			var edge := Vector3(0,-SOLE_DEPTH,SOLE_CENTER+signf(pitch)*0.12)
+			var rolled := ankle_basis*Basis(Vector3.RIGHT,pitch)
+			at += body_basis*(ankle_basis*edge-rolled*edge)
+			ankle_basis = rolled
 		targets.append(body.to_local(at))
 		target_bases.append(ankle_basis)
 		contact_targets[i] = at
@@ -540,6 +548,9 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
 	for i in range(2):
 		_solve_leg(i,targets[i],target_bases[i])
+
+func _contact_ankle_pitch(_index: int,_support: float) -> float:
+	return 0.0
 
 func _contact_pelvis_drop() -> float:
 	return 0.0
