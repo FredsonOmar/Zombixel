@@ -12,6 +12,7 @@ var grid: RefCounted
 var tracks: Dictionary={}
 var effects: Array[Dictionary]=[]
 var emitted:=0
+var adaptive_splashes:=true
 
 func advance(dt: float,samples: Array[Dictionary]) -> void:
 	if not is_finite(dt) or dt<=0.0:
@@ -77,6 +78,10 @@ func _emit(point: Vector3,heading: Vector2,s: Dictionary,splash: bool,speed: flo
 	var n: GeometryInstance3D
 	if splash:
 		mat.set_shader_parameter("heading",heading)
+		mat.set_shader_parameter("adaptive_splash",adaptive_splashes)
+		mat.set_shader_parameter("impact_speed",clampf(speed,0.0,6.0))
+		mat.set_shader_parameter("impact_depth",clampf(s.depth,0.008,0.65))
+		mat.set_shader_parameter("current_m_s",Vector2(s.get("flow",Vector2.ZERO)).limit_length(2.0))
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
 		mm.use_custom_data=true
@@ -94,7 +99,7 @@ func _emit(point: Vector3,heading: Vector2,s: Dictionary,splash: bool,speed: flo
 			mm.set_instance_custom_data(j,Color(rng.randf(),rng.randf(),rng.randf(),rng.randf()))
 		var multi:=MultiMeshInstance3D.new()
 		multi.multimesh=mm
-		multi.custom_aabb=AABB(Vector3(-1.3,-0.1,-1.3),Vector3(2.6,1.0,2.6))
+		multi.custom_aabb=AABB(Vector3(-3.0,-0.15,-3.0),Vector3(6.0,1.65,6.0))
 		n=multi
 	else:
 		var mesh:=PlaneMesh.new()
