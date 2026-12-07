@@ -60,8 +60,11 @@ static func build(base: ArrayMesh,patch: Rect2,origin: Vector2,extent: Vector2,r
 			var mid:=add_point(p+Vector2i(1,1),extra,base_count)
 			if fine:
 				# Four nested quads, matching an ordinary uniform fine grid.
-				for quad in [[a,ring[1],ring[7],mid],[ring[1],b,mid,ring[3]],[ring[7],mid,c,ring[5]],[mid,ring[3],ring[5],d]]:
-					indices.append_array(PackedInt32Array([quad[0],quad[1],quad[2],quad[1],quad[3],quad[2]]))
+				var t:=ring[1]
+				var r:=ring[3]
+				var bot:=ring[5]
+				var l:=ring[7]
+				indices.append_array(PackedInt32Array([a,t,l,t,mid,l,t,b,mid,b,r,mid,l,mid,c,mid,bot,c,mid,r,bot,r,d,bot]))
 			else:
 				for i in ring.size(): indices.append_array(PackedInt32Array([ring[i],ring[(i+1)%ring.size()],mid]))
 		indices.append_array(original.slice(row_start+last.x*6,row_start+dims.x*6))

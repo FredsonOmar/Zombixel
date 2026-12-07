@@ -27,6 +27,17 @@ var rain_detail_region:=Rect2i()
 var detail_builds:=0
 var detail_cache_hits:=0
 var rain_detail_retry:=0
+# Separate from planar budget: rain geometry may be active without reflection passes.
+var rain_geometry_budget=preload("res://cenas/prototipos/agua/campaign_flood_render_budget.gd").new()
+var rain_detail_suppressed:=false
+
+func observe_rain_geometry_budget(dt: float) -> void:
+	rain_geometry_budget.observe(dt,rain_detail_active and not chunks.is_empty())
+	var suppress: bool=rain_geometry_budget.enabled and rain_geometry_budget.tier==2
+	if suppress==rain_detail_suppressed: return
+	rain_detail_suppressed=suppress
+	if rain_detail_active and not contact_detail_locked:
+		set_contact_detail(rain_detail_region if not suppress else Rect2i())
 
 # Select a single bounded wet/exposed region. Stable for the storm, rather
 # than following every drop or moving the tessellation every frame.
@@ -41,14 +52,19 @@ func choose_rain_detail() -> Rect2i:
 	for z in range(0,end.y+1,8): zs.append(z)
 	if xs.back()!=end.x: xs.append(end.x)
 	if zs.back()!=end.y: zs.append(end.y)
+	# Summed-area table: each hydraulic cell is examined exactly once.
+	var stride: int=grid.size.x+1
+	var prefix:=PackedInt32Array()
+	prefix.resize(stride*(grid.size.y+1))
+	for z in grid.size.y:
+		var row_sum:=0
+		for x in grid.size.x:
+			var i: int=z*grid.size.x+x
+			if grid.solid[i]==0 and grid.rain_exposed[i]!=0 and grid.water[i]>0.035*grid.AREA: row_sum+=1
+			prefix[(z+1)*stride+x+1]=prefix[z*stride+x+1]+row_sum
 	for z in zs:
 		for x in xs:
-			var score:=0
-			for dz in span.y:
-				for dx in span.x:
-					var i: int=(z+dz)*grid.size.x+x+dx
-					if grid.solid[i]==0 and grid.rain_exposed[i]!=0 and grid.water[i]>0.035*grid.AREA:
-						score+=1
+			var score: int=prefix[(z+span.y)*stride+x+span.x]-prefix[z*stride+x+span.x]-prefix[(z+span.y)*stride+x]+prefix[z*stride+x]
 			if score>best_score:
 				best_score=score
 				best=Rect2i(Vector2i(x,z)*2,span*2)
@@ -60,6 +76,8 @@ func update_rain_detail() -> void:
 		rain_detail_retry=0
 		if rain_detail_active:
 			rain_detail_active=false
+			rain_geometry_budget.reset()
+			rain_detail_suppressed=false
 			rain_detail_region=Rect2i()
 			if not contact_detail_locked: set_contact_detail(Rect2i())
 		return
@@ -72,7 +90,7 @@ func update_rain_detail() -> void:
 		rain_detail_region=choose_rain_detail()
 		rain_detail_active=rain_detail_region.has_area()
 	if rain_detail_active and not contact_detail_locked:
-		set_contact_detail(rain_detail_region)
+		set_contact_detail(rain_detail_region if not rain_detail_suppressed else Rect2i())
 
 func detail_mesh(water: MeshInstance3D,patch: Rect2,region: Rect2i) -> ArrayMesh:
 	var base: ArrayMesh=water.get_meta("base_mesh")
@@ -104,12 +122,12 @@ func set_contact_detail(region: Rect2i) -> void:
 func update_contact_detail() -> void:
 	if not contact_detail_enabled:
 		contact_detail_locked=false
-		set_contact_detail(rain_detail_region if rain_detail_active else Rect2i())
+		set_contact_detail(rain_detail_region if rain_detail_active and not rain_detail_suppressed else Rect2i())
 		return
 	var count: int=water_mat.get_shader_parameter("contact_count")
 	if count==0:
 		contact_detail_locked=false
-		if rain_detail_active: set_contact_detail(rain_detail_region)
+		if rain_detail_active: set_contact_detail(rain_detail_region if not rain_detail_suppressed else Rect2i())
 		return
 	if contact_detail_locked: return
 	var event:=Vector4.ZERO
@@ -411,6 +429,7 @@ func _sync_rain() -> void:
 func _process(dt: float) -> void:
 	super._process(dt)
 	advance_wave_wind(dt)
+	observe_rain_geometry_budget(dt)
 	if not chunks.is_empty(): sync_sky_reflection(get_viewport().get_camera_3d())
 	if automatic_planar:
 		automatic_timer-=dt
