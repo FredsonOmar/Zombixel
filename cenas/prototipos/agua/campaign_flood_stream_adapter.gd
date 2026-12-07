@@ -17,6 +17,47 @@ var tracer_image: Image
 var tracer_texture: ImageTexture
 const CONTACT := preload("res://cenas/prototipos/agua/campaign_flood_contact.gd")
 var contact_fx: Node3D
+const CONTACT_MESH:=preload("res://cenas/prototipos/agua/campaign_flood_contact_mesh.gd")
+var contact_detail_enabled:=true
+var contact_detail_region:=Rect2i()
+var contact_detail_locked:=false
+
+func patch_rect(key: Vector2i) -> Rect2:
+	return Rect2(grid.origin,Vector2(grid.size)*grid.DX).intersection(Rect2(Vector2(key)*grid.layout.CHUNK,Vector2.ONE*grid.layout.CHUNK))
+
+func set_contact_detail(region: Rect2i) -> void:
+	if region==contact_detail_region: return
+	contact_detail_region=region
+	for key in chunks:
+		var water: MeshInstance3D=chunks[key].get_node("FloodSurface")
+		var patch:=patch_rect(key)
+		var base: ArrayMesh=water.get_meta("base_mesh")
+		water.mesh=CONTACT_MESH.build(base,patch,grid.origin,Vector2(grid.size)*grid.DX,region) if region.has_area() else base
+
+func update_contact_detail() -> void:
+	if not contact_detail_enabled:
+		contact_detail_locked=false
+		set_contact_detail(Rect2i())
+		return
+	var count: int=water_mat.get_shader_parameter("contact_count")
+	if count==0:
+		contact_detail_locked=false
+		return
+	if contact_detail_locked: return
+	var event:=Vector4.ZERO
+	var found:=false
+	for i in count:
+		if contact_fx.wave_motion[i].w<=0.035: continue
+		event=contact_fx.wave_events[i]
+		found=true
+		break
+	if not found: return
+	var local:=Vector2(event.x,event.y)
+	var cell:=Vector2i((local/CONTACT_MESH.STEP).floor())
+	# Keep the previous area if it still covers the travelling pulse.
+	if contact_detail_region.size.x<=16 or contact_detail_region.size.y<=16 or not contact_detail_region.grow(-8).has_point(cell):
+		set_contact_detail(CONTACT_MESH.region_for(local,Vector2(grid.size)*grid.DX))
+	contact_detail_locked=true
 const PLANAR := preload("res://cenas/prototipos/agua/campaign_flood_planar.gd")
 var planar: Node3D
 var secondary_planar: Node3D
@@ -192,6 +233,7 @@ func sync(stream_chunks: Dictionary) -> void:
 	if contact_fx!=null:
 		contact_fx.prune()
 		contact_fx.sync_waves(water_mat)
+		update_contact_detail()
 	for key in wanted:
 		if overlays.has(key):
 			continue
@@ -225,7 +267,9 @@ func _build_chunk(key: Vector2i) -> void:
 	var patch := window.intersection(Rect2(Vector2(key) * grid.layout.CHUNK, Vector2.ONE * grid.layout.CHUNK))
 	var water := MeshInstance3D.new()
 	water.name = "FloodSurface"
-	water.mesh = _mesh(patch, true)
+	var base:=_mesh(patch,true)
+	water.set_meta("base_mesh",base)
+	water.mesh=CONTACT_MESH.build(base,patch,grid.origin,Vector2(grid.size)*grid.DX,contact_detail_region) if contact_detail_region.has_area() else base
 	water.material_override = water_mat
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Vertices are displaced by the GPU; expand the culling bounds vertically.
@@ -321,6 +365,7 @@ func advance_contacts(dt: float,samples: Array[Dictionary]) -> void:
 	if grid.contact_enabled:
 		contact_fx.advance(dt,samples)
 		contact_fx.sync_waves(water_mat)
+		update_contact_detail()
 
 func rain_instance_count() -> int:
 	var count:=0
