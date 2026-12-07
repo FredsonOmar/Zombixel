@@ -2,3 +2,7 @@
 *.blend filter=lfs diff=lfs merge=lfs -text
 assets/3d/mapas/environment_3d/soviet_grocery_store/mercearia.scn filter=lfs diff=lfs merge=lfs -text
 assets/3d/mapas/environment_3d/soviet_grocery_store/mercearia_sovietica.scn filter=lfs diff=lfs merge=lfs -text
+
+# Reviewed botanical source files are verified byte-for-byte by SHA-256.
+dados/mundo/mixed_leaf_profiles.json text eol=lf
+dados/mundo/mixed_leaf_layout.json text eol=lf
