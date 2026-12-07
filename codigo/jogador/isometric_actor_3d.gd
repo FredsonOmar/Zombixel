@@ -56,20 +56,22 @@ func _build_ground_shadow() -> void:
 func _build_sprite() -> void:
 	sprite = AnimatedSprite3D.new()
 	sprite.name = "PixelSprite"
-	sprite.sprite_frames = _load_frames()
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ANIMATION_DATA_PATH))
+	sprite.sprite_frames = _load_frames(data)
 	sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 	sprite.pixel_size = PIXEL_SIZE
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
 	sprite.shaded = false
 	sprite.centered = true
-	sprite.position.y = 0.61
+	# The centered quad must place the authored foot pivot at the body origin.
+	# Keep infected presentation unchanged until its own atlas is reviewed.
+	sprite.position.y = (float(data["pivot"][1]) - float(data["size"][1]) * 0.5) * sprite.pixel_size if actor_kind == "survivor" else 0.61
 	sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sprite)
 	sprite.play("idle_south")
 
-func _load_frames() -> SpriteFrames:
-	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ANIMATION_DATA_PATH))
+func _load_frames(data: Dictionary) -> SpriteFrames:
 	var atlas: Texture2D = load("res://assets/actors/%s_atlas.png" % actor_kind)
 	var frames := SpriteFrames.new()
 	frames.remove_animation("default")

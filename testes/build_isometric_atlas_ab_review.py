@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
-def build(folder):
+def build(folder, outside_tolerance=0, prefix="isometric-atlas"):
     m=json.loads((folder/"manifest.json").read_text(encoding="utf-8"))
     font=ImageFont.truetype("arial.ttf",20)
     zoom=Image.new("RGB",(1920,1984),"#202824")
@@ -16,6 +16,8 @@ def build(folder):
         assert [r["frame"] for r in seq]==list(range(8))
         crops=[]
         counts=[]
+        outside_counts=[]
+        outside_max=[]
         for r in seq:
             images=[Image.open(folder/r[v]).convert("RGB") for v in ("before","after")]
             assert all(im.size==(1280,720) for im in images)
@@ -24,10 +26,16 @@ def build(folder):
             diff=ImageChops.difference(*images)
             bounds=diff.getbbox()
             assert bounds is not None,(direction,r["frame"],"identical pixels")
-            assert box[0]<=bounds[0]<=bounds[2]<=box[2] and box[1]<=bounds[1]<=bounds[3]<=box[3],(direction,r["frame"],bounds,box)
+            red,green,blue=diff.split()
+            outside=ImageChops.lighter(ImageChops.lighter(red,green),blue)
+            outside.paste(0,box)
+            outside_counts.append(sum(outside.histogram()[1:]))
+            outside_max.append(outside.getextrema()[1])
+            assert outside_max[-1]<=outside_tolerance,(direction,r["frame"],bounds,box,outside_max[-1])
             red,green,blue=diff.crop(box).split()
             mask=ImageChops.lighter(ImageChops.lighter(red,green),blue)
             counts.append(mask.width*mask.height-mask.histogram()[0])
+            assert counts[-1]>0,(direction,r["frame"],"no actor-region differences")
             pair=Image.new("RGB",(640,350),"#202824")
             pd=ImageDraw.Draw(pair)
             for j,(label,img) in enumerate(zip(("BEFORE","AFTER"),images)):
@@ -44,14 +52,17 @@ def build(folder):
             crops.append(pair)
         ticks=[r["tick"] for r in seq]
         durations=[max(20,round((b-a)*1000/60)) for a,b in zip(ticks,ticks[1:])]+[max(20,round((ticks[-1]-ticks[-2])*1000/60))]
-        crops[0].save(folder/f"isometric-atlas-{direction}-ab.gif",save_all=True,append_images=crops[1:],duration=durations,loop=0,disposal=2)
-        stats[direction]={"pairs":len(seq),"min_changed_pixels":min(counts),"max_changed_pixels":max(counts),"ticks":ticks}
-    zoom.save(folder/"isometric-atlas-ab-zoom.png")
-    wide.save(folder/"isometric-atlas-ab-game.png")
+        crops[0].save(folder/f"{prefix}-{direction}-ab.gif",save_all=True,append_images=crops[1:],duration=durations,loop=0,disposal=2)
+        stats[direction]={"pairs":len(seq),"min_changed_pixels":min(counts),"max_changed_pixels":max(counts),"outside_changed_pixels_max":max(outside_counts),"outside_channel_delta_max":max(outside_max),"outside_tolerance":outside_tolerance,"ticks":ticks}
+    zoom.save(folder/f"{prefix}-ab-zoom.png")
+    wide.save(folder/f"{prefix}-ab-game.png")
     (folder/"pixel-audit.json").write_text(json.dumps(stats,indent=2))
     print(json.dumps(stats))
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder",type=Path)
-    build(parser.parse_args().folder)
+    parser.add_argument("--outside-tolerance", type=int, choices=(0,1), default=0)
+    parser.add_argument("--prefix", default="isometric-atlas")
+    args=parser.parse_args()
+    build(args.folder,args.outside_tolerance,args.prefix)

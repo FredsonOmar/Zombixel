@@ -46,6 +46,12 @@ func _run() -> void:
 	for enemy in game.enemies:
 		enemy.set_physics_process(false)
 	var sprite: AnimatedSprite3D = game.player.sprite
+	var atlas_data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/actors/animations.json"))
+	var pivot_height := (float(atlas_data["pivot"][1]) - float(atlas_data["size"][1]) * 0.5) * sprite.pixel_size
+	check(is_equal_approx(sprite.position.y, pivot_height), "survivor atlas foot pivot aligns with the body origin")
+	check(is_equal_approx(game.enemies[0].sprite.position.y, 0.61), "infected retains legacy billboard height")
+	check(is_equal_approx(game.player.get_node("GroundingShadow").position.y, 0.035), "ground shadow placement remains unchanged")
+	check(is_equal_approx(game.player.weapon.position.y, 0.48), "weapon placement remains unchanged")
 	var start: Vector3 = game.player.global_position
 	key(KEY_D, true)
 	await frames(24)
