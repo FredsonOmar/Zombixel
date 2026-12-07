@@ -191,3 +191,51 @@ func diagnostic_image() -> Image:
 		img.set_pixel(i%size.x,i/size.x,color)
 	img.resize(size.x*12,size.y*12,Image.INTERPOLATE_NEAREST)
 	return img
+
+
+# Versioned, self-contained state for the same generated hydraulic window.
+func export_state() -> Dictionary:
+	return {"version":1,"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
+
+func restore_state(state: Dictionary) -> bool:
+	if state.get("version")!=1 or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
+		return false
+	if state.get("bed")!=bed or state.get("solid")!=solid:
+		return false
+	var w: Variant=state.get("water")
+	var m: Variant=state.get("wetness")
+	if not w is PackedFloat64Array or not m is PackedFloat32Array or w.size()!=water.size() or m.size()!=wetness.size():
+		return false
+	for key in ["input","infiltrated","seam"]:
+		if not state.get(key) is float or not is_finite(state[key]) or state[key]<0.0:
+			return false
+	var total := 0.0
+	for i in range(w.size()):
+		if not is_finite(w[i]) or w[i]<0.0 or (solid[i]!=0 and w[i]!=0.0) or not is_finite(m[i]) or m[i]<0.0 or m[i]>1.0:
+			return false
+		total+=w[i]
+	if absf(total+state.infiltrated-state.input)>maxf(0.000001,state.input*0.000000001):
+		return false
+	water=w.duplicate()
+	wetness=m.duplicate()
+	input_total=state.input
+	infiltrated=state.infiltrated
+	seam_transfer=state.seam
+	return true
+
+func write_state(path: String) -> bool:
+	var file := FileAccess.open(path,FileAccess.WRITE)
+	if file==null:
+		return false
+	file.store_var(export_state(),false)
+	file.flush()
+	var ok := file.get_error()==OK
+	file.close()
+	return ok
+
+func read_state(path: String) -> bool:
+	var file := FileAccess.open(path,FileAccess.READ)
+	if file==null or file.get_length()>1024*1024:
+		return false
+	var data: Variant=file.get_var(false)
+	return file.get_error()==OK and data is Dictionary and restore_state(data)
