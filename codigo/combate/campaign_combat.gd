@@ -76,7 +76,7 @@ func provisions_blocked() -> bool:
 func attack_pressed() -> void:
 	if not _available() or mode != "idle" or melee_cooldown > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
 		return
-	if counter_remaining > 0.0 and is_instance_valid(counter_target) and counter_target == _target():
+	if counter_remaining > 0.0 and _can_counter(counter_target):
 		if _pay("attack"):
 			swing_target = counter_target
 			counter_remaining = 0.0
@@ -125,22 +125,32 @@ func _clear_line(enemy: CharacterBody3D) -> bool:
 	var ray := PhysicsRayQueryParameters3D.create(world.player.global_position + height, enemy.global_position + height, 1)
 	return world.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
+func _can_target(candidate, max_distance: float = 1.45, facing: bool = true) -> bool:
+	if not is_instance_valid(candidate) or not candidate.active:
+		return false
+	var offset: Vector3 = candidate.global_position - world.player.global_position
+	if absf(offset.y) > 0.9 or offset.length() > max_distance:
+		return false
+	var flat := Vector3(offset.x, 0.0, offset.z)
+	if facing and flat.length() > 0.1 and world.player.aim_direction.dot(flat.normalized()) < 0.25:
+		return false
+	return _clear_line(candidate)
+
+func _can_counter(candidate) -> bool:
+	return is_instance_valid(candidate) and candidate in world.enemies and _can_target(candidate)
+
 func _target(max_distance: float = 1.45, facing: bool = true):
 	var nearest: CharacterBody3D = null
 	var best: float = max_distance
 	for candidate in world.enemies:
-		if not is_instance_valid(candidate) or not candidate.active:
-			continue
-		var offset: Vector3 = candidate.global_position - world.player.global_position
-		if absf(offset.y) > 0.9 or offset.length() > best:
-			continue
-		var flat := Vector3(offset.x, 0.0, offset.z)
-		if facing and flat.length() > 0.1 and world.player.aim_direction.dot(flat.normalized()) < 0.25:
-			continue
-		if _clear_line(candidate):
+		if _can_target(candidate, best, facing):
 			nearest = candidate
-			best = offset.length()
+			best = candidate.global_position.distance_to(world.player.global_position)
 	return nearest
+
+func _down_at_least(target: CharacterBody3D, duration: float) -> void:
+	if target.knockdown_time < duration:
+		target.knock_down(duration)
 
 func _wear(kind: String, amount: float, action: String = "other") -> void:
 	var scale_value: float = world.session.weapon_wear_scale(action) if world.session.has_method("weapon_wear_scale") else (0.8 if world.session.has_skill("workshop_1") else 1.0) * (0.5 if action == "normal" and world.session.has_skill("combat_wear") else 1.0)
@@ -153,18 +163,27 @@ func _wear(kind: String, amount: float, action: String = "other") -> void:
 func _impact() -> void:
 	swing_pending = false
 	world.player.attack_pending = false
-	var target = _target()
-	if swing_kind == "counter" and target != swing_target:
-		target = null
+	var target: CharacterBody3D
+	if swing_kind == "counter":
+		# The attacker that opened the window owns this swing, even in a crowd.
+		target = swing_target if _can_counter(swing_target) else null
+	else:
+		target = _target()
 	if swing_kind != "heavy" or is_instance_valid(target):
 		_wear("melee", 9.0 if swing_kind == "heavy" else 4.0, swing_kind)
 	if is_instance_valid(target):
 		var telegraphed: bool = target.attack_pending and (target.infected_type != "special" or target.attack_time > 0.24)
 		target.receive_melee(55 if swing_kind == "heavy" else 25)
 		if target.active and swing_kind == "counter":
-			target.knock_down(0.3 if target.infected_type == "special" else 3.5 if target.infected_type == "walker" else 0.8)
-		elif target.active and swing_kind == "heavy" and telegraphed:
-			target.knock_down(0.35 if target.infected_type == "special" else 2.5)
+			_down_at_least(target, 0.3 if target.infected_type == "special" else 3.5 if target.infected_type == "walker" else 0.8)
+		elif target.active and swing_kind == "heavy":
+			if telegraphed:
+				_down_at_least(target, 0.35 if target.infected_type == "special" else 2.5)
+			elif target.knockdown_time <= 0.0:
+				# Heavier hits give a longer hurt pose without bypassing balance resistance.
+				match target.infected_type:
+					"runner": target.stun_time = maxf(target.stun_time, 0.42)
+					"crawler": target.stun_time = maxf(target.stun_time, 0.55)
 		if not target.active:
 			world.damage_enemy(target, 0)
 	swing_target = null
@@ -347,11 +366,11 @@ func push() -> void:
 		return
 	if target.infected_type == "special":
 		if target.attack_pending and target.attack_time > 0.24:
-			target.knock_down(0.3)
+			_down_at_least(target, 0.3)
 	elif target.infected_type == "walker":
-		target.knock_down(3.5)
+		_down_at_least(target, 3.5)
 	else:
-		target.knock_down(0.7)
+		_down_at_least(target, 0.7)
 
 func interrupt() -> void:
 	if mode == "stealth" and is_instance_valid(action_target) and action_target.active and world.player.active:

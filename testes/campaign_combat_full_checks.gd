@@ -303,6 +303,7 @@ func _run() -> void:
 	game.combat.reset()
 	check(game.combat.mode == "idle" and not game.combat.swing_pending and game.combat.counter_remaining == 0 and game.combat.reload_remaining == 0, "reset clears interrupted actions without executing pending work")
 	await weapon_identity_checks()
+	await impact_response_checks()
 	await actor_checks()
 	await done()
 
@@ -380,6 +381,132 @@ func weapon_identity_checks() -> void:
 	game.combat.reset()
 	game.combat.tick(3.0)
 	check(game.combat.magazine == 2 and game.session.inventory.ammo == 5 and game.combat.reload_remaining == 0, "reset cancels pending reload without transferring rounds")
+
+func impact_response_checks() -> void:
+	for old in game.enemies.duplicate(): old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.player.position = Vector3.ZERO
+	game.player.stun_time = 0
+	game.player.velocity = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	game.session.skills = {"combat_heavy": true}
+	var reactions: Dictionary = {}
+	for kind: String in ["runner", "crawler", "special"]:
+		game.combat.reset()
+		game.session.stamina = 100
+		game.session.weapons.melee = {"id": "impact-test", "durability": 100.0, "handling": 0}
+		var victim = enemy(Vector3(1, 0, 0), kind)
+		# A stock crawler dies to a heavy hit; raise fixture health only to test a surviving reaction.
+		if kind == "crawler":
+			victim.max_health = 100
+			victim.health = 100
+		game.combat.attack_pressed()
+		game.combat.tick(0.5)
+		game.combat.attack_released()
+		check(victim.health == victim.max_health and victim.stun_time == 0.0, "heavy preparation never staggers " + kind)
+		game.combat.tick(0.2)
+		reactions[kind] = victim.stun_time
+		check(victim.health == victim.max_health - 55 and victim.knockdown_time == 0.0, "standing heavy hit preserves damage and balance threshold for " + kind)
+		game.combat.tick(0.5)
+		check(victim.health == victim.max_health - 55, "heavy impact does not repeat on " + kind)
+		victim.queue_free()
+		game.enemies.clear()
+		await frames(2)
+	check(reactions.runner > 0.22 and reactions.crawler > reactions.runner and reactions.special == 0.0, "heavy stagger differentiates runner crawler and resistant special")
+	game.combat.reset()
+	game.session.stamina = 100
+	var fragile = enemy(Vector3(1, 0, 0), "crawler")
+	game.combat.attack_pressed()
+	game.combat.tick(0.5)
+	game.combat.attack_released()
+	game.combat.tick(0.2)
+	check(not fragile.active and fragile.health == 0 and not fragile in game.enemies, "lethal heavy removes stock crawler without a second impact")
+	fragile.queue_free()
+	await frames(2)
+
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {"combat_counter": true}
+	var attacker = enemy(Vector3(1.2, 0, 0), "runner")
+	game.combat.dodge()
+	game.combat.receive_attack(attacker, 12)
+	game.combat.tick(0.3)
+	var bystander = enemy(Vector3(0.7, 0, 0))
+	game.combat.attack_pressed()
+	check(game.combat.swing_kind == "counter" and game.combat.counter_remaining == 0, "nearer bystander cannot steal an aimed counter")
+	game.combat.tick(0.2)
+	check(attacker.health == attacker.max_health - 25 and attacker.knockdown_time > 0.0 and bystander.health == bystander.max_health, "counter hits only original attacker even with closer enemy")
+
+	game.combat.reset()
+	game.session.stamina = 100
+	attacker.knockdown_time = 0
+	game.combat.dodge()
+	game.combat.receive_attack(attacker, 12)
+	game.combat.tick(0.3)
+	game.combat.attack_pressed()
+	attacker.position = Vector3(3, 0, 0)
+	var attacker_health: int = attacker.health
+	game.combat.tick(0.2)
+	check(attacker.health == attacker_health and bystander.health == bystander.max_health, "counter misses safely if original attacker leaves reach")
+
+	game.combat.reset()
+	game.session.stamina = 100
+	attacker.position = Vector3(1.2, 0, 0)
+	game.combat.dodge()
+	game.combat.receive_attack(attacker, 12)
+	game.combat.tick(0.3)
+	game.combat.attack_pressed()
+	attacker.position = Vector3(-1, 0, 0)
+	game.combat.tick(0.2)
+	check(attacker.health == attacker_health and bystander.health == bystander.max_health, "counter rechecks facing at impact")
+
+	game.combat.reset()
+	game.session.stamina = 100
+	attacker.position = Vector3(1.2, 0, 0)
+	bystander.position = Vector3(5, 0, 0)
+	game.combat.dodge()
+	game.combat.receive_attack(attacker, 12)
+	game.combat.tick(0.3)
+	game.combat.attack_pressed()
+	check(game.combat.swing_kind == "counter" and game.combat.swing_pending, "counter is committed before a new obstruction")
+	var wall := box(Vector3(0.6, 0.5, 0), Vector3(0.2, 1, 2))
+	await frames(2)
+	game.combat.tick(0.2)
+	check(attacker.health == attacker_health, "counter cannot strike through a wall appearing during windup")
+	wall.queue_free()
+	await frames(2)
+
+	game.combat.reset()
+	game.session.stamina = 100
+	bystander.position = Vector3(0.7, 0, 0)
+	bystander.knock_down(5.0)
+	game.combat.push()
+	check(bystander.knockdown_time == 5.0, "push never shortens an existing knockdown")
+
+	game.combat.reset()
+	game.session.stamina = 100
+	bystander.position = Vector3(5, 0, 0)
+	game.combat.dodge()
+	game.combat.receive_attack(attacker, 12)
+	game.combat.tick(0.3)
+	game.combat.attack_pressed()
+	game.enemies.erase(attacker)
+	game.combat.tick(0.2)
+	check(attacker.health == attacker_health and not game.combat.swing_pending, "counter cannot damage a removed but still live actor")
+
+	game.enemies.append(attacker)
+	game.combat.reset()
+	game.session.stamina = 100
+	game.combat.dodge()
+	game.combat.receive_attack(attacker, 12)
+	game.combat.tick(0.3)
+	game.combat.attack_pressed()
+	game.enemies.erase(attacker)
+	attacker.queue_free()
+	await frames(2)
+	game.combat.tick(0.2)
+	check(not game.combat.swing_pending and bystander.health == bystander.max_health, "freed counter target safely resolves as a miss")
 
 func box(at: Vector3, size_value: Vector3) -> StaticBody3D:
 	var body := StaticBody3D.new()
