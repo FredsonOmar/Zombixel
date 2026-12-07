@@ -5,6 +5,13 @@ var infected_kind := "walker"
 var appearance_variant := 0
 var enemy_initialized := false
 var collapse_progress := 0.0
+# Orthographic framing: preserve every on-screen silhouette, not just nearby actors.
+var animation_lod := 0
+var lod_elapsed := 0.0
+var lod_ticks := 0
+var lod_previous_state := ""
+var lod_previous_downed := false
+var lod_started := false
 const PALM_CENTER := Vector3(0,-0.034,-0.0525)
 var palm_support: Array[float] = [1.0,1.0]
 var palm_anchors: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
@@ -109,10 +116,49 @@ func _physics_process(delta: float) -> void:
 		var duration: float = ATTACK_DURATION[infected_kind]
 		phase = clampf(1.0-actor.attack_time/duration,0.0,1.0)
 	_sample_infected_motion(state,yaw,delta,downed)
-	apply_infected_pose(state,phase,yaw,delta,downed)
-	_update_infected_contact(delta,state,downed)
-	# Preserve the authoritative hit feedback without duplicating sprite art.
+	# Hit feedback is never throttled, including off-screen damage and death.
 	set_hit_flash(sprite.modulate.r>0.95 and sprite.modulate.g<0.7)
+	var tier := _camera_animation_lod(get_viewport().get_camera_3d())
+	var changed := not lod_started or tier!=animation_lod or state!=lod_previous_state or downed!=lod_previous_downed
+	lod_started = true
+	animation_lod = tier
+	lod_previous_state = state
+	lod_previous_downed = downed
+	lod_elapsed += maxf(delta,0.0)
+	lod_ticks += 1
+	# Reduce work only outside the viewport. Stagger phases by stable actor id.
+	var interval := 1 if tier==0 else 2 if tier==1 else 4
+	var slot := posmod(int(str(actor.get_meta("id","")).hash()),interval)
+	if not changed and interval>1 and (lod_ticks+slot)%interval!=0:
+		return
+	var pose_delta := lod_elapsed
+	lod_elapsed = 0.0
+	apply_infected_pose(state,phase,yaw,pose_delta,downed)
+	if tier==0:
+		_update_infected_contact(pose_delta,state,downed)
+	else:
+		reset_terrain_contact()
+		_reset_palm_contact()
+
+func _camera_animation_lod(camera: Camera3D) -> int:
+	if not is_instance_valid(camera):
+		return 0
+	var center := global_position+Vector3.UP*0.55
+	if camera.is_position_behind(center):
+		return 2
+	var viewport_rect := camera.get_viewport().get_visible_rect()
+	var short_side := minf(viewport_rect.size.x,viewport_rect.size.y)
+	if short_side<1.0:
+		return 0
+	var point := camera.unproject_position(center)
+	# Guard bands cover limbs and nearby cast shadows; wider exit bands avoid oscillation.
+	var near_margin := short_side*(0.20 if animation_lod==0 else 0.15)
+	var mid_margin := short_side*(0.50 if animation_lod<=1 else 0.42)
+	if viewport_rect.grow(near_margin).has_point(point):
+		return 0
+	if viewport_rect.grow(mid_margin).has_point(point):
+		return 1
+	return 2
 
 func _sample_infected_motion(state: String,yaw: float,delta: float,downed: bool) -> void:
 	var position := actor.global_position

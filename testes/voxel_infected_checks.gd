@@ -321,5 +321,83 @@ func _run() -> void:
 		for tick in range(12):
 			remote_rig._sample_infected_motion("walk",0.0,1.0/60.0,false)
 		check(remote_rig.inertia_angles.x>0.015 and absf(remote_rig.filtered_velocity.z-rig.filtered_velocity.z)<0.001,kind+" replicated motion stays smooth between packets")
+	# Orthographic camera: screen edges still use the full pose and terrain solver.
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 18.5
+	group.add_child(camera)
+	camera.position = Vector3(110,16,110)
+	camera.look_at(Vector3(100,0,100),Vector3.UP)
+	camera.current = true
+	var rect := camera.get_viewport().get_visible_rect()
+	var center := rect.get_center()
+	var pixels := minf(rect.size.x,rect.size.y)
+	var world_per_pixel := camera.project_position(center+Vector2.RIGHT,20.0).distance_to(camera.project_position(center,20.0))
+	var side := camera.global_basis.x.normalized()
+	var middle := Vector3(100,0,100)
+	var edge := middle+side*(rect.size.x*0.48*world_per_pixel)
+	var medium := middle+side*(rect.size.x*0.5+pixels*0.32)*world_per_pixel
+	var far := middle+side*(rect.size.x*0.5+pixels*0.75)*world_per_pixel
+	var test_actor := make_enemy(group,"walker","lod-check")
+	var test_rig = test_actor.voxel_visual
+	test_actor.position = edge
+	check(test_rig._camera_animation_lod(camera)==0,"orthographic screen edge retains full quality")
+	test_actor.position = medium
+	check(test_rig._camera_animation_lod(camera)==1,"offscreen guard band uses medium LOD")
+	test_actor.position = far
+	check(test_rig._camera_animation_lod(camera)==2,"distant offscreen actor uses low LOD")
+	camera.size *= 3.0
+	check(test_rig._camera_animation_lod(camera)==0,"zoomed out visible actor retains full quality")
+	camera.size /= 3.0
+	test_actor.sprite.play("walk_south")
+	test_rig._physics_process(1.0/60.0)
+	for tick in range(6):
+		test_rig._physics_process(1.0/60.0)
+	test_actor.sprite.play("attack_south")
+	test_actor.attack_time = 0.7
+	test_rig._physics_process(1.0/60.0)
+	check(test_rig.lod_elapsed==0.0 and test_rig.lod_previous_state=="attack","offscreen attack starts immediately")
+	test_actor.sprite.modulate = Color("#ff8d88")
+	test_rig._physics_process(1.0/60.0)
+	check(test_rig.flash_active,"offscreen hit tint updates without delay")
+	test_actor.active = false
+	test_rig._physics_process(1.0/60.0)
+	check(test_rig.lod_elapsed==0.0 and test_rig.collapse_progress>0.0,"offscreen death starts falling immediately")
+	test_actor.position = middle
+	test_rig._physics_process(1.0/60.0)
+	check(test_rig.animation_lod==0 and test_rig.lod_elapsed==0.0,"camera reentry forces immediate current pose")
+	# Same actors, states and collision floor, with and without screen-based throttling.
+	group.remove_child(camera)
+	make_ground(group,Vector3(100,-0.10,100),Vector3(150,0.20,150))
+	var horde: Array[CharacterBody3D] = []
+	for i in range(80):
+		var enemy := make_enemy(group,kinds[i%4],"lod-horde-"+str(i))
+		enemy.position = middle if i<20 else medium if i<40 else far
+		enemy.sprite.play("walk_south")
+		horde.append(enemy)
+	await physics_frame
+	await physics_frame
+	var baseline := 0
+	var start := Time.get_ticks_usec()
+	for tick in range(120):
+		for enemy in horde:
+			enemy.sprite.set_frame_and_progress(tick%6,0.0)
+			enemy.voxel_visual._physics_process(1.0/60.0)
+			baseline += int(enemy.voxel_visual.lod_elapsed==0.0)
+	var baseline_us := Time.get_ticks_usec()-start
+	group.add_child(camera)
+	camera.current = true
+	var optimized := 0
+	start = Time.get_ticks_usec()
+	for tick in range(120):
+		for enemy in horde:
+			enemy.sprite.set_frame_and_progress(tick%6,0.0)
+			enemy.voxel_visual._physics_process(1.0/60.0)
+			optimized += int(enemy.voxel_visual.lod_elapsed==0.0)
+	var optimized_us := Time.get_ticks_usec()-start
+	check(baseline==9600 and optimized>=4800 and optimized<=4860,"80 actor workload halves pose updates")
+	check(horde[0].voxel_visual.animation_lod==0 and horde[20].voxel_visual.animation_lod==1 and horde[40].voxel_visual.animation_lod==2,"horde distributes across three LOD tiers")
+	check(horde[20].voxel_visual.contact_valid.has(true)==false and horde[40].voxel_visual.contact_valid.has(true)==false,"offscreen tiers bypass terrain probes")
+	print("LOD BENCHMARK ",JSON.stringify({"actors":80,"ticks":120,"full_pose_updates":baseline,"lod_pose_updates":optimized,"full_us":baseline_us,"lod_us":optimized_us}))
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
