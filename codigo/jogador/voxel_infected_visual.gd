@@ -76,6 +76,8 @@ var impact_latched := false
 var animation_lod := 0
 var lod_elapsed := 0.0
 var lod_ticks := 0
+# Count actual detailed pose evaluations for the headless workload check.
+var detail_pose_updates := 0
 var lod_previous_state := ""
 var lod_previous_downed := false
 var lod_started := false
@@ -466,7 +468,10 @@ func _physics_process(delta: float) -> void:
 	_update_fabric_motion(state,pose_delta,downed,tier,_ambient_wind() if tier==0 else Vector3.ZERO)
 	if not downed and state in ["walk","run","crouch_walk"]:
 		phase = _individual_gait_phase(phase)
-	apply_infected_pose(state,phase,pose_yaw,pose_delta,downed,alert,ambient_clock)
+	# Outside both visibility guard bands, settle small facial/hand joints
+	# once per state transition. Combat and collapse retain their pose updates.
+	var detailed := tier==0 or changed or state in ["attack","hurt"] or collapse_progress>0.0
+	apply_infected_pose(state,phase,pose_yaw,pose_delta,downed,alert,ambient_clock,detailed,tier==0)
 	if tier==0:
 		_update_infected_contact(pose_delta,state,downed)
 	else:
@@ -1096,7 +1101,7 @@ func _ambient_pose(clock: float) -> Vector3:
 	var twitch := burst*sin(window*TAU*5.0)
 	return Vector3(breathing,twitch,burst)
 
-func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle",clock: float=-1.0) -> void:
+func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle",clock: float=-1.0,detail_update: bool=true,detail_ambient: bool=true) -> void:
 	var attacking := state == "attack" and not downed
 	# Faster response during the strike keeps the silhouette close to the hit timer.
 	var blend := 1.0 if not enemy_initialized else 1.0-exp(-maxf(delta,0.0)*(28.0 if attacking else 13.0))
@@ -1251,8 +1256,12 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	expression += Vector3(ambient.x*-0.006,ambient.y*0.045+pivot_head_lead,ambient.y*0.035)
 	var jaw_limit := 0.72 if special else 0.62
 	jaw.rotation.x = lerpf(jaw.rotation.x,clampf(opening,0.0,jaw_limit),blend)
-	_update_eyelids(state,alert,clock,delta,downed,windup,strike,recoil)
-	_update_face_tension(state,alert,delta,downed,windup,strike,recoil)
+	var detail_delta := delta if detail_ambient or attacking or state=="hurt" or collapse_progress>0.0 else 1.0
+	var detail_clock := clock if detail_ambient else -1.0
+	if detail_update:
+		detail_pose_updates += 1
+		_update_eyelids(state,alert,detail_clock,detail_delta,downed,windup,strike,recoil)
+		_update_face_tension(state,alert,detail_delta,downed,windup,strike,recoil)
 	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65-rise_kneel*0.13,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55-terrain_lean*0.45+Vector3(0,waist_motion.y*0.35,load_balance*0.028),blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
@@ -1344,23 +1353,26 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		hands[i].rotation = Vector3.ZERO
 		if crawler:
 			palm_support[i] = lerpf(1.0,smoothstep(-0.35,0.35,-cos(t+PI*i)),gait_gain) if moving else 1.0
-		# Open on reach, curl through the follow-through; no gameplay grab.
-		var curl := 0.20+0.04*float(appearance_variant)
-		if alert=="chase":
-			curl += 0.10
-		if attacking:
-			curl = lerpf(0.42,0.025,maxf(windup,strike))
-			curl = lerpf(curl,0.68,smoothstep(impact,1.0,phase))
-		elif crawler:
-			curl = 0.28*(1.0-palm_support[i])
-		elif rising:
-			curl *= 1.0-rise_support
-		if downed:
-			curl = 0.36
-		finger_curl[i] = lerpf(finger_curl[i],curl,blend)
-		finger_pivots[i].rotation.x = finger_curl[i]
+		if detail_update:
+			# Open on reach, curl through the follow-through; no gameplay grab.
+			var curl := 0.20+0.04*float(appearance_variant)
+			if alert=="chase":
+				curl += 0.10
+			if attacking:
+				curl = lerpf(0.42,0.025,maxf(windup,strike))
+				curl = lerpf(curl,0.68,smoothstep(impact,1.0,phase))
+			elif crawler:
+				curl = 0.28*(1.0-palm_support[i]) if detail_ambient else 0.08
+			elif rising:
+				curl *= 1.0-rise_support
+			if downed:
+				curl = 0.36
+			var finger_blend := blend if detail_delta==delta else 1.0
+			finger_curl[i] = lerpf(finger_curl[i],curl,finger_blend)
+			finger_pivots[i].rotation.x = finger_curl[i]
 	var target_height := lerpf(0.21+0.013*absf(swing) if crawler else reach,0.20,collapse)
-	_update_neck_pose(state,alert,clock,delta,downed)
+	if detail_update:
+		_update_neck_pose(state,alert,detail_clock,detail_delta,downed)
 	# The joint angles are already blended; applying a second height lag makes boots float or sink.
 	pelvis.position.y = lerpf(pelvis.position.y,target_height,blend) if crawler or collapse_progress > 0.0 else target_height
 	# Bound the actual transformed mesh envelope when lying down or crawling.

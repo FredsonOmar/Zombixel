@@ -397,6 +397,19 @@ func _run() -> void:
 			enemy.voxel_visual._physics_process(1.0/60.0)
 			optimized += int(enemy.voxel_visual.lod_elapsed==0.0)
 	var optimized_us := Time.get_ticks_usec()-start
+	var detail_updates := 0
+	var detail_visible := 0
+	var detail_hidden := 0
+	for i in range(horde.size()):
+		var updates: int = horde[i].voxel_visual.detail_pose_updates-120
+		detail_updates += updates
+		if i<20:
+			detail_visible += updates
+		else:
+			detail_hidden += updates
+	check(detail_visible==2400 and detail_hidden==60,"visible details remain full rate; offscreen stable details evaluate only on transition")
+	check(detail_updates==2460 and detail_updates<optimized,"facial and finger workload reduced beyond body LOD")
+	print("DETAIL LOD BENCHMARK ",JSON.stringify({"previous_detail_updates":optimized,"new_detail_updates":detail_updates,"visible":detail_visible,"offscreen":detail_hidden}))
 	check(baseline==9600 and optimized>=4800 and optimized<=4860,"80 actor workload halves pose updates")
 	check(horde[0].voxel_visual.animation_lod==0 and horde[20].voxel_visual.animation_lod==1 and horde[40].voxel_visual.animation_lod==2,"horde distributes across three LOD tiers")
 	check(horde[20].voxel_visual.contact_valid.has(true)==false and horde[40].voxel_visual.contact_valid.has(true)==false,"offscreen tiers bypass terrain probes")
@@ -1325,5 +1338,45 @@ func _run() -> void:
 		check(absf(face_rig.face_tension[0])<0.001 and face_rig.brows[0].position.distance_to(face_rig.brow_rest[0])<0.001 and enemy.position.is_equal_approx(origin) and absf(lowest_mesh(face_rig)-0.003)<0.008,kind+" downed face relaxes without root displacement")
 		print("FACIAL BENCHMARK ",JSON.stringify({"kind":kind,"brow_peak_deg":rad_to_deg(max_brow),"asymmetry_deg":rad_to_deg(max_brow-min_brow),"cheek_displacement_m":cheek_max}))
 	check(expression_peaks.crawler<expression_peaks.walker and expression_peaks.walker<expression_peaks.runner and expression_peaks.runner<expression_peaks.special,"species have distinct attack expression intensities")
+	# Exercise real camera transitions rather than only calling the pose helper.
+	test_actor.active = true
+	test_actor.knockdown_time = 0.0
+	test_actor.sprite.play("idle_south")
+	test_actor.alert_state = "idle"
+	test_actor.position = far
+	for tick in range(90):
+		test_rig._physics_process(1.0/60.0)
+	var frozen_details: int = test_rig.detail_pose_updates
+	var frozen_lids: Array = test_rig.eyelid_closure.duplicate()
+	var frozen_face: Array = test_rig.face_tension.duplicate()
+	var frozen_fingers: Array = test_rig.finger_curl.duplicate()
+	for tick in range(360):
+		test_rig._physics_process(1.0/60.0)
+	check(test_rig.animation_lod==2 and test_rig.detail_pose_updates==frozen_details and test_rig.eyelid_closure==frozen_lids and test_rig.face_tension==frozen_face and test_rig.finger_curl==frozen_fingers and test_rig.neck_angles==Vector3.ZERO,"offscreen idle holds settled details without blink or neck updates")
+	test_actor.alert_state = "chase"
+	test_rig._physics_process(1.0/60.0)
+	check(test_rig.detail_pose_updates==frozen_details+1 and test_rig.face_tension[0]>frozen_face[0],"offscreen alert forces immediate facial refresh")
+	test_actor.sprite.play("attack_south")
+	test_actor.attack_time = 0.7
+	var attack_detail_start: int = test_rig.detail_pose_updates
+	test_rig._physics_process(1.0/60.0)
+	var attack_curl_min := 1.0
+	var attack_curl_max := 0.0
+	for tick in range(48):
+		test_actor.attack_time = maxf(0.0,0.7-float(tick)/60.0)
+		test_rig._physics_process(1.0/60.0)
+		attack_curl_min = minf(attack_curl_min,test_rig.finger_curl[0])
+		attack_curl_max = maxf(attack_curl_max,test_rig.finger_curl[0])
+	check(test_rig.detail_pose_updates>=attack_detail_start+12 and attack_curl_max>0.5 and attack_curl_min<0.1,"offscreen combat still evaluates detailed poses at body rate")
+	test_actor.sprite.play("idle_south")
+	test_actor.alert_state = "idle"
+	test_rig._physics_process(1.0/60.0)
+	var reentry_start: int = test_rig.detail_pose_updates
+	test_actor.position = middle
+	test_rig._physics_process(1.0/60.0)
+	check(test_rig.animation_lod==0 and test_rig.detail_pose_updates==reentry_start+1,"camera reentry refreshes fine joints on first tick")
+	for tick in range(60):
+		test_rig._physics_process(1.0/60.0)
+	check(test_rig.detail_pose_updates==reentry_start+61,"visible details update every physics tick after reentry")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
