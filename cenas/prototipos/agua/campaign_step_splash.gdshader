@@ -5,6 +5,8 @@ uniform float strength=1.0;
 uniform vec2 heading=vec2(1.0,0.0);
 uniform bool diagnostic=false;
 uniform bool adaptive_splash=false;
+uniform bool guard_splash=false;
+uniform float stop_times[18];
 uniform float impact_speed=2.0;
 uniform float impact_depth=0.1;
 uniform vec2 current_m_s=vec2(0.0);
@@ -35,6 +37,10 @@ void vertex(){
 	VERTEX*=vec3(size,size*(1.0+clamp(abs(v-9.81*phase)*0.25,0.0,1.0)),size);
 	VERTEX+=vec3(travel.x,max(h,0.0),travel.y);
 	fade=step(launch,t)*smoothstep(0.0,adaptive_splash?0.012:0.035,h)*(1.0-smoothstep(0.4,0.62,phase));
+	if(guard_splash){
+		float stop=stop_times[clamp(INSTANCE_ID,0,17)];
+		fade*=1.0-smoothstep(max(0.0,stop-0.045),max(0.0001,stop),phase);
+	}
 }
 void fragment(){
 	if(fade<0.025){discard;}

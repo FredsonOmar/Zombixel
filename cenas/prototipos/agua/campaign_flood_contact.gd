@@ -13,6 +13,7 @@ var tracks: Dictionary={}
 var effects: Array[Dictionary]=[]
 var emitted:=0
 var adaptive_splashes:=true
+var guard_splashes:=true
 
 func advance(dt: float,samples: Array[Dictionary]) -> void:
 	if not is_finite(dt) or dt<=0.0:
@@ -94,9 +95,17 @@ func _emit(point: Vector3,heading: Vector2,s: Dictionary,splash: bool,speed: flo
 		mm.instance_count=DROPS
 		var rng:=RandomNumberGenerator.new()
 		rng.seed=emitted*7919+int(grid.layout.seed_value)
+		var stops:=PackedFloat32Array()
+		var source:=Vector2(point.x-grid.origin.x,point.z-grid.origin.y)
+		var current:=Vector2(s.get("flow",Vector2.ZERO)).limit_length(2.0)
 		for j in DROPS:
 			mm.set_instance_transform(j,Transform3D.IDENTITY)
-			mm.set_instance_custom_data(j,Color(rng.randf(),rng.randf(),rng.randf(),rng.randf()))
+			var data:=Color(rng.randf(),rng.randf(),rng.randf(),rng.randf())
+			mm.set_instance_custom_data(j,data)
+			var v:=drop_velocity(data,heading,speed,s.depth,current)
+			stops.append(splash_stop(source,v) if guard_splashes else 0.63)
+		mat.set_shader_parameter("stop_times",stops)
+		mat.set_shader_parameter("guard_splash",guard_splashes)
 		var multi:=MultiMeshInstance3D.new()
 		multi.multimesh=mm
 		multi.custom_aabb=AABB(Vector3(-3.0,-0.15,-3.0),Vector3(6.0,1.65,6.0))
@@ -172,3 +181,38 @@ func sync_waves(material: ShaderMaterial) -> void:
 	if material.shader.code.contains("uniform vec4 contact_walls[64]"):
 		material.set_shader_parameter("contact_walls",wave_walls)
 	material.set_shader_parameter("contact_count",count)
+
+# Same bounded horizontal kinematics as the shader; local hydraulic coordinates.
+func drop_velocity(d: Color,heading: Vector2,speed: float,depth: float,current: Vector2) -> Vector2:
+	var direction:=Vector2(cos(d.r*TAU),sin(d.r*TAU))
+	if not adaptive_splashes: return direction*(0.5+d.b*1.2)+heading*0.28
+	var fast:=smoothstep(0.2,5.0,clampf(speed,0.0,6.0))
+	var wet:=smoothstep(0.008,0.20,clampf(depth,0.008,0.65))
+	var horizontal:=lerpf(0.28,1.65,fast)*(0.65+0.7*d.b)*lerpf(0.55,1.0,wet)
+	return direction*horizontal+heading*lerpf(0.08,0.65,fast)+current.limit_length(2.0)*0.18
+
+# Conservative swept point against expanded solid-cell columns. No bounce;
+# the droplets fade before entry, rather than teleporting through a wall.
+func splash_stop(source: Vector2,velocity: Vector2) -> float:
+	var stop:=0.63
+	var end:=source+velocity*stop
+	var low:=Vector2i(((source.min(end)-Vector2.ONE*0.04)/grid.DX).floor())
+	var high:=Vector2i(((source.max(end)+Vector2.ONE*0.04)/grid.DX).floor())
+	for z in range(maxi(0,low.y),mini(grid.size.y-1,high.y)+1):
+		for x in range(maxi(0,low.x),mini(grid.size.x-1,high.x)+1):
+			if grid.solid[z*grid.size.x+x]==0: continue
+			var p: Vector2=Vector2(x,z)*grid.DX-Vector2.ONE*0.04
+			var q: Vector2=p+Vector2.ONE*(grid.DX+0.08)
+			var enter:=0.0
+			var leave:=stop
+			var valid:=true
+			for axis in 2:
+				if absf(velocity[axis])<0.000001:
+					if source[axis]<p[axis] or source[axis]>q[axis]: valid=false
+				else:
+					var a: float=(p[axis]-source[axis])/velocity[axis]
+					var b: float=(q[axis]-source[axis])/velocity[axis]
+					enter=maxf(enter,minf(a,b))
+					leave=minf(leave,maxf(a,b))
+			if valid and enter<=leave: stop=minf(stop,enter)
+	return stop
