@@ -72,9 +72,21 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
             importacao = executar_processo([str(godot), "--headless", "--path", str(copia), "--editor", "--import",
                                           "--log-file", str(resultados / "import-engine.log")], copia, limite_importacao, resultados / "import.log")
             erros_importacao = re.findall(r"(?mi)^\s*(?:SCRIPT ERROR:|ERROR:|Parse Error:).*$", importacao["texto"])
-            if importacao["codigo"] != 0 or erros_importacao:
+            importacao_ok = importacao["codigo"] == 0 and not importacao["timeout"] and not erros_importacao
+            resumo["importacao"] = {
+                "status": "aprovado" if importacao_ok else "falhou",
+                "codigo_processo": importacao["codigo"], "timeout": importacao["timeout"],
+                "segundos": importacao["segundos"], "erros": erros_importacao,
+                "log": str(resultados / "import.log"),
+            }
+            if not importacao_ok:
                 resumo["problemas"].append({"status": "falhou", "motivo": "Importação Godot falhou", "erros": erros_importacao})
             for suite in suites:
+                if suite["motor"] == "godot" and not importacao_ok:
+                    resumo["suites"].append({**suite, "status": "bloqueado", "verificacoes": 0,
+                                             "motivo": "Importação Godot falhou; consulte import.log"})
+                    print(suite["nome"] + ": bloqueado; importação inválida", flush=True)
+                    continue
                 if suite["motor"] == "blender":
                     executavel = blender or os.environ.get("BLENDER_EXE") or shutil.which("blender")
                     if not executavel or not Path(executavel).is_file():
@@ -168,15 +180,22 @@ def validar_saida(texto, codigo, protocolo):
             declarado, falhas_declaradas = map(int, marcadores[0])
             concluido = declarado == quantidade and falhas_declaradas == falhas
     elif protocolo == "json":
-        marcadores = re.findall(r"(?m)^(?:ANIMATION )?RESULT (\{[^\n]*\})\s*$", texto)
+        marcadores = re.findall(r"(?m)^(ANIMATION )?RESULT (\{[^\n]*\})\s*$", texto)
         if len(marcadores) == 1:
+            animacao, marcador = marcadores[0]
             try:
-                dados = json.loads(marcadores[0])
-                falhas = len(dados["failed"])
-                concluido = isinstance(dados["failed"], list)
+                dados = json.loads(marcador)
+                falhas_json = dados["failed"]
+                concluido = isinstance(falhas_json, list) and falhas_json == reprovadas
                 if "passed" in dados:
                     concluido = concluido and dados["passed"] == aprovadas
-                reprovadas = dados["failed"]
+                else:
+                    concluido = concluido and bool(animacao)
+                # Uma declaração inválida nunca apaga falhas já observadas no log.
+                if isinstance(falhas_json, list):
+                    falhas = max(falhas, len(falhas_json))
+                    if concluido:
+                        reprovadas = falhas_json
             except (ValueError, KeyError, TypeError):
                 concluido = False
     elif protocolo == "masonry":
@@ -204,7 +223,7 @@ def validar_saida(texto, codigo, protocolo):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Executa regressões reais sem alterar o projeto original.")
-    parser.add_argument("--godot", default=os.environ.get("GODOT_EXE") or "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe")
+    parser.add_argument("--godot", default=os.environ.get("GODOT_EXE") or os.environ.get("GODOT_BIN") or "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe")
     parser.add_argument("--blender", default=os.environ.get("BLENDER_EXE"))
     parser.add_argument("--import-timeout", type=int, default=900, help="Limite finito da importação fria em segundos (padrão: 900).")
     argumentos = parser.parse_args()

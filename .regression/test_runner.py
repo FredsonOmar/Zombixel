@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 import os
 
-MOTOR_GODOT = os.environ.get("GODOT_EXE") or "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe"
+MOTOR_GODOT = os.environ.get("GODOT_EXE") or os.environ.get("GODOT_BIN") or "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe"
 
 PASTA_ESTADO = Path(__file__).parent / "state"
 PASTA_ESTADO.mkdir(exist_ok=True)
@@ -81,6 +81,51 @@ class TesteValidacao(unittest.TestCase):
         ]:
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
+
+    def test_json_nao_pode_ocultar_falha_emitida(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        for texto in (
+            'PASS um\nFAIL dois\nRESULT {"passed":["um"],"failed":[]}\n',
+            'PASS um\nFAIL dois\nANIMATION RESULT {"failed":[]}\n',
+            'PASS um\nRESULT {"failed":[]}\n',
+            'PASS um\nRESULT {"passed":["um"],"failed":"erro"}\n',
+        ):
+            with self.subTest(texto=texto):
+                self.assertEqual(runner.validar_saida(texto, 0, "json")["status"], "falhou")
+        resultado = runner.validar_saida('PASS um\nFAIL dois\nRESULT {"passed":["um"],"failed":["dois"]}\n', 0, "json")
+        self.assertEqual(resultado["falhas"], 1)
+        self.assertTrue(resultado["conclusao_validada"])
+
+    def test_importacao_falha_nao_executa_suites_godot(self):
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        for codigo_importacao, texto_importacao, timeout in (
+            (0, "ERROR: Failed loading resource", False),
+            (1, "", False),
+            (0, "", True),
+        ):
+            with self.subTest(codigo=codigo_importacao, timeout=timeout), tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+                root = Path(directory)
+                (root / "tests").mkdir()
+                (root / "tests/fixture_checks.gd").write_text("extends SceneTree", encoding="utf-8")
+                def execute(command, cwd, limit, log):
+                    if "--version" in command:
+                        return {"codigo": 0, "texto": "4.7.2.stable", "timeout": False, "segundos": 0.01}
+                    if "--import" in command:
+                        return {"codigo": codigo_importacao, "texto": texto_importacao, "timeout": timeout, "segundos": 0.01}
+                    self.fail("Godot nao deve executar suite apos importacao invalida")
+                with patch.object(runner, "executar_processo", side_effect=execute):
+                    code, report = runner.executar_regressao(root, "fixture-godot.exe")
+                self.assertEqual(code, 1)
+                self.assertEqual(report["suites"][0]["status"], "bloqueado")
+                self.assertEqual(report["verificacoes_gameplay"], 0)
+                self.assertEqual(report["importacao"]["timeout"], timeout)
+                self.assertEqual(report["importacao"]["status"], "falhou")
 
     def test_subprocesso_real_tem_limite_e_dependencia_ausente(self):
         import sys
@@ -206,7 +251,7 @@ class TesteValidacao(unittest.TestCase):
             codigo, resumo = runner.executar_regressao(origem, motor)
             self.assertEqual(codigo, 1, resumo)
             self.assertEqual(len(resumo["suites"]), 2)
-            self.assertEqual([s["status"] for s in resumo["suites"]], ["aprovado", "falhou"])
+            self.assertEqual([s["status"] for s in resumo["suites"]], ["aprovado", "falhou"], resumo)
             self.assertEqual((origem/"project.godot").read_text(encoding="utf-8"), 'config_version=5\n[application]\nconfig/name="Fixture do runner"\n')
             codigo, resumo = runner.executar_regressao(origem, str(origem/"ausente.exe"))
             self.assertEqual(codigo, 2)

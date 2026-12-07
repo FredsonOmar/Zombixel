@@ -24,7 +24,7 @@
     },
     {
       "name": "regressão de gameplay e animações Godot",
-      "command": ["{python}", ".regression/run.py", "--godot", "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe", "--blender", "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"],
+      "command": ["{python}", ".regression/run.py", "--blender", "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"],
       "cwd": ".",
       "timeout_seconds": 3600,
       "kind": "runtime",
