@@ -21,6 +21,8 @@ var dodge_elapsed: float = 0.0
 var action_target: CharacterBody3D
 var action_remaining: float = 0.0
 var struggle_presses: int = 0
+var melee_weapon_id: String = ""
+var reload_weapon_id: String = ""
 
 func reset() -> void:
 	mode = "idle"
@@ -41,12 +43,23 @@ func reset() -> void:
 	action_target = null
 	action_remaining = 0.0
 	struggle_presses = 0
+	melee_weapon_id = ""
+	reload_weapon_id = ""
 	if is_instance_valid(world) and is_instance_valid(world.player):
 		world.player.attack_pending = false
 		world.player.attack_time = 0.0
 
 func _available() -> bool:
 	return is_instance_valid(world) and is_instance_valid(world.player) and world.player.active and world.authoritative and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
+
+## Pending actions belong to the equipped instance, not merely its weapon class.
+func _weapon_id(kind: String) -> String:
+	if not world.session.has_weapon(kind):
+		return ""
+	return str(world.session.weapons[kind].get("id", ""))
+
+func _same_weapon(kind: String, expected: String) -> bool:
+	return not expected.is_empty() and _weapon_id(kind) == expected
 
 func _pay(action: String) -> bool:
 	var cost: float = world.session.effort_cost(action)
@@ -76,6 +89,7 @@ func attack_pressed() -> void:
 	if world.session.has_skill("combat_heavy"):
 		if _pay("heavy"):
 			mode = "charge"
+			melee_weapon_id = _weapon_id("melee")
 			charge_elapsed = 0.0
 			world.player.attack_time = 0.6
 		return
@@ -86,11 +100,14 @@ func attack_released() -> void:
 	if mode != "charge":
 		return
 	mode = "idle"
-	if _available():
+	if _available() and _same_weapon("melee", melee_weapon_id):
 		_start_swing("heavy" if charge_elapsed >= 0.4 else "normal")
+	else:
+		interrupt()
 	charge_elapsed = 0.0
 
 func _start_swing(kind: String) -> void:
+	melee_weapon_id = _weapon_id("melee")
 	swing_kind = kind
 	swing_remaining = 0.38
 	swing_pending = true
@@ -179,11 +196,19 @@ func tick(delta: float) -> void:
 	var recovery: float = 0.3 * world.session.stability_recovery_scale() if world.session.has_method("stability_recovery_scale") else (0.65 if world.session.has_skill("combat_recover") else 0.3)
 	spread = move_toward(spread, _base_spread(), recovery * delta)
 	if reload_remaining > 0.0:
-		reload_remaining = maxf(0.0, reload_remaining - delta)
-		if reload_remaining == 0.0 and world.session.has_weapon("firearm"):
-			var rounds: int = mini(4 - magazine, int(world.session.inventory.get("ammo", 0)))
-			magazine += rounds
-			world.session.inventory.ammo -= rounds
+		if not _same_weapon("firearm", reload_weapon_id):
+			reload_remaining = 0.0
+			reload_weapon_id = ""
+		else:
+			reload_remaining = maxf(0.0, reload_remaining - delta)
+			if reload_remaining == 0.0:
+				var rounds: int = mini(maxi(0, 4 - magazine), maxi(0, int(world.session.inventory.get("ammo", 0))))
+				if rounds > 0:
+					magazine += rounds
+					world.session.inventory.ammo -= rounds
+				reload_weapon_id = ""
+	if (mode in ["charge", "finish", "stealth"] or swing_pending) and not _same_weapon("melee", melee_weapon_id):
+		interrupt()
 	if swing_remaining > 0.0:
 		swing_remaining = maxf(0.0, swing_remaining - delta)
 		world.player.attack_time = swing_remaining
@@ -224,6 +249,7 @@ func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	if not _pay("execution"):
 		return
 	mode = kind
+	melee_weapon_id = _weapon_id("melee")
 	action_target = target
 	if kind == "finish":
 		action_remaining = world.session.execution_duration() if world.session.has_method("execution_duration") else (0.65 if world.session.has_skill("combat_special") else 1.0)
@@ -283,6 +309,7 @@ func shoot() -> void:
 func reload() -> void:
 	if not _available() or mode != "idle" or reload_remaining > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or magazine >= 4 or not world.session.has_weapon("firearm") or int(world.session.inventory.get("ammo", 0)) <= 0:
 		return
+	reload_weapon_id = _weapon_id("firearm")
 	reload_remaining = world.session.reload_duration()
 
 func dodge() -> void:
@@ -343,6 +370,8 @@ func interrupt() -> void:
 	swing_target = null
 	counter_remaining = 0.0
 	reload_remaining = 0.0
+	reload_weapon_id = ""
+	melee_weapon_id = ""
 	swing_pending = false
 	swing_remaining = 0.0
 	world.player.attack_pending = false

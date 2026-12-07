@@ -9,7 +9,7 @@ class SessionFixture extends RefCounted:
 	var health: float = 100.0
 	var skills: Dictionary = {}
 	var inventory: Dictionary = {"ammo": 12}
-	var weapons: Dictionary = {"melee": {"durability": 100.0, "handling": 0}, "firearm": {"durability": 100.0, "handling": 0}}
+	var weapons: Dictionary = {"melee": {"id": "melee-1", "durability": 100.0, "handling": 0}, "firearm": {"id": "firearm-2", "durability": 100.0, "handling": 0}}
 	func has_skill(id: String) -> bool: return bool(skills.get(id, false))
 	func has_weapon(kind: String) -> bool: return not weapons[kind].is_empty()
 	func weapon_durability(kind: String) -> float: return float(weapons[kind].get("durability", 0.0))
@@ -302,8 +302,84 @@ func _run() -> void:
 	check(game.combat.mode == "idle" and game.combat.melee_cooldown > 0 and quiet.active, "struggle timeout releases actor with attack penalty")
 	game.combat.reset()
 	check(game.combat.mode == "idle" and not game.combat.swing_pending and game.combat.counter_remaining == 0 and game.combat.reload_remaining == 0, "reset clears interrupted actions without executing pending work")
+	await weapon_identity_checks()
 	await actor_checks()
 	await done()
+
+func weapon_identity_checks() -> void:
+	for old in game.enemies.duplicate(): old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.stun_time = 0
+	game.player.velocity = Vector3.ZERO
+	game.session.skills = {}
+	game.session.stamina = 100
+	game.session.weapons.melee = {"id": "melee-3", "durability": 100.0, "handling": 0}
+	var target = enemy(Vector3(1, 0, 0))
+	game.player.aim_at(target.position)
+	game.combat.attack_pressed()
+	game.session.weapons.melee = {}
+	game.combat.tick(0.2)
+	check(target.health == target.max_health and not game.combat.swing_pending and game.player.attack_time == 0.0, "removed melee weapon cancels pending impact and animation")
+
+	game.combat.reset()
+	game.session.weapons.melee = {"id": "melee-4", "durability": 100.0, "handling": 0}
+	game.combat.attack_pressed()
+	game.session.weapons.melee = {"id": "melee-5", "durability": 100.0, "handling": 0}
+	game.combat.tick(0.2)
+	check(target.health == target.max_health and game.session.weapon_durability("melee") == 100.0, "replacement cannot inherit a prepared swing or its wear")
+	game.combat.tick(1.0)
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(target.health == target.max_health - 25 and game.session.weapon_durability("melee") == 96.0, "replacement can initiate a fresh paid swing")
+
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills.combat_heavy = true
+	target.knockdown_time = 0
+	game.combat.attack_pressed()
+	game.combat.tick(0.5)
+	game.session.weapons.melee = {"id": "melee-6", "durability": 100.0, "handling": 0}
+	game.combat.attack_released()
+	game.combat.tick(0.2)
+	check(game.combat.mode == "idle" and target.health == target.max_health - 25 and game.player.attack_time == 0.0, "weapon replacement just before heavy release clears charge and animation")
+	game.combat.reset()
+	game.session.stamina = 100
+	target.knock_down(3.5)
+	game.combat.attack_pressed()
+	check(game.combat.mode == "finish", "ground execution begins with original weapon")
+	game.session.weapons.melee = {"id": "melee-7", "durability": 100.0, "handling": 0}
+	game.combat.tick(2.0)
+	check(target.active and game.combat.mode == "idle" and game.session.weapon_durability("melee") == 100.0, "replacing melee weapon during execution cannot kill or wear replacement")
+
+	game.combat.reset()
+	game.session.inventory.ammo = 8
+	game.combat.magazine = 2
+	game.combat.reload()
+	game.combat.tick(0.5)
+	game.session.weapons.firearm = {"id": "firearm-8", "durability": 100.0, "handling": 0}
+	game.combat.tick(3.0)
+	check(game.combat.reload_remaining == 0 and game.combat.magazine == 2 and game.session.inventory.ammo == 8, "replacement cancels reload without transferring rounds")
+	game.combat.reload()
+	game.combat.tick(3.0)
+	check(game.combat.magazine == 4 and game.session.inventory.ammo == 6, "fresh reload transfers only missing rounds")
+	game.combat.magazine = 1
+	game.combat.reload()
+	game.session.inventory.ammo = 1
+	game.combat.tick(3.0)
+	check(game.combat.magazine == 2 and game.session.inventory.ammo == 0, "reload rechecks available ammunition at completion")
+	game.session.inventory.ammo = 5
+	game.combat.reload()
+	game.combat.magazine = 4
+	game.combat.tick(3.0)
+	check(game.combat.magazine == 4 and game.session.inventory.ammo == 5, "reload never manufactures ammunition when magazine fills externally")
+	game.combat.magazine = 2
+	game.combat.reload()
+	game.combat.reset()
+	game.combat.tick(3.0)
+	check(game.combat.magazine == 2 and game.session.inventory.ammo == 5 and game.combat.reload_remaining == 0, "reset cancels pending reload without transferring rounds")
 
 func box(at: Vector3, size_value: Vector3) -> StaticBody3D:
 	var body := StaticBody3D.new()
