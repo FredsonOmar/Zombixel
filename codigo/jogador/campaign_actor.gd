@@ -22,6 +22,29 @@ const STEP_HEIGHT: float = 0.28
 const VoxelSurvivorVisual = preload("res://codigo/jogador/voxel_survivor_visual.gd")
 const VoxelInfectedVisual = preload("res://codigo/jogador/voxel_infected_visual.gd")
 var voxel_visual: Node3D
+# Local visual-only contact certificate. Never serialized to snapshots.
+var visual_floor_tick := -1
+var visual_floor_position := Vector3.ZERO
+var visual_floor_normal := Vector3.ZERO
+
+func _record_visual_floor_contact() -> void:
+	visual_floor_tick = -1
+	visual_floor_position = global_position
+	visual_floor_normal = Vector3.ZERO
+	if not is_on_floor():
+		visual_floor_tick = Engine.get_physics_frames()
+		return
+	var normal := get_floor_normal()
+	# Reject contact with other characters. A snap without a reported
+	# world slide collision must fall back to the original ray probe.
+	for i in range(get_slide_collision_count()):
+		var slide := get_slide_collision(i)
+		for j in range(slide.get_collision_count()):
+			var collider := slide.get_collider(j) as CollisionObject3D
+			if is_instance_valid(collider) and (collider.collision_layer&1)!=0 and slide.get_normal(j).dot(normal)>0.9999:
+				visual_floor_normal = normal
+				visual_floor_tick = Engine.get_physics_frames()
+				return
 var legacy_infected_extras: Array[Sprite3D] = []
 var legacy_weapon_layers := 1
 var legacy_weapon_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -287,6 +310,8 @@ func _physics_process(delta: float) -> void:
 	var before: Vector3 = global_position
 	_try_step(delta)
 	move_and_slide()
+	if not is_player and is_instance_valid(voxel_visual) and voxel_visual.crowd_ground_enabled:
+		_record_visual_floor_contact()
 	var movement: Vector3 = global_position - before
 	var moved: bool = Vector2(movement.x, movement.z).length() > 0.002
 	if is_player:

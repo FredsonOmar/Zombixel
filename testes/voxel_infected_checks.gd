@@ -1932,8 +1932,43 @@ func _run() -> void:
 		crowd_rig._update_crowd_ground(1.0/60.0)
 		var flat_mesh: ArrayMesh = crowd_rig._crowd_mesh(crowd_rig.crowd_frame)
 		check(crowd_rig.crowd_ground_normal.is_equal_approx(Vector3.UP) and absf(crowd_rig.crowd_proxy.position.y+flat_mesh.get_aabb().position.y-0.003)<0.00001,crowd_kind+" compact support clears slope on flat ground")
+		# Exercise actual CharacterBody3D slide contacts, not a fabricated normal.
+		crowd_enemy.position = Vector3(10,0.02,0)
+		var physical_ground_ok := true
+		var physical_error := 0.0
+		var physical_reuses: int = crowd_rig.crowd_ground_physics_reuses
+		var physical_rays: int = crowd_rig.crowd_ground_samples
+		for sample in range(24):
+			await physics_frame
+			crowd_enemy.velocity = Vector3(0.2,-1.0,0.0)
+			crowd_enemy.move_and_slide()
+			crowd_enemy._record_visual_floor_contact()
+			crowd_rig._set_crowd_pose("walk",float(sample)/24.0,PI*0.5,1.0/60.0)
+			crowd_rig._update_crowd_ground(1.0/60.0)
+			physical_ground_ok = physical_ground_ok and crowd_enemy.is_on_floor() and crowd_rig.crowd_ground_from_physics and crowd_rig.crowd_ground_normal.dot(slope_normal)>0.999
+			var support_mesh: ArrayMesh = crowd_rig._crowd_mesh(crowd_rig.crowd_frame)
+			physical_error = maxf(physical_error,absf(crowd_rig.crowd_proxy.position.y-crowd_rig._crowd_ground_height(support_mesh,slope_normal)))
+		check(physical_ground_ok and physical_error<0.001 and crowd_rig.crowd_ground_physics_reuses==physical_reuses+24 and crowd_rig.crowd_ground_samples==physical_rays,crowd_kind+" actual slide contacts avoid 24 rays on ramp")
+		# A teleport without another move must reject the old certificate.
+		crowd_enemy.position = Vector3(15,0,0)
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(not crowd_rig.crowd_ground_from_physics and crowd_rig.crowd_ground_samples==physical_rays+1 and crowd_rig.crowd_ground_normal==Vector3.UP,crowd_kind+" teleport invalidates slide certificate immediately")
+		# A fresh airborne move clears old support without a ray.
+		crowd_enemy.position = Vector3(10,2.0,0)
+		await physics_frame
+		# Upward movement prevents floor snap from the prior grounded state.
+		crowd_enemy.velocity = Vector3(0,2.0,0)
+		crowd_enemy.move_and_slide()
+		crowd_enemy._record_visual_floor_contact()
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(not crowd_enemy.is_on_floor() and crowd_rig.crowd_ground_from_physics and crowd_rig.crowd_ground_normal==Vector3.UP and crowd_rig.crowd_ground_samples==physical_rays+1,crowd_kind+" airborne slide clears slope without probe")
+		await physics_frame
+		crowd_rig._update_crowd_ground(1.0/60.0)
+		check(not crowd_rig.crowd_ground_from_physics and crowd_rig.crowd_ground_samples==physical_rays+2,crowd_kind+" stale tick falls back to ray")
+		print("CROWD PHYSICS GROUND ",JSON.stringify({"kind":crowd_kind,"contacts":24,"max_height_error_m":physical_error}))
 		crowd_rig._restore_crowd_rig()
 		crowd_rig.crowd_ground_enabled = false
+		crowd_enemy.velocity = Vector3.ZERO
 		crowd_enemy.position = middle
 		var saved_collision_layer := crowd_enemy.collision_layer
 		var saved_collision_mask := crowd_enemy.collision_mask

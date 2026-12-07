@@ -35,6 +35,9 @@ var combined_proxy := false
 var ground_proxy := false
 var ground_pruned := true
 var ground_reuse := true
+var slide_motion := false
+var ground_physics := true
+var physical_floor_ticks := 0
 var demotion_ground_error := 0.0
 var demotion_ground_max := 0.0
 var demotion_ground_count := 0
@@ -62,6 +65,8 @@ func _ready() -> void:
 	ground_proxy = OS.get_cmdline_user_args().has("--motion-ground-proxy")
 	ground_pruned = not OS.get_cmdline_user_args().has("--motion-ground-all-points")
 	ground_reuse = not OS.get_cmdline_user_args().has("--motion-ground-no-reuse")
+	slide_motion = OS.get_cmdline_user_args().has("--motion-slide")
+	ground_physics = not OS.get_cmdline_user_args().has("--motion-ground-no-physics")
 	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
 	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
@@ -174,10 +179,18 @@ func _physics_process(delta: float) -> void:
 		var phase := float(i%17)*0.37
 		var pos := origins[i]+Vector3(sin(t*0.95+phase)*0.95,0,cos(t*0.75+phase)*0.75)
 		pos.y = pos.x*SLOPE
-		enemy.position = pos
-		enemy.velocity = (pos-old)/maxf(delta,0.0001)
+		if slide_motion:
+			var requested := (pos-old)/maxf(delta,0.0001)
+			enemy.velocity = Vector3(requested.x,-0.5 if enemy.is_on_floor() else maxf(-35.0,enemy.velocity.y-18.0*delta),requested.z)
+			enemy.move_and_slide()
+			enemy._record_visual_floor_contact()
+			if enemy.is_on_floor():
+				physical_floor_ticks += 1
+		else:
+			enemy.position = pos
+			enemy.velocity = (pos-old)/maxf(delta,0.0001)
 		if tick>0:
-			moved_distance += old.distance_to(pos)
+			moved_distance += old.distance_to(enemy.position)
 		var v: Vector3 = enemy.velocity
 		var screen := Vector2(v.x-v.z,v.x+v.z)
 		if screen.length_squared()>0.0001:
@@ -209,6 +222,14 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	prior_urgent.clear()
 	for enemy in moving_actors:
 		origins.append(enemy.position)
+		if slide_motion:
+			# Stage at the first point of the prescribed path; avoid a
+			# one-tick high-speed correction to the initial phase offset.
+			# This workload isolates world contact, not crowd avoidance.
+			enemy.collision_mask = 1
+			var initial_phase := float((origins.size()-1)%17)*0.37
+			enemy.position += Vector3(sin(initial_phase)*0.95,0,cos(initial_phase)*0.75)
+			enemy.position.y = enemy.position.x*SLOPE+0.01
 		prior_proxy.append(false)
 		prior_urgent.append(false)
 		enemy.voxel_visual.set_physics_process(true)
@@ -220,6 +241,8 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.crowd_ground_enabled = ground_proxy
 		enemy.voxel_visual.crowd_ground_pruned = ground_pruned
 		enemy.voxel_visual.crowd_ground_reuse_enabled = ground_reuse
+		enemy.voxel_visual.crowd_ground_physics_enabled = ground_physics
+		enemy.voxel_visual.crowd_ground_physics_reuses = 0
 		enemy.voxel_visual.crowd_ground_reuses = 0
 		enemy.voxel_visual.crowd_ground_point_visits = 0
 		enemy.voxel_visual.crowd_ground_queries = 0
@@ -248,6 +271,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.motion_profile_full_ticks = 0
 		enemy.sprite.play("walk_south")
 	tick = 0
+	physical_floor_ticks = 0
 	errors.clear()
 	checks = 0
 	promotions = 0
@@ -313,7 +337,11 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	if audit_enabled:
 		record(max_proxies>0,"dynamic population never selected compact rigs")
 		record(promotions>0 and demotions>0 and urgent_promotions>0,"dynamic workload did not exercise all representation transitions")
-		record(max_slope_error<0.0001,"scripted root failed to follow slope")
+		if slide_motion:
+			record(max_slope_error<0.045,"physical root too far from ramp")
+			record(physical_floor_ticks>=count*tick*0.95,"physical motion lacked floor contact")
+		else:
+			record(max_slope_error<0.0001,"scripted root failed to follow slope")
 		if motion_vat:
 			record(render_audits>0 and render_batched_sum>0,"VAT never rendered grouped instances")
 	record(moved_distance>float(count),"insufficient movement")
@@ -373,6 +401,13 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	result["ground_proxy"] = ground_proxy
 	result["ground_pruned"] = ground_pruned
 	result["ground_reuse"] = ground_reuse
+	result["slide_motion"] = slide_motion
+	result["ground_physics"] = ground_physics
+	result["physical_floor_ticks"] = physical_floor_ticks
+	var contact_reuses := 0
+	for enemy in moving_actors:
+		contact_reuses += int(enemy.voxel_visual.crowd_ground_physics_reuses)
+	result["ground_physics_reuses"] = contact_reuses
 	var support_reuses := 0
 	for enemy in moving_actors:
 		support_reuses += int(enemy.voxel_visual.crowd_ground_reuses)

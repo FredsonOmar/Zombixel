@@ -147,6 +147,9 @@ var crowd_frame := -1
 var crowd_ground_enabled := false
 var crowd_ground_pruned := true
 var crowd_ground_reuse_enabled := true
+var crowd_ground_physics_enabled := true
+var crowd_ground_from_physics := false
+var crowd_ground_physics_reuses := 0
 var crowd_ground_cache_frame := -1
 var crowd_ground_cache_basis := Basis.IDENTITY
 var crowd_ground_cache_root_basis := Basis.IDENTITY
@@ -794,6 +797,7 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float,schedule
 		crowd_ground_elapsed = 1.0
 		crowd_ground_normal = Vector3.UP
 		crowd_ground_cache_frame = -1
+		crowd_ground_from_physics = false
 		smoothing_active = false
 		reset_terrain_contact()
 		_reset_palm_contact()
@@ -900,7 +904,18 @@ func _crowd_ground_height(mesh: ArrayMesh,normal: Vector3) -> float:
 func _update_crowd_ground(delta: float) -> void:
 	crowd_ground_elapsed += maxf(delta,0.0)
 	var origin := actor.global_position
-	if crowd_ground_elapsed>=0.10 or origin.distance_squared_to(crowd_ground_origin)>0.09:
+	# Only consume a certificate from a completed local movement in this
+	# exact physics tick and position. Replicas/teleports use the ray path.
+	var fresh_contact: bool = crowd_ground_physics_enabled and actor.visual_floor_tick==Engine.get_physics_frames() and actor.visual_floor_position==origin
+	if fresh_contact:
+		var normal: Vector3 = actor.visual_floor_normal
+		crowd_ground_normal = normal if normal.y>=0.85 else Vector3.UP
+		crowd_ground_elapsed = 0.0
+		crowd_ground_origin = origin
+		crowd_ground_from_physics = true
+		crowd_ground_physics_reuses += 1
+	elif crowd_ground_from_physics or crowd_ground_elapsed>=0.10 or origin.distance_squared_to(crowd_ground_origin)>0.09:
+		crowd_ground_from_physics = false
 		crowd_ground_elapsed = 0.0
 		crowd_ground_origin = origin
 		crowd_ground_normal = Vector3.UP
