@@ -51,6 +51,8 @@ func _run() -> void:
 			modes.assign(["animated_shadows","animated_spatial_batched_shadows","animated_spatial_batched_shadows","animated_shadows"])
 		elif arg=="--compare-vat":
 			modes.assign(["animated_shadows","animated_vat_shadows","animated_vat_shadows","animated_shadows"])
+		elif arg=="--compare-vat-bulk":
+			modes.assign(["animated_vat_shadows","animated_vat_bulk_shadows","animated_vat_bulk_shadows","animated_vat_shadows"])
 		elif arg=="--profile-poses":
 			profile_poses = true
 		elif arg=="--profile-probes":
@@ -231,10 +233,11 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 			enemy.sprite.pause()
 	# Experimental only: do not register the manager in the campaign.
 	var batch_manager: Node3D
-	if mode in ["animated_batched_shadows","animated_spatial_batched_shadows","animated_vat_shadows"]:
+	if mode in ["animated_batched_shadows","animated_spatial_batched_shadows","animated_vat_shadows","animated_vat_bulk_shadows"]:
 		batch_manager = CrowdBatch.new()
 		batch_manager.actors = actors
-		batch_manager.vat_enabled = mode=="animated_vat_shadows"
+		batch_manager.vat_enabled = mode in ["animated_vat_shadows","animated_vat_bulk_shadows"]
+		batch_manager.vat_bulk = mode=="animated_vat_bulk_shadows"
 		if mode=="animated_spatial_batched_shadows":
 			batch_manager.cell_size = 8.0
 			batch_manager.min_batch_size = 3
@@ -255,10 +258,14 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	var pose_start := 0
 	var smooth_start := 0
 	var crowd_start := 0
+	var mesh_swap_start := 0
+	var upload_start: int = batch_manager.buffer_uploads if is_instance_valid(batch_manager) else 0
+	var bytes_start: int = batch_manager.buffer_bytes if is_instance_valid(batch_manager) else 0
 	for enemy in actors.get_children():
 		pose_start += int(enemy.voxel_visual.body_pose_updates)
 		smooth_start += int(enemy.voxel_visual.smoothing_updates)
 		crowd_start += int(enemy.voxel_visual.crowd_pose_updates)
+		mesh_swap_start += int(enemy.voxel_visual.crowd_mesh_swaps)
 	var last := Time.get_ticks_usec()
 	for frame in range(sample_frames):
 		await get_tree().process_frame
@@ -277,6 +284,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	var pose_end := 0
 	var smooth_end := 0
 	var crowd_end := 0
+	var mesh_swap_end := 0
 	var crowd_count := 0
 	var budget_histogram := {}
 	for enemy in actors.get_children():
@@ -286,16 +294,17 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		pose_end += int(enemy.voxel_visual.body_pose_updates)
 		smooth_end += int(enemy.voxel_visual.smoothing_updates)
 		crowd_end += int(enemy.voxel_visual.crowd_pose_updates)
+		mesh_swap_end += int(enemy.voxel_visual.crowd_mesh_swaps)
 		crowd_count += int(enemy.voxel_visual.crowd_active)
 		var key := str(enemy.voxel_visual.budget_interval)
 		budget_histogram[key] = int(budget_histogram.get(key,0))+1
 	if all_visible and tiers[0]!=count:
 		return {"error":"all-visible framing failed","count":count,"tiers":tiers}
-	var result := {"count":count,"mode":mode,"spawn_ms":spawn_ms,"tiers":tiers,"physics_ticks":Engine.get_physics_frames()-first_physics,"body_pose_updates":pose_end-pose_start,"smoothing_updates":smooth_end-smooth_start,"crowd_actors":crowd_count,"crowd_pose_changes":crowd_end-crowd_start,"budget_intervals":budget_histogram}
+	var result := {"count":count,"mode":mode,"spawn_ms":spawn_ms,"tiers":tiers,"physics_ticks":Engine.get_physics_frames()-first_physics,"body_pose_updates":pose_end-pose_start,"smoothing_updates":smooth_end-smooth_start,"crowd_actors":crowd_count,"crowd_pose_changes":crowd_end-crowd_start,"crowd_mesh_swaps":mesh_swap_end-mesh_swap_start,"budget_intervals":budget_histogram}
 	if is_instance_valid(batch_manager):
 		batch_manager.sync()
 		var syncs: int = batch_manager.sync_count-batch_sync_start
-		result.merge({"batched_actors":batch_manager.batched_actors,"multimesh_batches":batch_manager.batch_count,"singleton_proxies":batch_manager.singleton_count,"batch_syncs":syncs,"batch_sync_mean_ms":float(batch_manager.sync_usec-batch_usec_start)/maxi(syncs,1)/1000.0,"batch_transform_writes":batch_manager.transform_writes-batch_write_start,"batch_transform_skips":batch_manager.skipped_transform_writes-batch_skip_start,"vat_variants":batch_manager.vat_cache.size(),"vat_phase_writes":batch_manager.phase_writes})
+		result.merge({"batched_actors":batch_manager.batched_actors,"multimesh_batches":batch_manager.batch_count,"singleton_proxies":batch_manager.singleton_count,"batch_syncs":syncs,"batch_sync_mean_ms":float(batch_manager.sync_usec-batch_usec_start)/maxi(syncs,1)/1000.0,"batch_transform_writes":batch_manager.transform_writes-batch_write_start,"batch_transform_skips":batch_manager.skipped_transform_writes-batch_skip_start,"vat_variants":batch_manager.vat_cache.size(),"vat_phase_writes":batch_manager.phase_writes,"buffer_uploads":batch_manager.buffer_uploads-upload_start,"buffer_bytes":batch_manager.buffer_bytes-bytes_start})
 		if int(batch_manager.batched_actors)+int(batch_manager.singleton_count)!=crowd_count or int(batch_manager.batch_count)*2>int(batch_manager.batched_actors):
 			batch_manager.release()
 			batch_manager.queue_free()

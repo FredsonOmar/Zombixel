@@ -4,6 +4,9 @@ extends Node3D
 const Vat = preload("res://testes/voxel_crowd_vat.gd")
 var actors: Node3D
 var vat_enabled := false
+var vat_bulk := false
+var buffer_uploads := 0
+var buffer_bytes := 0
 var vat_cache: Dictionary = {}
 var phase_writes := 0
 # Zero cell size keeps the original global grouping for A/B comparisons.
@@ -113,17 +116,20 @@ func sync() -> void:
 			phases.clear()
 		var bounds := AABB()
 		var bounds_dirty := previous.size()!=members.size()
+		var phase_dirty := false
 		for i in range(members.size()):
 			var proxy: MeshInstance3D = members[i]
 			var at := local_from_world*proxy.global_transform
 			if i>=previous.size():
 				previous.append(at)
-				multi.set_instance_transform(i,at)
+				if not vat_bulk:
+					multi.set_instance_transform(i,at)
 				transform_writes += 1
 				bounds_dirty = true
 			elif previous[i]!=at:
 				previous[i] = at
-				multi.set_instance_transform(i,at)
+				if not vat_bulk:
+					multi.set_instance_transform(i,at)
 				transform_writes += 1
 				bounds_dirty = true
 			else:
@@ -133,16 +139,25 @@ func sync() -> void:
 				var frame: int = rig.crowd_frame
 				if i>=phases.size():
 					phases.append(frame)
-					multi.set_instance_custom_data(i,Color(float(frame)/8.0,0,0,0))
+					if not vat_bulk:
+						multi.set_instance_custom_data(i,Color(float(frame)/8.0,0,0,0))
+					phase_dirty = true
 					phase_writes += 1
 				elif phases[i]!=frame:
 					phases[i] = frame
-					multi.set_instance_custom_data(i,Color(float(frame)/8.0,0,0,0))
+					if not vat_bulk:
+						multi.set_instance_custom_data(i,Color(float(frame)/8.0,0,0,0))
+					phase_dirty = true
 					phase_writes += 1
 			next_suppressed.append(proxy)
 		previous.resize(members.size())
 		if vat_enabled:
 			phases.resize(members.size())
+		if vat_bulk and (bounds_dirty or phase_dirty):
+			var data := pack_vat_buffer(previous,phases,multi.instance_count)
+			multi.buffer = data
+			buffer_uploads += 1
+			buffer_bytes += data.size()*4
 		if bounds_dirty:
 			for i in range(previous.size()):
 				var at: Transform3D = previous[i]
@@ -162,9 +177,13 @@ func sync() -> void:
 		next_ids[proxy.get_instance_id()] = true
 		if proxy.visible:
 			proxy.visible = false
+		if vat_bulk:
+			proxy.get_parent().set_crowd_external_pose(true)
 	for proxy in suppressed:
 		if is_instance_valid(proxy) and not next_ids.has(proxy.get_instance_id()):
 			var rig := proxy.get_parent()
+			if is_instance_valid(rig) and vat_bulk:
+				rig.set_crowd_external_pose(false)
 			proxy.visible = is_instance_valid(rig) and rig.crowd_active
 	suppressed = next_suppressed
 	for key in batches.keys():
@@ -180,11 +199,35 @@ func sync() -> void:
 			batches.erase(key)
 	sync_usec += Time.get_ticks_usec()-started
 
+# Godot RenderingServer expects row-major Transform3D followed by custom RGBA.
+static func pack_vat_buffer(transforms: Array,phases: Array,capacity: int) -> PackedFloat32Array:
+	var data := PackedFloat32Array()
+	data.resize(capacity*16)
+	for i in range(transforms.size()):
+		var at: Transform3D = transforms[i]
+		var offset := i*16
+		data[offset] = at.basis.x.x
+		data[offset+1] = at.basis.y.x
+		data[offset+2] = at.basis.z.x
+		data[offset+3] = at.origin.x
+		data[offset+4] = at.basis.x.y
+		data[offset+5] = at.basis.y.y
+		data[offset+6] = at.basis.z.y
+		data[offset+7] = at.origin.y
+		data[offset+8] = at.basis.x.z
+		data[offset+9] = at.basis.y.z
+		data[offset+10] = at.basis.z.z
+		data[offset+11] = at.origin.z
+		data[offset+12] = float(phases[i])/8.0
+	return data
+
 func release() -> void:
 	set_process(false)
 	for proxy in suppressed:
 		if is_instance_valid(proxy):
 			var rig := proxy.get_parent()
+			if is_instance_valid(rig) and vat_bulk:
+				rig.set_crowd_external_pose(false)
 			proxy.visible = is_instance_valid(rig) and rig.crowd_active
 	suppressed.clear()
 	for entry in batches.values():
@@ -202,5 +245,7 @@ func _exit_tree() -> void:
 	for proxy in suppressed:
 		if is_instance_valid(proxy):
 			var rig := proxy.get_parent()
+			if is_instance_valid(rig) and vat_bulk:
+				rig.set_crowd_external_pose(false)
 			proxy.visible = is_instance_valid(rig) and rig.crowd_active
 	suppressed.clear()

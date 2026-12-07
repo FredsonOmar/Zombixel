@@ -1742,7 +1742,15 @@ func _run() -> void:
 		check(crowd_rig.crowd_pose_updates==crowd_updates_before,crowd_kind+" unchanged proxy phase reuses mesh")
 		crowd_rig._set_crowd_pose("walk",0.25,0.0,1.0/60.0)
 		check(crowd_rig.crowd_frame>0 and crowd_rig.crowd_pose_updates==crowd_updates_before+1,crowd_kind+" moving proxy follows sprite phase")
-		check(crowd_rig._restore_crowd_rig() and crowd_rig.body.visible and not crowd_part.visible and not crowd_rig.crowd_active,crowd_kind+" restores articulated geometry")
+		var prior_proxy_mesh: Mesh = crowd_part.mesh
+		var swaps_before: int = crowd_rig.crowd_mesh_swaps
+		crowd_rig.set_crowd_external_pose(true)
+		crowd_rig._set_crowd_pose("idle",0.0,0.0,1.0/60.0)
+		check(crowd_part.mesh==prior_proxy_mesh and crowd_rig.crowd_frame==0 and crowd_rig.crowd_mesh_swaps==swaps_before,crowd_kind+" external VAT ownership suppresses mesh swaps but advances phase")
+		crowd_rig.set_crowd_external_pose(false)
+		check(crowd_part.mesh==crowd_rig._crowd_mesh(0) and crowd_rig.crowd_mesh_swaps==swaps_before+1,crowd_kind+" external VAT fallback restores current mesh")
+		crowd_rig.set_crowd_external_pose(true)
+		check(crowd_rig._restore_crowd_rig() and crowd_rig.body.visible and not crowd_part.visible and not crowd_rig.crowd_active and not crowd_rig.crowd_external_pose,crowd_kind+" restores articulated geometry")
 		check(crowd_enemy.collision_layer==saved_collision_layer and crowd_enemy.collision_mask==saved_collision_mask,crowd_kind+" collision configuration is unchanged")
 		crowd_enemy.queue_free()
 		crowd_twin.queue_free()

@@ -105,6 +105,9 @@ var crowd_active := false
 var crowd_proxy: MeshInstance3D
 var crowd_frame := -1
 var crowd_pose_updates := 0
+var crowd_mesh_swaps := 0
+# Opt-in ownership by the experimental VAT manager; default campaign unchanged.
+var crowd_external_pose := false
 static var crowd_pose_cache: Dictionary = {}
 static var crowd_material: StandardMaterial3D
 var budget_smooth_priority := false
@@ -651,16 +654,30 @@ func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float) -> void
 		frame = 1+mini(CROWD_PHASES-1,floori(_individual_gait_phase(phase)*CROWD_PHASES))
 	if crowd_frame!=frame:
 		crowd_frame = frame
-		crowd_proxy.mesh = _crowd_mesh(frame)
-		crowd_proxy.position.y = -crowd_proxy.mesh.get_aabb().position.y+0.003
+		var pose_mesh := _crowd_mesh(frame)
+		if not crowd_external_pose or crowd_proxy.mesh==null:
+			crowd_proxy.mesh = pose_mesh
+			crowd_mesh_swaps += 1
+		crowd_proxy.position.y = -pose_mesh.get_aabb().position.y+0.003
 		crowd_pose_updates += 1
 	if absf(wrapf(yaw-crowd_proxy.rotation.y,-PI,PI))>0.001:
 		crowd_proxy.rotation.y = lerp_angle(crowd_proxy.rotation.y,yaw,1.0-exp(-maxf(delta,0.0)*18.0))
+
+func set_crowd_external_pose(enabled: bool) -> void:
+	if crowd_external_pose==enabled:
+		return
+	crowd_external_pose = enabled
+	if not enabled and crowd_active and is_instance_valid(crowd_proxy) and crowd_frame>=0:
+		var pose_mesh := _crowd_mesh(crowd_frame)
+		if crowd_proxy.mesh!=pose_mesh:
+			crowd_proxy.mesh = pose_mesh
+			crowd_mesh_swaps += 1
 
 func _restore_crowd_rig() -> bool:
 	if not crowd_active:
 		return false
 	crowd_active = false
+	crowd_external_pose = false
 	crowd_proxy.visible = false
 	body.visible = true
 	body.rotation.y = crowd_proxy.rotation.y

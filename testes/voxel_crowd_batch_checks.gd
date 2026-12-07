@@ -111,5 +111,17 @@ func _run() -> void:
 	spatial.sync()
 	check(spatial.batched_actors==0 and a.voxel_visual.crowd_proxy.visible and nearby.voxel_visual.crowd_proxy.visible,"below-minimum spatial groups restore all members")
 	spatial.release()
+	# Real renderer readback verifies row-major packing and custom phase data.
+	var packed_multi := MultiMesh.new()
+	packed_multi.transform_format = MultiMesh.TRANSFORM_3D
+	packed_multi.use_custom_data = true
+	packed_multi.mesh = mesh
+	packed_multi.instance_count = 4
+	var t0 := Transform3D(Basis.from_euler(Vector3(0.2,0.7,-0.3)).scaled(Vector3(0.7,1.3,1.1)),Vector3(3,-2,7))
+	var t1 := Transform3D(Basis.from_euler(Vector3(-0.4,0.1,0.8)),Vector3(-8,2,4))
+	packed_multi.buffer = CrowdBatch.pack_vat_buffer([t0,t1],[3,8],4)
+	packed_multi.visible_instance_count = 2
+	check(packed_multi.get_instance_transform(0).is_equal_approx(t0) and packed_multi.get_instance_transform(1).is_equal_approx(t1),"bulk VAT buffer preserves rotated scaled transforms")
+	check(is_equal_approx(packed_multi.get_instance_custom_data(0).r,0.375) and is_equal_approx(packed_multi.get_instance_custom_data(1).r,1.0) and packed_multi.visible_instance_count==2,"bulk VAT buffer preserves phase and visible capacity")
 	print("CROWD BATCH RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

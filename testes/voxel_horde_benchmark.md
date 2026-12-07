@@ -220,3 +220,19 @@ Forward+, RX 6600, 500 atores, 30 aquecimento + 60 amostras/fase, ABBA:
 | Individual A2 | 60,52 | 1552,20 | 601627 | 38,87 |
 
 Todos os 452 proxies agrupados em 48 lotes, nenhuma variante rejeitada. Cerca de 26% menos draw calls, 11% mais primitivas, sincronização média 4,25–5,15 ms. FPS não melhorou consistentemente; não ativar na campanha. Comparação visual estática das capturas reais confirmou silhuetas, paletas e poses plausíveis, sem comprovar equivalência pixel a pixel (fases diferentes) nem qualidade em movimento. 707/707 testes dos infectados e 15/15 MultiMesh aprovados; quatro novos testes comparam todos os cantos e normais das nove poses para cada tipo. Logs e imagens em .godot/horde_benchmark/vat_500.log e horde_500_animated_vat_shadows.png / horde_500_animated_shadows.png (última fase de cada modo). Próximo passo: eliminar troca de malha nos proxies gerenciados pelo VAT, reduzir chamadas de atualização por instância via buffer e subdividir espacialmente os lotes apenas quando vantajoso. Regressão geral pendente.
+
+
+### VAT V2 — buffers agrupados e supressão de troca de malha
+
+O gerenciador experimental assume a pose somente quando o proxy está efetivamente agrupado; o rig mantém fase e alinhamento ao solo, mas evita trocar a malha oculta. Ao sair do lote, restaura a malha da fase corrente. Ao voltar ao rig completo, cancela a propriedade externa. O padrão da campanha permanece inalterado. O buffer usa 16 floats por instância (transformação 3D row-major e 4 floats de dados customizados), enviado apenas quando há alterações. Layout conforme https://docs.godotengine.org/en/latest/classes/class_renderingserver.html#class-renderingserver-method-multimesh-set-buffer.
+
+Forward+, RX 6600, 500 atores, 30 quadros de aquecimento e 60 amostras por fase (ABBA):
+
+| Modo | FPS | P95 ms | Trocas de malha | Mudanças de pose | Uploads de buffer |
+|---|---:|---:|---:|---:|---:|
+| VAT V1 A1 | 36,83 | 55,117 | 8574 | 8574 | 0 |
+| VAT V2 B1 | 50,69 | 30,621 | 0 | 6419 | 2660 |
+| VAT V2 B2 | 59,83 | 21,271 | 0 | 5309 | 2479 |
+| VAT V1 A2 | 44,96 | 34,461 | 7310 | 7310 | 0 |
+
+Tempo médio combinado de quadro: V1 24,695 ms, V2 18,221 ms (redução de 26,2%; throughput equivalente 40,49 para 54,88 FPS, +35,5%). Os 452 proxies permaneceram agrupados em 48 lotes, 1148 draw calls e 668896 primitivas em todas as fases. Custo de sincronização permanece em aproximadamente 4 ms; o ganho observado inclui supressão de troca de malha e envio agrupado, não é isolável por mecanismo neste teste. Captura real conferida estaticamente: silhuetas e paletas preservadas, sem comprovação de qualidade em movimento. 715/715 verificações dos infectados e 17/17 MultiMesh aprovadas. Reprodução: --compare-vat-bulk --count=500 --warmup=30 --samples=60. Log vat_bulk_500.log e captura horde_500_animated_vat_bulk_shadows.png em .godot/horde_benchmark. Ainda não comprova 60 FPS sustentados nem ganho sobre proxies individuais; falta comparação direta, culling espacial adequado, regressão geral e inspeção em movimento. Não ativar VAT na campanha.
