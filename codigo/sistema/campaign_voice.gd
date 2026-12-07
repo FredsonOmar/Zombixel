@@ -29,6 +29,7 @@ var _proximity_held := false
 var _radio_held := false
 var _speakers: Dictionary = {}
 var _last_audio: Dictionary = {}
+var _gain_state: Dictionary = {} # peer -> Vector3(current, target, remaining frames)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -93,11 +94,18 @@ func _input(event: InputEvent) -> void:
 		_radio_held = event.pressed
 	else:
 		return
-	transmitting = _proximity_held or _radio_held
-	radio = _radio_held
+	var next_transmitting := _proximity_held or _radio_held
+	var next_radio := _radio_held
+	# Discard samples captured before a press or a change of audience.
+	if _capture != null and (next_transmitting != transmitting or next_radio != radio):
+		_capture.clear_buffer()
+	transmitting = next_transmitting
+	radio = next_radio
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if _capture != null:
+			_capture.clear_buffer()
 		_proximity_held = false
 		_radio_held = false
 		transmitting = false
@@ -112,6 +120,7 @@ func _process(_delta: float) -> void:
 			_speakers[id].queue_free()
 			_speakers.erase(id)
 			_last_audio.erase(id)
+			_gain_state.erase(id)
 	if not capturing or _capture == null:
 		return
 	if not transmitting or not is_instance_valid(transport) or not transport.active:
@@ -159,13 +168,43 @@ func playback(peer_id: int, pcm: PackedByteArray, gain: float = 1.0) -> Error:
 		_speakers[peer_id] = player
 		_last_audio[peer_id] = Time.get_ticks_msec()
 	var output: AudioStreamGeneratorPlayback = _speakers[peer_id].get_stream_playback()
-	var frames := decode_pcm(pcm, gain)
+	var frames := decode_pcm(pcm)
 	if output == null or not output.can_push_buffer(frames.size()):
 		return _fail(ERR_BUSY, "Voice playback buffer full; dropping stale packet")
+	var now := Time.get_ticks_msec()
+	var target := clampf(gain, 0.0, 1.0)
+	var prior: Vector3 = _gain_state.get(peer_id, Vector3(0.0, -1.0, 0.0))
+	var previous := prior.x
+	var remaining := int(prior.z)
+	if now - int(_last_audio[peer_id]) > AudioProfile.GAIN_RESET_GAP_MSEC:
+		previous = 0.0
+		remaining = _gain_ramp_frames()
+	# A new target starts a fresh short ramp; smaller PCM packets continue it.
+	if not is_equal_approx(target, prior.y):
+		remaining = _gain_ramp_frames()
+	var state := _apply_gain_ramp(frames, previous, target, remaining)
 	if not output.push_buffer(frames):
 		return _fail(ERR_CANT_CREATE, "Voice generator refused PCM buffer")
-	_last_audio[peer_id] = Time.get_ticks_msec()
+	_gain_state[peer_id] = Vector3(state.x, target, state.y)
+	_last_audio[peer_id] = now
 	return OK
+
+func _gain_ramp_frames() -> int:
+	return maxi(1, int(round(SAMPLE_RATE * AudioProfile.GAIN_RAMP_SECONDS)))
+
+func _apply_gain_ramp(frames: PackedVector2Array, previous: float, target: float, remaining: int) -> Vector2:
+	# Zero gain mutes the new packet immediately, rather than fading it in.
+	if target <= 0.0:
+		frames.fill(Vector2.ZERO)
+		return Vector2.ZERO
+	for i in range(frames.size()):
+		if remaining > 0:
+			previous += (target - previous) / float(remaining)
+			remaining -= 1
+		else:
+			previous = target
+		frames[i] *= previous
+	return Vector2(previous, remaining)
 
 func encode_pcm(frames: PackedVector2Array) -> PackedByteArray:
 	var pcm := PackedByteArray()
@@ -196,6 +235,7 @@ func _exit_tree() -> void:
 		player.stop()
 	_speakers.clear()
 	_last_audio.clear()
+	_gain_state.clear()
 
 func _fail(code: Error, reason: String) -> Error:
 	last_error = reason
