@@ -33,8 +33,34 @@ func setup(mat: ShaderMaterial,level: float) -> void:
 	material.set_shader_parameter("planar_texture",view.get_texture())
 	material.set_shader_parameter("planar_level",plane_y)
 
+var source_sun: DirectionalLight3D
+var proxy_sun: DirectionalLight3D
+
+func sync_lighting(camera: Camera3D) -> void:
+	var env: Environment=camera.environment
+	if env==null: env=camera.get_world_3d().environment
+	if env!=null:
+		mirror.environment.ambient_light_color=env.ambient_light_color
+		mirror.environment.ambient_light_energy=env.ambient_light_energy
+	if is_instance_valid(source_sun):
+		if proxy_sun==null:
+			proxy_sun=DirectionalLight3D.new()
+			view.add_child(proxy_sun)
+		proxy_sun.global_transform=source_sun.global_transform
+		proxy_sun.light_color=source_sun.light_color
+		proxy_sun.light_energy=source_sun.light_energy
+		proxy_sun.visible=source_sun.is_visible_in_tree()
+		proxy_sun.shadow_enabled=false
+	elif is_instance_valid(proxy_sun):
+		proxy_sun.visible=false
+
+func remove_source(id: int) -> void:
+	if sources.has(id):
+		sources[id].proxy.free()
+		sources.erase(id)
+
 func register_mesh(source: MeshInstance3D) -> bool:
-	if not is_instance_valid(source) or source.mesh==null or not source.is_inside_tree() or sources.size()>=LIMIT or sources.has(source.get_instance_id()):
+	if not is_instance_valid(source) or source.mesh==null or source.skin!=null or not source.is_inside_tree() or sources.size()>=LIMIT or sources.has(source.get_instance_id()):
 		return false
 	var bounds: AABB=source.global_transform*source.get_aabb()
 	if bounds.position.y<plane_y+0.005:
@@ -61,6 +87,7 @@ func update_view(camera: Camera3D,active: bool) -> void:
 	material.set_shader_parameter("planar_enabled",enabled)
 	view.render_target_update_mode=SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
 	if not enabled: return
+	sync_lighting(camera)
 	for id in sources.keys():
 		var entry: Dictionary=sources[id]
 		var source: MeshInstance3D=entry.source.get_ref()
@@ -70,8 +97,20 @@ func update_view(camera: Camera3D,active: bool) -> void:
 			sources.erase(id)
 			continue
 		var bounds: AABB=source.global_transform*source.get_aabb()
+		# Changed mesh/material may no longer match the registered opaque proxy.
+		var compatible: bool=source.mesh==proxy.mesh and source.skin==null
+		if compatible:
+			for i in source.mesh.get_surface_count():
+				var mat: Material=source.get_active_material(i)
+				if mat!=proxy.get_active_material(i) or not mat is StandardMaterial3D or mat.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:
+					compatible=false
+					break
+		if not compatible:
+			remove_source(id)
+			continue
 		proxy.visible=source.is_visible_in_tree() and bounds.position.y>=plane_y+0.005
 		proxy.global_transform=source.global_transform
+	# Avoid rendering an empty automatic pass; keep explicit manual behavior.
 	var rect:=camera.get_viewport().get_visible_rect().size
 	var target:=Vector2i((rect*scale_factor).round())
 	if target.x<2 or target.y<2: return

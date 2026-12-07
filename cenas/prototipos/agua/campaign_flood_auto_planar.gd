@@ -1,0 +1,87 @@
+extends RefCounted
+# Bounded, conservative selection; one plane for a predominantly level resident pool.
+const BIN:=0.02
+const MIN_CELLS:=24
+const MIN_RATIO:=0.60
+const MAX_SCAN:=4096
+const RADIUS:=24.0
+
+static func choose(grid: RefCounted,previous: float=NAN,min_ratio: float=MIN_RATIO,excluded: float=NAN) -> Dictionary:
+	var bins: Dictionary={}
+	var centers: Dictionary={}
+	var wet:=0
+	for key in grid.resident:
+		for i in grid.chunk_cells[key]:
+			if grid.solid[i]!=0 or grid.water[i]/grid.AREA<0.025: continue
+			var h: float=grid.surface_bed(i)+grid.water[i]/grid.AREA
+			var bin:=roundi(h/BIN)
+			wet+=1
+			if is_finite(excluded) and absi(bin-roundi(excluded/BIN))<=2: continue
+			bins[bin]=int(bins.get(bin,0))+1
+			centers[bin]=Vector2(centers.get(bin,Vector2.ZERO))+grid.center_at(i)
+	if wet<MIN_CELLS: return {}
+	var best:=0
+	var count:=0
+	var keys:=bins.keys()
+	keys.sort()
+	for k in keys:
+		if is_finite(excluded) and absi(k-roundi(excluded/BIN))<4: continue
+		var n: int=int(bins[k])+int(bins.get(k-1,0))+int(bins.get(k+1,0))
+		if n>count or (n==count and int(bins[k])>int(bins.get(best,0))):
+			count=n
+			best=k
+	if is_finite(previous):
+		var old:=roundi(previous/BIN)
+		var n: int=int(bins.get(old,0))+int(bins.get(old-1,0))+int(bins.get(old+1,0))
+		if n>=MIN_CELLS and n>=float(wet)*min_ratio and n>=count*0.90 and (not is_finite(excluded) or absi(old-roundi(excluded/BIN))>=4):
+			best=old
+			count=n
+	if count<MIN_CELLS or float(count)/wet<min_ratio: return {}
+	var center_sum: Vector2=Vector2.ZERO
+	for k in range(best-1,best+2):
+		center_sum+=Vector2(centers.get(k,Vector2.ZERO))
+	return {"level":best*BIN,"cells":count,"wet":wet,"center":center_sum/float(count)}
+
+static func choose_planes(grid: RefCounted,previous: float=NAN,previous_secondary: float=NAN) -> Array[Dictionary]:
+	var first:=choose(grid,previous,0.25)
+	if first.is_empty(): return []
+	var second:=choose(grid,previous_secondary,0.25,first.level)
+	if not second.is_empty() and float(first.cells+second.cells)/first.wet>=0.75:
+		return [first,second]
+	if float(first.cells)/first.wet>=MIN_RATIO: return [first]
+	return []
+
+static func candidates(roots: Array,center: Vector2,level: float) -> Array[Dictionary]:
+	var stack: Array[Node]=[]
+	var ranked: Array[Dictionary]=[]
+	for node in roots:
+		if is_instance_valid(node) and node is Node3D:
+			# Chunk keys represent their origin; prioritize chunks containing the pool.
+			var p: Vector2=Vector2(node.global_position.x,node.global_position.z)
+			ranked.append({"node":node,"distance":p.distance_squared_to(center)})
+	ranked.sort_custom(func(a: Dictionary,b: Dictionary)->bool: return a.distance>b.distance)
+	for entry in ranked: stack.append(entry.node)
+	var result: Array[Dictionary]=[]
+	var visited:=0
+	while not stack.is_empty() and visited<MAX_SCAN:
+		var node: Node=stack.pop_back()
+		visited+=1
+		for child in node.get_children():
+			stack.append(child)
+		if not node is MeshInstance3D or node.mesh==null or node.skin!=null or not node.is_visible_in_tree() or node.name=="Terrain" or node.has_meta("flood_road_surface"): continue
+		var bounds: AABB=node.global_transform*node.get_aabb()
+		if bounds.position.y<level+0.005: continue
+		# Use closest point of bounds: long buildings can intersect the radius
+		# even when their center is far from the pool.
+		var p:=Vector2(clampf(center.x,bounds.position.x,bounds.end.x),clampf(center.y,bounds.position.z,bounds.end.z))
+		var d:=p.distance_squared_to(center)
+		if d>RADIUS*RADIUS: continue
+		var valid:=true
+		for i in node.mesh.get_surface_count():
+			var mat: Material=node.get_active_material(i)
+			if not mat is StandardMaterial3D or mat.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:
+				valid=false
+				break
+		if valid: result.append({"node":node,"distance":d})
+	result.sort_custom(func(a: Dictionary,b: Dictionary)->bool: return a.distance<b.distance)
+	return result

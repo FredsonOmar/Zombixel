@@ -96,6 +96,11 @@ func start_local_storm(peak_mm_h: float,duration: float,wind_m_s: Vector2) -> bo
 	flood_weather_enabled=true
 	return true
 
+func configure_flood_reflections(active: bool,sun: DirectionalLight3D=null) -> bool:
+	if not is_instance_valid(flood_renderer): return false
+	flood_renderer.set_automatic_planar(active,sun)
+	return true
+
 func enable_flood_contacts() -> bool:
 	if flood_grid==null:
 		return false

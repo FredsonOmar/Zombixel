@@ -19,6 +19,39 @@ const CONTACT := preload("res://cenas/prototipos/agua/campaign_flood_contact.gd"
 var contact_fx: Node3D
 const PLANAR := preload("res://cenas/prototipos/agua/campaign_flood_planar.gd")
 var planar: Node3D
+const AUTO_PLANAR := preload("res://cenas/prototipos/agua/campaign_flood_auto_planar.gd")
+var automatic_planar:=false
+var automatic_roots: Array=[]
+var automatic_sun: DirectionalLight3D
+var automatic_timer:=0.0
+
+func set_automatic_planar(active: bool,sun: DirectionalLight3D=null) -> void:
+	automatic_planar=active
+	automatic_sun=sun
+	automatic_timer=0.0
+	disable_planar_reflection()
+
+func refresh_automatic_planar() -> void:
+	if not automatic_planar: return
+	var choice: Dictionary=AUTO_PLANAR.choose(grid,planar.plane_y if is_instance_valid(planar) else NAN)
+	if choice.is_empty():
+		disable_planar_reflection()
+		return
+	if not is_instance_valid(planar) or absf(planar.plane_y-choice.level)>0.001:
+		enable_planar_reflection(choice.level)
+	planar.source_sun=automatic_sun
+	var center: Vector2=choice.center
+	var candidates: Array[Dictionary]=AUTO_PLANAR.candidates(automatic_roots,center,choice.level)
+	var wanted: Dictionary={}
+	for candidate in candidates:
+		var node: MeshInstance3D=candidate.node
+		wanted[node.get_instance_id()]=node
+		if wanted.size()>=planar.LIMIT: break
+	for id in planar.sources.keys():
+		if not wanted.has(id): planar.remove_source(id)
+	for id in wanted:
+		if not planar.sources.has(id): planar.register_mesh(wanted[id])
+
 
 # Explicit experimental registration, not automatic for arbitrary flooded terrain.
 func enable_planar_reflection(level: float) -> bool:
@@ -78,6 +111,8 @@ func setup(model: RefCounted) -> void:
 	rain_material.render_priority=2
 
 func sync(stream_chunks: Dictionary) -> void:
+	automatic_roots=stream_chunks.values()
+	automatic_timer=0.0
 	var wanted: Array = []
 	for key in grid.chunk_cells.keys():
 		if stream_chunks.has(key):
@@ -194,8 +229,13 @@ func _sync_rain() -> void:
 
 func _process(dt: float) -> void:
 	super._process(dt)
+	if automatic_planar:
+		automatic_timer-=dt
+		if automatic_timer<=0.0:
+			automatic_timer=0.5
+			refresh_automatic_planar()
 	if is_instance_valid(planar):
-		planar.update_view(get_viewport().get_camera_3d(),not chunks.is_empty())
+		planar.update_view(get_viewport().get_camera_3d(),not chunks.is_empty() and (not automatic_planar or not planar.sources.is_empty()))
 	if rain_material!=null:
 		rain_material.set_shader_parameter("clock",clock)
 
