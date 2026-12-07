@@ -423,6 +423,8 @@ func _physics_process(delta: float) -> void:
 	_follow_camera(delta)
 	_update_grass_contact(delta)
 	scene_lighting.set_time(campaign.minute)
+	if is_instance_valid(environment_stream):
+		environment_stream.set_flood_sky_lights(scene_lighting.sun,scene_lighting.moon)
 	if dark_overlay != null:
 		dark_overlay.color.a = 0.0
 	if not dusk_warned and campaign.minute >= 1020 and campaign.minute < 1080:

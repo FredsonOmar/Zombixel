@@ -1,7 +1,7 @@
 extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 ## Experimental adapter: water only, existing streamed ground and collision are retained.
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay_v42.gdshader")
-const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v49.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v50.gdshader")
 var overlays: Dictionary = {}
 var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
@@ -31,7 +31,18 @@ func set_reflection_actors(actors: Array) -> void:
 		if is_instance_valid(actor) and actor is Node3D:
 			actor_roots.append(weakref(actor))
 			if actor_roots.size()>=32: break
+const SKY_REFLECTION:=preload("res://cenas/prototipos/agua/campaign_flood_sky_reflection.gd")
+var sky_reflection=SKY_REFLECTION.new()
+var sky_sun: DirectionalLight3D
+var sky_moon: DirectionalLight3D
 var automatic_sun: DirectionalLight3D
+
+func sync_sky_reflection(camera: Camera3D) -> void:
+	var env: Environment=null
+	if is_instance_valid(camera):
+		env=camera.environment
+		if env==null: env=camera.get_world_3d().environment
+	sky_reflection.sync(water_mat,env,sky_sun if is_instance_valid(sky_sun) else automatic_sun,sky_moon)
 var automatic_timer:=0.0
 
 func set_automatic_planar(active: bool,sun: DirectionalLight3D=null) -> void:
@@ -272,6 +283,7 @@ func _sync_rain() -> void:
 
 func _process(dt: float) -> void:
 	super._process(dt)
+	if not chunks.is_empty(): sync_sky_reflection(get_viewport().get_camera_3d())
 	if automatic_planar:
 		automatic_timer-=dt
 		if automatic_timer<=0.0:
