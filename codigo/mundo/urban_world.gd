@@ -167,6 +167,8 @@ func _collected(item: Node2D) -> void:
 	_update_hud()
 
 func _attack(origin: Vector2, direction: Vector2) -> void:
+	if finished:
+		return
 	# Ray test prevents hitting through vehicles or building walls.
 	for enemy in enemies.duplicate():
 		var offset: Vector2 = enemy.global_position-origin
@@ -178,7 +180,8 @@ func _attack(origin: Vector2, direction: Vector2) -> void:
 		enemy.take_damage(25, origin)
 
 func _enemy_struck(amount: int, source: Vector2) -> void:
-	player.take_damage(amount, source)
+	if not finished:
+		player.take_damage(amount, source)
 
 func _enemy_killed(at: Vector2, enemy: Node2D) -> void:
 	enemies.erase(enemy)
@@ -205,9 +208,19 @@ func _defeated() -> void:
 	_finish(false)
 
 func _finish(success: bool) -> void:
+	# The first terminal event owns the outcome, even if signals arrive in the same frame.
+	if finished:
+		return
 	finished = true
 	won = success
 	player.controls_enabled = false
+	player.attack_pending = false
+	player.attack_time = 0.0
+	player.velocity = Vector2.ZERO
 	for enemy in enemies:
 		enemy.active = false
+		enemy.velocity = Vector2.ZERO
+	for item in pickups:
+		item.set_highlight(false)
+	hud.set_state(player.health, player.supplies, "")
 	hud.show_ending("VOCÊ CHEGOU AO ABRIGO" if success else "A RUA COBROU SEU PREÇO")

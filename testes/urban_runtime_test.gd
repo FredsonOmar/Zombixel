@@ -61,6 +61,10 @@ func _run() -> void:
 	key(KEY_D,false)
 	await frames(2)
 	check(game.player.position.x < 300, "vehicle blocks walking at its foot-plane")
+	# The shelter refuses an unfinished expedition without changing inventory.
+	game.player.position = game.BASE
+	await tap(KEY_F)
+	check(not game.finished and game.player.controls_enabled and game.player.supplies == 0, "shelter refuses early return without locking controls")
 	# Collect through the same F path as normal gameplay, without assigning supplies.
 	for index in range(3):
 		var item: Node2D = game.pickups[0]
@@ -94,13 +98,22 @@ func _run() -> void:
 	check(game.player.health == 90, "enemy contact applies damage")
 	remaining.set_physics_process(false)
 	game.player.position = game.BASE
+	game.player.attack_pending = true
+	game.player.attack_time = 0.30
 	await tap(KEY_F)
+	check(not game.player.attack_pending and game.player.attack_time == 0.0, "completion cancels a pending melee attack")
 	check(game.finished and game.won, "F at pharmacy completes supplied expedition")
 	check(not game.player.controls_enabled, "completion locks player controls")
 	var all_stopped := true
 	for item in game.enemies:
 		all_stopped = all_stopped and not item.active
 	check(all_stopped, "completion freezes all enemies")
+	var final_health: int = game.player.health
+	var final_supplies: int = game.player.supplies
+	game._enemy_struck(10, game.player.position)
+	game._defeated()
+	game.interact_nearest()
+	check(game.won and game.player.health == final_health and game.player.supplies == final_supplies, "late callbacks cannot change a completed victory")
 	await tap(KEY_R)
 	await frames(3)
 	var fresh: Node2D = current_scene
@@ -108,5 +121,12 @@ func _run() -> void:
 	fresh.player.immunity = 0
 	fresh.player.take_damage(100)
 	check(fresh.finished and not fresh.won, "lethal damage opens defeat state")
+	check(fresh.hud.health == 0 and fresh.hud.condition.value == 0 and fresh.hud.banner.visible, "defeat synchronizes health HUD immediately")
+	fresh._finish(true)
+	check(not fresh.won, "late victory cannot replace defeat")
+	await tap(KEY_R)
+	await frames(3)
+	var restarted: Node2D = current_scene
+	check(restarted != fresh and not restarted.finished and restarted.player.health == 100 and restarted.pickups.size() == 4 and restarted.enemies.size() == 3 and not restarted.hud.banner.visible, "defeat restart restores world and clears ending HUD")
 	print("RESULT ",JSON.stringify({"passed":passed,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
