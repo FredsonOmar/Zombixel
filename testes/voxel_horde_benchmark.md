@@ -258,3 +258,22 @@ O caminho compacto individual passa a reutilizar a classificação de câmera j�
 | 60 aquecimento / 120 amostras | 10,17 | 102,24 | 117,00 | 113,21 |
 
 Reutilizações de projeção: 31188 e 59212 nas duas execuções; 452 proxies e tiers 400/95/5 preservados. Na repetição longa, P95 das fases com cache 16,453 e 15,042 ms; sem cache 200,470 e 15,871 ms. A segunda rodada sem cache chegou a 113 FPS, evidenciando variação externa substancial; não atribuir a diferença bruta de FPS ao cache nem extrapolar para a campanha. A redução de consultas é confirmada pelos contadores, sem ganho percentual causal confiável. Cenário isolado sem IA nem movimento de deslocamento. Testes 719/719 infectados e 17/17 MultiMesh aprovados, incluindo expiração, identidade da câmera e limpeza de impacto. Reprodução --compare-proxy-camera --count=500 --warmup=60 --samples=120. Logs proxy_camera_500.log e proxy_camera_500_repeat.log. Regressão geral e validação de movimento na campanha pendentes.
+
+
+### Horda em movimento — cenário de estresse dinâmico
+
+Novo cenário isolado `testes/voxel_horde_motion.tscn` reutiliza o palco e os atores reais do benchmark. Um controlador determinístico move 500 raízes sobre um collider inclinado de 12% (~6,84 graus), varia direção, posição e zoom da câmera e intercala ataques, knockdown e flash de dano. A IA, navegação, resolução de colisões entre atores e campanha continuam desabilitadas; o controlador escreve as posições diretamente. Não equivale a um teste de campanha ou a uma prova de contato anatômico com o solo.
+
+Forward+, RX 6600, 30 ticks de aquecimento + 240 ticks medidos. Auditoria da representação a cada tick concluído:
+- 136753 verificações repetidas de invariantes, zero falhas, em duas execuções auditadas.
+- 157 promoções para rig completo, 156 retornos ao compacto, 74 promoções em estados urgentes; 1749 verificações de estados urgentes.
+- 442–448 proxies ativos; deslocamento acumulado 1648,139 m.
+- Erro da raiz em relação à equação da rampa abaixo de 0,000001 m (posição imposta pelo controlador, não prova de IK).
+- 4,14 FPS na execução inicial; 4,31 FPS na revisão auditada (P95 325,171 ms, 30 quadros medidos); 4,13 FPS sem auditoria (P95 325,586 ms). O controlador custa ~7,1–7,4 ms/tick e a auditoria ~1,55 ms/tick. A remoção da auditoria não resolveu o gargalo. A carga externa varia; não atribuir a diferença de FPS entre execuções à auditoria.
+- Captura real inspecionada estaticamente: orientações variadas, poses compactas e completas coexistem. A distribuição artificial permite interpenetração entre atores, e a representação compacta não resolve IK em rampas. A suavidade temporal não foi validada.
+
+Reprodução:
+```powershell
+& $env:GODOT_BIN --path . --rendering-method forward_plus --resolution 1280x720 res://testes/voxel_horde_motion.tscn -- --count=500 --warmup=30 --samples=240
+```
+Adicionar --motion-no-audit para medir sem as verificações de invariantes; os campos não medidos são omitidos. Logs motion_500.log, motion_500_audit.log, motion_500_no_audit.log e captura horde_500_motion.png em .godot/horde_benchmark. Não alterar a campanha com base no FPS estático. Próxima etapa: isolar custo de propagação de transformações das hierarquias ocultas, atualização de orientação/pose e renderização quando as raízes mudam; otimizar e repetir a carga dinâmica. Regressão geral pendente. Nenhum código da campanha alterado nesta etapa.

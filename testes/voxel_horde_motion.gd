@@ -1,0 +1,193 @@
+extends "res://testes/voxel_horde_benchmark.gd"
+## Fixed-tick scripted movement and combat presentation on a sloped collider.
+## No campaign simulation, network or saves. Actor AI remains disabled.
+const SLOPE := 0.12
+var moving_actors: Array = []
+var origins: Array[Vector3] = []
+var prior_proxy: Array[bool] = []
+var prior_urgent: Array[bool] = []
+var tick := 0
+var running := false
+var errors: Array[String] = []
+var checks := 0
+var promotions := 0
+var demotions := 0
+var urgent_promotions := 0
+var urgent_checks := 0
+var min_proxies := 500
+var max_proxies := 0
+var moved_distance := 0.0
+var max_slope_error := 0.0
+var movement_ticks := 0
+var audit_usec := 0
+var drive_usec := 0
+var audit_enabled := true
+
+func _ready() -> void:
+	counts.assign([500])
+	warmup_frames = 30
+	sample_frames = 240
+	audit_enabled = not OS.get_cmdline_user_args().has("--motion-no-audit")
+	process_physics_priority = -100
+	set_physics_process(false)
+	super._ready()
+
+func _build_stage() -> void:
+	super._build_stage()
+	for child in get_children():
+		if child is StaticBody3D:
+			child.rotation.z = atan(SLOPE)
+			child.position.y = -0.1/cos(child.rotation.z)
+			break
+
+func record(ok: bool,description: String) -> void:
+	checks += 1
+	if not ok and errors.size()<16:
+		errors.append(description)
+
+func _validate_previous() -> void:
+	var proxy_count := 0
+	for i in range(moving_actors.size()):
+		var enemy = moving_actors[i]
+		var rig = enemy.voxel_visual
+		var compact: bool = rig.crowd_active
+		if compact:
+			proxy_count += 1
+			record(is_instance_valid(rig.crowd_proxy) and rig.crowd_proxy.visible and not rig.body.visible,"compact visibility "+str(i))
+		else:
+			record(rig.body.visible and (not is_instance_valid(rig.crowd_proxy) or not rig.crowd_proxy.visible),"full visibility "+str(i))
+		if prior_urgent[i]:
+			urgent_checks += 1
+			record(not compact,"urgent actor remained compact "+str(i)+" tick "+str(tick))
+		if tick>1:
+			if prior_proxy[i] and not compact:
+				promotions += 1
+				if prior_urgent[i]:
+					urgent_promotions += 1
+			elif not prior_proxy[i] and compact:
+				demotions += 1
+		prior_proxy[i] = compact
+		var p: Vector3 = enemy.position
+		max_slope_error = maxf(max_slope_error,absf(p.y-p.x*SLOPE))
+	min_proxies = mini(min_proxies,proxy_count)
+	max_proxies = maxi(max_proxies,proxy_count)
+
+func _physics_process(delta: float) -> void:
+	if not running:
+		return
+	# This callback precedes the rigs. At this point their previous tick is complete.
+	if tick>0 and audit_enabled:
+		var audit_start := Time.get_ticks_usec()
+		_validate_previous()
+		audit_usec += Time.get_ticks_usec()-audit_start
+	if tick>=warmup_frames+sample_frames:
+		running = false
+		set_physics_process(false)
+		return
+	var drive_start := Time.get_ticks_usec()
+	var t := float(tick)/60.0
+	var focus := Vector3(sin(t*1.2)*3.5,0,cos(t*0.8)*2.0)
+	camera.position = Vector3(19,21,19)+focus
+	camera.look_at(focus)
+	camera.size = 12.0+sin(t*1.7)*1.25
+	for i in range(moving_actors.size()):
+		var enemy = moving_actors[i]
+		var old: Vector3 = enemy.position
+		var phase := float(i%17)*0.37
+		var pos := origins[i]+Vector3(sin(t*0.95+phase)*0.95,0,cos(t*0.75+phase)*0.75)
+		pos.y = pos.x*SLOPE
+		enemy.position = pos
+		enemy.velocity = (pos-old)/maxf(delta,0.0001)
+		if tick>0:
+			moved_distance += old.distance_to(pos)
+		var v: Vector3 = enemy.velocity
+		var screen := Vector2(v.x-v.z,v.x+v.z)
+		if screen.length_squared()>0.0001:
+			enemy.facing = screen.normalized()
+		var cycle := posmod(tick+i*7,150)
+		var attack := i%29==0 and cycle<24
+		var knock := i%37==0 and cycle>=65 and cycle<95
+		var flash := i%31==0 and cycle>=105 and cycle<112
+		enemy.attack_time = float(24-cycle)/60.0 if attack else 0.0
+		enemy.knockdown_time = float(95-cycle)/60.0 if knock else 0.0
+		var tint := Color(1.0,0.35,0.35) if flash else Color.WHITE
+		if enemy.sprite.modulate!=tint:
+			enemy.sprite.modulate = tint
+		var clip := "attack_south" if attack else "walk_south"
+		if enemy.sprite.animation!=clip:
+			enemy.sprite.play(clip)
+		prior_urgent[i] = attack or knock or flash
+	tick += 1
+	movement_ticks += 1
+	drive_usec += Time.get_ticks_usec()-drive_start
+
+func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
+	if mode!="animated_shadows":
+		return {"error":"motion workload currently supports individual proxies only"}
+	moving_actors = actors.get_children()
+	origins.clear()
+	prior_proxy.clear()
+	prior_urgent.clear()
+	for enemy in moving_actors:
+		origins.append(enemy.position)
+		prior_proxy.append(false)
+		prior_urgent.append(false)
+		enemy.voxel_visual.set_physics_process(true)
+		enemy.voxel_visual.crowd_fast_path_enabled = true
+		enemy.sprite.play("walk_south")
+	tick = 0
+	errors.clear()
+	checks = 0
+	promotions = 0
+	demotions = 0
+	urgent_promotions = 0
+	urgent_checks = 0
+	min_proxies = count
+	max_proxies = 0
+	moved_distance = 0.0
+	max_slope_error = 0.0
+	movement_ticks = 0
+	audit_usec = 0
+	drive_usec = 0
+	running = true
+	set_physics_process(true)
+	var timings: Array[float] = []
+	var last := Time.get_ticks_usec()
+	var measuring := false
+	while running:
+		await get_tree().process_frame
+		if not smoke:
+			await RenderingServer.frame_post_draw
+		var now := Time.get_ticks_usec()
+		if tick>=warmup_frames:
+			if measuring:
+				timings.append(float(now-last)/1000.0)
+			measuring = true
+		last = now
+	if audit_enabled:
+		record(max_proxies>0,"dynamic population never selected compact rigs")
+		record(promotions>0 and demotions>0 and urgent_promotions>0,"dynamic workload did not exercise all representation transitions")
+		record(max_slope_error<0.0001,"scripted root failed to follow slope")
+	record(moved_distance>float(count),"insufficient movement")
+	var total := 0.0
+	for ms in timings:
+		total += ms
+	timings.sort()
+	var mean := total/maxi(timings.size(),1)
+	var result := {"count":count,"mode":mode+"_motion","spawn_ms":spawn_ms,"physics_ticks":tick,"sample_frames":timings.size(),"checks":checks,"failed":errors,"promotions":promotions,"demotions":demotions,"urgent_promotions":urgent_promotions,"urgent_checks":urgent_checks,"min_proxies":min_proxies,"max_proxies":max_proxies,"total_actor_travel_m":moved_distance,"max_root_slope_error":max_slope_error,"mean_ms":mean,"fps":1000.0/maxf(mean,0.001),"audit_enabled":audit_enabled,"audit_ms_per_tick":float(audit_usec)/maxi(tick,1)/1000.0,"drive_ms_per_tick":float(drive_usec)/maxi(movement_ticks,1)/1000.0}
+	if not audit_enabled:
+		# Missing measurements must not appear as zero failures/transitions.
+		for field in ["promotions","demotions","urgent_promotions","urgent_checks","min_proxies","max_proxies","max_root_slope_error"]:
+			result.erase(field)
+	if not timings.is_empty():
+		result["p95_ms"] = timings[int(floor((timings.size()-1)*0.95))]
+	if not errors.is_empty():
+		result["error"] = "motion invariants failed"
+	if not smoke and not capture_dir.is_empty():
+		var path := capture_dir.path_join("horde_"+str(count)+"_motion.png")
+		var err := get_viewport().get_texture().get_image().save_png(path)
+		if err!=OK:
+			result["error"] = "motion capture failed: "+str(err)
+		else:
+			result["capture"] = path
+	return result
