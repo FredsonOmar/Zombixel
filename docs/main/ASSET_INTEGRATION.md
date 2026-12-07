@@ -206,3 +206,12 @@ terminar em `_checks.gd`. Cobre:
 **Headless não é aceitação visual.** Além da suíte, é obrigatório abrir o Godot,
 andar até os marcos e conferir escala, colisão, sombra contra o terreno e o
 comportamento da câmera ortográfica.
+
+
+## TASK-021 — Validação física focada (2026-12-07)
+
+O comando `python ferramentas/check_physical_scope.py --list asset_integration_checks` lista a suíte sem copiar recursos. Para executá-la, use `python ferramentas/check_physical_scope.py asset_integration_checks` em um worktree com os assets hidratados. O validador usa os caminhos, protocolos e argumentos do executor central, respeita as suítes gráficas e aceita `--godot`, `GODOT_EXE` ou `GODOT_BIN`. A importação fria tem limite configurável (900 s por padrão). Erros de importação interrompem a rodada antes dos testes; falta de assets retorna bloqueio (2).
+
+A cópia isolada registra SHA-256 dos arquivos efetivamente usados antes da importação, preserva logs e artefatos em `.regression/state/physical-scope-*/` e remove somente a própria cópia por padrão. `--keep` preserva também o projeto isolado. O relatório indica se a cópia foi retida. Não substitui a regressão central nem a inspeção visual.
+
+Evidência desta rodada: 10 testes Python de contrato aprovados (5 novos, 5 existentes) e 15 testes do runner central aprovados, incluindo fixtures com Godot real. A execução focada retornou bloqueio explícito por ausência de `assets/` no checkout parcial. Não houve validação da campanha nem aprovação visual; a regressão completa permanece pendente.
