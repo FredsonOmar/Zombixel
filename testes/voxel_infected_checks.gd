@@ -1994,6 +1994,34 @@ func _run() -> void:
 		check(is_instance_valid(crowd_enemy.visual_floor_shape) and crowd_rig.crowd_ground_box_accepts==box_accepts_before+1 and crowd_rig.crowd_ground_edge_probes==box_rays_before and crowd_rig.crowd_ground_cache_normal.dot(slope_normal)>0.999,crowd_kind+" certified box interior avoids all four edge rays")
 		var radius := 0.55 if crowd_kind=="crawler" else 0.30
 		check(not crowd_rig._crowd_box_interior(Vector3(-21.42,0,0),slope_normal,radius) and not crowd_rig._crowd_box_interior(Vector3(-18.58,0,0),slope_normal,radius),crowd_kind+" certified box rejects both face margins")
+		var box_match := true
+		var box_checks := 0
+		for ix in range(-9,10):
+			for iz in range(-9,10):
+				for lift in [-0.06,0.0,0.06]:
+					var probe_position := Vector3(-20+ix*0.19,-tan(pitch)*iz*0.19+lift,iz*0.19)
+					crowd_rig.crowd_ground_box_cache_enabled = false
+					var box_reference: bool = crowd_rig._crowd_box_interior(probe_position,slope_normal,radius)
+					crowd_rig.crowd_ground_box_cache_enabled = true
+					box_match = box_match and box_reference==crowd_rig._crowd_box_interior(probe_position,slope_normal,radius)
+					box_checks += 1
+		check(box_match,crowd_kind+" cached face agrees with direct projection over 1083 points")
+		var certified_shape: CollisionShape3D = crowd_enemy.visual_floor_shape
+		var certified_size: Vector3 = certified_shape.shape.size
+		var certified_at := certified_shape.position
+		var box_builds_before: int = crowd_rig.crowd_ground_box_cache_builds
+		var center_point := Vector3(-20,0,0)
+		var before_change: bool = crowd_rig._crowd_box_interior(center_point,slope_normal,radius)
+		certified_shape.shape.size = Vector3(0.1,certified_size.y,0.1)
+		var rejects_small: bool = not crowd_rig._crowd_box_interior(center_point,slope_normal,radius)
+		certified_shape.shape.size = certified_size
+		var restored_box: bool = crowd_rig._crowd_box_interior(center_point,slope_normal,radius)
+		certified_shape.position.x += 5.0
+		var rejects_moved: bool = not crowd_rig._crowd_box_interior(center_point,slope_normal,radius)
+		certified_shape.position = certified_at
+		var restored_position: bool = crowd_rig._crowd_box_interior(center_point,slope_normal,radius)
+		check(before_change and rejects_small and restored_box and rejects_moved and restored_position and crowd_rig.crowd_ground_box_cache_builds>=box_builds_before+4,crowd_kind+" certified face cache rebuilds on size and transform changes")
+		print("CROWD BOX CACHE ",JSON.stringify({"kind":crowd_kind,"comparisons":box_checks,"match":box_match}))
 		crowd_enemy.position = Vector3(-20,0,0)
 		crowd_rig._update_crowd_ground(1.0/60.0)
 		check(crowd_rig.crowd_ground_edge_planar and crowd_rig.crowd_ground_cache_normal.dot(slope_normal)>0.999,crowd_kind+" interior ramp retains planar support")
@@ -2016,6 +2044,7 @@ func _run() -> void:
 		crowd_rig._restore_crowd_rig()
 		crowd_rig.crowd_ground_enabled = false
 		crowd_rig.crowd_ground_edge_guard_enabled = false
+		crowd_rig.crowd_ground_box_cache_enabled = false
 		crowd_enemy.velocity = Vector3.ZERO
 		crowd_enemy.position = middle
 		var saved_collision_layer := crowd_enemy.collision_layer

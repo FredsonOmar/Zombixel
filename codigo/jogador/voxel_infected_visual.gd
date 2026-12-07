@@ -151,6 +151,18 @@ var crowd_ground_physics_enabled := true
 var crowd_ground_edge_guard_enabled := false
 var crowd_ground_box_enabled := true
 var crowd_ground_box_accepts := 0
+var crowd_ground_box_cache_enabled := false
+var crowd_ground_box_cache_hits := 0
+var crowd_ground_box_cache_builds := 0
+var crowd_box_cached_shape: CollisionShape3D
+var crowd_box_cached_transform := Transform3D.IDENTITY
+var crowd_box_cached_size := Vector3.ZERO
+var crowd_box_cached_normal := Vector3.ZERO
+var crowd_box_cached_radius := 0.0
+var crowd_box_plane_point := Vector3.ZERO
+var crowd_box_projection_x := Vector3.ZERO
+var crowd_box_projection_z := Vector3.ZERO
+var crowd_box_limits := Vector2.ZERO
 var crowd_ground_edge_valid := false
 var crowd_ground_edge_planar := false
 var crowd_ground_edge_origin := Vector3.ZERO
@@ -922,6 +934,29 @@ func _crowd_box_interior(origin: Vector3,normal: Vector3,radius: float) -> bool:
 	if not is_instance_valid(shape_node) or shape_node.disabled or not shape_node.shape is BoxShape3D:
 		return false
 	var transform := shape_node.global_transform
+	var size: Vector3 = shape_node.shape.size
+	if crowd_ground_box_cache_enabled:
+		if crowd_box_cached_shape==shape_node and crowd_box_cached_transform==transform and crowd_box_cached_size==size and crowd_box_cached_normal==normal and crowd_box_cached_radius==radius:
+			crowd_ground_box_cache_hits += 1
+		else:
+			if transform.basis.y.normalized().dot(normal)<0.99999 or absf(transform.basis.determinant())<0.000001:
+				return false
+			var inv := transform.basis.inverse()
+			var row_x := Vector3(inv.x.x,inv.y.x,inv.z.x)
+			var row_z := Vector3(inv.x.z,inv.y.z,inv.z.z)
+			# Vertical projection onto the same face plane as V6.
+			crowd_box_projection_x = row_x-normal*(row_x.y/normal.y)
+			crowd_box_projection_z = row_z-normal*(row_z.y/normal.y)
+			crowd_box_plane_point = transform.origin+transform.basis.y*size.y*0.5
+			crowd_box_limits = Vector2(size.x,size.z)*0.5-Vector2(Vector2(crowd_box_projection_x.x,crowd_box_projection_x.z).length(),Vector2(crowd_box_projection_z.x,crowd_box_projection_z.z).length())*radius-Vector2.ONE*0.005
+			crowd_box_cached_shape = shape_node
+			crowd_box_cached_transform = transform
+			crowd_box_cached_size = size
+			crowd_box_cached_normal = normal
+			crowd_box_cached_radius = radius
+			crowd_ground_box_cache_builds += 1
+		var offset := origin-crowd_box_plane_point
+		return absf(normal.dot(offset))<=0.045 and absf(crowd_box_projection_x.dot(offset))<crowd_box_limits.x and absf(crowd_box_projection_z.dot(offset))<crowd_box_limits.y
 	var local_normal := transform.basis.y.normalized()
 	if local_normal.dot(normal)<0.99999:
 		return false

@@ -580,3 +580,18 @@ Benchmark 500 atores, rampa contínua isolada marcada, slide físico com colisã
 | V6 | 1776 | 119312 | 15,6641 | 1,9987 |
 
 Redução de 97,65% das sondagens extras (73760 evitadas), 444 sondagens centrais em ambos. Custo total proxy praticamente igual (-0,22% observado); FPS observado menor, uma rodada por modo com 30 quadros, sem evidência de ganho global. 138184 invariantes sem falhas por rodada (276368 total), 156 demissões auditadas, erro máximo relativo à raiz 0,000163 mm em ambos, nenhuma rejeição na rampa contínua. Logs motion_slide_certified_rays.log e motion_slide_certified_box.log. Custo da transformação/verificação repetida ainda alto; próximo passo pré-calcular projeção e limites para colisor estático certificado e reutilizar enquanto transformação e geometria não mudarem, ou abandonar o caminho se não houver ganho medido. Guard V5 e apoio planar permanecem desativados por padrão; atalho disponível somente dentro desse experimento. Sem validação em campanha, VAT combinado, travessia real de degraus, colisões entre atores, regressão integral ou avaliação visual nesta etapa.
+
+
+### Apoio planar V7 — cache de projeção da face certificada
+
+Pré-calcula ponto do plano, duas linhas de projeção vertical e limites internos da face de BoxShape3D para o raio de amostragem. Cache de uma entrada por rig (não compartilhado), chave exata de CollisionShape3D, transformação global, tamanho, normal e raio; qualquer mudança relevante recalcula. Mantém validação de forma ativa e contato atual do V6. Não adiciona marcação de produção. Oito novos testes: 1083 pontos por espécie (4332 comparações com a projeção direta, todas coincidentes) e invalidação por redução/restauração de tamanho e deslocamento/restauração da forma. 851/851 infectados e 25/25 MultiMesh aprovados na configuração final.
+
+ABBA em quatro processos, 500 atores, 270 ticks, slide físico com colisão somente com mundo, RX6600 Forward+, sombras, perfil e auditoria. Resultados:
+| Modo | Proxy ms/tick | FPS |
+|---|---:|---:|
+| V6 direto A1 | 15,086 | 2,159 |
+| V7 cache B1 | 16,196 | 1,909 |
+| V7 cache B2 | 14,383 | 2,179 |
+| V6 direto A2 | 15,224 | 2,058 |
+
+Médias 15,155->15,290 ms/tick (+0,9% observado), FPS 2,109->2,044. Cache 118819 acertos e 493 construções por rodada (99,59% de acertos); 119312 aceites, 1776 sondagens extras, 444 centrais e nenhuma rejeição na rampa contínua por modo. 138184 invariantes sem falhas por rodada (552736 total), 156 demissões auditadas por rodada, erro máximo de apoio relativo à raiz inferior a 0,000179 mm. Apenas 30 quadros por rodada, carga variável. Nenhum ganho de desempenho demonstrado; cache DESATIVADO por padrão, inclusive no experimento. Reproduzir V7 com --motion-slide --motion-ground-proxy --motion-ground-edge-guard --motion-ground-box-cache; omitir último argumento para V6. Logs motion_slide_face_direct.log, motion_slide_face_cached.log, motion_slide_face_cached_b2.log e motion_slide_face_direct_a2.log; testes finais .godot/horde_validation/20261207-181350-338. Não continuar micro-otimizações desse caminho sem evidência de benefício. Próximo foco: regressão da campanha com alterações acumuladas e avaliação visual das transições na câmera real. Apoio planar e guard continuam desativados; VAT combinado com guard, degraus reais, multiplayer e regressão integral pendentes.

@@ -39,6 +39,7 @@ var slide_motion := false
 var ground_physics := true
 var ground_edge_guard := false
 var ground_box := true
+var ground_box_cache := false
 var physical_floor_ticks := 0
 var demotion_ground_error := 0.0
 var demotion_ground_max := 0.0
@@ -71,6 +72,7 @@ func _ready() -> void:
 	ground_physics = not OS.get_cmdline_user_args().has("--motion-ground-no-physics")
 	ground_edge_guard = OS.get_cmdline_user_args().has("--motion-ground-edge-guard")
 	ground_box = not OS.get_cmdline_user_args().has("--motion-ground-no-box")
+	ground_box_cache = OS.get_cmdline_user_args().has("--motion-ground-box-cache")
 	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
 	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
@@ -250,6 +252,9 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.crowd_ground_physics_enabled = ground_physics
 		enemy.voxel_visual.crowd_ground_edge_guard_enabled = ground_edge_guard
 		enemy.voxel_visual.crowd_ground_box_enabled = ground_box
+		enemy.voxel_visual.crowd_ground_box_cache_enabled = ground_box_cache
+		enemy.voxel_visual.crowd_ground_box_cache_hits = 0
+		enemy.voxel_visual.crowd_ground_box_cache_builds = 0
 		enemy.voxel_visual.crowd_ground_box_accepts = 0
 		enemy.voxel_visual.crowd_ground_edge_probes = 0
 		enemy.voxel_visual.crowd_ground_edge_rejections = 0
@@ -416,6 +421,13 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	result["ground_physics"] = ground_physics
 	result["ground_edge_guard"] = ground_edge_guard
 	result["ground_box"] = ground_box
+	result["ground_box_cache"] = ground_box_cache
+	var box_cache_hits := 0
+	var box_cache_builds := 0
+	for enemy in moving_actors:
+		box_cache_hits += int(enemy.voxel_visual.crowd_ground_box_cache_hits)
+		box_cache_builds += int(enemy.voxel_visual.crowd_ground_box_cache_builds)
+	result.merge({"ground_box_cache_hits":box_cache_hits,"ground_box_cache_builds":box_cache_builds})
 	var box_accepts := 0
 	for enemy in moving_actors:
 		box_accepts += int(enemy.voxel_visual.crowd_ground_box_accepts)
