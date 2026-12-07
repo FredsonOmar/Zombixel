@@ -183,7 +183,11 @@ func sync_sky_reflection(camera: Camera3D) -> void:
 			direct=Vector3(light.light_color.r,light.light_color.g,light.light_color.b)*light.light_energy
 		var ambient:=Vector3(0.45,0.45,0.45)
 		if env!=null:
-			ambient=Vector3(env.ambient_light_color.r,env.ambient_light_color.g,env.ambient_light_color.b)*env.ambient_light_energy
+			var color:=env.ambient_light_color
+			if env.ambient_light_source==Environment.AMBIENT_SOURCE_SKY and env.sky!=null and env.sky.sky_material is ProceduralSkyMaterial:
+				var sky: ProceduralSkyMaterial=env.sky.sky_material
+				color=sky.sky_top_color.lerp(sky.sky_horizon_color,0.65)
+			ambient=Vector3(color.r,color.g,color.b)*env.ambient_light_energy
 		rain_material.set_shader_parameter("splash_light_dir",direction)
 		rain_material.set_shader_parameter("splash_light_color",direct)
 		rain_material.set_shader_parameter("splash_ambient",ambient)
