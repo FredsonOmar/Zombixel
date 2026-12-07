@@ -5,6 +5,7 @@ uniform vec2 field_origin;
 uniform vec2 field_extent;
 uniform float rain_mm_h=0.0;
 uniform float clock=0.0;
+uniform vec2 wind_m_s=vec2(0.0);
 uniform int diagnostic=0;
 varying flat float kind;
 varying flat float opacity;
@@ -31,7 +32,11 @@ void vertex() {
 		float streak=kind>1.5?0.23:mix(0.24,0.52,data.g);
 		vec3 right=normalize(INV_VIEW_MATRIX[0].xyz);
 		offset=right*q.x*(kind>1.5?0.030:0.017)+vec3(0.0,fall+q.y*streak,0.0);
-		if(kind<0.5){offset.x+=0.10*(1.0-age);}
+		if(kind<0.5){
+			// Drift toward the sampled impact point; tilt the streak along velocity.
+			vec2 drift=wind_m_s*0.16;
+			offset.xz-=drift*(fall+q.y*streak);
+		}
 		opacity=active*mix(0.18,0.40,data.g)*smoothstep(0.0,0.06,age)*(1.0-smoothstep(0.94,1.0,age));
 	}else{
 		float t=clamp(age/0.24,0.0,1.0);

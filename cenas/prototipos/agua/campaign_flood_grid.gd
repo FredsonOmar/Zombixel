@@ -14,6 +14,19 @@ var weather_bed := PackedFloat64Array()
 var weather_surface := false
 # V33 subgrid relief and roof collection are explicit, reproducible model options.
 var natural_weather := true
+# V35 opt-in: pore storage is a subset of cumulative infiltration.
+const SOIL_CAPACITY_M := 0.018
+const SOIL_PERCOLATION_M_S := 0.0000015
+var soil_weather := false
+var soil_water := PackedFloat64Array()
+var soil_capacity := PackedFloat64Array()
+var distributed_drains: Dictionary = {}
+var distributed_out := 0.0
+var wind := Vector2.ZERO
+var storm_enabled := false
+var storm_peak := 0.0
+var storm_duration := 0.0
+var storm_elapsed := 0.0
 var natural_bed := PackedFloat64Array()
 var roof_targets := PackedInt32Array()
 var roof_weights: Dictionary = {}
@@ -60,6 +73,8 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 	paved.resize(n)
 	weather_bed.resize(n)
 	natural_bed.resize(n)
+	soil_water.resize(n)
+	soil_capacity.resize(n)
 	roof_targets.resize(n)
 	roof_targets.fill(-2)
 	var walls: Array[Rect2] = []
@@ -141,6 +156,8 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 			# never lower the optical surface beneath the actual opaque ground.
 			var noise := clampf(0.5+0.7*micro.get_noise_2d(p.x,p.y),0.0,1.0)
 			natural_bed[i]=weather_bed[i]+noise*(0.009 if paved[i]!=0 else 0.018)
+			if solid[i]==0 and paved[i]==0:
+				soil_capacity[i]=SOIL_CAPACITY_M*AREA*lerpf(0.65,1.35,noise)
 	_build_roof_routes(roofs)
 	for z in range(size.y):
 		for x in range(size.x):
@@ -217,10 +234,62 @@ func advance(dt: float) -> void:
 	for k in range(count):
 		_step(sub,false)
 
+# Experimental low points along paved edges, not authored storm sewer locations.
+func enable_soil_weather() -> bool:
+	if not natural_weather:
+		return false
+	soil_weather=true
+	distributed_drains.clear()
+	var candidates: Array[int]=[]
+	for i in water.size():
+		if paved[i]==0 or rain_exposed[i]==0:
+			continue
+		var x:=i%size.x
+		var z:=i/size.x
+		if x==0 or x==size.x-1 or z==0 or z==size.y-1:
+			continue
+		if paved[i-1]==0 or paved[i+1]==0 or paved[i-size.x]==0 or paved[i+size.x]==0:
+			candidates.append(i)
+	candidates.sort_custom(func(a: int,b: int) -> bool: return natural_bed[a]<natural_bed[b])
+	var chosen: Array[int]=[]
+	for i in candidates:
+		var separated:=true
+		for j in chosen:
+			if center_at(i).distance_to(center_at(j))<6.0:
+				separated=false
+				break
+		if separated:
+			chosen.append(i)
+			distributed_drains[i]=0.0015
+		if chosen.size()>=64:
+			break
+	return true
+
+func set_wind(value: Vector2) -> bool:
+	if not value.is_finite() or value.length()>20.0:
+		return false
+	wind=value
+	return true
+
+# Smooth deterministic storm envelope in simulated seconds, not real-world forecast.
+func start_storm(peak_mm_h: float,duration: float,wind_m_s: Vector2) -> bool:
+	if not soil_weather or not is_finite(peak_mm_h) or peak_mm_h<0.0 or peak_mm_h>MAX_RAIN_MM_H or not is_finite(duration) or duration<10.0 or duration>86400.0 or not set_wind(wind_m_s):
+		return false
+	storm_peak=peak_mm_h
+	storm_duration=duration
+	storm_elapsed=0.0
+	storm_enabled=true
+	rain_rate=0.0
+	return true
+
+func saturation(i: int) -> float:
+	return clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if soil_capacity[i]>0.0 else 0.0
+
 func set_rainfall(mm_per_hour: float) -> bool:
 	if not is_finite(mm_per_hour) or mm_per_hour<0.0 or mm_per_hour>MAX_RAIN_MM_H:
 		return false
 	rain_rate=mm_per_hour
+	storm_enabled=false
 	return true
 
 func set_drain(cell: int, capacity_m3_s: float) -> bool:
@@ -243,6 +312,14 @@ func advance_weather(dt: float) -> int:
 	if steps>0:
 		weather_surface=true
 	for k in range(steps):
+		if storm_enabled:
+			storm_elapsed=minf(storm_duration,storm_elapsed+STEP)
+			var t:=storm_elapsed/storm_duration
+			rain_rate=storm_peak*smoothstep(0.0,0.18,t)*(1.0-smoothstep(0.65,1.0,t))*(0.82+0.18*sin(t*31.0))
+			if storm_elapsed>=storm_duration-0.000000001:
+				storm_elapsed=storm_duration
+				storm_enabled=false
+				rain_rate=0.0
 		_step(STEP,true)
 	return steps
 
@@ -292,13 +369,25 @@ func _step(sub: float, weather: bool) -> void:
 		water[i]+=delta[i]
 		var rate := ROAD_INFILTRATION if weather and paved[i]!=0 else INFILTRATION
 		var seep := minf(water[i],rate*AREA*sub)
+		if weather and soil_weather and soil_capacity[i]>0.0:
+			# Percolation frees finite pore space; surface infiltration slows as pores fill.
+			soil_water[i]-=minf(soil_water[i],SOIL_PERCOLATION_M_S*AREA*sub)
+			seep=minf(water[i],minf(soil_capacity[i]-soil_water[i],INFILTRATION*AREA*sub*lerpf(1.0,0.12,saturation(i))))
+			soil_water[i]+=seep
 		water[i]-=seep
 		infiltrated+=seep
 		if weather and drains.has(i):
 			var outflow := minf(maxf(0.0,water[i]-0.002*AREA),float(drains[i])*sub)
 			water[i]-=outflow
 			drained_total+=outflow
+		if weather and soil_weather and distributed_drains.has(i) and not drains.has(i):
+			var outlet:=minf(maxf(0.0,water[i]-0.001*AREA),float(distributed_drains[i])*sub)
+			water[i]-=outlet
+			drained_total+=outlet
+			distributed_out+=outlet
 		wetness[i]=maxf(wetness[i]*exp(-sub/150.0),smoothstep(0.001,0.018,water[i]/AREA))
+		if weather and soil_weather:
+			wetness[i]=maxf(wetness[i],saturation(i)*0.8)
 
 # Residency is only a consumer of state, not the owner of simulation data.
 func set_resident(keys: Array) -> void:
@@ -329,14 +418,18 @@ func diagnostics() -> Dictionary:
 	var blocked := 0.0
 	var wet := 0
 	var min_volume := INF
+	var pore_volume := 0.0
+	var saturated := 0
 	for i in range(water.size()):
+		pore_volume+=soil_water[i]
+		if saturation(i)>0.8: saturated+=1
 		stored+=water[i]
 		min_volume=minf(min_volume,water[i])
 		if solid[i]!=0:
 			blocked+=water[i]
 		elif water[i]/AREA>0.002:
 			wet+=1
-	return {"stored_m3":stored,"input_m3":input_total,"infiltrated_m3":infiltrated,"rain_m3":rain_total,"drained_m3":drained_total,"roof_rain_m3":roof_rain_total,"roof_out_m3":roof_out_total,"error_m3":stored+infiltrated+drained_total+roof_out_total-input_total,"solid_m3":blocked,"minimum_m3":min_volume,"wet_cells":wet,"seam_faces":seam_faces.size(),"seam_transfer_m3":seam_transfer,"wall_cells":wall_cells,"bank_cells":bank_cells,"chunks":chunk_cells.size()}
+	return {"stored_m3":stored,"soil_m3":pore_volume,"deep_infiltrated_m3":maxf(0.0,infiltrated-pore_volume),"saturated_cells":saturated,"distributed_drain_m3":distributed_out,"input_m3":input_total,"infiltrated_m3":infiltrated,"rain_m3":rain_total,"drained_m3":drained_total,"roof_rain_m3":roof_rain_total,"roof_out_m3":roof_out_total,"error_m3":stored+infiltrated+drained_total+roof_out_total-input_total,"solid_m3":blocked,"minimum_m3":min_volume,"wet_cells":wet,"seam_faces":seam_faces.size(),"seam_transfer_m3":seam_transfer,"wall_cells":wall_cells,"bank_cells":bank_cells,"chunks":chunk_cells.size()}
 
 func diagnostic_image() -> Image:
 	var img := Image.create_empty(size.x,size.y,false,Image.FORMAT_RGB8)
@@ -352,10 +445,10 @@ func diagnostic_image() -> Image:
 
 # Versioned, self-contained state for the same generated hydraulic window.
 func export_state() -> Dictionary:
-	return {"version":3,"natural_weather":natural_weather,"roof_rain":roof_rain_total,"roof_out":roof_out_total,"weather_surface":weather_surface,"rain_total":rain_total,"drained_total":drained_total,"rain_rate":rain_rate,"weather_remainder":weather_remainder,"drains":drains.duplicate(),"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
+	return {"version":4,"soil_weather":soil_weather,"soil_water":soil_water.duplicate(),"distributed_drains":distributed_drains.duplicate(),"distributed_out":distributed_out,"wind":wind,"storm_enabled":storm_enabled,"storm_peak":storm_peak,"storm_duration":storm_duration,"storm_elapsed":storm_elapsed,"natural_weather":natural_weather,"roof_rain":roof_rain_total,"roof_out":roof_out_total,"weather_surface":weather_surface,"rain_total":rain_total,"drained_total":drained_total,"rain_rate":rain_rate,"weather_remainder":weather_remainder,"drains":drains.duplicate(),"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
 
 func restore_state(state: Dictionary) -> bool:
-	if state.get("version") not in [1,2,3] or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
+	if state.get("version") not in [1,2,3,4] or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
 		return false
 	if state.get("bed")!=bed or state.get("solid")!=solid:
 		return false
@@ -392,7 +485,7 @@ func restore_state(state: Dictionary) -> bool:
 	var roof_rain := 0.0
 	var roof_out := 0.0
 	var natural := false
-	if state.version==3:
+	if state.version>=3:
 		if not state.get("natural_weather") is bool:
 			return false
 		natural=state.natural_weather
@@ -402,6 +495,43 @@ func restore_state(state: Dictionary) -> bool:
 		roof_rain=state.roof_rain
 		roof_out=state.roof_out
 		if roof_out>roof_rain or roof_rain>rain or (not natural and roof_rain>0.0):
+			return false
+	var pore:=PackedFloat64Array()
+	pore.resize(water.size())
+	var soil_on:=false
+	var automatic: Dictionary={}
+	var auto_out:=0.0
+	var breeze:=Vector2.ZERO
+	var storm_on:=false
+	var peak:=0.0
+	var duration:=0.0
+	var elapsed:=0.0
+	if state.version==4:
+		if not state.get("soil_weather") is bool or not state.get("soil_water") is PackedFloat64Array or state.soil_water.size()!=water.size() or not state.get("distributed_drains") is Dictionary or not state.get("wind") is Vector2 or not state.get("storm_enabled") is bool:
+			return false
+		soil_on=state.soil_weather
+		pore=state.soil_water
+		automatic=state.distributed_drains
+		breeze=state.wind
+		storm_on=state.storm_enabled
+		for key in ["distributed_out","storm_peak","storm_duration","storm_elapsed"]:
+			if not state.get(key) is float or not is_finite(state[key]) or state[key]<0.0:
+				return false
+		auto_out=state.distributed_out
+		peak=state.storm_peak
+		duration=state.storm_duration
+		elapsed=state.storm_elapsed
+		if auto_out>drained or not breeze.is_finite() or breeze.length()>20.0 or peak>MAX_RAIN_MM_H or duration>86400.0 or elapsed>duration or (storm_on and (not soil_on or duration<10.0)) or (soil_on and not natural) or automatic.size()>64:
+			return false
+		for i in automatic:
+			if not i is int or i<0 or i>=water.size() or paved[i]==0 or rain_exposed[i]==0 or not automatic[i] is float or not is_finite(automatic[i]) or automatic[i]<=0.0 or automatic[i]>MAX_DRAIN_M3_S:
+				return false
+		var pore_total:=0.0
+		for i in pore.size():
+			if not is_finite(pore[i]) or pore[i]<0.0 or pore[i]>soil_capacity[i]+0.000000001:
+				return false
+			pore_total+=pore[i]
+		if pore_total>state.infiltrated+0.000001 or (not soil_on and (pore_total>0.0 or not automatic.is_empty() or auto_out>0.0)):
 			return false
 	var total := 0.0
 	for i in range(w.size()):
@@ -424,6 +554,15 @@ func restore_state(state: Dictionary) -> bool:
 	natural_weather=natural
 	roof_rain_total=roof_rain
 	roof_out_total=roof_out
+	soil_weather=soil_on
+	soil_water=pore.duplicate()
+	distributed_drains=automatic.duplicate()
+	distributed_out=auto_out
+	wind=breeze
+	storm_enabled=storm_on
+	storm_peak=peak
+	storm_duration=duration
+	storm_elapsed=elapsed
 	return true
 
 func write_state(path: String) -> bool:

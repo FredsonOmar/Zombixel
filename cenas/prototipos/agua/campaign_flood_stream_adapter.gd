@@ -9,6 +9,8 @@ const RAIN := preload("res://cenas/prototipos/agua/campaign_rain_visual.gd")
 var rain_material: ShaderMaterial
 var rain_visual_enabled := true
 var rain_cells: Dictionary = {}
+var soil_image: Image
+var soil_texture: ImageTexture
 
 func setup(model: RefCounted) -> void:
 	super.setup(model)
@@ -29,6 +31,9 @@ func setup(model: RefCounted) -> void:
 	wet_mat.set_shader_parameter("field_origin", grid.origin)
 	wet_mat.set_shader_parameter("field_extent", Vector2(grid.size) * grid.DX)
 	wet_mat.set_shader_parameter("exposure_field",exposure_texture)
+	soil_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RF)
+	soil_texture=ImageTexture.create_from_image(soil_image)
+	wet_mat.set_shader_parameter("soil_field",soil_texture)
 	rain_material=ShaderMaterial.new()
 	rain_material.shader=RAIN.SHADER
 	rain_material.set_shader_parameter("state_field",texture)
@@ -100,6 +105,11 @@ func refresh_field() -> void:
 	water_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
 	if wet_mat!=null:
 		wet_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
+		wet_mat.set_shader_parameter("soil_enabled",grid.soil_weather)
+		if grid.soil_weather:
+			for i in grid.water.size():
+				soil_image.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.saturation(i),0,0))
+			soil_texture.update(soil_image)
 	if rain_material!=null:
 		_sync_rain()
 	# A deep injected volume must not be clipped by the original dry mesh AABB.
@@ -117,6 +127,7 @@ func refresh_field() -> void:
 func _sync_rain() -> void:
 	var active: bool=rain_visual_enabled and grid.weather_surface and grid.natural_weather and grid.rain_rate>0.0
 	rain_material.set_shader_parameter("rain_mm_h",grid.rain_rate if active else 0.0)
+	rain_material.set_shader_parameter("wind_m_s",grid.wind)
 	for key in chunks:
 		var holder: Node3D=chunks[key]
 		var node:=holder.get_node_or_null("RainVisual") as MultiMeshInstance3D

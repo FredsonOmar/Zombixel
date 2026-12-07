@@ -77,6 +77,15 @@ func configure_local_flood_weather(mm_per_hour: float) -> bool:
 	flood_weather_enabled = true
 	return true
 
+# Optional local storm schedule consumed by the existing solo campaign physics tick.
+func start_local_storm(peak_mm_h: float,duration: float,wind_m_s: Vector2) -> bool:
+	if flood_grid==null or not is_finite(peak_mm_h) or peak_mm_h<0.0 or peak_mm_h>FloodGrid.MAX_RAIN_MM_H or not is_finite(duration) or duration<10.0 or duration>86400.0 or not wind_m_s.is_finite() or wind_m_s.length()>20.0:
+		return false
+	if not flood_grid.enable_soil_weather() or not flood_grid.start_storm(peak_mm_h,duration,wind_m_s):
+		return false
+	flood_weather_enabled=true
+	return true
+
 func advance_local_flood_weather(dt: float) -> int:
 	if flood_grid == null or not flood_weather_enabled:
 		return 0

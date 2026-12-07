@@ -79,6 +79,6 @@ static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, cho
 	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# GPU vertices move beyond the resting quad. Expand bounds for height and depth.
 	var box:=mm.get_aabb()
-	node.custom_aabb=box.grow(0.5)
+	node.custom_aabb=box.grow(27.0)
 	node.custom_aabb=AABB(node.custom_aabb.position,node.custom_aabb.size+Vector3(0,14,0))
 	return node
