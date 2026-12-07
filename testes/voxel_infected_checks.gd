@@ -1026,5 +1026,68 @@ func _run() -> void:
 		print("ANKLE BENCHMARK ",JSON.stringify({"kind":kind,"heel_degrees":rad_to_deg(heel_max),"toe_degrees":rad_to_deg(toe_max),"edge_error_m":edge_error,"lowest_boot_m":lowest_boot,"samples":samples}))
 		rolling.apply_infected_pose("attack",0.5,0.0,1.0,false,"chase",0.0)
 		check(rolling.foot_roll==[0.0,0.0] and enemy.position.is_equal_approx(Vector3(100,0,100)),kind+" attack cancels ankle roll without moving actor")
+	# Lumbar articulation must leave leg IK independent of chest motion.
+	for kind: String in ["walker","runner","special","crawler"]:
+		var enemy := make_enemy(group,kind,"lumbar-"+kind)
+		enemy.position = Vector3(100,0,100)
+		var spine_rig = enemy.voxel_visual
+		spine_rig.adaptive_stride = kind!="crawler"
+		var mesh_count: int = spine_rig.enemy_meshes.size()
+		var crawler_reference: Node3D
+		var crawler_floor_delta := 0.0
+		var crawler_min_floor := INF
+		if kind=="crawler":
+			var reference_actor := make_enemy(group,kind,"lumbar-"+kind)
+			reference_actor.position = enemy.position
+			crawler_reference = reference_actor.voxel_visual
+			# Reconstruct the original hierarchy for the unchanged crawler.
+			var reference_hips: Node3D = crawler_reference.waist.get_node("BeltAndHips")
+			reference_hips.reparent(crawler_reference.pelvis,false)
+			reference_hips.position += crawler_reference.waist.position
+			crawler_reference.torso.reparent(crawler_reference.pelvis,false)
+			crawler_reference.torso.position += crawler_reference.waist.position
+		check(spine_rig.waist.get_parent()==spine_rig.pelvis and spine_rig.torso.get_parent()==spine_rig.waist and spine_rig.waist.has_node("BeltAndHips") and spine_rig.thighs[0].get_parent()==spine_rig.pelvis,kind+" separate lumbar chest and leg hierarchy")
+		var min_waist := 0.0
+		var max_waist := 0.0
+		var counter_samples := 0
+		var max_shoulder := 0.0
+		var min_shoulder := 0.0
+		var max_sole_change := 0.0
+		var valid := true
+		for tick in range(120):
+			var phase := float(tick%60)/60.0
+			spine_rig.apply_infected_pose("walk",phase,0.0,1.0/60.0,false,"chase",0.0)
+			spine_rig._update_infected_contact(1.0/60.0,"walk",false)
+			var angle: float = spine_rig.waist.rotation.y
+			min_waist = minf(min_waist,angle)
+			max_waist = maxf(max_waist,angle)
+			counter_samples += int(absf(angle)>0.025 and angle*spine_rig.torso.rotation.y<0.0)
+			var offset: float = spine_rig.shoulders[0].position.z-spine_rig.shoulder_rest[0].z
+			max_shoulder = maxf(max_shoulder,offset)
+			min_shoulder = minf(min_shoulder,offset)
+			var sole_before: Vector3 = spine_rig.feet[0].to_global(Vector3(0,-spine_rig.SOLE_DEPTH,spine_rig.SOLE_CENTER))
+			var saved: Vector3 = spine_rig.waist.rotation
+			spine_rig.waist.rotation = Vector3.ZERO
+			max_sole_change = maxf(max_sole_change,sole_before.distance_to(spine_rig.feet[0].to_global(Vector3(0,-spine_rig.SOLE_DEPTH,spine_rig.SOLE_CENTER))))
+			spine_rig.waist.rotation = saved
+			if kind=="crawler":
+				crawler_reference.apply_infected_pose("walk",phase,0.0,1.0/60.0,false,"chase",0.0)
+				crawler_reference._update_infected_contact(1.0/60.0,"walk",false)
+				crawler_floor_delta = maxf(crawler_floor_delta,absf(lowest_mesh(spine_rig)-lowest_mesh(crawler_reference)))
+				crawler_min_floor = minf(crawler_min_floor,lowest_mesh(spine_rig))
+				valid = valid and spine_rig.palm_valid.has(true) and crawler_floor_delta<0.001
+			else:
+				valid = valid and lowest_mesh(spine_rig)>= -0.015
+			valid = valid and absf(spine_rig.forearms[0].position.length()-0.18)<0.001
+		if kind!="crawler":
+			check(min_waist< -0.025 and max_waist>0.025 and counter_samples>20,kind+" lumbar rotation alternates with chest counterrotation")
+			check(min_shoulder< -0.005 and max_shoulder>0.005 and max_shoulder-min_shoulder<0.032,kind+" shoulder girdle travels independently within bounds")
+		else:
+			check(min_waist==0.0 and max_waist==0.0 and min_shoulder==0.0 and max_shoulder==0.0,"crawler retains palm-supported spine")
+			print("CRAWLER REFERENCE ",JSON.stringify({"lowest_m":crawler_min_floor,"max_floor_difference_m":crawler_floor_delta}))
+		check(max_sole_change<0.0001 and valid and spine_rig.enemy_meshes.size()==mesh_count,kind+" spine layer preserves foot targets and mesh budget")
+		print("SPINE BENCHMARK ",JSON.stringify({"kind":kind,"waist_range_deg":rad_to_deg(max_waist-min_waist),"opposed_samples":counter_samples,"shoulder_travel_m":max_shoulder-min_shoulder,"sole_change_m":max_sole_change}))
+		spine_rig.apply_infected_pose("attack",0.5,0.0,1.0,false,"chase",0.0)
+		check(spine_rig.waist.rotation==Vector3.ZERO and spine_rig.shoulders[0].position==spine_rig.shoulder_rest[0] and enemy.position.is_equal_approx(Vector3(100,0,100)),kind+" combat resets extra spine layer without root motion")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

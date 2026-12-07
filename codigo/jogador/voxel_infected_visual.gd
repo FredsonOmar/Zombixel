@@ -19,6 +19,10 @@ var adaptive_stride := false
 var load_balance := 0.0
 var landing_compression := 0.0
 var foot_roll: Array[float] = [0.0,0.0]
+var waist: Node3D
+var waist_motion := Vector3.ZERO
+var shoulder_motion := 0.0
+var shoulder_rest: Array[Vector3] = []
 # World probes inform presentation only; never change collision or root motion.
 var terrain_grade := Vector2.ZERO
 var terrain_step := 0.0
@@ -169,6 +173,16 @@ func _ready() -> void:
 					_raw_box(Vector3(-0.032,-0.10,0.018),Vector3(0.032,0.15,0.042),shade,"skin"),
 					_raw_box(Vector3(0,-0.12,0.02),Vector3(0.029,0.18,0.037),pale,"skin"),
 					_raw_box(Vector3(0.031,-0.10,0.02),Vector3(0.03,0.14,0.037),shade,"skin")])
+	# A lumbar pivot separates the belt/lower torso from the chest without
+	# changing the leg hierarchy or adding a draw call.
+	waist = _joint(pelvis,"LumbarPivot",Vector3(0,0.06,0))
+	var hips := pelvis.get_node("BeltAndHips") as Node3D
+	hips.reparent(waist,false)
+	hips.position -= waist.position
+	torso.reparent(waist,false)
+	torso.position -= waist.position
+	for shoulder in shoulders:
+		shoulder_rest.append(shoulder.position)
 	# Cache node references once; flash never mutates shared mesh materials.
 	for part: MeshInstance3D in find_children("*","MeshInstance3D",true,false):
 		enemy_meshes.append(part)
@@ -1021,8 +1035,17 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		ambient *= 0.45 if crawler else 1.0
 		ambient.y *= 1.0-gait_gain
 		ambient.z *= 1.0-gait_gain
+	# Opposed lumbar/chest twist and shoulder-girdle travel. Suppress the
+	# extra layer on crawlers, pivots and combat/recovery poses.
+	var spine_gain := gait_gain*(1.0-collapse) if weight_enabled else 0.0
+	var axial := sin(t)*(0.072 if runner else 0.045 if special else 0.060)*spine_gain
+	var waist_target := Vector3(0.015*cos(t*2.0)*spine_gain,axial,load_balance*0.025*spine_gain)
+	waist_motion = waist_motion.lerp(waist_target,blend) if spine_gain>0.0 else Vector3.ZERO
+	waist.rotation = waist_motion
+	shoulder_motion = lerpf(shoulder_motion,-sin(t)*spine_gain,blend) if spine_gain>0.0 else 0.0
+	var chest_counter := Vector3(-waist_motion.x*0.6,-waist_motion.y*1.65,-waist_motion.z*0.6)
 	var ambient_torso := Vector3(ambient.x*0.012,ambient.y*0.025,ambient.y*0.018)
-	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift+recoil_roll-load_balance*0.055)+inertial+ambient_torso+terrain_lean,blend)
+	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift+recoil_roll-load_balance*0.055)+inertial+ambient_torso+terrain_lean+chest_counter,blend)
 	var expression := Vector3.ZERO
 	var opening := 0.04+0.035*float(appearance_variant)+0.025*(0.5+0.5*sin(t))
 	match alert:
@@ -1047,7 +1070,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	expression += Vector3(ambient.x*-0.006,ambient.y*0.045+pivot_head_lead,ambient.y*0.035)
 	var jaw_limit := 0.72 if special else 0.62
 	jaw.rotation.x = lerpf(jaw.rotation.x,clampf(opening,0.0,jaw_limit),blend)
-	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65-rise_kneel*0.13,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55-terrain_lean*0.45+Vector3(0,0,load_balance*0.028),blend)
+	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65-rise_kneel*0.13,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55-terrain_lean*0.45+Vector3(0,waist_motion.y*0.35,load_balance*0.028),blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
 		var limping := infected_kind == "walker" and side == lead
@@ -1127,6 +1150,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		reach = maxf(reach,THIGH_LENGTH*cos(thighs[i].rotation.x)+SHIN_LENGTH*cos(thighs[i].rotation.x+shins[i].rotation.x)+SOLE_DEPTH)
 		authored_shoulders[i] = authored_shoulders[i].lerp(Vector3(arm,0,side*spread),blend)
 		authored_elbows[i] = lerpf(authored_elbows[i],elbow,blend)
+		# Small scapular glide retains overlap with the sleeve/chest seam.
+		shoulders[i].position = shoulder_rest[i]+Vector3(0,absf(shoulder_motion)*0.005,side*shoulder_motion*(0.015 if runner else 0.011))
 		shoulders[i].rotation = authored_shoulders[i]
 		forearms[i].rotation = Vector3(authored_elbows[i],0,0)
 		hands[i].rotation = Vector3.ZERO
