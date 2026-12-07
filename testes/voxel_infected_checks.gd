@@ -608,5 +608,55 @@ func _run() -> void:
 		var fallen: Vector3 = model.head.rotation
 		model.apply_infected_pose("hurt",0.2,0.0,1.0,true,"chase",8.0)
 		check(model.head.rotation.distance_to(fallen)<0.001 and absf(lowest_mesh(model)-0.003)<0.008,kind+" downed actor has no ambient twitch")
+	# Grounded turns: measure actual sole positions, not just joint angles.
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"pivot-"+kind)
+		var model = enemy.voxel_visual
+		enemy.position = Vector3(100,0,100)
+		model.apply_infected_pose("idle",0.0,0.0,1.0)
+		model._update_infected_contact(1.0,"idle",false)
+		var origin: Vector3 = enemy.global_position
+		var sole := Vector3(0,-model.SOLE_DEPTH,model.SOLE_CENTER)
+		var target_yaw := PI*0.5
+		if kind=="crawler":
+			model._pivot_yaw("idle",target_yaw,1.0/60.0,false,0)
+			check(not model.pivot_active,"crawler retains arm-supported turn")
+			continue
+		for target: float in [PI*0.5,-PI*0.5]:
+			var max_drift := 0.0
+			var max_lift := 0.0
+			var max_yaw_step := 0.0
+			var supporting_feet := {}
+			var solved := true
+			for tick in range(130):
+				var before: float = model.body.rotation.y
+				var yaw: float = model._pivot_yaw("idle",target,1.0/60.0,false,0)
+				var active: bool = model.pivot_active
+				var support: int = 1-model.pivot_foot
+				model.apply_infected_pose("idle",0.0,yaw,1.0/60.0)
+				model._update_infected_contact(1.0/60.0,"idle",false)
+				max_yaw_step = maxf(max_yaw_step,absf(wrapf(model.body.rotation.y-before,-PI,PI)))
+				if active:
+					supporting_feet[support] = true
+					var planted: Vector3 = model.feet[support].to_global(sole)
+					var lifted: Vector3 = model.feet[1-support].to_global(sole)
+					var anchor: Vector3 = model.pivot_anchors[support]
+					max_drift = maxf(max_drift,Vector2(planted.x-anchor.x,planted.z-anchor.z).length())
+					max_lift = maxf(max_lift,lifted.y)
+					solved = solved and absf(planted.y)<0.006 and model.thighs[support].basis.determinant()>0.99
+			check(absf(wrapf(model.body.rotation.y-target,-PI,PI))<0.01 and not model.pivot_active,kind+" pivot converges to requested yaw "+str(target))
+			check(supporting_feet.size()==2 and max_lift>0.03 and solved,kind+" pivot alternates planted and lifted feet "+str(target))
+			check(max_drift<0.025 and max_yaw_step<0.16,kind+" pivot limits planted sole sliding and rotation jumps "+str(target))
+			print("PIVOT BENCHMARK ",JSON.stringify({"kind":kind,"yaw":target,"max_sole_drift_m":max_drift,"max_lift_m":max_lift,"max_yaw_step_rad":max_yaw_step}))
+		check(enemy.global_position.is_equal_approx(origin),kind+" pivot never moves gameplay actor")
+		model._pivot_yaw("idle",0.0,1.0/60.0,false,0)
+		model._pivot_yaw("attack",0.0,1.0/60.0,false,0)
+		check(not model.pivot_active and model.pivot_head_lead==0.0,kind+" attack cancels pivot")
+		model._pivot_yaw("idle",0.0,1.0/60.0,false,0)
+		model._pivot_yaw("idle",0.0,1.0/60.0,false,2)
+		check(not model.pivot_active,kind+" offscreen LOD skips pivot solver")
+		enemy.position.y = 0.8
+		model._pivot_yaw("idle",0.0,1.0/60.0,false,0)
+		check(not model.pivot_active,kind+" airborne turn skips planted feet")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

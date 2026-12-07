@@ -7,6 +7,14 @@ var outfit_variant := 0
 var jaw: Node3D
 var lod_previous_alert := ""
 var gait_weight := 0.0
+var pivot_active := false
+var pivot_progress := 0.0
+var pivot_foot := 0
+var pivot_start_yaw := 0.0
+var pivot_end_yaw := 0.0
+var pivot_anchors: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
+var pivot_forward: Array[Vector3] = [Vector3.BACK,Vector3.BACK]
+var pivot_head_lead := 0.0
 var ambient_clock := 0.0
 var ambient_seed := 0.0
 const OUTFITS := ["utility_jacket","work_shirt","hoodie","vest"]
@@ -328,12 +336,111 @@ func _physics_process(delta: float) -> void:
 	var pose_delta := lod_elapsed
 	lod_elapsed = 0.0
 	ambient_clock += pose_delta
-	apply_infected_pose(state,phase,yaw,pose_delta,downed,alert,ambient_clock)
+	var pose_yaw := _pivot_yaw(state,yaw,pose_delta,downed,tier)
+	apply_infected_pose(state,phase,pose_yaw,pose_delta,downed,alert,ambient_clock)
 	if tier==0:
 		_update_infected_contact(pose_delta,state,downed)
 	else:
 		reset_terrain_contact()
 		_reset_palm_contact()
+
+# Short alternating pivot steps for stationary / slow turns. A moving actor
+# keeps its normal gait; attack timing and authoritative facing stay untouched.
+func _pivot_yaw(state: String,yaw: float,delta: float,downed: bool,tier: int) -> float:
+	var allowed := tier==0 and infected_kind!="crawler" and not downed and collapse_progress<=0.0 and state in ["idle","walk","run"] and filtered_velocity.length()<0.65
+	if not allowed or not enemy_initialized:
+		_clear_pivot()
+		return yaw
+	var error := wrapf(yaw-body.rotation.y,-PI,PI)
+	if pivot_active and absf(wrapf(yaw-pivot_end_yaw,-PI,PI))>1.2 and signf(error)!=signf(wrapf(pivot_end_yaw-pivot_start_yaw,-PI,PI)):
+		_clear_pivot()
+	if not pivot_active:
+		if absf(error)<0.25:
+			pivot_head_lead = move_toward(pivot_head_lead,0.0,delta*4.0)
+			return yaw
+		# Confirm support before committing to a world-space plant.
+		var ground := _ground_probe(actor.global_position)
+		if ground.is_empty() or absf(float(ground.position.y)-actor.global_position.y)>0.045:
+			_clear_pivot()
+			return yaw
+		pivot_active = true
+		pivot_progress = 0.0
+		pivot_start_yaw = body.rotation.y
+		pivot_end_yaw = pivot_start_yaw+clampf(error,-0.55,0.55)
+		pivot_foot = 1-pivot_foot
+		for i in range(2):
+			pivot_anchors[i] = feet[i].to_global(Vector3(0,-SOLE_DEPTH,SOLE_CENTER))
+			pivot_forward[i] = feet[i].global_basis.z.normalized()
+		reset_terrain_contact()
+	var duration := 0.15 if infected_kind=="runner" else 0.23 if infected_kind=="special" else 0.19
+	pivot_progress = minf(1.0,pivot_progress+maxf(delta,0.0)/duration)
+	pivot_head_lead = clampf(error,-0.35,0.35)*0.65
+	return lerpf(pivot_start_yaw,pivot_end_yaw,smoothstep(0.0,1.0,pivot_progress))
+
+func _clear_pivot() -> void:
+	pivot_active = false
+	pivot_progress = 0.0
+	pivot_head_lead = 0.0
+
+func _apply_pivot_contact() -> bool:
+	var targets: Array[Vector3] = []
+	var bases: Array[Basis] = []
+	var body_basis := body.global_basis
+	var progress := smoothstep(0.0,1.0,pivot_progress)
+	for i in range(2):
+		var nominal := body.to_global(Vector3(thighs[i].position.x,0,SOLE_CENTER))
+		var at := pivot_anchors[i]
+		if i==pivot_foot:
+			at = at.lerp(nominal,progress)
+		# Release rather than overextend when the real actor moves unexpectedly.
+		var drift := at-nominal
+		drift.y = 0.0
+		at = nominal+drift.limit_length(0.12)
+		var hit := _ground_probe(at)
+		if hit.is_empty():
+			return false
+		var normal: Vector3 = (body_basis.transposed()*Vector3(hit.normal)).normalized()
+		var heading := pivot_forward[i]
+		if i==pivot_foot:
+			heading = heading.slerp(body_basis.z.normalized(),progress)
+		var local_heading := body_basis.inverse()*heading
+		var forward := (local_heading-normal*local_heading.dot(normal)).normalized()
+		var foot_basis := Basis(normal.cross(forward).normalized(),normal,forward)
+		var sole := Vector3(0,-SOLE_DEPTH,SOLE_CENTER)
+		at.y = float(hit.position.y)
+		at -= body_basis*(foot_basis*sole)
+		if i==pivot_foot:
+			at.y += sin(PI*pivot_progress)*0.047*scale.y
+		targets.append(body.to_local(at))
+		bases.append(foot_basis)
+	var height := pelvis.position.y
+	var max_reach := THIGH_LENGTH+SHIN_LENGTH-0.001
+	for i in range(2):
+		var offset := targets[i]-thighs[i].position
+		height = minf(height,offset.y+sqrt(maxf(0.0,max_reach*max_reach-offset.x*offset.x-offset.z*offset.z)))
+	pelvis.position.y = height
+	for i in range(2):
+		_solve_pivot_leg(i,targets[i],bases[i])
+	if pivot_progress>=1.0:
+		pivot_active = false
+	return true
+
+func _solve_pivot_leg(i: int,target: Vector3,foot_basis: Basis) -> void:
+	var origin := pelvis.position+thighs[i].position
+	var direction := (target-origin).normalized()
+	var distance := clampf(origin.distance_to(target),absf(THIGH_LENGTH-SHIN_LENGTH)+0.001,THIGH_LENGTH+SHIN_LENGTH-0.001)
+	var pole := Vector3.BACK-direction*direction.z
+	if pole.length_squared()<0.000001:
+		pole = Vector3.RIGHT-direction*direction.x
+	var along := (THIGH_LENGTH*THIGH_LENGTH-SHIN_LENGTH*SHIN_LENGTH+distance*distance)/(2.0*distance)
+	var upper := (direction*along+pole.normalized()*sqrt(maxf(0.0,THIGH_LENGTH*THIGH_LENGTH-along*along))).normalized()
+	var lower := (direction*distance-upper*THIGH_LENGTH).normalized()
+	var axis := upper.cross(lower).normalized()
+	var upper_basis := Basis(axis,-upper,axis.cross(-upper))
+	var lower_basis := Basis(axis,-lower,axis.cross(-lower))
+	thighs[i].basis = upper_basis
+	shins[i].basis = upper_basis.inverse()*lower_basis
+	feet[i].basis = lower_basis.inverse()*foot_basis
 
 func _camera_animation_lod(camera: Camera3D) -> int:
 	if not is_instance_valid(camera):
@@ -364,6 +471,7 @@ func _sample_infected_motion(state: String,yaw: float,delta: float,downed: bool)
 	last_actor_position = position
 	if reset:
 		reset_secondary_motion()
+		_clear_pivot()
 		previous_yaw = yaw
 		motion_initialized = not downed and state not in ["attack","hurt"]
 		return
@@ -394,6 +502,7 @@ func _update_infected_inertia(sample: Vector3,yaw: float,delta: float) -> void:
 
 func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 	if downed or collapse_progress > 0.0 or state not in ["idle","walk","run","crouch_walk"]:
+		_clear_pivot()
 		reset_terrain_contact()
 		_reset_palm_contact()
 		return
@@ -402,6 +511,7 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 		# Require nearby ground before using local presentation-only foot probes.
 		var floor_hit := _ground_probe(actor.global_position)
 		if floor_hit.is_empty() or absf(float(floor_hit.position.y)-actor.global_position.y)>0.045:
+			_clear_pivot()
 			reset_terrain_contact()
 			_reset_palm_contact()
 			return
@@ -409,6 +519,10 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 		reset_terrain_contact()
 		_apply_crawler_contact(state)
 	else:
+		if pivot_active:
+			if _apply_pivot_contact():
+				return
+			_clear_pivot()
 		_apply_terrain_contact(delta,state)
 
 func _reset_palm_contact() -> void:
@@ -571,7 +685,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		recoil = smoothstep(0.0,0.18,phase)*(1.0-smoothstep(0.24,1.0,phase))
 		lean -= recoil*(0.23 if special else 0.40)
 		stagger = lead*recoil*(0.45 if special else 1.0)
-	body.rotation.y = lerp_angle(body.rotation.y,yaw,blend)
+	body.rotation.y = yaw if pivot_active else lerp_angle(body.rotation.y,yaw,blend)
 	body.rotation.x = 0.0
 	body.rotation.z = 0.0
 	pelvis.rotation = Vector3(lerpf(1.38 if crawler else 0.0,0.0,collapse),0,-PI*0.5*collapse)
@@ -613,7 +727,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	if downed or collapse_progress>0.0:
 		expression *= 1.0-collapse
 		opening = lerpf(opening,0.10,collapse)
-	expression += Vector3(ambient.x*-0.006,ambient.y*0.045,ambient.y*0.035)
+	expression += Vector3(ambient.x*-0.006,ambient.y*0.045+pivot_head_lead,ambient.y*0.035)
 	var jaw_limit := 0.72 if special else 0.62
 	jaw.rotation.x = lerpf(jaw.rotation.x,clampf(opening,0.0,jaw_limit),blend)
 	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55,blend)
