@@ -5,6 +5,18 @@ const DX := 0.5
 const AREA := DX * DX
 const STEP := 0.1
 const INFILTRATION := 0.000015
+const ROAD_INFILTRATION := 0.0000008
+const MAX_RAIN_MM_H := 500.0
+const MAX_DRAIN_M3_S := 0.25
+var rain_exposed := PackedByteArray()
+var paved := PackedByteArray()
+var weather_bed := PackedFloat64Array()
+var weather_surface := false
+var rain_rate := 0.0
+var rain_total := 0.0
+var drained_total := 0.0
+var weather_remainder := 0.0
+var drains: Dictionary = {}
 var layout: RefCounted
 var origin: Vector2
 var size: Vector2i
@@ -36,12 +48,18 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 	delta.resize(n)
 	wetness.resize(n)
 	solid.resize(n)
+	rain_exposed.resize(n)
+	paved.resize(n)
+	weather_bed.resize(n)
 	var walls: Array[Rect2] = []
+	var roofs: Array[Rect2] = []
+	var roads: Array[Rect2] = []
 	var window := Rect2(origin,Vector2(size)*DX)
 	for building: Dictionary in layout.buildings:
 		var center := Vector2(building.position.x,building.position.z)
 		if not Rect2(center-building.size*0.5,building.size).grow(1.0).intersects(window):
 			continue
+		roofs.append(Rect2(center-building.size*0.5,building.size))
 		for wall: Dictionary in building.walls:
 			if int(wall.floor)==0:
 				walls.append(Rect2(center+wall.rect.position,wall.rect.size))
@@ -54,6 +72,11 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 	var last: Vector2i=layout.chunk_key(window.end-Vector2.ONE*0.001)
 	for cz in range(first.y,last.y+1):
 		for cx in range(first.x,last.x+1):
+			for road: Dictionary in layout.chunk_data(Vector2i(cx,cz)).roads:
+				if road.get("type","road") != "trail":
+					var rect := Rect2(road.a,Vector2.ZERO).expand(road.b).grow(float(road.width)*0.5)
+					if rect.intersects(window) and not roads.has(rect):
+						roads.append(rect)
 			for tree: Vector3 in layout.vegetation_data(Vector2i(cx,cz)):
 				if window.grow(1.0).has_point(Vector2(tree.x,tree.z)):
 					tree_points.append(Vector2(tree.x,tree.z))
@@ -88,6 +111,17 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 			for cliff: Rect2 in layout.cliffs:
 				if cell.intersects(cliff):
 					solid[i]=1
+			if solid[i]==0:
+				rain_exposed[i]=1
+				for roof in roofs:
+					if roof.has_point(p):
+						rain_exposed[i]=0
+						break
+				for road in roads:
+					if road.has_point(p):
+						paved[i]=1
+						break
+			weather_bed[i]=maxf(bed[i],0.012) if paved[i]!=0 else bed[i]
 	for z in range(size.y):
 		for x in range(size.x):
 			var i := z*size.x+x
@@ -115,33 +149,82 @@ func inject(i: int, volume: float) -> bool:
 	return true
 
 func advance(dt: float) -> void:
-	if dt<=0.0:
+	if not is_finite(dt) or dt<=0.0:
 		return
 	var count := ceili(dt/STEP)
 	var sub := dt/float(count)
 	for k in range(count):
-		delta.fill(0.0)
-		for face in faces:
-			var a := face.x
-			var b := face.y
-			var h := bed[a]+water[a]/AREA-bed[b]-water[b]/AREA
-			if absf(h)<0.000000001:
-				continue
-			var donor := a if h>0 else b
-			var receiver := b if h>0 else a
-			if water[donor]<=0.0:
-				continue
-			var amount := minf(water[donor]*0.25,0.65*pow(water[donor]/AREA,1.5)*sqrt(absf(h)/DX)*DX*sub)
-			delta[donor]-=amount
-			delta[receiver]+=amount
-			if seam_faces.has(face):
-				seam_transfer+=amount
+		_step(sub,false)
+
+func set_rainfall(mm_per_hour: float) -> bool:
+	if not is_finite(mm_per_hour) or mm_per_hour<0.0 or mm_per_hour>MAX_RAIN_MM_H:
+		return false
+	rain_rate=mm_per_hour
+	return true
+
+func set_drain(cell: int, capacity_m3_s: float) -> bool:
+	if cell<0 or cell>=water.size() or solid[cell]!=0 or not is_finite(capacity_m3_s) or capacity_m3_s<0.0 or capacity_m3_s>MAX_DRAIN_M3_S:
+		return false
+	if capacity_m3_s==0.0:
+		drains.erase(cell)
+	else:
+		drains[cell]=capacity_m3_s
+	return true
+
+# Fixed 100 ms simulated steps; substep remainder retained across frames.
+# Reject oversized calls, rather than silently discarding elapsed time.
+func advance_weather(dt: float) -> int:
+	if not is_finite(dt) or dt<0.0 or dt>1.0:
+		return -1
+	weather_remainder+=dt
+	var steps := floori((weather_remainder+0.000000001)/STEP)
+	weather_remainder=maxf(0.0,weather_remainder-steps*STEP)
+	if steps>0:
+		weather_surface=true
+	for k in range(steps):
+		_step(STEP,true)
+	return steps
+
+func surface_bed(i: int) -> float:
+	return weather_bed[i] if weather_surface else bed[i]
+
+func _step(sub: float, weather: bool) -> void:
+	var floor_heights := weather_bed if weather_surface else bed
+	if weather and rain_rate>0.0:
+		var amount := rain_rate*0.001/3600.0*AREA*sub
 		for i in range(water.size()):
-			water[i]+=delta[i]
-			var seep := minf(water[i],INFILTRATION*AREA*sub)
-			water[i]-=seep
-			infiltrated+=seep
-			wetness[i]=maxf(wetness[i]*exp(-sub/150.0),smoothstep(0.001,0.018,water[i]/AREA))
+			if rain_exposed[i]!=0:
+				water[i]+=amount
+				rain_total+=amount
+				input_total+=amount
+				wetness[i]=maxf(wetness[i],clampf(rain_rate/20.0,0.0,1.0))
+	delta.fill(0.0)
+	for face in faces:
+		var a := face.x
+		var b := face.y
+		var h := floor_heights[a]+water[a]/AREA-floor_heights[b]-water[b]/AREA
+		if absf(h)<0.000000001:
+			continue
+		var donor := a if h>0 else b
+		var receiver := b if h>0 else a
+		if water[donor]<=0.0:
+			continue
+		var amount := minf(water[donor]*0.25,0.65*pow(water[donor]/AREA,1.5)*sqrt(absf(h)/DX)*DX*sub)
+		delta[donor]-=amount
+		delta[receiver]+=amount
+		if seam_faces.has(face):
+			seam_transfer+=amount
+	for i in range(water.size()):
+		water[i]+=delta[i]
+		var rate := ROAD_INFILTRATION if weather and paved[i]!=0 else INFILTRATION
+		var seep := minf(water[i],rate*AREA*sub)
+		water[i]-=seep
+		infiltrated+=seep
+		if weather and drains.has(i):
+			var outflow := minf(maxf(0.0,water[i]-0.002*AREA),float(drains[i])*sub)
+			water[i]-=outflow
+			drained_total+=outflow
+		wetness[i]=maxf(wetness[i]*exp(-sub/150.0),smoothstep(0.001,0.018,water[i]/AREA))
 
 # Residency is only a consumer of state, not the owner of simulation data.
 func set_resident(keys: Array) -> void:
@@ -161,7 +244,7 @@ func render_snapshot(key: Vector2i) -> Dictionary:
 	var blocked := PackedByteArray()
 	for i in cells:
 		positions.append(center_at(i))
-		heights.append(bed[i])
+		heights.append(surface_bed(i))
 		depths.append(water[i]/AREA)
 		moisture.append(wetness[i])
 		blocked.append(solid[i])
@@ -179,7 +262,7 @@ func diagnostics() -> Dictionary:
 			blocked+=water[i]
 		elif water[i]/AREA>0.002:
 			wet+=1
-	return {"stored_m3":stored,"input_m3":input_total,"infiltrated_m3":infiltrated,"error_m3":stored+infiltrated-input_total,"solid_m3":blocked,"minimum_m3":min_volume,"wet_cells":wet,"seam_faces":seam_faces.size(),"seam_transfer_m3":seam_transfer,"wall_cells":wall_cells,"bank_cells":bank_cells,"chunks":chunk_cells.size()}
+	return {"stored_m3":stored,"input_m3":input_total,"infiltrated_m3":infiltrated,"rain_m3":rain_total,"drained_m3":drained_total,"error_m3":stored+infiltrated+drained_total-input_total,"solid_m3":blocked,"minimum_m3":min_volume,"wet_cells":wet,"seam_faces":seam_faces.size(),"seam_transfer_m3":seam_transfer,"wall_cells":wall_cells,"bank_cells":bank_cells,"chunks":chunk_cells.size()}
 
 func diagnostic_image() -> Image:
 	var img := Image.create_empty(size.x,size.y,false,Image.FORMAT_RGB8)
@@ -195,10 +278,10 @@ func diagnostic_image() -> Image:
 
 # Versioned, self-contained state for the same generated hydraulic window.
 func export_state() -> Dictionary:
-	return {"version":1,"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
+	return {"version":2,"weather_surface":weather_surface,"rain_total":rain_total,"drained_total":drained_total,"rain_rate":rain_rate,"weather_remainder":weather_remainder,"drains":drains.duplicate(),"seed":layout.seed_value,"generation":layout.generation_version,"origin":origin,"size":size,"bed":bed.duplicate(),"solid":solid.duplicate(),"water":water.duplicate(),"wetness":wetness.duplicate(),"input":input_total,"infiltrated":infiltrated,"seam":seam_transfer}
 
 func restore_state(state: Dictionary) -> bool:
-	if state.get("version")!=1 or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
+	if state.get("version") not in [1,2] or state.get("seed")!=layout.seed_value or state.get("generation")!=layout.generation_version or state.get("origin")!=origin or state.get("size")!=size:
 		return false
 	if state.get("bed")!=bed or state.get("solid")!=solid:
 		return false
@@ -209,18 +292,47 @@ func restore_state(state: Dictionary) -> bool:
 	for key in ["input","infiltrated","seam"]:
 		if not state.get(key) is float or not is_finite(state[key]) or state[key]<0.0:
 			return false
+	var rain: float=0.0
+	var drained: float=0.0
+	var rate: float=0.0
+	var remainder: float=0.0
+	var outlets: Dictionary={}
+	var use_weather_bed := false
+	if state.version==2:
+		if not state.get("weather_surface") is bool:
+			return false
+		use_weather_bed=state.weather_surface
+		for key in ["rain_total","drained_total","rain_rate","weather_remainder"]:
+			if not state.get(key) is float or not is_finite(state[key]) or state[key]<0.0:
+				return false
+		rain=state.rain_total
+		drained=state.drained_total
+		rate=state.rain_rate
+		remainder=state.weather_remainder
+		if rain>state.input or rate>MAX_RAIN_MM_H or remainder>=STEP or not state.get("drains") is Dictionary:
+			return false
+		outlets=state.drains
+		for i in outlets:
+			if not i is int or i<0 or i>=water.size() or solid[i]!=0 or not outlets[i] is float or not is_finite(outlets[i]) or outlets[i]<=0.0 or outlets[i]>MAX_DRAIN_M3_S:
+				return false
 	var total := 0.0
 	for i in range(w.size()):
 		if not is_finite(w[i]) or w[i]<0.0 or (solid[i]!=0 and w[i]!=0.0) or not is_finite(m[i]) or m[i]<0.0 or m[i]>1.0:
 			return false
 		total+=w[i]
-	if absf(total+state.infiltrated-state.input)>maxf(0.000001,state.input*0.000000001):
+	if absf(total+state.infiltrated+drained-state.input)>maxf(0.000001,state.input*0.000000001):
 		return false
 	water=w.duplicate()
 	wetness=m.duplicate()
 	input_total=state.input
 	infiltrated=state.infiltrated
 	seam_transfer=state.seam
+	rain_total=rain
+	drained_total=drained
+	rain_rate=rate
+	weather_remainder=remainder
+	drains=outlets.duplicate()
+	weather_surface=use_weather_bed
 	return true
 
 func write_state(path: String) -> bool:

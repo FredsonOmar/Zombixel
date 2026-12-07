@@ -83,7 +83,7 @@ func refresh_field() -> void:
 		return
 	var highest := 0.0
 	for i in grid.water.size():
-		highest = maxf(highest, grid.bed[i] + grid.water[i] / grid.AREA)
+		highest = maxf(highest, grid.surface_bed(i) + grid.water[i] / grid.AREA)
 	for holder in chunks.values():
 		var water := holder.get_node("FloodSurface") as MeshInstance3D
 		var bounds := water.custom_aabb

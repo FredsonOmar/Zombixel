@@ -393,6 +393,9 @@ func _physics_process(delta: float) -> void:
 				if record.connected and record.input.get("revive", false) and not str(record.revive_target).is_empty():
 					campaign.hold_revive(identity, record.revive_target, delta)
 		campaign.tick(delta)
+		# Experimental local rain is opt-in and solo only until state replication exists.
+		if environment_stream != null and not network.active:
+			environment_stream.advance_local_flood_weather(delta)
 		allies.ended = campaign.ended
 		ally_runtime.tick(delta)
 		for identity: String in survivors:

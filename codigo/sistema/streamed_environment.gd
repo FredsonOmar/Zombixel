@@ -19,6 +19,7 @@ const FloodGrid = preload("res://cenas/prototipos/agua/campaign_flood_grid.gd")
 const FloodAdapter = preload("res://cenas/prototipos/agua/campaign_flood_stream_adapter.gd")
 var flood_grid: RefCounted
 var flood_renderer: Node3D
+var flood_weather_enabled := false
 var layout: RefCounted
 var focus: Vector3 = Vector3.ZERO
 var chunks: Dictionary = {}
@@ -57,6 +58,7 @@ func enable_local_flood(at: Vector2, dimensions: Vector2i) -> bool:
 	return true
 
 func disable_local_flood() -> void:
+	flood_weather_enabled = false
 	if is_instance_valid(flood_renderer):
 		flood_renderer.free()
 	flood_renderer = null
@@ -67,6 +69,21 @@ func advance_local_flood(delta: float) -> void:
 		return
 	flood_grid.advance(delta)
 	flood_renderer.refresh_field()
+
+# Explicit opt-in. Rainfall is mm/hour of simulated elapsed seconds.
+func configure_local_flood_weather(mm_per_hour: float) -> bool:
+	if flood_grid == null or not flood_grid.set_rainfall(mm_per_hour):
+		return false
+	flood_weather_enabled = true
+	return true
+
+func advance_local_flood_weather(dt: float) -> int:
+	if flood_grid == null or not flood_weather_enabled:
+		return 0
+	var steps: int = flood_grid.advance_weather(dt)
+	if steps > 0 and not flood_renderer.chunks.is_empty():
+		flood_renderer.refresh_field()
+	return steps
 
 func _exit_tree() -> void:
 	# Godot keeps a reference for each request until load_threaded_get consumes it.

@@ -27,7 +27,7 @@ func setup(model: RefCounted) -> void:
 
 func refresh_field() -> void:
 	for i in range(grid.water.size()):
-		field.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.water[i]/grid.AREA,grid.wetness[i],grid.bed[i],float(grid.solid[i])))
+		field.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.water[i]/grid.AREA,grid.wetness[i],grid.surface_bed(i),float(grid.solid[i])))
 	texture.update(field)
 
 func set_resident(keys: Array) -> void:
