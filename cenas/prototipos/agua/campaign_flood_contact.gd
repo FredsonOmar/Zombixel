@@ -8,6 +8,7 @@ const DROPS:=18
 const SPLASH := preload("res://cenas/prototipos/agua/campaign_step_splash.gdshader")
 var wave_events := PackedVector4Array()
 var wave_motion := PackedVector4Array()
+var wave_flow := PackedVector4Array()
 var grid: RefCounted
 var tracks: Dictionary={}
 var effects: Array[Dictionary]=[]
@@ -122,7 +123,7 @@ func _emit(point: Vector3,heading: Vector2,s: Dictionary,splash: bool,speed: flo
 	n.position=Vector3(point.x-grid.origin.x,(s.surface if splash else s.ground)+0.014,point.z-grid.origin.y)
 	if not splash: n.rotation.y=atan2(heading.x,heading.y)
 	mat.set_shader_parameter("age",elapsed/(1.35 if splash else 45.0))
-	effects.append({"node":n,"age":elapsed,"life":1.35 if splash else 45.0,"key":grid.layout.chunk_key(Vector2(point.x,point.z)),"splash":splash,"heading":heading,"speed":speed,"depth":s.depth,"strength":strength,"walls":reflection_faces(Vector2(n.position.x,n.position.z)) if splash else PackedVector4Array()})
+	effects.append({"node":n,"age":elapsed,"life":1.35 if splash else 45.0,"key":grid.layout.chunk_key(Vector2(point.x,point.z)),"splash":splash,"heading":heading,"speed":speed,"depth":s.depth,"strength":strength,"flow":Vector2(s.get("flow",Vector2.ZERO)).limit_length(1.5),"walls":reflection_faces(Vector2(n.position.x,n.position.z)) if splash else PackedVector4Array()})
 	emitted+=1
 
 func prune() -> void:
@@ -161,10 +162,13 @@ func reflection_faces(source: Vector2) -> PackedVector4Array:
 func sync_waves(material: ShaderMaterial) -> void:
 	wave_events.resize(WAVE_LIMIT)
 	wave_motion.resize(WAVE_LIMIT)
+	wave_flow.resize(WAVE_LIMIT)
 	wave_walls.resize(WAVE_LIMIT*WALL_LIMIT)
 	wave_walls.fill(Vector4.ZERO)
 	wave_events.fill(Vector4.ZERO)
 	wave_motion.fill(Vector4.ZERO)
+	wave_flow.fill(Vector4.ZERO)
+	var flowing:=false
 	var count:=0
 	for i in range(effects.size()-1,-1,-1):
 		var e:=effects[i]
@@ -172,6 +176,9 @@ func sync_waves(material: ShaderMaterial) -> void:
 		var p: Vector3=e.node.position
 		wave_events[count]=Vector4(p.x,p.z,e.age,e.strength)
 		wave_motion[count]=Vector4(e.heading.x,e.heading.y,e.speed,e.depth)
+		var v: Vector2=e.get("flow",Vector2.ZERO)
+		wave_flow[count]=Vector4(v.x,v.y,0,0)
+		flowing=flowing or v.length_squared()>0.0001
 		for j in e.walls.size():
 			wave_walls[count*WALL_LIMIT+j]=e.walls[j]
 		count+=1
@@ -180,6 +187,9 @@ func sync_waves(material: ShaderMaterial) -> void:
 	material.set_shader_parameter("contact_motion",wave_motion)
 	if material.shader.code.contains("uniform vec4 contact_walls[64]"):
 		material.set_shader_parameter("contact_walls",wave_walls)
+	if material.shader.code.contains("uniform vec4 contact_flow[16]"):
+		material.set_shader_parameter("contact_flow",wave_flow)
+		material.set_shader_parameter("contact_flow_active",flowing)
 	material.set_shader_parameter("contact_count",count)
 
 # Same bounded horizontal kinematics as the shader; local hydraulic coordinates.
