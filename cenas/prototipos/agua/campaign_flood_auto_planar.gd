@@ -1,6 +1,7 @@
 extends RefCounted
 # Bounded, conservative selection; one plane for a predominantly level resident pool.
 const SPRITE:=preload("res://cenas/prototipos/agua/campaign_flood_sprite_reflection.gd")
+const BATCH:=preload("res://cenas/prototipos/agua/campaign_flood_batch_reflection.gd")
 const BIN:=0.02
 const MIN_CELLS:=24
 const MIN_RATIO:=0.60
@@ -73,6 +74,13 @@ static func candidates(roots: Array,center: Vector2,level: float) -> Array[Dicti
 			var p:=Vector2(node.global_position.x,node.global_position.z)
 			var d:=p.distance_squared_to(center)
 			if d<=RADIUS*RADIUS: result.append({"node":node,"distance":d})
+			continue
+		if node is MultiMeshInstance3D:
+			if BATCH.supported(node,level) and node.is_visible_in_tree():
+				var box: AABB=BATCH.bounds_for(node)
+				var p:=Vector2(clampf(center.x,box.position.x,box.end.x),clampf(center.y,box.position.z,box.end.z))
+				var d:=p.distance_squared_to(center)
+				if d<=RADIUS*RADIUS: result.append({"node":node,"distance":d})
 			continue
 		if not node is MeshInstance3D or node.mesh==null or node.skin!=null or not node.is_visible_in_tree() or node.name=="Terrain" or node.has_meta("flood_road_surface"): continue
 		var bounds: AABB=node.global_transform*node.get_aabb()

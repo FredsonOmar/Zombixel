@@ -449,7 +449,7 @@ func _update_grass_contact(delta: float) -> void:
 				samples.append({"id": identity, "foot": foot, "radius": shape.radius * maxf(scale_.x, scale_.z), "height": height_, "velocity": actor.velocity})
 				break
 	if not network.active:
-		environment_stream.set_flood_reflection_actors(survivors.values())
+		environment_stream.set_flood_reflection_actors(survivors.values()+enemies)
 	environment_stream.advance_grass(delta, samples)
 
 func sync_actor(identity: String) -> void:

@@ -3,7 +3,24 @@ extends Node3D
 ## Opaque rigid meshes crossing the plane use clipped reflection-only geometry.
 const CLIP:=preload("res://cenas/prototipos/agua/campaign_flood_reflection_clip.gd")
 const SPRITE:=preload("res://cenas/prototipos/agua/campaign_flood_sprite_reflection.gd")
+const BATCH:=preload("res://cenas/prototipos/agua/campaign_flood_batch_reflection.gd")
 const LIMIT:=64
+var batch_budget:=1536
+
+func batch_instances() -> int:
+	var count:=0
+	for entry in sources.values():
+		if entry.get("batch",false): count+=int(entry.instance_count)
+	return count
+
+func register_batch(source: MultiMeshInstance3D) -> bool:
+	if not is_instance_valid(source) or not source.is_inside_tree() or not BATCH.supported(source,plane_y) or sources.size()>=LIMIT or sources.has(source.get_instance_id()): return false
+	if batch_instances()+source.multimesh.instance_count>batch_budget: return false
+	var proxy:=BATCH.create(source,plane_y)
+	proxy.visible=false
+	view.add_child(proxy)
+	sources[source.get_instance_id()]={"source":weakref(source),"proxy":proxy,"batch":true,"instance_count":source.multimesh.instance_count}
+	return true
 const FADE_START:=0.04
 const FADE_END:=0.30
 var plane_y:=0.0
@@ -129,10 +146,16 @@ func update_view(camera: Camera3D,active: bool) -> void:
 	for id in sources.keys():
 		var entry: Dictionary=sources[id]
 		var source: Node3D=entry.source.get_ref()
-		var proxy: MeshInstance3D=entry.proxy
+		var proxy: GeometryInstance3D=entry.proxy
 		if not is_instance_valid(source) or not source.is_inside_tree():
 			proxy.free()
 			sources.erase(id)
+			continue
+		if entry.get("batch",false):
+			if source.multimesh!=proxy.multimesh or source.multimesh==null or source.multimesh.instance_count!=entry.instance_count:
+				remove_source(id)
+				continue
+			proxy.visible=BATCH.sync(source,proxy,plane_y)
 			continue
 		if entry.get("sprite",false):
 			proxy.visible=SPRITE.sync(source,proxy,camera)

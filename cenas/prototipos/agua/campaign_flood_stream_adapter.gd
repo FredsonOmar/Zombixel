@@ -60,6 +60,7 @@ func sync_plane(current: Node3D,choice: Dictionary,slot: int,budget: int) -> Nod
 		add_child(current)
 		current.setup(water_mat,choice.level)
 	current.scale_factor=0.35 if budget==32 else 0.5
+	current.batch_budget=768 if budget==32 else 1536
 	current.source_sun=automatic_sun
 	var roots:=automatic_roots.duplicate()
 	for ref in actor_roots:
@@ -67,8 +68,13 @@ func sync_plane(current: Node3D,choice: Dictionary,slot: int,budget: int) -> Nod
 		if is_instance_valid(actor): roots.append(actor)
 	var candidates: Array[Dictionary]=AUTO_PLANAR.candidates(roots,choice.center,choice.level)
 	var wanted: Dictionary={}
+	var batch_count:=0
 	for candidate in candidates:
 		var node: Node3D=candidate.node
+		if wanted.has(node.get_instance_id()): continue
+		if node is MultiMeshInstance3D:
+			if batch_count+node.multimesh.instance_count>current.batch_budget: continue
+			batch_count+=node.multimesh.instance_count
 		wanted[node.get_instance_id()]=node
 		if wanted.size()>=budget: break
 	for id in current.sources.keys():
@@ -76,6 +82,7 @@ func sync_plane(current: Node3D,choice: Dictionary,slot: int,budget: int) -> Nod
 	for id in wanted:
 		if not current.sources.has(id):
 			if wanted[id] is AnimatedSprite3D: current.register_sprite(wanted[id])
+			elif wanted[id] is MultiMeshInstance3D: current.register_batch(wanted[id])
 			else: current.register_mesh(wanted[id])
 	return current
 
