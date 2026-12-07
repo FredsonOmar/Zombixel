@@ -78,7 +78,7 @@ func set_position(identity: String, position: Vector3) -> void:
 		if record.sleeping and record.position.distance_to(position) > 0.5:
 			stop_sleep(identity)
 		record.position = position
-		if _active(identity) and record.session.health > 0.0:
+		if _actor_ready(identity):
 			var building: Dictionary = layout.building_at(Vector2(position.x, position.z))
 			var room: Dictionary = layout.room_at(position)
 			if not building.is_empty() and not room.is_empty() and _inside(position) and _floor_free(position):
@@ -589,7 +589,7 @@ func _entry_position(id: String) -> Variant:
 	return null
 
 func _valid_entry(identity: String, id: String, position: Vector3) -> bool:
-	if not _active(identity) or not players[identity].connected or not position.is_finite():
+	if not _actor_ready(identity) or not position.is_finite():
 		return false
 	var entry: Variant = _entry_position(id)
 	return entry is Vector3 and entry.distance_to(position) <= 0.25 and _near(players[identity].position, entry)
@@ -602,7 +602,7 @@ func set_entry_closed(identity: String, id: String, position: Vector3, closed: b
 			return false
 		barricades[id].closed = closed
 	else:
-		barricades[id] = {"position": position, "health": 30.0, "closed": closed, "reinforced": false}
+		barricades[id] = {"position": _entry_position(id), "health": 30.0, "closed": closed, "reinforced": false}
 	return true
 
 func set_barricade(identity: String, entry_id: String, position: Vector3) -> bool:
@@ -611,9 +611,10 @@ func set_barricade(identity: String, entry_id: String, position: Vector3) -> boo
 	if barricades.has(entry_id) and barricades[entry_id].get("reinforced", true):
 		return false
 	_pay(identity, "barricade")
-	barricades[entry_id] = {"position": position, "health": 100.0, "closed": true, "reinforced": true}
+	var entrance: Vector3 = _entry_position(entry_id)
+	barricades[entry_id] = {"position": entrance, "health": 100.0, "closed": true, "reinforced": true}
 	if noise.is_valid():
-		noise.call(position, 20.0)
+		noise.call(entrance, 20.0)
 	return true
 
 func _cost_valid(value: Variant, pending_allowed: bool = true) -> bool:

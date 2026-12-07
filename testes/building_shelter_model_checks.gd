@@ -30,6 +30,7 @@ func _run() -> void:
 			check(false, "atomic abandonment pickup and configured quiet repair exists")
 		else:
 			_test_abandon_repair(c)
+			_test_entry_authority(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -180,6 +181,37 @@ func _test_abandon_repair(c) -> void:
 	c.set_entry_closed("a", id, building.entrance, true)
 	c.damage_barricade(id, 10.0)
 	check(not c.repair_barricade("a", id), "unreinforced ordinary door is not a repairable barricade")
+
+func _test_entry_authority(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var entry: Vector3 = building.entrance
+	var room: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.set_connected("a", false)
+	c.set_position("a", room)
+	check(a.inspected_rooms.is_empty(), "disconnected survivor cannot earn room inspection")
+	c.set_connected("a", true)
+	c.set_position("a", room)
+	check(a.inspected_rooms.size() == 1, "reconnected survivor can inspect actual room")
+	c.set_position("a", entry)
+	a.sleeping = true
+	check(not c.set_entry_closed("a", id, entry, true) and not c.barricades.has(id), "sleeping survivor cannot operate entry")
+	a.sleeping = false
+	a.session.health = 0.0
+	check(not c.set_entry_closed("a", id, entry, true) and not c.barricades.has(id), "zero-health survivor cannot operate entry")
+	a.session.health = 100.0
+	var offset := entry + Vector3(0.1, 0, 0)
+	check(c.set_entry_closed("a", id, offset, true) and c.barricades[id].position == entry, "door snaps tolerated interaction offset to authored entry")
+	a.session.inventory.scrap = 1
+	var heard: Array[Vector3] = []
+	c.noise = func(p: Vector3, _radius: float) -> void: heard.append(p)
+	check(c.set_barricade("a", id, offset) and c.barricades[id].position == entry and heard == [entry], "reinforcement and noise use canonical entrance")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.barricades[id].position == entry, "canonical barricade survives checkpoint roundtrip")
+	c.setup(812)
+	check(c.barricades.is_empty(), "new campaign clears entry changes")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
