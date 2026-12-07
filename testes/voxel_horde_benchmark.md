@@ -60,3 +60,18 @@ O modo profile-poses chama explicitamente as três etapas uma vez por ator por a
 | Total | 28,420 |
 
 Máximo observado: 36,204 ms. Ambas as execuções gráficas encerraram com código 0 e marcador HORDE RESULT. Outros processos Godot estavam abertos na máquina; as medições são indicativas, não um teste com recursos exclusivos. Priorizar redução do custo de pose e IK, preservando o comportamento e medindo novamente nas mesmas condições.
+
+## Reutilização exata da consulta central
+
+```powershell
+& $env:GODOT_BIN --path . --rendering-method forward_plus --resolution 1280x720 res://testes/voxel_horde_benchmark.tscn -- --profile-probes --count=100 --warmup=20 --samples=30
+```
+
+Comparação sequencial dentro do mesmo processo, com os mesmos 100 atores e parâmetros de raycast reutilizáveis em ambos os modos:
+
+| Cache central | Consultas físicas | Antecipação (ms) | Pose (ms) | Contato (ms) | Total (ms) |
+|---|---:|---:|---:|---:|---:|
+| Desativado | 15000 | 2,272 | 8,536 | 7,835 | 18,643 |
+| Ativado | 12000 | 1,897 | 8,165 | 6,940 | 17,003 |
+
+Economia determinística de 20% das consultas nesta carga de réplicas caminhando; redução observada de 8,8% no tempo das etapas. O teste é sequencial, sujeito a variação temporal. Não representa ganho confirmado de FPS. A execução gráfica completa com 100 atores, 20 quadros de aquecimento e 30 amostras, registrou 3,28 FPS (305,303 ms), ante 3,64 FPS na rodada anterior; não houve melhoria de FPS confirmada. A máquina não estava dedicada exclusivamente ao benchmark. Testes específicos: 660/660 infectados e 11/11 movimento secundário do sobrevivente. A regressão geral permanece pendente.

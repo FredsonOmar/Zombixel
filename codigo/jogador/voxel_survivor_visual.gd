@@ -33,6 +33,9 @@ const SHIN_LENGTH := 0.22
 const SOLE_DEPTH := 0.0725
 const SOLE_CENTER := 0.045
 const CONTACT_RANGE := 0.22
+# Reuse query storage; the actor RID is stable for the lifetime of this rig.
+var ground_ray: PhysicsRayQueryParameters3D
+var ground_ray_owner: RID
 var gait_hips: Array[float] = [0.0,0.0]
 var gait_knees: Array[float] = [0.0,0.0]
 var ground_offsets: Array[float] = [0.0,0.0]
@@ -467,12 +470,17 @@ func reset_terrain_contact() -> void:
 func _ground_probe(at: Vector3) -> Dictionary:
 	# Only physical world geometry (layer 1), not the actor or other characters.
 	var origin_y: float = actor.global_position.y
-	var ray := PhysicsRayQueryParameters3D.create(
-		Vector3(at.x,origin_y+CONTACT_RANGE+0.07,at.z),
-		Vector3(at.x,origin_y-CONTACT_RANGE-0.04,at.z),1,[actor.get_rid()])
-	# A ray starting inside a tall obstruction returns a zero normal and is rejected.
-	ray.hit_from_inside = true
-	var hit := actor.get_world_3d().direct_space_state.intersect_ray(ray)
+	var owner := actor.get_rid()
+	if ground_ray==null or ground_ray_owner!=owner:
+		ground_ray = PhysicsRayQueryParameters3D.new()
+		ground_ray.collision_mask = 1
+		ground_ray.exclude = [owner]
+		# A ray starting inside a tall obstruction returns a zero normal and is rejected.
+		ground_ray.hit_from_inside = true
+		ground_ray_owner = owner
+	ground_ray.from = Vector3(at.x,origin_y+CONTACT_RANGE+0.07,at.z)
+	ground_ray.to = Vector3(at.x,origin_y-CONTACT_RANGE-0.04,at.z)
+	var hit := actor.get_world_3d().direct_space_state.intersect_ray(ground_ray)
 	if hit.is_empty():
 		return {}
 	var normal: Vector3 = hit.normal

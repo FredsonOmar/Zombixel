@@ -51,6 +51,14 @@ const LID_PROFILE := {
 var terrain_grade := Vector2.ZERO
 var terrain_step := 0.0
 var terrain_preview_valid := false
+# Exact root probe reused only inside a single presentation update.
+# No spatial approximation or cache surviving a physics step.
+var contact_probe_scope := false
+var center_probe_sampled := false
+var center_probe_origin := Vector3.ZERO
+var center_probe_hit: Dictionary = {}
+var terrain_ray_count := 0
+var terrain_ray_reuse := 0
 var pivot_active := false
 var pivot_progress := 0.0
 var pivot_foot := 0
@@ -531,6 +539,7 @@ func _physics_process(delta: float) -> void:
 	var pose_delta := lod_elapsed
 	lod_elapsed = 0.0
 	ambient_clock += pose_delta
+	_begin_contact_probes()
 	var pose_yaw := _pivot_yaw(state,yaw,pose_delta,downed,tier)
 	# aim_direction is already replicated. It describes heading, not a
 	# guaranteed visible target; never query the player through walls.
@@ -549,6 +558,33 @@ func _physics_process(delta: float) -> void:
 	else:
 		reset_terrain_contact()
 		_reset_palm_contact()
+	_end_contact_probes()
+
+func _begin_contact_probes() -> void:
+	contact_probe_scope = true
+	center_probe_sampled = false
+	center_probe_hit = {}
+
+func _end_contact_probes() -> void:
+	contact_probe_scope = false
+	center_probe_sampled = false
+	center_probe_hit = {}
+
+func _ground_probe(at: Vector3) -> Dictionary:
+	# Root is queried by preview, pivot, replica floor confirmation and rise.
+	# Keep limb/forward rays exact, and reject reuse if the actor moves.
+	var origin := actor.global_position
+	var root_query := contact_probe_scope and at.x==origin.x and at.z==origin.z
+	if root_query and center_probe_sampled and center_probe_origin==origin:
+		terrain_ray_reuse += 1
+		return center_probe_hit
+	terrain_ray_count += 1
+	var hit := super._ground_probe(at)
+	if root_query:
+		center_probe_sampled = true
+		center_probe_origin = origin
+		center_probe_hit = hit
+	return hit
 
 # Deterministic but irregular blink placement within successive time windows.
 # No random state, timers, per-frame allocations or additional network fields.

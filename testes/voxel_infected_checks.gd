@@ -1495,5 +1495,42 @@ func _run() -> void:
 		source_total_vertices += source_vertices
 		print("SHADOW BENCHMARK ",JSON.stringify({"kind":kind,"source_vertices":source_vertices,"proxy_vertices":shadow_vertices}))
 	print("SHADOW TOTAL ",JSON.stringify({"source_vertices":source_total_vertices,"proxy_vertices":shadow_total_vertices}))
+	# Root probe sharing is exact and scoped to one update. Limb rays and
+	# changed positions must never reuse a root result.
+	var probe_enemy := make_enemy(group,"walker","probe-reuse")
+	probe_enemy.position = Vector3(100,0,100)
+	var probe_rig = probe_enemy.voxel_visual
+	probe_rig._begin_contact_probes()
+	var ray_start: int = probe_rig.terrain_ray_count
+	var reuse_start: int = probe_rig.terrain_ray_reuse
+	var root_hit: Dictionary = probe_rig._ground_probe(probe_enemy.global_position)
+	var storage: PhysicsRayQueryParameters3D = probe_rig.ground_ray
+	var repeated_hit: Dictionary = probe_rig._ground_probe(probe_enemy.global_position)
+	check(not root_hit.is_empty() and root_hit==repeated_hit and probe_rig.terrain_ray_count==ray_start+1 and probe_rig.terrain_ray_reuse==reuse_start+1,"identical root probes reuse exact hit during update")
+	probe_rig._ground_probe(probe_enemy.global_position+Vector3(0.1,0,0))
+	check(probe_rig.terrain_ray_count==ray_start+2 and probe_rig.ground_ray==storage,"limb rays remain independent and reuse query storage")
+	probe_enemy.position.x += 0.2
+	probe_rig._ground_probe(probe_enemy.global_position)
+	check(probe_rig.terrain_ray_count==ray_start+3,"changed actor position invalidates root probe")
+	probe_rig._end_contact_probes()
+	probe_rig._ground_probe(probe_enemy.global_position)
+	check(probe_rig.terrain_ray_count==ray_start+4 and not probe_rig.center_probe_sampled,"root cache does not escape update scope")
+	probe_enemy.position = Vector3(100,0.6,100)
+	probe_rig._begin_contact_probes()
+	var miss_start: int = probe_rig.terrain_ray_count
+	var miss: Dictionary = probe_rig._ground_probe(probe_enemy.global_position)
+	var repeat_miss: Dictionary = probe_rig._ground_probe(probe_enemy.global_position)
+	check(miss.is_empty() and repeat_miss.is_empty() and probe_rig.terrain_ray_count==miss_start+1,"empty root queries also reuse exact result")
+	probe_rig._end_contact_probes()
+	probe_enemy.position = Vector3(100,0,100)
+	probe_enemy.sprite.play("walk_south")
+	var full_rays: int = probe_rig.terrain_ray_count
+	var shared_rays: int = probe_rig.terrain_ray_reuse
+	for tick in range(120):
+		probe_rig._physics_process(1.0/60.0)
+	var ray_delta: int = probe_rig.terrain_ray_count-full_rays
+	var reuse_delta: int = probe_rig.terrain_ray_reuse-shared_rays
+	check(reuse_delta==120 and ray_delta==480 and not probe_rig.contact_probe_scope,"replica walking shares one of five physical probes per tick")
+	print("PROBE BENCHMARK ",JSON.stringify({"actual_rays":ray_delta,"avoided_rays":reuse_delta,"ticks":120}))
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

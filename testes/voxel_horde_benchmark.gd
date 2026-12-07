@@ -8,6 +8,7 @@ var camera: Camera3D
 var sun: DirectionalLight3D
 var modes: Array[String] = ["animated_shadows"]
 var profile_poses := false
+var profile_probes := false
 const MODES := ["animated_shadows","frozen_shadows","animated_no_shadows","frozen_no_shadows","animation_only"]
 var warmup_frames := 60
 var sample_frames := 180
@@ -37,6 +38,8 @@ func _run() -> void:
 			modes.assign(MODES)
 		elif arg=="--profile-poses":
 			profile_poses = true
+		elif arg=="--profile-probes":
+			profile_probes = true
 		elif arg=="--all-visible":
 			all_visible = true
 		elif arg=="--smoke":
@@ -137,8 +140,13 @@ func _measure(count: int) -> Array:
 		enemy.sprite.set_frame_and_progress(i%6,0.0)
 	var spawn_ms := float(Time.get_ticks_usec()-start_spawn)/1000.0
 	var rows: Array = []
+	if profile_probes:
+		# Same scene and actors; both runs use the reusable ray parameters.
+		rows.append(await _profile_pose_stages(count,false))
+		rows.append(await _profile_pose_stages(count,true))
+		return rows
 	if profile_poses:
-		rows.append(await _profile_pose_stages(count))
+		rows.append(await _profile_pose_stages(count,true))
 		return rows
 	for mode in modes:
 		var row: Dictionary = await _measure_mode(count,mode,spawn_ms)
@@ -149,7 +157,7 @@ func _measure(count: int) -> Array:
 
 # One explicit update per actor per sample inside physics_frame; avoids the
 # frame-rate feedback loop in which slow frames trigger catch-up physics ticks.
-func _profile_pose_stages(count: int) -> Dictionary:
+func _profile_pose_stages(count: int,reuse_root: bool) -> Dictionary:
 	var rigs: Array[Node3D] = []
 	for enemy in actors.get_children():
 		enemy.voxel_visual.set_physics_process(false)
@@ -157,10 +165,18 @@ func _profile_pose_stages(count: int) -> Dictionary:
 		rigs.append(enemy.voxel_visual)
 	var totals := [0,0,0]
 	var max_total := 0
+	var rays := 0
+	var reused := 0
 	for tick in range(warmup_frames+sample_frames):
 		await get_tree().physics_frame
+		if tick==warmup_frames:
+			for rig in rigs:
+				rig.terrain_ray_count = 0
+				rig.terrain_ray_reuse = 0
 		var start := Time.get_ticks_usec()
 		for rig in rigs:
+			if reuse_root:
+				rig._begin_contact_probes()
 			rig._sample_terrain_preview("walk",0.0,1.0/60.0,false,0)
 		var preview_end := Time.get_ticks_usec()
 		for rig in rigs:
@@ -168,14 +184,19 @@ func _profile_pose_stages(count: int) -> Dictionary:
 		var pose_end := Time.get_ticks_usec()
 		for rig in rigs:
 			rig._update_infected_contact(1.0/60.0,"walk",false)
+			if reuse_root:
+				rig._end_contact_probes()
 		var contact_end := Time.get_ticks_usec()
 		if tick>=warmup_frames:
 			totals[0] += preview_end-start
 			totals[1] += pose_end-preview_end
 			totals[2] += contact_end-pose_end
 			max_total = maxi(max_total,contact_end-start)
+	for rig in rigs:
+		rays += rig.terrain_ray_count
+		reused += rig.terrain_ray_reuse
 	var divisor := float(sample_frames)*1000.0
-	return {"mode":"pose_stage_profile","count":count,"samples":sample_frames,"preview_ms":totals[0]/divisor,"pose_ms":totals[1]/divisor,"contact_ms":totals[2]/divisor,"total_ms":(totals[0]+totals[1]+totals[2])/divisor,"max_ms":max_total/1000.0}
+	return {"mode":"pose_stage_profile","reuse_root":reuse_root,"count":count,"samples":sample_frames,"preview_ms":totals[0]/divisor,"pose_ms":totals[1]/divisor,"contact_ms":totals[2]/divisor,"total_ms":(totals[0]+totals[1]+totals[2])/divisor,"max_ms":max_total/1000.0,"terrain_rays":rays,"reused_rays":reused}
 
 func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	var animated := mode.begins_with("animated") or mode=="animation_only"
