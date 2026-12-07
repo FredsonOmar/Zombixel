@@ -347,3 +347,19 @@ ABBA, quatro processos separados, RX 6600, Forward+, 500 atores, 30+240 ticks, s
 Média aritmética de sincronização: 5,218 -> 4,035 ms/quadro (-22,7% observado); escritas de AABB totais 6288 -> 630 nas duas execuções por modo (incluindo aquecimento, números de quadros diferentes). FPS médio aritmético 14,49 -> 14,68, diferença inconclusiva diante da variação externa substancial. 48 lotes e cerca de 445 atores agrupados mantidos; primitivas semelhantes. A versão V3 continua experimental.
 
 Execução auditada final: 174596 verificações repetidas sem falhas, 40 auditorias de quadro, 157 promoções, 156 retornos, 74 promoções urgentes, 7,90 FPS, sincronização 4,658 ms/quadro. Captura estática real inspecionada; sem comprovação da suavidade em movimento. Testes direcionados 739/739 infectados e 25/25 MultiMesh, incluindo oito novos testes com leitura das transformações e fases no renderer, cache, AABB, realocação, compactação e restauração. Logs motion_sync_normal_*.log, motion_sync_fast_*.log e motion_sync_fast_audit.log, captura horde_500_motion_vat_fast.png em .godot/horde_benchmark. Reproduzir cenário motion com --motion-vat-fast --motion-profile; controle --motion-vat. Próximo passo: medir e reduzir o custo das poses completas e evitar depender de FPS de rodadas curtas; regressão geral e validação em campanha pendentes.
+
+
+### Rig completo — cache exato dos limites locais e perfil por etapa
+
+Os AABBs locais das malhas imutáveis são armazenados ao construir o rig e atualizados em cada troca de LOD geométrico. O cálculo de altura mínima continua usando a transformação global atual de cada parte, incluindo articulações animadas; não há cache de posição mundial, aproximação de IK ou redução de geometria. A rejeição antecipada durante apoio de recuperação mantém a mesma ordem e limiar. --motion-no-clearance-cache restaura consultas diretas à malha para controle. Perfil opcional separa preparação (incluindo callbacks sem pose, ranking e previsão de terreno), aplicação da pose e contatos/finalização. Tempo de clearance está contido nesses estágios, não deve ser somado.
+
+ABBA em quatro processos, 500 atores, Forward+ RX 6600, 30+240 ticks, sombras, auditoria e perfil ativos, proxies individuais:
+
+| Modo | FPS | Clearance us/chamada | Preparação ms/tick | Pose ms/tick | Contato ms/tick |
+|---|---:|---:|---:|---:|---:|
+| Consulta direta A1 | 6,26 | 26,187 | 3,362 | 1,941 | 1,309 |
+| Cache B1 | 7,70 | 18,418 | 2,953 | 1,740 | 1,201 |
+| Cache B2 | 9,62 | 16,840 | 2,845 | 1,635 | 1,125 |
+| Consulta direta A2 | 7,13 | 23,909 | 3,240 | 1,810 | 1,235 |
+
+Médias por modo: clearance 25,048 -> 17,629 us/chamada (-29,6% observado); aproximadamente 2005–2026 chamadas por execução. O ganho local corresponde a cerca de 0,055 ms/tick, portanto não explica sozinho a diferença de FPS (6,69 -> 8,66). Variação externa permanece significativa; não atribuir ganho global ao cache. Preparação é a maior etapa do rig completo neste perfil, próxima investigação prioritária. 743/743 testes infectados e 25/25 MultiMesh aprovados, incluindo quatro verificações com 18 poses e transições de LOD por tipo, comparando o mínimo e a saída antecipada com consultas diretas. Cada rodada dinâmica passou 136753 invariantes, 157 promoções, 156 retornos, 74 promoções urgentes. Logs motion_clearance_live_*.log e motion_clearance_cached_*.log. Reproduzir motion com --motion-profile; controle --motion-no-clearance-cache. VAT segue experimental. Regressão geral e inspeção visual pós-alteração pendentes.

@@ -1731,6 +1731,18 @@ func _run() -> void:
 					var vat_n := vat_image.get_pixel(vat_indices[corner],vat_frame*2+1)
 					vat_ok = vat_ok and Vector3(vat_p.r,vat_p.g,vat_p.b).is_equal_approx(source_vertices[source_indices[corner]]) and Vector3(vat_n.r,vat_n.g,vat_n.b).is_equal_approx(source_normals[source_indices[corner]])
 		check(vat_ok,crowd_kind+" VAT reproduces every triangle corner and normal across all nine poses")
+		# Compare exact envelope against live mesh-resource queries at both LODs.
+		var envelope_ok := true
+		for coarse in [false,true,false]:
+			crowd_rig._set_geometry_lod(coarse)
+			for sample in range(6):
+				crowd_rig.apply_infected_pose("walk",float(sample)/6.0,float(sample)*0.8,1.0/60.0,sample>=3)
+				crowd_rig.cached_clearance_enabled = false
+				var reference_y: float = crowd_rig._lowest_mesh_y()
+				var reference_stop: float = crowd_rig._lowest_mesh_y(reference_y+0.01)
+				crowd_rig.cached_clearance_enabled = true
+				envelope_ok = envelope_ok and is_equal_approx(reference_y,crowd_rig._lowest_mesh_y()) and is_equal_approx(reference_stop,crowd_rig._lowest_mesh_y(reference_y+0.01))
+		check(envelope_ok,crowd_kind+" cached clearance matches live bounds through pose and LOD transitions")
 		var saved_collision_layer := crowd_enemy.collision_layer
 		var saved_collision_mask := crowd_enemy.collision_mask
 		crowd_rig._set_crowd_pose("idle",0.0,0.0,1.0/60.0)

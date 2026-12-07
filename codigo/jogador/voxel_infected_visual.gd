@@ -163,6 +163,15 @@ var authored_elbows: Array[float] = [0.0,0.0]
 var flash_active := false
 var enemy_meshes: Array[MeshInstance3D] = []
 var full_detail_meshes: Array[ArrayMesh] = []
+# Mesh resources are immutable after construction. Refresh on geometry LOD
+# changes; joint transforms are still evaluated live for exact clearance.
+var enemy_mesh_bounds: Array[AABB] = []
+var cached_clearance_enabled := true
+var motion_profile_prepare_usec := 0
+var motion_profile_pose_usec := 0
+var motion_profile_contact_usec := 0
+var motion_profile_clearance_usec := 0
+var motion_profile_clearance_calls := 0
 var coarse_detail_active := false
 static var coarse_mesh_specs: Dictionary = {}
 static var coarse_meshes: Dictionary = {}
@@ -337,6 +346,7 @@ func _ready() -> void:
 	for part: MeshInstance3D in find_children("*","MeshInstance3D",true,false):
 		enemy_meshes.append(part)
 		full_detail_meshes.append(part.mesh as ArrayMesh)
+		enemy_mesh_bounds.append(part.mesh.get_aabb())
 		if part.name not in ["Sleeve","Forearm","Glove","Fingers","Claws"]:
 			trailing_meshes.append(part)
 	if flash_material == null:
@@ -469,6 +479,7 @@ func _set_geometry_lod(coarse: bool) -> void:
 		var source := full_detail_meshes[i]
 		if not coarse:
 			enemy_meshes[i].mesh = source
+			enemy_mesh_bounds[i] = source.get_aabb()
 			continue
 		if not coarse_meshes.has(source):
 			var boxes: Array = []
@@ -483,6 +494,7 @@ func _set_geometry_lod(coarse: bool) -> void:
 		if reduced!=source and reduced.shadow_mesh==null:
 			_build_shadow_mesh(reduced)
 		enemy_meshes[i].mesh = reduced
+		enemy_mesh_bounds[i] = reduced.get_aabb()
 
 func _build_shadow_mesh(source: ArrayMesh) -> void:
 	# Surface correspondence is required by the renderer. Do not combine
@@ -822,7 +834,9 @@ func _physics_process(delta: float) -> void:
 		if smooth:
 			_advance_pose_smoothing(delta)
 		if motion_profile_enabled:
-			motion_profile_full_usec += Time.get_ticks_usec()-profile_start
+			var finished := Time.get_ticks_usec()
+			motion_profile_prepare_usec += finished-profile_start
+			motion_profile_full_usec += finished-profile_start
 			motion_profile_full_ticks += 1
 		return
 	_prepare_pose_smoothing(smooth and not changed)
@@ -843,7 +857,13 @@ func _physics_process(delta: float) -> void:
 	# Outside both visibility guard bands, settle small facial/hand joints
 	# once per state transition. Combat and collapse retain their pose updates.
 	var detailed := (tier==0 and not dense) or changed or state in ["attack","hurt"] or collapse_progress>0.0
+	var pose_started := Time.get_ticks_usec() if motion_profile_enabled else 0
+	if motion_profile_enabled:
+		motion_profile_prepare_usec += pose_started-profile_start
 	apply_infected_pose(state,phase,pose_yaw,pose_delta,downed,alert,ambient_clock,detailed,tier==0 and not dense)
+	var contact_started := Time.get_ticks_usec() if motion_profile_enabled else 0
+	if motion_profile_enabled:
+		motion_profile_pose_usec += contact_started-pose_started
 	if tier==0:
 		_update_infected_contact(pose_delta,state,downed)
 	else:
@@ -853,7 +873,9 @@ func _physics_process(delta: float) -> void:
 	if smooth and not changed and not pivot_active:
 		_finish_pose_smoothing(maxf(delta,0.0)*interval)
 	if motion_profile_enabled:
-		motion_profile_full_usec += Time.get_ticks_usec()-profile_start
+		var finished := Time.get_ticks_usec()
+		motion_profile_contact_usec += finished-contact_started
+		motion_profile_full_usec += finished-profile_start
 		motion_profile_full_ticks += 1
 
 func _prepare_pose_smoothing(continuing: bool) -> void:
@@ -1452,14 +1474,35 @@ func _apply_rise_support() -> void:
 	forearms[i].basis = original_elbow.slerp(upper_basis.inverse()*lower_basis,weight)
 	wrist.basis = original_wrist.slerp(lower_basis.inverse()*palm_local,weight)
 	# Reject support poses that push the glove through the reference floor.
-	for part: MeshInstance3D in enemy_meshes:
-		if (part.global_transform*part.mesh.get_aabb()).position.y<actor.global_position.y-0.006:
-			shoulder.basis = original_shoulder
-			forearms[i].basis = original_elbow
-			wrist.basis = original_wrist
-			return
+	if _lowest_mesh_y(actor.global_position.y-0.006)<actor.global_position.y-0.006:
+		shoulder.basis = original_shoulder
+		forearms[i].basis = original_elbow
+		wrist.basis = original_wrist
+		return
 	# Partial blends are reaches, not contacts. Report contact only near floor.
 	rise_contact = absf((wrist.to_global(PALM_CENTER)-Vector3(hit.position)).dot(normal))<0.035
+
+# Exact minimum of transformed mesh AABBs, including animated child joints.
+# Optional threshold permits the same early rejection used by rise support.
+func _lowest_mesh_y(stop_below: float = -INF) -> float:
+	var started := Time.get_ticks_usec() if motion_profile_enabled else 0
+	var lowest := INF
+	if cached_clearance_enabled:
+		for i in range(enemy_meshes.size()):
+			var bounds: AABB = enemy_meshes[i].global_transform*enemy_mesh_bounds[i]
+			lowest = minf(lowest,bounds.position.y)
+			if lowest<stop_below:
+				break
+	else:
+		for part: MeshInstance3D in enemy_meshes:
+			var bounds: AABB = part.global_transform*part.mesh.get_aabb()
+			lowest = minf(lowest,bounds.position.y)
+			if lowest<stop_below:
+				break
+	if motion_profile_enabled:
+		motion_profile_clearance_usec += Time.get_ticks_usec()-started
+		motion_profile_clearance_calls += 1
+	return lowest
 
 func _reset_palm_contact() -> void:
 	for i in range(2):
@@ -1877,9 +1920,6 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	# Bound the actual transformed mesh envelope when lying down or crawling.
 	# Only low postures need this; standing locomotion uses the analytic legs.
 	if crawler or collapse_progress > 0.0 or was_collapsing:
-		var lowest := INF
-		for part: MeshInstance3D in enemy_meshes:
-			var bounds: AABB = part.global_transform*part.mesh.get_aabb()
-			lowest = minf(lowest,bounds.position.y)
+		var lowest := _lowest_mesh_y()
 		if is_finite(lowest):
 			pelvis.position.y += (global_position.y-lowest+0.003)/scale.y

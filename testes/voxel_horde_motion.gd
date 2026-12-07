@@ -28,6 +28,7 @@ var motion_shadows := true
 var heading_budget := true
 var motion_vat := false
 var fast_vat := false
+var cached_clearance := true
 var motion_batch: Node3D
 var render_audits := 0
 var render_batched_sum := 0
@@ -45,6 +46,7 @@ func _ready() -> void:
 	profile_motion = OS.get_cmdline_user_args().has("--motion-profile")
 	motion_shadows = not OS.get_cmdline_user_args().has("--motion-no-shadows")
 	heading_budget = not OS.get_cmdline_user_args().has("--motion-no-heading-budget")
+	cached_clearance = not OS.get_cmdline_user_args().has("--motion-no-clearance-cache")
 	fast_vat = OS.get_cmdline_user_args().has("--motion-vat-fast")
 	motion_vat = fast_vat or OS.get_cmdline_user_args().has("--motion-vat")
 	process_physics_priority = -100
@@ -186,7 +188,13 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.crowd_park_body_enabled = park_body
 		enemy.voxel_visual.crowd_heading_budget_enabled = heading_budget
 		enemy.voxel_visual.crowd_heading_skips = 0
+		enemy.voxel_visual.cached_clearance_enabled = cached_clearance
 		enemy.voxel_visual.motion_profile_enabled = profile_motion
+		enemy.voxel_visual.motion_profile_prepare_usec = 0
+		enemy.voxel_visual.motion_profile_pose_usec = 0
+		enemy.voxel_visual.motion_profile_contact_usec = 0
+		enemy.voxel_visual.motion_profile_clearance_usec = 0
+		enemy.voxel_visual.motion_profile_clearance_calls = 0
 		enemy.voxel_visual.motion_profile_proxy_usec = 0
 		enemy.voxel_visual.motion_profile_full_usec = 0
 		enemy.voxel_visual.motion_profile_proxy_ticks = 0
@@ -268,6 +276,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	result["shadows"] = motion_shadows
 	result["motion_vat"] = motion_vat
 	result["fast_vat"] = fast_vat
+	result["cached_clearance"] = cached_clearance
 	result["render_audits"] = render_audits
 	if render_samples>0:
 		result["draw_calls"] = render_draws/render_samples
@@ -290,12 +299,23 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		var full_us := 0
 		var proxy_ticks := 0
 		var full_ticks := 0
+		var prepare_us := 0
+		var pose_us := 0
+		var contact_us := 0
+		var clearance_us := 0
+		var clearance_calls := 0
 		for enemy in moving_actors:
 			var rig = enemy.voxel_visual
 			proxy_us += int(rig.motion_profile_proxy_usec)
 			full_us += int(rig.motion_profile_full_usec)
 			proxy_ticks += int(rig.motion_profile_proxy_ticks)
 			full_ticks += int(rig.motion_profile_full_ticks)
+			prepare_us += int(rig.motion_profile_prepare_usec)
+			pose_us += int(rig.motion_profile_pose_usec)
+			contact_us += int(rig.motion_profile_contact_usec)
+			clearance_us += int(rig.motion_profile_clearance_usec)
+			clearance_calls += int(rig.motion_profile_clearance_calls)
+		result.merge({"prepare_ms_per_tick":float(prepare_us)/maxi(tick,1)/1000.0,"pose_ms_per_tick":float(pose_us)/maxi(tick,1)/1000.0,"contact_ms_per_tick":float(contact_us)/maxi(tick,1)/1000.0,"clearance_calls":clearance_calls,"clearance_us_per_call":float(clearance_us)/maxi(clearance_calls,1)})
 		result.merge({"proxy_ms_per_tick":float(proxy_us)/maxi(tick,1)/1000.0,"full_ms_per_tick":float(full_us)/maxi(tick,1)/1000.0,"proxy_callbacks":proxy_ticks,"full_callbacks":full_ticks,"proxy_us_per_callback":float(proxy_us)/maxi(proxy_ticks,1),"full_us_per_callback":float(full_us)/maxi(full_ticks,1)})
 	if not audit_enabled:
 		# Missing measurements must not appear as zero failures/transitions.
