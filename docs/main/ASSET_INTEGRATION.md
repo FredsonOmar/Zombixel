@@ -215,3 +215,12 @@ O comando `python ferramentas/check_physical_scope.py --list asset_integration_c
 A cópia isolada registra SHA-256 dos arquivos efetivamente usados antes da importação, preserva logs e artefatos em `.regression/state/physical-scope-*/` e remove somente a própria cópia por padrão. `--keep` preserva também o projeto isolado. O relatório indica se a cópia foi retida. Não substitui a regressão central nem a inspeção visual.
 
 Evidência desta rodada: 10 testes Python de contrato aprovados (5 novos, 5 existentes) e 15 testes do runner central aprovados, incluindo fixtures com Godot real. A execução focada retornou bloqueio explícito por ausência de `assets/` no checkout parcial. Não houve validação da campanha nem aprovação visual; a regressão completa permanece pendente.
+
+
+## TASK-021 — V2: pré-validação GLB (2026-12-07)
+
+`python ferramentas/check_physical_scope.py --audit-glb <arquivo-ou-diretorio>` inspeciona GLBs em modo somente leitura, sem Godot, sem hidratar a branch e sem copiar a biblioteca. Aceita vários caminhos, deduplica arquivos e emite JSON por modelo com SHA-256, tamanho, contagens, dependências externas, erros e avisos. Retorna 0 quando todos os arquivos encontrados passam, 1 quando algum falha e 2 quando nenhum GLB é encontrado.
+
+O pré-voo segue a estrutura do GLB 2.0 (https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html): cabeçalho, comprimento total, alinhamento dos chunks, JSON, BIN e padding, limites de bufferViews e referências principais de malhas, nós, accessors, texturas e imagens. Detecta ponteiros Git LFS não hidratados. Por política de portabilidade do projeto, dependências locais precisam ficar sob a pasta do modelo; URIs remotas ou fora dela são rejeitadas, sem acessar a rede. Extensões obrigatórias recebem aviso, não validação completa. Não substitui o Khronos glTF Validator, decodificação visual, testes de escala/colisão ou regressão Godot.
+
+Evidência: 16 testes Python aprovados (6 novos; RED observado antes da implementação). Auditoria de leitura dos 279 GLBs presentes em `C:/CommandDeck/Projects/jogo godot 2/assets`: 279 aprovados, 0 falhas, 0 avisos. Relatório local `.regression/state/glb-library-v2.json`. Torre d'água e passarela também conferidas individualmente: hashes iguais ao manifesto, 105 e 97 malhas respectivamente, sem dependências externas. A mercearia usa `.scn` e não pertence a esta auditoria. Não houve alteração ou aprovação visual de assets. A regressão de gameplay continua pendente por checkout parcial sem assets e espaço de disco limitado.

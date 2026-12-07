@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 import unittest
 import hashlib
+import json
+import struct
 import tempfile
 from unittest.mock import patch
 import check_physical_scope as physical_scope
@@ -104,6 +106,69 @@ class PhysicalScopeContracts(unittest.TestCase):
         self.assertIn("res://testes/cart_physics_checks.gd", command)
         graphical = {**suite, "grafico": True}
         self.assertNotIn("--headless", physical_scope.suite_command("godot", Path("project"), graphical, False, Path("engine.log")))
+
+
+class GLBAuditContracts(unittest.TestCase):
+    def make_glb(self, root, document, binary=None):
+        payload = json.dumps(document).encode("utf-8")
+        payload += b" " * (-len(payload) % 4)
+        chunks = struct.pack("<I4s", len(payload), b"JSON") + payload
+        if binary is not None:
+            binary += b"\0" * (-len(binary) % 4)
+            chunks += struct.pack("<I4s", len(binary), b"BIN\0") + binary
+        path = root / "model.glb"
+        path.write_bytes(struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks)
+        return path
+
+    def test_valid_container_padding_and_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.make_glb(Path(tmp), {"asset": {"version": "2.0"},
+                "buffers": [{"byteLength": 5}], "bufferViews": [{"buffer": 0, "byteLength": 5}]}, b"12345")
+            result = physical_scope.audit_glb(path)
+            self.assertEqual(result["errors"], [])
+            self.assertEqual(result["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_truncated_container_and_lfs_pointer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.make_glb(Path(tmp), {"asset": {"version": "2.0"}})
+            path.write_bytes(path.read_bytes()[:-1])
+            self.assertTrue(physical_scope.audit_glb(path)["errors"])
+            path.write_text("version https://git-lfs.github.com/spec/v1\n")
+            self.assertIn("LFS", " ".join(physical_scope.audit_glb(path)["errors"]))
+
+    def test_invalid_buffer_view_and_missing_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.make_glb(Path(tmp), {"asset": {"version": "2.0"},
+                "buffers": [{"byteLength": 4}], "bufferViews": [{"buffer": 0, "byteOffset": 3, "byteLength": 2}]}, b"1234")
+            self.assertTrue(physical_scope.audit_glb(path)["errors"])
+            path = self.make_glb(Path(tmp), {"asset": {"version": "2.0"}, "buffers": [{"byteLength": 4}]})
+            self.assertTrue(physical_scope.audit_glb(path)["errors"])
+
+    def test_external_resources_and_escape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "image.png").write_bytes(b"image")
+            path = self.make_glb(root, {"asset": {"version": "2.0"}, "images": [{"uri": "image.png"}]})
+            result = physical_scope.audit_glb(path)
+            self.assertEqual(result["errors"], [])
+            self.assertEqual(result["external_resources"], ["image.png"])
+            path = self.make_glb(root, {"asset": {"version": "2.0"},
+                "images": [{"uri": "missing.png"}, {"uri": "../escape.png"}, {"uri": "https://example.com/image.png"}]})
+            self.assertEqual(len(physical_scope.audit_glb(path)["errors"]), 3)
+
+    def test_bad_image_reference_and_embedded_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = self.make_glb(root, {"asset": {"version": "2.0"}, "images": [{"bufferView": 0, "mimeType": "image/png"}]})
+            self.assertTrue(physical_scope.audit_glb(path)["errors"])
+            path = self.make_glb(root, {"asset": {"version": "2.0"}, "images": [{"uri": "data:image/png;base64,YQ=="}]})
+            self.assertEqual(physical_scope.audit_glb(path)["errors"], [])
+
+    def test_bad_texture_and_mesh_references(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.make_glb(Path(tmp), {"asset": {"version": "2.0"},
+                "textures": [{"source": 3}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}]})
+            self.assertEqual(len(physical_scope.audit_glb(path)["errors"]), 2)
 
 
 if __name__ == '__main__':
