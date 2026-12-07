@@ -125,3 +125,68 @@ Não atribuir a diferença de FPS entre os dois modos densos à interpolação: 
 500 atores: 3,01 FPS, 332,515 ms/quadro, P95 373,960 ms, 160 ticks físicos, 14892 avaliações de pose e 2492 interpolações. Tiers 400/95/5. Ainda insuficiente para essa carga, inclusive por causa dos atores nos guard bands e do custo de atualização por rig. Prioridade seguinte: separar o orçamento de poses da área de guarda de sombras e implementar representação de multidões de menor custo.
 
 Testes: 674/674 verificações dos infectados, incluindo equivalência no ponto intermediário, término, recuperação do estado avaliado, cancelamento e callbacks com 120 atores. Nessa carga houve 800 interpolações de atores em pé e nenhuma de Crawler em 60 ticks; 24 vagas de prioridade, 108 atores densos. A inspeção visual em movimento e a regressão geral continuam pendentes.
+
+
+## Representação compacta de multidões
+
+Comparação realizada no mesmo processo em Forward+, RX 6600, viewport 640x360, janela 1280x720, 20 quadros de aquecimento, 30 amostras por configuração e sombras ativas:
+
+```powershell
+& $env:GODOT_BIN --path . --rendering-method forward_plus --resolution 1280x720 res://testes/voxel_horde_benchmark.tscn -- --compare-crowd --count=500 --warmup=20 --samples=30
+```
+
+| Modo | FPS | Quadro médio (ms) | P95 (ms) | Draw calls | Primitivas/quadro | Poses completas/tick |
+|---|---:|---:|---:|---:|---:|---:|
+| Sem representação compacta | 3,51 | 284,852 | 329,164 | 1819,67 | 3090515 | 93,08 |
+| Com representação compacta | 7,42 | 134,851 | 182,366 | 1550,97 | 601774 | 15,00 |
+
+452 dos 500 atores utilizaram a representação compacta (malha 3D de superfície única, oito fases de locomoção e uma pose parada, compartilhada por tipo e variante); os outros 48 mantiveram o rig articulado. O teste observou redução de 80,5% de primitivas e 83,9% de avaliações completas por tick. As malhas compactas não usam IK do terreno: são alinhadas a um plano local e podem perder precisão em rampas. Não equivalem visualmente à geometria completa. A meta de 60 FPS ainda não foi atingida. A troca instantânea de malha e a simplificação podem ser perceptíveis; captura de tela salva pelo benchmark, inspeção visual não concluída.
+
+Foram adicionados testes de compartilhamento de malha, limite de triângulos, alinhamento plano, integridade das camadas de colisão, restauração do rig em ataques e quedas, priorização de 48 rigs e ausência de avaliações completas/raios na representação compacta. O teste sintético de ranking reutiliza apenas entradas secundárias; não substitui o benchmark com 500 atores reais. Esses novos testes ainda não foram executados, pois o acesso por arquivos MCP foi restabelecido, mas os comandos do terminal continuam expirando. Commit e regressão geral também pendentes.
+
+
+## Experimento MultiMesh (não ativado na campanha)
+
+O protótipo em `testes/voxel_crowd_batch.gd` agrupa exclusivamente proxies que compartilham a mesma malha de pose/variante; grupos de uma unidade mantêm o MeshInstance3D original. O MultiMesh conserva transformações globais, camadas, sombras e limites de visibilidade calculados pelo AABB combinado. O sincronizador é executado por quadro de apresentação, em vez de cada tick físico. Ao perder membros ou liberar o grupo, restaura a visibilidade dos proxies ainda ativos. Não modifica colisões, lógica de combate ou a cena da campanha.
+
+```powershell
+& $env:GODOT_BIN --path . --rendering-method forward_plus --resolution 1280x720 res://testes/voxel_horde_benchmark.tscn -- --compare-batches --count=500 --warmup=20 --samples=30
+```
+
+O modo compara proxies individuais e agrupados no mesmo processo, registra atores agrupados, lotes MultiMesh, proxies unitários e custo médio do sincronizador, além dos contadores gráficos existentes. Verifica a contabilidade dos proxies. O agrupamento por malha exata pode gerar muitos lotes pequenos; AABB combinado também pode reduzir a eficiência de culling. Não há ganho de FPS confirmado. Terminal ainda indisponível (TIMEOUT inclusive em Write-Output), portanto compilação, testes, comparação gráfica e commit seguem pendentes. Não habilitar na campanha até validar os resultados.
+
+
+### Revisão do sincronizador MultiMesh
+
+O agrupamento agora exige também igualdade de camadas e modo de sombra; material override/overlay mantém a representação individual. Transformações idênticas não são reenviadas ao renderizador, e os limites combinados são recalculados apenas quando posição, capacidade ou população mudam. O crescimento do buffer invalida o cache para evitar instâncias sem transformação. A liberação desativa o processamento para impedir recriação antes da remoção do nó. O benchmark registra escritas e reaproveitamentos de transformações.
+
+Novo teste isolado (13 verificações planejadas): compatibilidade de malhas e materiais, visibilidade exclusiva, transformação sob pais diferentes, AABB, sombras/camadas, reaproveitamento estático, movimento individual, crescimento de capacidade, promoção de rig, migração de fase, remoção de ator, reutilização de lote e liberação.
+
+```powershell
+& $env:GODOT_BIN --headless --path . --quit-after 600 --script res://testes/voxel_crowd_batch_checks.gd
+```
+
+Exigir a linha CROWD BATCH RESULT com failed vazio e ausência de erros de script antes de executar a comparação gráfica. Se o renderer dummy não fornecer leitura das transformações, repetir em Forward+ com janela. Nenhum teste ou ganho de desempenho desta revisão foi confirmado: o terminal MCP continua expirando. O protótipo permanece exclusivo do benchmark.
+
+
+### Validação consolidada
+
+O script PowerShell `testes/validate_crowd.ps1` reúne o diff check, as verificações dos infectados, as 13 verificações MultiMesh com renderer Forward+ e a comparação gráfica com 500 atores (30 quadros de aquecimento, 120 amostras por configuração por padrão). Exige marcador JSON de conclusão, código de saída zero e ausência de erros; verifica a contabilidade dos proxies e calcula a relação de FPS e redução de draw calls. Cada execução tem seu próprio diretório de logs, capturas e result.json sob .godot/horde_validation. O timeout encerra somente o processo Godot iniciado pelo script. Não faz commit, merge ou alterações em saves.
+
+```powershell
+& "C:\CommandDeck\work\zombixel-multi-ia\personagem-animacao\testes\validate_crowd.ps1"
+```
+
+Para rodar apenas os testes, adicionar `-TestsOnly`. O script foi gravado, mas não executado: o terminal remoto ainda retorna TIMEOUT mesmo para Write-Output. Não interpretar a existência do script como aprovação das verificações ou validação de desempenho.
+
+
+### Validação retomada — 2026-12-07
+
+Terminal recuperado. Corrigidos dois problemas do validador PowerShell: pipeline de revisão Git com Select-Object -First (status de saída incorreto) e perda do handle nativo antes da leitura do ExitCode. Execução consolidada com -Count 500 -Warmup 20 -Samples 30 -TimeoutSeconds 90 concluída com código 0: 703/703 testes de infectados, 13/13 testes MultiMesh no Forward+ e benchmark A/B real RX 6600.
+
+| Modo | FPS | Média ms | P95 ms | Draw calls | Primitivas |
+|---|---:|---:|---:|---:|---:|
+| Proxies individuais | 23,74 | 42,118 | 133,241 | 1550,10 | 601526 |
+| MultiMesh por malha exata | 8,12 | 123,126 | 189,917 | 1503,40 | 646180 |
+
+452 proxies em ambos os modos. MultiMesh agrupou 308 em 123 lotes; 144 permaneceram individuais. Sincronização média de 5,507 ms, 7798 escritas e 2052 reaproveitamentos em 32 sincronizações. Draw calls caíram 3,01%, mas primitivas cresceram 7,42% (possível efeito do culling agregado) e o FPS caiu nesta amostra. A diferença de carga entre as fases e o P95 elevado exigem repetição e contrabalanceamento para estimar o efeito causal. Não habilitar MultiMesh na campanha. Próxima investigação: reduzir cardinalidade de lotes sem sacrificar diversidade visual, melhorar granularidade espacial e comparar com ordem invertida. Capturas e logs reais em .godot/horde_validation/20261207-160539-764; inspeção visual e regressão geral ainda pendentes.

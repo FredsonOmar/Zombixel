@@ -96,6 +96,17 @@ var dense_budget_enabled := true
 var budget_dense := false
 var budget_smoothing_enabled := true
 const DENSE_SMOOTH_LIMIT := 24
+const CROWD_THRESHOLD := 280
+const CROWD_FULL_RIGS := 48
+const CROWD_PHASES := 8
+var crowd_enabled := true
+var crowd_preferred := false
+var crowd_active := false
+var crowd_proxy: MeshInstance3D
+var crowd_frame := -1
+var crowd_pose_updates := 0
+static var crowd_pose_cache: Dictionary = {}
+static var crowd_material: StandardMaterial3D
 var budget_smooth_priority := false
 var smoothing_joints: Array[Node3D] = []
 var smoothing_from: Array[Vector3] = []
@@ -539,6 +550,125 @@ func _box(at: Vector3,size: Vector3,tint: Color,finish: String="",bevel: float=-
 			mapped = mapped.darkened(appearance_variant*0.045)
 	return _raw_box(at,size,mapped,_finish(tint) if finish.is_empty() else finish,bevel)
 
+# One shared, vertex-colored mesh per species/outfit/face/phase. These are
+# deliberately simpler 3D crowd silhouettes, not replacements for the hero rig.
+func _crowd_box(st: SurfaceTool,at: Transform3D,center: Vector3,size: Vector3,tint: Color) -> void:
+	var half := size*0.5
+	for axis in range(3):
+		var u := (axis+1)%3
+		var v := (axis+2)%3
+		for sign_value: float in [-1.0,1.0]:
+			var n := Vector3.ZERO
+			n[axis] = sign_value
+			var points: Array[Vector3] = []
+			for uv: Vector2 in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+				var p := center
+				p[axis] += half[axis]*sign_value
+				p[u] += half[u]*uv.x
+				p[v] += half[v]*uv.y
+				points.append(at*p)
+			_face(st,points,at.basis*n,tint)
+
+func _crowd_mesh(frame: int) -> ArrayMesh:
+	var key := infected_kind+":"+str(appearance_variant)+":"+str(outfit_variant)+":"+str(frame)
+	if crowd_pose_cache.has(key):
+		return crowd_pose_cache[key]
+	if crowd_material==null:
+		crowd_material = StandardMaterial3D.new()
+		crowd_material.vertex_color_use_as_albedo = true
+		crowd_material.roughness = 0.94
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var palette: Array = PALETTES[infected_kind]
+	var cloth := Color(palette[0]).lerp(Color(["#687567","#84705c","#576671","#817e69"][outfit_variant]),0.32 if outfit_variant!=0 else 0.0)
+	var dark := Color(palette[2])
+	var pants := Color(palette[3]).darkened(appearance_variant*0.045)
+	var boots := Color("#353932")
+	var skin := Color(palette[5])
+	var shade := Color(palette[7])
+	var hair := Color(["#393832","#51473f","#292e30"][appearance_variant])
+	var crawling := infected_kind=="crawler"
+	var runner := infected_kind=="runner"
+	var special := infected_kind=="special"
+	var moving := frame>0
+	var phase := float(frame-1)/CROWD_PHASES if moving else 0.0
+	var t := phase*TAU
+	var hip_base := Transform3D(Basis(Vector3.RIGHT,1.38 if crawling else 0.0),Vector3.ZERO)
+	var spine := hip_base*Transform3D(Basis(Vector3.RIGHT,0.05 if crawling else 0.33 if runner else 0.24 if special else 0.16),Vector3(0,0.09,0))
+	_crowd_box(st,hip_base,Vector3(0,0.035,0),Vector3(0.285,0.12,0.20),pants)
+	_crowd_box(st,spine,Vector3(0,0.18,0),Vector3(0.34,0.36,0.225),cloth)
+	_crowd_box(st,spine,Vector3(0,0.31,0),Vector3(0.37,0.10,0.23),cloth.lightened(0.12))
+	_crowd_box(st,spine,Vector3(0,0.17,0.118),Vector3(0.022,0.30,0.018),dark)
+	var neck := spine*Transform3D(Basis(Vector3.RIGHT,-0.87 if crawling else -0.06),Vector3(0,0.40,0))
+	_crowd_box(st,neck,Vector3(0,0.15,0),Vector3(0.30,0.27,0.265),skin)
+	_crowd_box(st,neck,Vector3(0,0.275,-0.018),Vector3(0.31,0.026 if appearance_variant==1 else 0.065,0.245),hair)
+	if appearance_variant==2:
+		_crowd_box(st,neck,Vector3(0.10,0.21,-0.13),Vector3(0.13,0.17,0.06),hair)
+	_crowd_box(st,neck,Vector3(0,0.057,0.10),Vector3(0.21,0.055,0.08),shade)
+	for i in range(2):
+		var side := -1.0 if i==0 else 1.0
+		_crowd_box(st,neck,Vector3(side*0.073,0.175,0.138),Vector3(0.042,0.020,0.012),Color("#c2bdb0"))
+		var wave := sin(t+PI*i) if moving else 0.0
+		var hip_angle := -0.12+wave*0.13 if crawling else wave*(0.68 if runner else 0.44 if special else 0.38)
+		var knee_angle := 0.18+maxf(0.0,-wave)*0.15 if crawling else 0.07+maxf(0.0,wave)*(0.65 if runner else 0.36)
+		var hip := hip_base*Transform3D(Basis(Vector3.RIGHT,hip_angle),Vector3(side*0.079,0,0))
+		var knee := hip*Transform3D(Basis(Vector3.RIGHT,knee_angle),Vector3(0,-0.24,0))
+		var foot := knee*Transform3D(Basis(Vector3.RIGHT,-hip_angle-knee_angle),Vector3(0,-0.22,0))
+		_crowd_box(st,hip,Vector3(0,-0.12,0),Vector3(0.135,0.25,0.165),pants)
+		_crowd_box(st,knee,Vector3(0,-0.105,0),Vector3(0.12,0.22,0.14),pants.darkened(0.12))
+		_crowd_box(st,foot,Vector3(0,-0.023,0.045),Vector3(0.14,0.09,0.23),boots)
+		var arm_angle := -1.10-0.52*wave if crawling else (-0.65 if i==0 else -0.29)-wave*(0.72 if runner else 0.22)
+		var elbow_angle := -0.35-0.48*maxf(0.0,wave) if crawling else -0.62 if runner else -0.23
+		var shoulder := spine*Transform3D(Basis.from_euler(Vector3(arm_angle,0,side*(0.28 if special else 0.15))),Vector3(side*0.205,0.315,0))
+		var elbow := shoulder*Transform3D(Basis(Vector3.RIGHT,elbow_angle),Vector3(0,-0.18,0))
+		var hand := elbow*Transform3D(Basis.IDENTITY,Vector3(0,-0.16,0))
+		_crowd_box(st,shoulder,Vector3(0,-0.09,0),Vector3(0.17,0.19,0.19) if special else Vector3(0.125,0.19,0.155),cloth)
+		_crowd_box(st,elbow,Vector3(0,-0.075,0),Vector3(0.108,0.16,0.13),dark)
+		_crowd_box(st,hand,Vector3(0,-0.05,0),Vector3(0.10,0.14 if special else 0.10,0.105),skin)
+	st.index()
+	var mesh := st.commit()
+	mesh.surface_set_material(0,crowd_material)
+	crowd_pose_cache[key] = mesh
+	return mesh
+
+func _set_crowd_pose(state: String,phase: float,yaw: float,delta: float) -> void:
+	if not is_instance_valid(crowd_proxy):
+		crowd_proxy = MeshInstance3D.new()
+		crowd_proxy.name = "CrowdProxy"
+		add_child(crowd_proxy)
+	if not crowd_active:
+		body.visible = false
+		crowd_proxy.visible = true
+		crowd_proxy.rotation.y = body.rotation.y
+		crowd_active = true
+		crowd_frame = -1
+		smoothing_active = false
+		reset_terrain_contact()
+		_reset_palm_contact()
+		_clear_pivot()
+	var frame := 0
+	if state in ["walk","run","crouch_walk"]:
+		frame = 1+mini(CROWD_PHASES-1,floori(_individual_gait_phase(phase)*CROWD_PHASES))
+	if crowd_frame!=frame:
+		crowd_frame = frame
+		crowd_proxy.mesh = _crowd_mesh(frame)
+		crowd_proxy.position.y = -crowd_proxy.mesh.get_aabb().position.y+0.003
+		crowd_pose_updates += 1
+	if absf(wrapf(yaw-crowd_proxy.rotation.y,-PI,PI))>0.001:
+		crowd_proxy.rotation.y = lerp_angle(crowd_proxy.rotation.y,yaw,1.0-exp(-maxf(delta,0.0)*18.0))
+
+func _restore_crowd_rig() -> bool:
+	if not crowd_active:
+		return false
+	crowd_active = false
+	crowd_proxy.visible = false
+	body.visible = true
+	body.rotation.y = crowd_proxy.rotation.y
+	enemy_initialized = false
+	motion_initialized = false
+	lod_elapsed = 0.0
+	return true
+
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(actor) or not is_instance_valid(actor.sprite):
 		return
@@ -553,16 +683,31 @@ func _physics_process(delta: float) -> void:
 	if state == "attack":
 		var duration: float = ATTACK_DURATION[infected_kind]
 		phase = clampf(1.0-actor.attack_time/duration,0.0,1.0)
+	var camera := get_viewport().get_camera_3d()
+	var tier := _camera_animation_lod(camera)
+	_refresh_animation_budget(camera)
+	var hit_feedback := sprite.modulate.r>0.95 and sprite.modulate.g<0.7
+	var crowd_safe := not downed and collapse_progress<=0.0 and not hit_feedback and state in ["idle","walk","run","crouch_walk"]
+	if crowd_enabled and crowd_preferred and crowd_safe and animation_budget_enabled and is_physics_processing():
+		# Cheap presentation path: no IK, joint hierarchy, spring or raycasts.
+		animation_lod = tier
+		set_hit_flash(false)
+		_set_crowd_pose(state,phase,yaw,delta)
+		var root_position := actor.global_position
+		var displacement := root_position-last_actor_position
+		var travel := displacement/maxf(delta,0.0001) if actor.is_physics_processing() else actor.velocity
+		impact_travel = travel.limit_length(12.0) if motion_initialized and state!="idle" and displacement.length()<=0.75 else Vector3.ZERO
+		last_actor_position = root_position
+		motion_initialized = true
+		return
+	var promoted := _restore_crowd_rig()
 	_capture_impact_travel(state,downed)
 	_sample_infected_motion(state,yaw,delta,downed)
 	_update_stride_scale(state,delta,downed)
 	# Hit feedback is never throttled, including off-screen damage and death.
-	set_hit_flash(sprite.modulate.r>0.95 and sprite.modulate.g<0.7)
-	var camera := get_viewport().get_camera_3d()
-	var tier := _camera_animation_lod(camera)
-	_refresh_animation_budget(camera)
+	set_hit_flash(hit_feedback)
 	var alert: String = actor.alert_state
-	var changed := not lod_started or tier!=animation_lod or state!=lod_previous_state or downed!=lod_previous_downed or alert!=lod_previous_alert
+	var changed := promoted or not lod_started or tier!=animation_lod or state!=lod_previous_state or downed!=lod_previous_downed or alert!=lod_previous_alert
 	lod_previous_alert = alert
 	lod_started = true
 	animation_lod = tier
@@ -667,6 +812,7 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 		budget_slot = 0
 		budget_dense = false
 		budget_smooth_priority = false
+		crowd_preferred = false
 		return
 	var viewport := get_viewport()
 	var tick := Engine.get_physics_frames()
@@ -677,6 +823,7 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 	viewport.set_meta(BUDGET_STAMP,tick)
 	viewport.set_meta(&"_voxel_budget_camera",camera_id)
 	var ranked: Array = []
+	var outside: Array = []
 	var center := viewport.get_visible_rect().get_center()
 	for candidate in get_tree().get_nodes_in_group(BUDGET_GROUP):
 		if not candidate.is_physics_processing() or candidate.get_viewport()!=viewport or not candidate.animation_budget_enabled or not candidate.visible:
@@ -685,12 +832,17 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 		candidate.budget_slot = 0
 		candidate.budget_dense = false
 		candidate.budget_smooth_priority = false
+		candidate.crowd_preferred = false
 		if candidate._camera_animation_lod(camera)!=0:
+			outside.append(candidate)
 			continue
 		var point: Vector2 = camera.unproject_position(candidate.global_position+Vector3.UP*0.55)
 		ranked.append([point.distance_squared_to(center),candidate.get_instance_id(),candidate])
 	ranked.sort_custom(func(a:Array,b:Array)->bool: return a[1]<b[1] if a[0]==b[0] else a[0]<b[0])
 	_assign_pose_budget(ranked)
+	if ranked.size()>=CROWD_THRESHOLD:
+		for candidate in outside:
+			candidate.crowd_preferred = candidate.crowd_enabled
 
 func _assign_pose_budget(ranked: Array) -> void:
 	var remaining := maxi(0,ranked.size()-BUDGET_PROTECTED)
@@ -701,6 +853,7 @@ func _assign_pose_budget(ranked: Array) -> void:
 		var rig: Node3D = ranked[i][2]
 		rig.budget_dense = dense_horde and rig.dense_budget_enabled and i>=BUDGET_PROTECTED
 		rig.budget_smooth_priority = rig.budget_dense and i<BUDGET_PROTECTED+DENSE_SMOOTH_LIMIT
+		rig.crowd_preferred = rig.crowd_enabled and ranked.size()>=CROWD_THRESHOLD and i>=CROWD_FULL_RIGS
 		rig.budget_interval = 1 if i<BUDGET_PROTECTED else dense_interval if rig.budget_dense else interval
 		rig.budget_slot = 0 if i<BUDGET_PROTECTED else posmod(i-BUDGET_PROTECTED,rig.budget_interval)
 

@@ -1,6 +1,7 @@
 extends Node3D
 ## Isolated graphical workload; never enters the campaign or touches saves.
 const Actor = preload("res://codigo/jogador/campaign_actor.gd")
+const CrowdBatch = preload("res://testes/voxel_crowd_batch.gd")
 const KINDS := ["walker","runner","crawler","special"]
 var authoritative := false
 var actors: Node3D
@@ -40,6 +41,10 @@ func _run() -> void:
 			modes.assign(["animated_unbudgeted_shadows","animated_shadows"])
 		elif arg=="--compare-dense":
 			modes.assign(["animated_previous_shadows","animated_dense_unsmoothed_shadows","animated_shadows"])
+		elif arg=="--compare-crowd":
+			modes.assign(["animated_no_crowd_shadows","animated_shadows"])
+		elif arg=="--compare-batches":
+			modes.assign(["animated_shadows","animated_batched_shadows"])
 		elif arg=="--profile-poses":
 			profile_poses = true
 		elif arg=="--profile-probes":
@@ -212,13 +217,24 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		enemy.voxel_visual.animation_budget_enabled = mode!="animated_unbudgeted_shadows"
 		enemy.voxel_visual.dense_budget_enabled = mode!="animated_previous_shadows"
 		enemy.voxel_visual.budget_smoothing_enabled = mode!="animated_dense_unsmoothed_shadows"
+		enemy.voxel_visual.crowd_enabled = mode not in ["animated_no_crowd_shadows","animated_previous_shadows","animated_dense_unsmoothed_shadows"]
 		enemy.voxel_visual.set_physics_process(animated)
 		if animated:
 			enemy.sprite.play("walk_south")
 		else:
 			enemy.sprite.pause()
+	# Experimental only: do not register the manager in the campaign.
+	var batch_manager: Node3D
+	if mode=="animated_batched_shadows":
+		batch_manager = CrowdBatch.new()
+		batch_manager.actors = actors
+		add_child(batch_manager)
 	for frame in range(warmup_frames):
 		await get_tree().process_frame
+	var batch_sync_start: int = batch_manager.sync_count if is_instance_valid(batch_manager) else 0
+	var batch_usec_start: int = batch_manager.sync_usec if is_instance_valid(batch_manager) else 0
+	var batch_write_start: int = batch_manager.transform_writes if is_instance_valid(batch_manager) else 0
+	var batch_skip_start: int = batch_manager.skipped_transform_writes if is_instance_valid(batch_manager) else 0
 	var timings: Array[float] = []
 	var draws := 0.0
 	var primitives := 0.0
@@ -228,9 +244,11 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	var first_physics := Engine.get_physics_frames()
 	var pose_start := 0
 	var smooth_start := 0
+	var crowd_start := 0
 	for enemy in actors.get_children():
 		pose_start += int(enemy.voxel_visual.body_pose_updates)
 		smooth_start += int(enemy.voxel_visual.smoothing_updates)
+		crowd_start += int(enemy.voxel_visual.crowd_pose_updates)
 	var last := Time.get_ticks_usec()
 	for frame in range(sample_frames):
 		await get_tree().process_frame
@@ -248,6 +266,8 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 	var tiers := [0,0,0]
 	var pose_end := 0
 	var smooth_end := 0
+	var crowd_end := 0
+	var crowd_count := 0
 	var budget_histogram := {}
 	for enemy in actors.get_children():
 		if not is_instance_valid(enemy.voxel_visual):
@@ -255,11 +275,21 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 		tiers[enemy.voxel_visual.animation_lod] += 1
 		pose_end += int(enemy.voxel_visual.body_pose_updates)
 		smooth_end += int(enemy.voxel_visual.smoothing_updates)
+		crowd_end += int(enemy.voxel_visual.crowd_pose_updates)
+		crowd_count += int(enemy.voxel_visual.crowd_active)
 		var key := str(enemy.voxel_visual.budget_interval)
 		budget_histogram[key] = int(budget_histogram.get(key,0))+1
 	if all_visible and tiers[0]!=count:
 		return {"error":"all-visible framing failed","count":count,"tiers":tiers}
-	var result := {"count":count,"mode":mode,"spawn_ms":spawn_ms,"tiers":tiers,"physics_ticks":Engine.get_physics_frames()-first_physics,"body_pose_updates":pose_end-pose_start,"smoothing_updates":smooth_end-smooth_start,"budget_intervals":budget_histogram}
+	var result := {"count":count,"mode":mode,"spawn_ms":spawn_ms,"tiers":tiers,"physics_ticks":Engine.get_physics_frames()-first_physics,"body_pose_updates":pose_end-pose_start,"smoothing_updates":smooth_end-smooth_start,"crowd_actors":crowd_count,"crowd_pose_changes":crowd_end-crowd_start,"budget_intervals":budget_histogram}
+	if is_instance_valid(batch_manager):
+		batch_manager.sync()
+		var syncs: int = batch_manager.sync_count-batch_sync_start
+		result.merge({"batched_actors":batch_manager.batched_actors,"multimesh_batches":batch_manager.batch_count,"singleton_proxies":batch_manager.singleton_count,"batch_syncs":syncs,"batch_sync_mean_ms":float(batch_manager.sync_usec-batch_usec_start)/maxi(syncs,1)/1000.0,"batch_transform_writes":batch_manager.transform_writes-batch_write_start,"batch_transform_skips":batch_manager.skipped_transform_writes-batch_skip_start})
+		if int(batch_manager.batched_actors)+int(batch_manager.singleton_count)!=crowd_count or int(batch_manager.batch_count)*2>int(batch_manager.batched_actors):
+			batch_manager.release()
+			batch_manager.queue_free()
+			return {"error":"crowd batch accounting mismatch","count":count}
 	if not smoke:
 		timings.sort()
 		var mean := 0.0
@@ -276,4 +306,7 @@ func _measure_mode(count: int,mode: String,spawn_ms: float) -> Dictionary:
 			if err!=OK:
 				return {"error":"capture failed: "+str(err),"path":path}
 			result["capture"] = path
+	if is_instance_valid(batch_manager):
+		batch_manager.release()
+		batch_manager.queue_free()
 	return result

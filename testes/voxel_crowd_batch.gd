@@ -1,0 +1,163 @@
+extends Node3D
+## Experimental benchmark-only batching of identical crowd pose meshes.
+## One viewport/world; the original proxy remains the fallback for singletons.
+var actors: Node3D
+var batches: Dictionary = {}
+var suppressed: Array[MeshInstance3D] = []
+var batched_actors := 0
+var batch_count := 0
+var singleton_count := 0
+var sync_count := 0
+var sync_usec := 0
+var transform_writes := 0
+var skipped_transform_writes := 0
+const KEEP_UNUSED_FRAMES := 120
+
+func _ready() -> void:
+	process_priority = 100
+	set_process(true)
+
+func _process(_delta: float) -> void:
+	sync()
+
+func sync() -> void:
+	var started := Time.get_ticks_usec()
+	if not is_instance_valid(actors):
+		release()
+		return
+	var grouped: Dictionary = {}
+	var fallback_count := 0
+	var local_from_world := global_transform.affine_inverse()
+	for actor in actors.get_children():
+		var rig: Node3D = actor.voxel_visual
+		if not is_instance_valid(rig) or not rig.crowd_active or not rig.is_visible_in_tree():
+			continue
+		var proxy: MeshInstance3D = rig.crowd_proxy
+		if not is_instance_valid(proxy) or proxy.mesh==null:
+			continue
+		# Preserve instance rendering state as well as exact mesh identity.
+		# Material overrides/overlays cannot be represented by this batch.
+		if proxy.material_override!=null or proxy.material_overlay!=null:
+			fallback_count += 1
+			continue
+		var key := "%s:%s:%s" % [proxy.mesh.get_instance_id(),proxy.layers,proxy.cast_shadow]
+		if not grouped.has(key):
+			grouped[key] = []
+		grouped[key].append(proxy)
+	var next_suppressed: Array[MeshInstance3D] = []
+	batched_actors = 0
+	batch_count = 0
+	singleton_count = fallback_count
+	sync_count += 1
+	for key in grouped:
+		var members: Array = grouped[key]
+		if members.size()<2:
+			singleton_count += 1
+			continue
+		var first: MeshInstance3D = members[0]
+		var entry: Dictionary = batches.get(key,{})
+		var instance: MultiMeshInstance3D
+		if entry.is_empty():
+			instance = MultiMeshInstance3D.new()
+			instance.name = "CrowdBatch"
+			var multimesh := MultiMesh.new()
+			multimesh.transform_format = MultiMesh.TRANSFORM_3D
+			multimesh.mesh = first.mesh
+			instance.multimesh = multimesh
+			instance.cast_shadow = first.cast_shadow
+			instance.layers = first.layers
+			add_child(instance)
+			entry = {"node":instance,"last":sync_count,"transforms":[],"bounds":AABB()}
+			batches[key] = entry
+		else:
+			instance = entry["node"]
+			entry["last"] = sync_count
+		var multi := instance.multimesh
+		var previous: Array = entry["transforms"]
+		if multi.instance_count<members.size():
+			var capacity := 2
+			while capacity<members.size():
+				capacity *= 2
+			multi.instance_count = capacity
+			# Allocation resets the GPU buffer; force every transform to upload.
+			previous.clear()
+		var bounds := AABB()
+		var source_bounds := first.mesh.get_aabb()
+		var bounds_dirty := previous.size()!=members.size()
+		for i in range(members.size()):
+			var proxy: MeshInstance3D = members[i]
+			var at := local_from_world*proxy.global_transform
+			if i>=previous.size():
+				previous.append(at)
+				multi.set_instance_transform(i,at)
+				transform_writes += 1
+				bounds_dirty = true
+			elif previous[i]!=at:
+				previous[i] = at
+				multi.set_instance_transform(i,at)
+				transform_writes += 1
+				bounds_dirty = true
+			else:
+				skipped_transform_writes += 1
+			next_suppressed.append(proxy)
+		previous.resize(members.size())
+		if bounds_dirty:
+			for i in range(previous.size()):
+				var at: Transform3D = previous[i]
+				var part_bounds := at*source_bounds
+				bounds = part_bounds if i==0 else bounds.merge(part_bounds)
+			entry["bounds"] = bounds.grow(0.01)
+			multi.custom_aabb = entry["bounds"]
+		if multi.visible_instance_count!=members.size():
+			multi.visible_instance_count = members.size()
+		if not instance.visible:
+			instance.visible = true
+		batched_actors += members.size()
+		batch_count += 1
+	# Restore old singletons and promoted rigs; never re-show an inactive proxy.
+	var next_ids: Dictionary = {}
+	for proxy in next_suppressed:
+		next_ids[proxy.get_instance_id()] = true
+		if proxy.visible:
+			proxy.visible = false
+	for proxy in suppressed:
+		if is_instance_valid(proxy) and not next_ids.has(proxy.get_instance_id()):
+			var rig := proxy.get_parent()
+			proxy.visible = is_instance_valid(rig) and rig.crowd_active
+	suppressed = next_suppressed
+	for key in batches.keys():
+		var entry: Dictionary = batches[key]
+		if entry["last"]==sync_count:
+			continue
+		var instance: MultiMeshInstance3D = entry["node"]
+		instance.visible = false
+		instance.multimesh.visible_instance_count = 0
+		if sync_count-int(entry["last"])>KEEP_UNUSED_FRAMES:
+			instance.queue_free()
+			batches.erase(key)
+	sync_usec += Time.get_ticks_usec()-started
+
+func release() -> void:
+	set_process(false)
+	for proxy in suppressed:
+		if is_instance_valid(proxy):
+			var rig := proxy.get_parent()
+			proxy.visible = is_instance_valid(rig) and rig.crowd_active
+	suppressed.clear()
+	for entry in batches.values():
+		var instance: MultiMeshInstance3D = entry["node"]
+		if is_instance_valid(instance):
+			instance.visible = false
+			instance.queue_free()
+	batches.clear()
+	batched_actors = 0
+	batch_count = 0
+	singleton_count = 0
+
+func _exit_tree() -> void:
+	# Children are already leaving the tree; restore surviving source proxies.
+	for proxy in suppressed:
+		if is_instance_valid(proxy):
+			var rig := proxy.get_parent()
+			proxy.visible = is_instance_valid(rig) and rig.crowd_active
+	suppressed.clear()

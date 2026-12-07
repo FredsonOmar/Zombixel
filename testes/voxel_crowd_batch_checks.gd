@@ -1,0 +1,98 @@
+extends SceneTree
+## Isolated render-resource lifecycle tests; no campaign or saved game.
+const CrowdBatch = preload("res://testes/voxel_crowd_batch.gd")
+
+class ProxyRig extends Node3D:
+	var crowd_active := true
+	var crowd_proxy: MeshInstance3D
+
+class ProxyActor extends Node3D:
+	var voxel_visual: ProxyRig
+
+var failures: Array[String] = []
+var checks := 0
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func check(ok: bool,label: String) -> void:
+	checks += 1
+	print(("PASS " if ok else "FAIL ")+label)
+	if not ok:
+		failures.append(label)
+
+func make_proxy(parent: Node3D,mesh: Mesh,at: Vector3) -> ProxyActor:
+	var actor := ProxyActor.new()
+	var rig := ProxyRig.new()
+	var proxy := MeshInstance3D.new()
+	proxy.mesh = mesh
+	actor.voxel_visual = rig
+	rig.crowd_proxy = proxy
+	actor.add_child(rig)
+	rig.add_child(proxy)
+	parent.add_child(actor)
+	actor.position = at
+	return actor
+
+func _run() -> void:
+	var stage := Node3D.new()
+	root.add_child(stage)
+	var actors := Node3D.new()
+	stage.add_child(actors)
+	actors.position = Vector3(15,2,-7)
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.3,1.2,0.4)
+	var other_mesh := BoxMesh.new()
+	var a := make_proxy(actors,mesh,Vector3(1,0,0))
+	var b := make_proxy(actors,mesh,Vector3(4,0,1))
+	var c := make_proxy(actors,other_mesh,Vector3(7,0,0))
+	var d := make_proxy(actors,mesh,Vector3(10,0,0))
+	d.voxel_visual.crowd_proxy.layers = 2
+	var e := make_proxy(actors,mesh,Vector3(12,0,0))
+	e.voxel_visual.crowd_proxy.material_override = StandardMaterial3D.new()
+	var manager = CrowdBatch.new()
+	manager.actors = actors
+	stage.add_child(manager)
+	manager.position = Vector3(-3,0.5,6)
+	manager.rotation.y = 0.35
+	manager.set_process(false)
+	a.rotation.y = 0.6
+	b.scale = Vector3(1.1,1.2,0.9)
+	manager.sync()
+	check(manager.batched_actors==2 and manager.batch_count==1 and manager.singleton_count==3,"only identical render-compatible proxies are grouped")
+	check(not a.voxel_visual.crowd_proxy.visible and not b.voxel_visual.crowd_proxy.visible and c.voxel_visual.crowd_proxy.visible and d.voxel_visual.crowd_proxy.visible and e.voxel_visual.crowd_proxy.visible,"individual visibility has no duplicate or missing proxy")
+	var batch_key: String = manager.batches.keys()[0]
+	var batch: MultiMeshInstance3D = manager.batches[batch_key]["node"]
+	var multi := batch.multimesh
+	var expected_a: Transform3D = manager.global_transform.affine_inverse()*a.voxel_visual.crowd_proxy.global_transform
+	var expected_b: Transform3D = manager.global_transform.affine_inverse()*b.voxel_visual.crowd_proxy.global_transform
+	check(multi.visible_instance_count==2 and multi.get_instance_transform(0).is_equal_approx(expected_a) and multi.get_instance_transform(1).is_equal_approx(expected_b),"batch preserves world transforms under different parent transforms")
+	check(multi.custom_aabb.encloses(expected_a*mesh.get_aabb()) and multi.custom_aabb.encloses(expected_b*mesh.get_aabb()),"custom AABB encloses all transformed geometry")
+	check(batch.layers==1 and batch.cast_shadow==a.voxel_visual.crowd_proxy.cast_shadow,"batch preserves layers and cast-shadow mode")
+	var writes: int = manager.transform_writes
+	manager.sync()
+	check(manager.transform_writes==writes and manager.skipped_transform_writes==2,"static batch avoids redundant transform writes")
+	b.position.x += 2.0
+	manager.sync()
+	check(manager.transform_writes==writes+1 and multi.custom_aabb.encloses(multi.get_instance_transform(1)*mesh.get_aabb()),"moving one actor updates only its transform and bounds")
+	var f := make_proxy(actors,mesh,Vector3(20,0,0))
+	writes = manager.transform_writes
+	manager.sync()
+	check(multi.instance_count>=3 and multi.visible_instance_count==3 and manager.transform_writes==writes+3,"capacity growth repopulates entire GPU transform buffer")
+	b.voxel_visual.crowd_active = false
+	b.voxel_visual.crowd_proxy.visible = false
+	manager.sync()
+	check(manager.batched_actors==2 and not b.voxel_visual.crowd_proxy.visible,"promotion never restores an inactive proxy")
+	f.voxel_visual.crowd_proxy.mesh = other_mesh
+	manager.sync()
+	check(a.voxel_visual.crowd_proxy.visible and not f.voxel_visual.crowd_proxy.visible and not c.voxel_visual.crowd_proxy.visible,"phase migration restores old singleton and groups new phase")
+	f.free()
+	manager.sync()
+	check(c.voxel_visual.crowd_proxy.visible and manager.batched_actors==0,"removed actor cannot leave a ghost instance")
+	a.voxel_visual.crowd_proxy.mesh = other_mesh
+	manager.sync()
+	check(manager.batched_actors==2 and manager.batch_count==1,"cached batch can be reused")
+	manager.release()
+	check(a.voxel_visual.crowd_proxy.visible and c.voxel_visual.crowd_proxy.visible and not b.voxel_visual.crowd_proxy.visible and not manager.is_processing() and manager.batches.is_empty(),"release restores live proxies and stops processing")
+	print("CROWD BATCH RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
+	quit(0 if failures.is_empty() else 1)

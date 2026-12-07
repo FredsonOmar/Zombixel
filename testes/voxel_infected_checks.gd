@@ -1698,5 +1698,71 @@ func _run() -> void:
 	check(dense_count==108 and dense_contact_ok,"120 visible actors activate dense budget without coarse meshes")
 	check(priority_count==24 and dense_smooth_end-dense_smooth_start>300 and dense_smooth_end-dense_smooth_start<=24*60 and crawler_smooth_end==crawler_smooth_start,"dense callbacks limit interpolation to priority upright upper bodies and never crawler support arms")
 	print("DENSE SMOOTHING ",JSON.stringify({"actors":120,"dense":dense_count,"priority":priority_count,"upright_interpolations":dense_smooth_end-dense_smooth_start,"crawler_interpolations":crawler_smooth_end-crawler_smooth_start}))
+	# Compact crowd meshes must share resources and never replace collision.
+	for crowd_kind: String in kinds:
+		var crowd_enemy := make_enemy(group,crowd_kind,"crowd-check-"+crowd_kind)
+		var crowd_twin := make_enemy(group,crowd_kind,"crowd-check-"+crowd_kind)
+		crowd_enemy.position = middle
+		var crowd_rig = crowd_enemy.voxel_visual
+		var crowd_other = crowd_twin.voxel_visual
+		var crowd_mesh_ok := true
+		var crowd_triangle_count := 0
+		for frame in range(9):
+			var crowd_mesh: ArrayMesh = crowd_rig._crowd_mesh(frame)
+			crowd_mesh_ok = crowd_mesh_ok and crowd_mesh==crowd_other._crowd_mesh(frame) and crowd_mesh.get_surface_count()==1 and crowd_mesh.get_aabb().size.y>0.0
+			crowd_triangle_count = maxi(crowd_triangle_count,int(crowd_mesh.surface_get_array_index_len(0)/3))
+		check(crowd_mesh_ok and crowd_triangle_count<=264,crowd_kind+" crowd geometry uses one shared surface")
+		var saved_collision_layer := crowd_enemy.collision_layer
+		var saved_collision_mask := crowd_enemy.collision_mask
+		crowd_rig._set_crowd_pose("idle",0.0,0.0,1.0/60.0)
+		var crowd_part: MeshInstance3D = crowd_rig.crowd_proxy
+		var crowd_floor := (crowd_part.global_transform*crowd_part.mesh.get_aabb()).position.y-middle.y
+		check(crowd_rig.crowd_active and crowd_part.visible and not crowd_rig.body.visible and absf(crowd_floor-0.003*crowd_rig.scale.y)<0.001,crowd_kind+" proxy replaces visual only and aligns to flat ground")
+		var crowd_updates_before: int = crowd_rig.crowd_pose_updates
+		crowd_rig._set_crowd_pose("idle",0.0,0.0,1.0/60.0)
+		check(crowd_rig.crowd_pose_updates==crowd_updates_before,crowd_kind+" unchanged proxy phase reuses mesh")
+		crowd_rig._set_crowd_pose("walk",0.25,0.0,1.0/60.0)
+		check(crowd_rig.crowd_frame>0 and crowd_rig.crowd_pose_updates==crowd_updates_before+1,crowd_kind+" moving proxy follows sprite phase")
+		check(crowd_rig._restore_crowd_rig() and crowd_rig.body.visible and not crowd_part.visible and not crowd_rig.crowd_active,crowd_kind+" restores articulated geometry")
+		check(crowd_enemy.collision_layer==saved_collision_layer and crowd_enemy.collision_mask==saved_collision_mask,crowd_kind+" collision configuration is unchanged")
+		crowd_enemy.queue_free()
+		crowd_twin.queue_free()
+	# Exercise real state transitions using a ranked synthetic population.
+	# Ranking entries reuse existing actors to avoid loading 160 extra rigs.
+	var crowd_ranked: Array = []
+	for i in range(280):
+		var rank_index := i if i<48 else 48+posmod(i-48,budget_rigs.size()-48)
+		var ranked_rig: Node3D = budget_rigs[rank_index]
+		crowd_ranked.append([float(i),i,ranked_rig])
+	budget_rigs[0]._assign_pose_budget(crowd_ranked)
+	var crowd_priority_rig: Node3D = budget_rigs[60]
+	var crowd_protected_ok := true
+	for i in range(48):
+		crowd_protected_ok = crowd_protected_ok and not budget_rigs[i].crowd_preferred
+	check(crowd_protected_ok and crowd_priority_rig.crowd_preferred,"large population preserves 48 priority rigs and selects crowd proxies")
+	# Real attack/hurt callbacks with ranking frozen for this short test.
+	var crowd_priority_actor: CharacterBody3D = crowd_priority_rig.actor
+	crowd_priority_actor.active = true
+	crowd_priority_actor.position = middle
+	crowd_priority_actor.sprite.play("walk_south")
+	crowd_priority_rig.set_physics_process(true)
+	camera.get_viewport().set_meta(&"_voxel_infected_budget_stamp",Engine.get_physics_frames())
+	camera.get_viewport().set_meta(&"_voxel_budget_camera",camera.get_instance_id())
+	crowd_priority_rig._physics_process(1.0/60.0)
+	check(crowd_priority_rig.crowd_active,"ordinary walking enters compact representation")
+	var crowd_body_start: int = crowd_priority_rig.body_pose_updates
+	var crowd_ray_start: int = crowd_priority_rig.terrain_ray_count
+	crowd_priority_rig._physics_process(1.0/60.0)
+	check(crowd_priority_rig.body_pose_updates==crowd_body_start and crowd_priority_rig.terrain_ray_count==crowd_ray_start,"proxy path bypasses full poses and terrain rays")
+	crowd_priority_actor.sprite.play("attack_south")
+	crowd_priority_actor.attack_time = 0.6
+	crowd_priority_rig._physics_process(1.0/60.0)
+	check(not crowd_priority_rig.crowd_active and crowd_priority_rig.body.visible and crowd_priority_rig.body_pose_updates>crowd_body_start,"attack restores articulated rig immediately")
+	crowd_priority_actor.sprite.play("walk_south")
+	crowd_priority_rig._physics_process(1.0/60.0)
+	crowd_priority_actor.active = false
+	crowd_priority_rig._physics_process(1.0/60.0)
+	check(not crowd_priority_rig.crowd_active and crowd_priority_rig.collapse_progress>0.0,"death restores collapse animation immediately")
+	crowd_priority_rig.set_physics_process(false)
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
