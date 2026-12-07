@@ -1863,6 +1863,26 @@ func _run() -> void:
 		# Actual collider ramp at x=10; compare every pose and four headings.
 		crowd_enemy.position = Vector3(10,0,0)
 		var slope_normal := Vector3(0,cos(pitch),sin(pitch))
+		var exact_support := true
+		var support_full := 0
+		var support_pruned := 0
+		var support_max_error := 0.0
+		for sample in range(144):
+			crowd_rig._set_crowd_pose("walk",float(sample%8)/8.0,float(sample%36)*TAU/36.0,1.0)
+			var normal := Vector3(sin(float(sample)*0.7)*0.50,1.0,cos(float(sample)*0.7)*0.50).normalized()
+			var mesh: ArrayMesh = crowd_rig._crowd_mesh(crowd_rig.crowd_frame)
+			crowd_rig.crowd_ground_pruned = false
+			var visits_before: int = crowd_rig.crowd_ground_point_visits
+			var reference: float = crowd_rig._crowd_ground_height(mesh,normal)
+			support_full += crowd_rig.crowd_ground_point_visits-visits_before
+			crowd_rig.crowd_ground_pruned = true
+			visits_before = crowd_rig.crowd_ground_point_visits
+			var support_height: float = crowd_rig._crowd_ground_height(mesh,normal)
+			support_pruned += crowd_rig.crowd_ground_point_visits-visits_before
+			support_max_error = maxf(support_max_error,absf(reference-support_height))
+			exact_support = exact_support and absf(reference-support_height)<0.000001
+		check(exact_support and support_pruned<support_full*0.7,crowd_kind+" bounded support subset matches exact scan and reduces vertices")
+		print("CROWD SUPPORT ",JSON.stringify({"kind":crowd_kind,"full_visits":support_full,"pruned_visits":support_pruned,"max_error_m":support_max_error}))
 		var slope_before := 0.0
 		var slope_after := 0.0
 		var slope_ok := true

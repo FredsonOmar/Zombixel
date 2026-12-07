@@ -145,6 +145,10 @@ var crowd_proxy: MeshInstance3D
 var crowd_frame := -1
 # Experimental planar grounding for compact meshes. No collision changes.
 var crowd_ground_enabled := false
+var crowd_ground_pruned := true
+var crowd_ground_point_visits := 0
+var crowd_ground_queries := 0
+const CROWD_SUPPORT_SLOPE_LIMIT := 0.75
 var crowd_ground_elapsed := 1.0
 var crowd_ground_normal := Vector3.UP
 var crowd_ground_origin := Vector3.ZERO
@@ -858,6 +862,24 @@ func _crowd_ground_height(mesh: ArrayMesh,normal: Vector3) -> float:
 			points.append(vertex)
 		mesh.set_meta(&"_crowd_support_vertices",points)
 	var points: PackedVector3Array = mesh.get_meta(&"_crowd_support_vertices")
+	# For a bounded slope disk, a vertex above another by more than
+	# max_slope * horizontal_distance can never be the support minimum.
+	# Prune using the lowest vertex; retain exact fallback outside the disk.
+	if crowd_ground_pruned and Vector2(direction.x,direction.z).length_squared()<=CROWD_SUPPORT_SLOPE_LIMIT*CROWD_SUPPORT_SLOPE_LIMIT and absf(direction.y-1.0)<0.00001:
+		if not mesh.has_meta(&"_crowd_support_lower"):
+			var lowest := points[0]
+			for point in points:
+				if point.y<lowest.y:
+					lowest = point
+			var lower := PackedVector3Array()
+			for point in points:
+				var offset := point-lowest
+				if offset.y<=CROWD_SUPPORT_SLOPE_LIMIT*Vector2(offset.x,offset.z).length()+0.00001:
+					lower.append(point)
+			mesh.set_meta(&"_crowd_support_lower",lower)
+		points = mesh.get_meta(&"_crowd_support_lower")
+	crowd_ground_queries += 1
+	crowd_ground_point_visits += points.size()
 	var minimum := INF
 	for point in points:
 		minimum = minf(minimum,direction.dot(point))

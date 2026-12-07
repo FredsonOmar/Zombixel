@@ -502,3 +502,21 @@ Horda dinâmica 500 atores, 270 ticks, Forward+ RX6600, sombras, perfil e audito
 | Compensação planar | 0,000044 mm | 0,000168 mm | 15,889 | 4,86 |
 
 Valores submilimétricos da compensação refletem precisão numérica no plano ideal, não precisão no mundo real. Raízes seguem rampa de 12% por movimento imposto, não física real de locomoção; a auditoria mede apoio do proxy recém-selecionado, não a diferença de posição em relação ao rig anterior. 17391 sondagens de chão e 65974 escritas de altura no modo experimental; custo proxy observado mais que dobrou. Apenas uma rodada por modo, 36 e 30 quadros medidos; FPS não é comparação causal controlada. Por custo e limitações, modo DESATIVADO por padrão. Logs motion_ground_flat.log e motion_ground_plane.log em .godot/horde_benchmark. Próximo foco: reduzir custo do suporte usando cache direcional/convex hull ou amostragem seletiva na transição, com erro geométrico limitado. VAT combinado com este modo, campanha real em terreno irregular, regressão integral e avaliação visual temporal ainda não validados. Nenhum save real alterado.
+
+
+### Apoio planar V2 — subconjunto conservador de vértices
+
+Cada malha de pose compartilhada mantém um subconjunto de vértices potencialmente extremos. Para direção local (dx,1,dz) com norma horizontal <=0,75, elimina-se qualquer vértice cuja altura acima do vértice mais baixo exceda 0,75 vezes a distância horizontal, com margem numérica. Pela desigualdade de Cauchy-Schwarz, esse vértice não pode ser o mínimo nesse domínio. Fora do domínio mantém busca integral. Cache construído sob demanda por recurso, sem alterar geometria, resolução das poses ou quantidade de raycasts. --motion-ground-proxy ativa o experimento com poda; --motion-ground-all-points junto ao primeiro argumento restaura a busca anterior. Apoio planar permanece DESATIVADO na campanha.
+
+Quatro novos testes com 144 consultas por espécie (576 comparações), diferentes fases, orientações e normais: nenhuma diferença numérica de altura detectada. Visitas totais: walker 24192->2916, runner 24192->3510, crawler 24192->10602, special 25344->3222. 783/783 infectados e 25/25 MultiMesh aprovados. Dois conflitos de nomes locais no novo teste causaram erros de compilação intermediários, corrigidos antes da validação final.
+
+ABBA em quatro processos, 500 atores, Forward+ RX6600, 30+240 ticks, sombras, perfil e auditoria ativos:
+
+| Modo | FPS | Proxy ms/tick | Vértices/consulta |
+|---|---:|---:|---:|
+| Integral A1 | 5,05 | 14,746 | 170,383 |
+| Podado B1 | 5,57 | 13,560 | 35,391 |
+| Podado B2 | 5,15 | 13,747 | 35,413 |
+| Integral A2 | 4,47 | 16,455 | 170,383 |
+
+Médias: 170,38->35,40 pontos/consulta (-79,2%); custo total dos proxies 15,600->13,653 ms/tick (-12,5% observado); FPS 4,76->5,36, sem prova causal de ganho global com apenas 30 quadros medidos por rodada e variação de carga. 120659 consultas de suporte e 17391 raycasts em cada execução, 138183 invariantes sem falhas em cada rodada (552732 no total); 156 demissões auditadas por rodada, erro máximo de apoio 0,000168 mm em todos os modos no plano ideal. A poda não resolve o custo restante de sondagens, consultas repetidas nem escritas de altura. Logs motion_support_all_*.log e motion_support_pruned_*.log; testes em .godot/horde_validation/20261207-174814-340. Próximo foco: evitar recalcular suporte quando fase e orientação não mudam, e reduzir sondagens usando normal de contato física válida ou amostragem seletiva. Sem validação de degraus, VAT combinado, campanha real, regressão integral ou inspeção visual nesta etapa.
