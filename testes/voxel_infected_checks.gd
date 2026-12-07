@@ -97,7 +97,12 @@ func _run() -> void:
 		# Exercise the actual timer-driven presentation at 60 Hz, including recovery.
 		var duration: float = rig.ATTACK_DURATION[kind]
 		var lead_index := 0 if rig.appearance_variant%2==0 else 1
+		rig.apply_infected_pose("idle",0.0,0.0,1.0)
+		var neutral_arm: float = rig.shoulders[lead_index].rotation.x
+		var neutral_lean: float = rig.torso.rotation.x
 		enemy.sprite.play("attack_south")
+		var early_arm := 0.0
+		var early_lean := 0.0
 		var prep_arm := 0.0
 		var prep_lean := 0.0
 		var impact_arm := 0.0
@@ -107,6 +112,9 @@ func _run() -> void:
 		for tick in range(ticks+1):
 			enemy.attack_time = maxf(0.0,duration-float(tick)/60.0)
 			rig._physics_process(1.0/60.0)
+			if tick == int(ceil(duration*0.28*60.0)):
+				early_arm = rig.shoulders[lead_index].rotation.x
+				early_lean = rig.torso.rotation.x
 			if tick == int(duration*0.44*60.0):
 				prep_arm = rig.shoulders[lead_index].rotation.x
 				prep_lean = rig.torso.rotation.x
@@ -115,6 +123,7 @@ func _run() -> void:
 				impact_lean = rig.torso.rotation.x
 			if kind=="crawler":
 				grounded = grounded and absf(lowest_mesh(rig)-0.003)<0.008
+		check(early_arm>neutral_arm+0.30 and early_lean<neutral_lean-0.08,kind+" early attack cue visibly retracts arm and loads torso before strike")
 		check(impact_arm < prep_arm-0.45 and impact_lean > prep_lean+0.20,kind+" strike extends at authoritative impact after anticipation")
 		check(rig.shoulders[lead_index].rotation.x > impact_arm+0.10,kind+" strike follows through into recovery")
 		if kind=="crawler":

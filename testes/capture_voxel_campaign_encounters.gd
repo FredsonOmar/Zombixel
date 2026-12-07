@@ -2,11 +2,23 @@ extends "res://testes/campaign_playable_combat_checks.gd"
 ## Controlled encounters in the production campaign, not a horde benchmark.
 ## Run in an imported isolated copy with a distinct user:// directory.
 var encounter_samples: Array[Dictionary] = []
+var close_view: SubViewport
+var close_camera: Camera3D
+
+func close_capture(kind: String,label: String) -> void:
+	var target: Vector3 = enemy.global_position+Vector3.UP*0.55
+	close_camera.global_position = target+Vector3(2.8,1.7,3.2)
+	close_camera.look_at(target)
+	close_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	var path := "res://output/validation/voxel-close-"+kind+"-"+label+".png"
+	check(close_view.get_texture().get_image().save_png(path)==OK,kind+" close capture "+label+" saved")
 
 func sample_actor(kind: String, label: String) -> void:
 	var rig: Node3D = enemy.voxel_visual
 	encounter_samples.append({"kind":kind,"stage":label,"position":[enemy.position.x,enemy.position.y,enemy.position.z],"animation":str(enemy.sprite.animation),"frame":enemy.sprite.frame,"attack_time":enemy.attack_time,"player_health":game.session.health,"physics_tick":Engine.get_physics_frames(),"body_pose_updates":rig.body_pose_updates})
 	await capture("voxel-"+kind+"-"+label)
+	await close_capture(kind,label)
 
 func _run() -> void:
 	node_added.connect(isolate_scene)
@@ -30,6 +42,17 @@ func _run() -> void:
 	enemy_id = str(game.campaign.layout.buildings[0].id)+"_guard"
 	await frames(8)
 	origin = game.player.position
+	# Independent viewport shares the world, without replacing gameplay camera.
+	close_view = SubViewport.new()
+	close_view.size = Vector2i(960,540)
+	close_view.world_3d = game.get_world_3d()
+	close_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(close_view)
+	close_camera = Camera3D.new()
+	close_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	close_camera.size = 2.8
+	close_view.add_child(close_camera)
+	close_camera.make_current()
 	for kind: String in ["walker","runner","crawler","special"]:
 		reset_combat()
 		spawn(Vector3(3.0,0,0),kind)
@@ -38,6 +61,7 @@ func _run() -> void:
 		var initial_health: float = game.session.health
 		var walked := false
 		var windup := false
+		var midwindup := false
 		var visible_ok := true
 		var poses_before: int = enemy.voxel_visual.body_pose_updates
 		for step in range(420):
@@ -52,6 +76,9 @@ func _run() -> void:
 			if not windup and enemy.attack_pending:
 				windup = true
 				await sample_actor(kind,"windup")
+			if windup and not midwindup and enemy.attack_pending and enemy.attack_time<=enemy.attack_windup*0.55:
+				midwindup = true
+				await sample_actor(kind,"midwindup")
 			if game.session.health<initial_health:
 				await sample_actor(kind,"impact")
 				break
@@ -68,7 +95,8 @@ func _run() -> void:
 	else:
 		file.store_string(JSON.stringify({"samples":encounter_samples,"seed":812,"limits":"One staged enemy per encounter; ambient spawns suppressed; actual actor AI, collisions and attacks; no FPS or temporal visual acceptance."},"",true,true))
 		file.close()
-		check(encounter_samples.size()==12,"all four encounters recorded pursuit, windup and impact")
+		check(encounter_samples.size()==16,"all four encounters recorded pursuit, windup, midwindup and impact")
+	close_view.free()
 	game.free()
 	await process_frame
 	print("RESULT ",JSON.stringify({"passed":passed,"failed":failed}))

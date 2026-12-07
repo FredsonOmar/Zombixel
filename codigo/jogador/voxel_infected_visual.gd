@@ -1781,7 +1781,9 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	rise_hand = 1 if fall_direction.x>0.15 else 0 if fall_direction.x< -0.15 else (0 if appearance_variant%2==0 else 1)
 	if attacking:
 		# Prepare, accelerate, then follow through; no damage or root-motion changes.
-		windup = smoothstep(0.0,0.43,phase)*(1.0-smoothstep(0.48,impact-0.07,phase))
+		# Reach a readable silhouette sooner, holding it until acceleration.
+		var cue_end := 0.27 if runner else 0.32 if crawler else 0.30
+		windup = smoothstep(0.0,cue_end,phase)*(1.0-smoothstep(0.48,impact-0.07,phase))
 		strike = smoothstep(0.48,impact-0.06,phase)*(1.0-smoothstep(impact,1.0,phase))
 		stagger = 0.0
 	# A short recoil followed by a slower recovery, driven by the existing hurt clip.
@@ -1806,7 +1808,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		pelvis.basis = Basis(Vector3.RIGHT,base_pitch)*Basis(Vector3.UP,crawl_twist)
 	else:
 		pelvis.rotation = Vector3(base_pitch,0,-PI*0.5*collapse)
-	var attack_lean := -0.20*windup+(0.36 if special else 0.24)*strike
+	var attack_lean := -(0.32 if special else 0.25 if runner else 0.22 if crawler else 0.28)*windup+(0.36 if special else 0.24)*strike
 	var twist := lead*(0.25*windup-0.22*strike)*(0.35 if special or crawler else 1.0)
 	twist += (local_impact.x if directional else lead)*recoil*(0.10 if special else 0.23)
 	var recoil_roll := -local_impact.x*recoil*(0.20 if special else 0.34) if directional else 0.0
@@ -1928,16 +1930,16 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		spread += ambient.x*0.004+ambient.z*(0.026 if side==lead else 0.006)
 		if attacking:
 			var primary := side == lead or special
-			var pull := 0.35 if crawler else 0.28 if primary else -0.12
+			var pull := 0.35 if crawler else 0.48 if special else 0.42 if primary else -0.12
 			var extension := -1.80 if special else -1.58 if runner else -1.37 if crawler else -1.48
 			arm = lerpf(arm,pull,windup*(0.7 if crawler else 1.0))
 			arm = lerpf(arm,extension if primary or crawler else extension+0.38,strike)
 			elbow = lerpf(elbow,-1.12 if primary else -0.82,windup)
 			elbow = lerpf(elbow,-0.10 if primary else -0.32,strike)
-			spread += (0.43 if special else 0.18)*windup-0.08*strike
+			spread += (0.58 if special else 0.26 if not crawler else 0.18)*windup-0.08*strike
 			if not crawler:
 				hip += side*lead*(-0.12*windup+0.14*strike)
-				knee += 0.14*windup+0.07*strike
+				knee += (0.23 if runner else 0.19 if special else 0.17)*windup+0.07*strike
 		if recoil > 0.0:
 			# Brace asymmetrically without changing the actor's authoritative position.
 			var reaction_side := signf(local_impact.x) if directional and absf(local_impact.x)>0.2 else lead
