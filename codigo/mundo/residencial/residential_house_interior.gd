@@ -125,8 +125,13 @@ static func build(house: Node3D) -> Node3D:
 	rail(stairs, at(5.74,UPPER_Y+0.95,5.75), at(5.74,1.76+0.95,9.2), metal, trim)
 	rail(stairs, at(6.98,UPPER_Y+0.95,5.75), at(6.98,1.76+0.95,9.2), metal, trim)
 	rail(stairs, at(4.42,2.71,10.28), at(6.98,2.71,10.28), metal, trim)
-	# Guard the upstairs hole at the corridor and rear landing edges.
-	rail(upper, at(7.08,UPPER_Y+0.95,5.65), at(7.08,UPPER_Y+0.95,10.43), metal, trim)
+	# Guard all exposed upper slab edges, leaving only the ascending flight exit.
+	# Set posts on the slab rather than over the void; the lower landing keeps
+	# its separate rail at its own elevation.
+	var upper_guard: Node3D = group(upper, "StairwellGuard")
+	rail(upper_guard, at(7.08,UPPER_Y+0.95,5.65), at(7.08,UPPER_Y+0.95,10.43), metal, trim)
+	rail(upper_guard, at(4.42,UPPER_Y+0.95,5.52), at(5.74,UPPER_Y+0.95,5.52), metal, trim)
+	rail(upper_guard, at(4.42,UPPER_Y+0.95,10.43), at(7.08,UPPER_Y+0.95,10.43), metal, trim)
 	interior.set_meta("plan", "residential-interior-plan-01/proposal-v3.json")
 	interior.set_meta("stair_collision", "Convex inclined support under authored treads; capsule traversal tested separately")
 	return interior

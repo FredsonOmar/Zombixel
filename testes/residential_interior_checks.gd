@@ -65,6 +65,11 @@ func run() -> void:
 			if not hit.is_empty() and house.get_node("Shell/UpperFloorSlab").is_ancestor_of(hit.collider):
 				stair_open = false
 	check(stair_open, "stair aperture cuts the real upper slab rather than hiding its visual")
+	# At handrail height, protect the exposed ends without blocking the upper exit.
+	var guard_y: float = 3.22 + 0.95
+	check(not ray(space, point(4.98, guard_y, 5.30), point(4.98, guard_y, 5.75)).is_empty(), "upper approach cannot fall into the descending flight opening")
+	check(not ray(space, point(6.40, guard_y, 10.65), point(6.40, guard_y, 10.20)).is_empty(), "rear stairwell edge has a physical upper-floor guard")
+	check(ray(space, point(6.40, guard_y, 5.30), point(6.40, guard_y, 5.75)).is_empty(), "upper stair exit retains its unobstructed opening")
 	var actor := CharacterBody3D.new()
 	actor.floor_snap_length = 0.35
 	actor.floor_constant_speed = true
