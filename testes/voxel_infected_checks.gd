@@ -61,7 +61,7 @@ func _run() -> void:
 		var rig = enemy.voxel_visual
 		check(rig != null and rig.visible and not enemy.sprite.visible,kind+" campaign model replaces sprite")
 		check(rig.infected_kind==kind and not rig.torso.has_node("Harness") and not rig.torso.has_node("PackPivot") and not rig.head.has_node("FaceAndCap"),kind+" has distinct civilian geometry")
-		check(rig.enemy_meshes.size()==(21 if kind=="special" else 17)+int(rig.appearance_variant==2),kind+" expected mesh count")
+		check(rig.enemy_meshes.size()==(21 if kind=="special" else 19)+int(rig.appearance_variant==2),kind+" expected mesh count")
 		check(enemy.get_node("AwarenessFeedback")==enemy.status,kind+" existing gameplay feedback retained")
 		rig.apply_infected_pose("walk",0.25,0.0,1.0)
 		check(absf(rig.shoulders[0].rotation.x-rig.shoulders[1].rotation.x)>0.08,kind+" asymmetric arms")
@@ -168,7 +168,7 @@ func _run() -> void:
 	var runner = enemies[1]
 	var special = enemies[3]
 	check(special.voxel_visual.scale.y>walker.voxel_visual.scale.y and runner.voxel_visual.scale.x<walker.voxel_visual.scale.x,"different enemy silhouettes")
-	check(special.legacy_infected_extras.size()==2 and special.voxel_visual.hands[0].has_node("Claws"),"special replaces both pixel claws with 3D claws")
+	check(special.legacy_infected_extras.size()==2 and special.voxel_visual.hands[0].has_node("KnucklePivot/Claws"),"special replaces both pixel claws with 3D claws")
 	var replica := make_enemy(group,"walker","test-walker")
 	check(replica.voxel_visual.appearance_variant==walker.voxel_visual.appearance_variant,"stable appearance derived from replicated id")
 	check(replica.voxel_visual.enemy_meshes[0].mesh==walker.voxel_visual.enemy_meshes[0].mesh,"same variant shares meshes")
@@ -427,7 +427,7 @@ func _run() -> void:
 			for surface in range(jacket.mesh.get_surface_count()):
 				geometry.append(jacket.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX])
 			shapes[hash(geometry)] = true
-			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(21 if kind=="special" else 17)+int(rig.appearance_variant==2)
+			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(21 if kind=="special" else 19)+int(rig.appearance_variant==2)
 			for sample in range(12):
 				rig.apply_infected_pose("walk",float(sample)/12.0,0.0,1.0)
 				contact_ok = contact_ok and absf(lowest_mesh(rig))<0.012
@@ -521,7 +521,7 @@ func _run() -> void:
 					if v.z< -0.129 and absf(v.y-0.168)<0.006 and v.x< -0.025:
 						repair = true
 		check(repair,kind+" raised repair stitches integrated into jacket mesh")
-		check(model.enemy_meshes.size()==(21 if kind=="special" else 17)+int(model.appearance_variant==2),kind+" damaged clothing preserves mesh node count")
+		check(model.enemy_meshes.size()==(21 if kind=="special" else 19)+int(model.appearance_variant==2),kind+" damaged clothing preserves mesh node count")
 	# Exercise actual face geometry and replicated alert state.
 	for kind: String in kinds:
 		var enemy := make_enemy(group,kind,"expression-"+kind)
@@ -1154,5 +1154,46 @@ func _run() -> void:
 		print("CRAWL MOTION ",JSON.stringify({"variant":variant,"hip_roll_range_deg":rad_to_deg(max_twist-min_twist),"torso_travel_m":max_torso_x-min_torso_x,"load_matches":load_matches,"load_samples":load_samples}))
 		crawl_rig.apply_infected_pose("attack",0.5,0.0,1.0,false,"chase",0.0)
 		check(crawl_rig.crawl_load==0.0 and crawl_rig.crawl_twist==0.0 and crawl_rig.crawl_drag==[0.0,0.0],"crawler variant "+str(variant)+" attack clears extra crawl layers")
+	# Articulated digits share a hinge per hand, independent of arm length.
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"digits-"+kind)
+		var hand_rig = enemy.voxel_visual
+		enemy.position = Vector3(100,0,100)
+		var origin: Vector3 = enemy.position
+		hand_rig.apply_infected_pose("idle",0.0,0.0,1.0)
+		var rest_curl: float = hand_rig.finger_curl[0]
+		var pivot: Node3D = hand_rig.finger_pivots[0]
+		var root_position: Vector3 = pivot.position
+		var tip := Vector3(0,-0.052,0)
+		check(pivot.get_parent()==hand_rig.hands[0] and hand_rig.finger_meshes[0].get_parent()==pivot and hand_rig.enemy_meshes.has(hand_rig.finger_meshes[0]),kind+" articulated digit geometry included in hit feedback")
+		hand_rig.apply_infected_pose("attack",0.40,0.0,1.0)
+		var open_angle: float = pivot.rotation.x
+		var open_tip: Vector3 = pivot.transform*tip
+		hand_rig.apply_infected_pose("attack",1.0,0.0,1.0)
+		var close_angle: float = pivot.rotation.x
+		var closed_tip: Vector3 = pivot.transform*tip
+		check(open_angle<0.08 and close_angle>0.62 and open_tip.distance_to(closed_tip)>0.025 and pivot.position==root_position,kind+" fingers open for reach and close through follow-through")
+		hand_rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0)
+		check(absf(pivot.rotation.x-rest_curl)<absf(close_angle-rest_curl) and absf(pivot.rotation.x-rest_curl)>0.01,kind+" finger recovery is gradual")
+		for tick in range(60):
+			hand_rig.apply_infected_pose("idle",0.0,0.0,1.0/60.0)
+		check(absf(pivot.rotation.x-rest_curl)<0.001 and enemy.position.is_equal_approx(origin),kind+" digit articulation settles without gameplay displacement")
+		print("FINGER BENCHMARK ",JSON.stringify({"kind":kind,"open_degrees":rad_to_deg(open_angle),"closed_degrees":rad_to_deg(close_angle),"tip_travel_m":open_tip.distance_to(closed_tip)}))
+		if kind=="crawler":
+			var digit_floor := INF
+			var planted_max := 0.0
+			var swing_max := 0.0
+			for tick in range(180):
+				hand_rig.apply_infected_pose("walk",float(tick%60)/60.0,0.0,1.0/60.0,false,"chase",float(tick)/60.0)
+				hand_rig._update_infected_contact(1.0/60.0,"walk",false)
+				for i in range(2):
+					var part: MeshInstance3D = hand_rig.finger_meshes[i]
+					digit_floor = minf(digit_floor,(part.global_transform*part.mesh.get_aabb()).position.y)
+					if tick>20 and hand_rig.palm_support[i]>0.95:
+						planted_max = maxf(planted_max,hand_rig.finger_curl[i])
+					if tick>20 and hand_rig.palm_support[i]<0.05:
+						swing_max = maxf(swing_max,hand_rig.finger_curl[i])
+			check(digit_floor>= -0.005 and swing_max>0.20 and planted_max<0.16,"crawler fingers open during support and clear floor throughout cycle")
+			print("DIGIT CLEARANCE ",JSON.stringify({"min_m":digit_floor,"support_max_deg":rad_to_deg(planted_max),"swing_max_deg":rad_to_deg(swing_max)}))
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

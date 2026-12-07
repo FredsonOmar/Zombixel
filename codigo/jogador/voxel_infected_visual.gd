@@ -26,6 +26,9 @@ var shoulder_rest: Array[Vector3] = []
 var crawl_load := 0.0
 var crawl_twist := 0.0
 var crawl_drag: Array[float] = [0.0,0.0]
+var finger_pivots: Array[Node3D] = []
+var finger_meshes: Array[MeshInstance3D] = []
+var finger_curl: Array[float] = [0.0,0.0]
 # World probes inform presentation only; never change collision or root motion.
 var terrain_grade := Vector2.ZERO
 var terrain_step := 0.0
@@ -176,6 +179,24 @@ func _ready() -> void:
 					_raw_box(Vector3(-0.032,-0.10,0.018),Vector3(0.032,0.15,0.042),shade,"skin"),
 					_raw_box(Vector3(0,-0.12,0.02),Vector3(0.029,0.18,0.037),pale,"skin"),
 					_raw_box(Vector3(0.031,-0.10,0.02),Vector3(0.03,0.14,0.037),shade,"skin")])
+	# Four shaped digits share one knuckle hinge to keep the horde mesh budget
+	# bounded. The Special reuses its existing claw mesh.
+	for i in range(2):
+		var knuckle := _joint(hands[i],"KnucklePivot",Vector3(0,-0.064,0.006))
+		finger_pivots.append(knuckle)
+		if infected_kind=="special":
+			var claws := hands[i].get_node("Claws") as MeshInstance3D
+			claws.reparent(knuckle,false)
+			claws.position -= knuckle.position
+			finger_meshes.append(claws)
+		else:
+			var digits: Array = []
+			for digit in range(4):
+				var length: float = [0.044,0.057,0.053,0.039][digit]
+				digits.append(_raw_box(Vector3((float(digit)-1.5)*0.023,-length*0.5,0),Vector3(0.020,length+0.010,0.031),flesh,"skin",0.004))
+				digits.append(_raw_box(Vector3((float(digit)-1.5)*0.023,-length+0.008,0.017),Vector3(0.014,0.013,0.006),pale,"skin",0.002))
+			_part(knuckle,"Fingers",digits)
+			finger_meshes.append(knuckle.get_node("Fingers") as MeshInstance3D)
 	# A lumbar pivot separates the belt/lower torso from the chest without
 	# changing the leg hierarchy or adding a draw call.
 	waist = _joint(pelvis,"LumbarPivot",Vector3(0,0.06,0))
@@ -289,7 +310,7 @@ func _part(parent: Node3D,label: String,boxes: Array) -> void:
 			_box(Vector3(0,0,0),Vector3(0.112,0.085,0.13),JACKET_DARK),
 			_box(Vector3(0,-0.04,0),Vector3(0.115,0.04,0.135),JACKET_LIGHT)]
 	boxes = _distress_clothing(parent,label,boxes)
-	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Jaw","Mutation","Claws","ClothFlap"]:
+	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Jaw","Mutation","Claws","ClothFlap","Fingers"]:
 		var worn: Array = []
 		for source: Array in boxes:
 			var spec := source.duplicate()
@@ -847,11 +868,15 @@ func _apply_crawler_contact(state: String) -> void:
 		# Swing hands also need clearance. Project the glove envelope
 		# onto the detected support plane before solving the wrist position.
 		var glove := hands[i].get_node("Glove") as MeshInstance3D
-		var bounds := glove.mesh.get_aabb()
 		var minimum := INF
-		for corner in range(8):
-			var vertex := glove.transform*bounds.get_endpoint(corner)
-			minimum = minf(minimum,(hand_basis*vertex*unit).dot(normal))
+		var digit_mesh := finger_meshes[i]
+		var digit_transform := finger_pivots[i].transform*digit_mesh.transform
+		for part: MeshInstance3D in [glove,digit_mesh]:
+			var local_transform := glove.transform if part==glove else digit_transform
+			var bounds := part.mesh.get_aabb()
+			for corner in range(8):
+				var vertex := local_transform*bounds.get_endpoint(corner)
+				minimum = minf(minimum,(hand_basis*vertex*unit).dot(normal))
 		var plane_height := (target-Vector3(hit.position)).dot(normal)+minimum
 		var clearance_target := 0.004+0.012*(1.0-weight)
 		target += normal*maxf(0.0,clearance_target-plane_height)
@@ -865,7 +890,7 @@ func _apply_crawler_contact(state: String) -> void:
 	# available under non-arm geometry on the actor's reference plane.
 	var clearance := INF
 	for part: MeshInstance3D in enemy_meshes:
-		if part.name in ["Sleeve","Forearm","Glove"]:
+		if part.name in ["Sleeve","Forearm","Glove","Fingers","Claws"]:
 			continue
 		clearance = minf(clearance,(part.global_transform*part.mesh.get_aabb()).position.y-global_position.y)
 	pelvis.position.y -= minf(drop,minf(0.075,maxf(0.0,clearance-0.003)))/unit
@@ -1182,6 +1207,21 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		hands[i].rotation = Vector3.ZERO
 		if crawler:
 			palm_support[i] = lerpf(1.0,smoothstep(-0.35,0.35,-cos(t+PI*i)),gait_gain) if moving else 1.0
+		# Open on reach, curl through the follow-through; no gameplay grab.
+		var curl := 0.20+0.04*float(appearance_variant)
+		if alert=="chase":
+			curl += 0.10
+		if attacking:
+			curl = lerpf(0.42,0.025,maxf(windup,strike))
+			curl = lerpf(curl,0.68,smoothstep(impact,1.0,phase))
+		elif crawler:
+			curl = 0.28*(1.0-palm_support[i])
+		elif rising:
+			curl *= 1.0-rise_support
+		if downed:
+			curl = 0.36
+		finger_curl[i] = lerpf(finger_curl[i],curl,blend)
+		finger_pivots[i].rotation.x = finger_curl[i]
 	var target_height := lerpf(0.21+0.013*absf(swing) if crawler else reach,0.20,collapse)
 	# The joint angles are already blended; applying a second height lag makes boots float or sink.
 	pelvis.position.y = lerpf(pelvis.position.y,target_height,blend) if crawler or collapse_progress > 0.0 else target_height
