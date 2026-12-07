@@ -477,7 +477,7 @@ def validate_glb(payload: bytes) -> int:
 
 def _interactive_model_card(template: str, slug: str, label: str, model: dict[str, str]) -> str:
     if not template:
-        return (f'<figure class="model-card interactive-model-card"><div class="model-stage">'
+        return (f'<figure class="model-card interactive-model-card" data-search="{html.escape(label + ' ' + slug + ' ' + model.get('source', ''))}"><div class="model-stage">'
                 f'<iframe class="interactive-viewer" title="Prévia 3D: {html.escape(label)}" '
                 f'sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" '
                 f'src="/viewer/{html.escape(slug)}"></iframe></div>'
@@ -498,7 +498,7 @@ def _interactive_model_card(template: str, slug: str, label: str, model: dict[st
         f'srcdoc="{html.escape(viewer_document, quote=True)}"></iframe>'
     )
     return (
-        f'<figure class="model-card interactive-model-card"><div class="model-stage">{frame}</div>'
+        f'<figure class="model-card interactive-model-card" data-search="{html.escape(label + ' ' + slug + ' ' + model.get('source', ''))}"><div class="model-stage">{frame}</div>'
         f'<figcaption>{html.escape(label)}</figcaption></figure>'
     )
 
@@ -511,7 +511,7 @@ def make_page(state: PreviewState, lightweight: bool = True) -> str:
     def image_tile(item):
         source, category = item['source'], item['category']
         name = Path(source).stem.replace('_', ' ')
-        return (f'<figure class="tile {"material" if category == "texturas" else ""}">'
+        return (f'<figure class="tile {"material" if category == "texturas" else ""}" data-search="{html.escape(name + ' ' + source)}">'
                 f'<img data-source="{html.escape(source)}" data-category="{category}" '
                 f'src="/asset/{html.escape(source.removeprefix("assets/"))}?v={version}" '
                 f'alt="{html.escape(name)}"><figcaption>{html.escape(name)}</figcaption></figure>')
@@ -560,7 +560,7 @@ def make_page(state: PreviewState, lightweight: bool = True) -> str:
                 f'<figcaption><strong>{action_label}</strong><small>{frames} quadros · {fps / PREVIEW_SLOWDOWN:g} fps na prévia · atlas: {fps} fps</small></figcaption></figure>'
             )
         actors_html.append(
-            f'<section class="actor-block"><div class="section-head"><h3>{label}</h3>'
+            f'<section class="actor-block" data-search="{html.escape(label + ' assets/' + atlas_rel + ' parado caminhada ataque ferido idle walk attack hurt')}"><div class="section-head"><h3>{label}</h3>'
             f'<label>Direção <select class="direction"><option value="south">Sul</option>'
             f'<option value="east">Leste</option><option value="north">Norte</option>'
             f'<option value="west">Oeste</option></select></label></div>'
@@ -627,13 +627,13 @@ main{position:relative;width:100%;height:100%;min-height:0;padding:0;margin:0}
         raise ValueError(f"Visualizador 3D interativo indisponível: {exc}") from exc
 
     campaign_scenes = "".join(
-        f'<figure><img class="scene" data-source="capture/{index}" data-category="cena" src="/campaign-scene/{filename}?v={version}" alt="{label}"><figcaption>{label} · captura real Godot, câmera de inspeção e posição controladas; não é travessia completa.</figcaption></figure>'
+        f'<figure data-search="{html.escape(label + ' ' + filename)}"><img class="scene" data-source="capture/{index}" data-category="cena" src="/campaign-scene/{filename}?v={version}" alt="{label}"><figcaption>{label} · captura real Godot, câmera de inspeção e posição controladas; não é travessia completa.</figcaption></figure>'
         for index, (filename, label) in enumerate((("campaign-hospital-exterior.png", "Hospital Santa Luz — exterior"), ("campaign-hospital-corridor.png", "Hospital Santa Luz — corredor térreo")), 1)
         if (state.model_frames / filename).is_file()
     )
     residential_scene = ""
     if (state.project_root / 'cenas/prototipos/residential_quality.tscn').is_file():
-        residential_scene = (f'<figure><img class="scene" data-source="capture/3" data-category="cena" '
+        residential_scene = (f'<figure data-search="Cena residencial residential-quality"><img class="scene" data-source="capture/3" data-category="cena" '
             f'src="/campaign-scene/residential-quality.png?v={version}" alt="Cena residencial — captura real Godot">'
             '<figcaption>Cena residencial · captura real Godot da cena residential_quality.tscn; '
             'câmera e luz diurna originais, GI estabilizada; instruções de inspeção ocultas.</figcaption></figure>')
@@ -648,8 +648,13 @@ window.addEventListener('load',()=>{poll()});"""
     return f'''<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prévia visual dos assets</title><link rel="icon" href="data:,">
 <style>
 body{{--foreground:#eaf2ff;--muted-foreground:#aec2d9;--accent:#82c5ff;--border:#31506e;--card:#102844;margin:0;color:var(--foreground);font-family:inherit;background:#07182b;line-height:1.45;min-height:100vh}}main{{padding:14px 16px 26px;max-width:1180px}}h1{{font-size:1.55rem;margin:0 0 5px}}h2{{font-size:1.2rem;margin:26px 0 10px;border-bottom:1px solid var(--border);padding-bottom:6px}}h3{{font-size:1.05rem;margin:0}}p,.muted,small{{color:var(--muted-foreground)}}.sub{{margin:0 0 14px}}.live{{display:inline-block;color:var(--accent);font-size:.8rem;margin-bottom:7px}}.scene{{display:block;width:min(960px,100%);height:auto;border:1px solid var(--border)}}.caption,.note{{font-size:.84rem;margin-top:7px;max-width:90ch}}.actor-block{{margin:14px 0 20px;padding:14px;border:1px solid var(--border);background:var(--card);max-width:1120px}}.section-head{{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}}select{{margin-left:5px;padding:6px 8px;color:var(--foreground);background:var(--card);border:1px solid var(--border);border-radius:5px}}.actor-layout{{display:grid;grid-template-columns:minmax(145px,205px) 1fr;gap:12px;margin-top:12px;align-items:start}}.atlas{{margin:0;padding:8px;border:1px solid var(--border);text-align:center}}.atlas img{{display:block;max-height:370px;max-width:100%;width:auto;height:auto;image-rendering:pixelated;margin:0 auto 6px}}.atlas figcaption,.tile figcaption{{font-size:.8rem;color:var(--muted-foreground);overflow-wrap:anywhere}}.clip-grid{{display:grid;grid-template-columns:repeat(4,minmax(100px,1fr));gap:8px}}.clip{{margin:0;min-width:0;padding:6px}}.stage{{height:auto;aspect-ratio:1/1;display:grid;place-items:center;overflow:hidden;background:repeating-conic-gradient(color-mix(in srgb,var(--card) 65%,transparent) 0% 25%,transparent 0% 50%) 50%/16px 16px}}.sprite{{width:{frame_w}px;height:{frame_h}px;background-image:var(--sheet);background-repeat:no-repeat;background-position:0 var(--y);image-rendering:pixelated;transform:scale(2);animation:play var(--duration) steps(var(--steps),end) infinite}}@keyframes play{{to{{background-position:var(--end) var(--y)}}}}.clip figcaption{{margin-top:7px;font-size:.88rem;display:flex;flex-direction:column;gap:2px}}.tiles{{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;max-width:1120px}}.tile{{min-width:0;margin:0;padding:0;background:transparent}}.tile img{{display:block;width:100%;height:auto;aspect-ratio:1/1;box-sizing:border-box;object-fit:contain;padding:8px;border:3px solid #111;outline:none;filter:none}}.material img{{height:auto;image-rendering:auto}}.warning,.missing{{padding:18px;border:1px solid var(--border);color:var(--muted-foreground);max-width:900px}}code{{color:var(--accent)}}@media(max-width:700px){{.actor-layout{{grid-template-columns:1fr}}.atlas img{{max-height:270px}}.clip-grid{{grid-template-columns:repeat(2,minmax(100px,1fr))}}}}
- </style><style>.tile{{border:0;padding:0;background:transparent}}.tile img{{width:100%;height:auto;aspect-ratio:1/1;box-sizing:border-box;object-fit:contain;padding:8px;border:3px solid #111;outline:none;filter:none;background:#fff}}.material img{{height:auto;image-rendering:auto}}.atlas{{border:0;padding:0}}.atlas img{{width:100%;height:auto;max-height:none;aspect-ratio:1/1;box-sizing:border-box;object-fit:contain;padding:8px;border:3px solid #111;filter:none;background:#fff}}.clip{{border:0;padding:0}}.stage{{width:100%;height:auto;aspect-ratio:1/1;box-sizing:border-box;border:3px solid #111;background:#fff}}.sprite{{filter:none}}.scene{{outline:1px solid var(--border);outline-offset:1px}}.model-grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;max-width:1000px}}.interactive-viewer{{display:block;width:100%;height:100%;border:0;background:#fff}}.model-card{{margin:0;min-width:0}}.model-stage{{width:100%;aspect-ratio:1/1;box-sizing:border-box;overflow:hidden;border:3px solid #111;background:#fff;display:grid;place-items:center}}.model-card figcaption{{padding-top:5px;font-size:.9rem;color:var(--foreground)}}.catalog-tabs{{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 18px}}.catalog-tabs button{{padding:7px 12px;border:1px solid var(--border);border-radius:5px;background:var(--card);color:var(--foreground);font:inherit;cursor:pointer}}.catalog-tabs button[aria-selected="true"]{{background:var(--accent);color:#07182b;border-color:var(--accent)}}.catalog-panel[hidden]{{display:none!important}}.catalog-panel>h2:first-child{{margin-top:0}}@media(max-width:700px){{.model-grid{{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}}}}</style></head><body><main>
+ </style><style>.tile{{border:0;padding:0;background:transparent}}.tile img{{width:100%;height:auto;aspect-ratio:1/1;box-sizing:border-box;object-fit:contain;padding:8px;border:3px solid #111;outline:none;filter:none;background:#fff}}.material img{{height:auto;image-rendering:auto}}.atlas{{border:0;padding:0}}.atlas img{{width:100%;height:auto;max-height:none;aspect-ratio:1/1;box-sizing:border-box;object-fit:contain;padding:8px;border:3px solid #111;filter:none;background:#fff}}.clip{{border:0;padding:0}}.stage{{width:100%;height:auto;aspect-ratio:1/1;box-sizing:border-box;border:3px solid #111;background:#fff}}.sprite{{filter:none}}.scene{{outline:1px solid var(--border);outline-offset:1px}}.model-grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;max-width:1000px}}.interactive-viewer{{display:block;width:100%;height:100%;border:0;background:#fff}}.model-card{{margin:0;min-width:0}}.model-stage{{width:100%;aspect-ratio:1/1;box-sizing:border-box;overflow:hidden;border:3px solid #111;background:#fff;display:grid;place-items:center}}.model-card figcaption{{padding-top:5px;font-size:.9rem;color:var(--foreground)}}.catalog-tabs{{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 18px}}.catalog-tabs button{{padding:7px 12px;border:1px solid var(--border);border-radius:5px;background:var(--card);color:var(--foreground);font:inherit;cursor:pointer}}.catalog-tabs button[aria-selected="true"]{{background:var(--accent);color:#07182b;border-color:var(--accent)}}.catalog-panel[hidden]{{display:none!important}}.catalog-panel>h2:first-child{{margin-top:0}}@media(max-width:700px){{.model-grid{{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}}}}.catalog-search{{max-width:700px;margin:16px 0 8px}}.catalog-search label{{display:block;font-weight:600;margin-bottom:5px}}.search-controls{{display:flex;gap:8px}}.search-controls input{{flex:1;min-width:0;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:5px;padding:9px 12px;font:inherit}}.search-controls button{{background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:5px;padding:8px 12px;font:inherit;cursor:pointer}}.catalog-search :focus-visible,.catalog-tabs :focus-visible{{outline:2px solid var(--accent);outline-offset:2px}}#catalog-search-status{{font-size:.85rem;margin:6px 0}}[data-search][hidden]{{display:none!important}}.tab-count{{font-size:.8em;margin-left:.45em}}.search-empty{{padding:12px 0;color:var(--muted-foreground)}} </style></head><body><main>
 <span class="live">● {mode_label}</span><h1>Catálogo de assets</h1><p class="sub">Estado: <span id="capture-status">{html.escape(state.status()["capture"])}</span></p>
+<div class="catalog-search">
+<label for="catalog-search">Buscar assets</label>
+<div class="search-controls"><input id="catalog-search" type="search" placeholder="Nome, ID ou caminho do asset" autocomplete="off"><button type="button" id="catalog-clear">Limpar</button></div>
+<p id="catalog-search-status" role="status" aria-live="polite"></p>
+</div>
 <nav class="catalog-tabs" role="tablist" aria-label="Categorias do catálogo">
 <button type="button" role="tab" id="tab-modelos" aria-controls="panel-modelos" aria-selected="true" data-tab="modelos">Modelos 3D</button>
 <button type="button" role="tab" id="tab-cena" aria-controls="panel-cena" aria-selected="false" data-tab="cena">Cena</button>
@@ -657,12 +662,50 @@ body{{--foreground:#eaf2ff;--muted-foreground:#aec2d9;--accent:#82c5ff;--border:
 {category_tabs}
 </nav>
 <section class="catalog-panel" id="panel-modelos" role="tabpanel" aria-labelledby="tab-modelos" data-tab-panel="modelos"><h2>Modelos 3D</h2>{viewer_error}<p class="note">Edifícios da campanha: malhas procedurais reais, materiais PBR aproximados sem triplanar Godot. Modelos anteriores preservados.{residential_note}</p><div class="model-grid">{model_cards}</div></section>
-<section class="catalog-panel" id="panel-cena" role="tabpanel" aria-labelledby="tab-cena" data-tab-panel="cena" hidden><h2>Cena completa em jogo</h2>{scene}<p class="caption">Captura do runtime da cena principal configurada.</p>{campaign_scenes}{residential_scene}</section>
+<section class="catalog-panel" id="panel-cena" role="tabpanel" aria-labelledby="tab-cena" data-tab-panel="cena" hidden><h2>Cena completa em jogo</h2><div {'data-search="Cena principal runtime scene"' if state.scene_image.is_file() else ''}>{scene}<p class="caption">Captura do runtime da cena principal configurada.</p></div>{campaign_scenes}{residential_scene}</section>
 <section class="catalog-panel" id="panel-personagens" role="tabpanel" aria-labelledby="tab-personagens" data-tab-panel="personagens" hidden><h2>Personagens e animações</h2>{error_html}<p class="note">Animações derivadas dos atlases; prévia em 50% da velocidade indicada nos metadados.</p>{''.join(actors_html)}<h2>Arte e props de personagem</h2><div class="tiles">{actor_props_html}</div></section>
 {category_panels}
 </main><script>
 const clips={animation_json};let previous="";let busy=false;
-document.querySelectorAll('.catalog-tabs [role="tab"]').forEach(tab=>tab.addEventListener('click',()=>{{document.querySelectorAll('.catalog-tabs [role="tab"]').forEach(button=>button.setAttribute('aria-selected',String(button===tab)));document.querySelectorAll('.catalog-panel').forEach(panel=>panel.hidden=panel.dataset.tabPanel!==tab.dataset.tab);}}));
+const search=document.getElementById('catalog-search');
+const clearSearch=document.getElementById('catalog-clear');
+const searchStatus=document.getElementById('catalog-search-status');
+const tabs=[...document.querySelectorAll('.catalog-tabs [role="tab"]')];
+const panels=[...document.querySelectorAll('.catalog-panel')];
+function normalizeSearch(value){{return value.normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/[_./-]+/g,' ').trim();}}
+const groups=panels.map(panel=>{{
+  const tab=tabs.find(item=>item.dataset.tab===panel.dataset.tabPanel);
+  const count=document.createElement('span');count.className='tab-count';tab.append(count);
+  const empty=document.createElement('p');empty.className='search-empty';empty.textContent='Nenhum asset nesta categoria para a busca atual.';panel.append(empty);
+  const items=[...panel.querySelectorAll('[data-search]')].map(item=>({{item,key:normalizeSearch(item.dataset.search+' '+tab.textContent)}}));
+  return {{panel,tab,count,empty,items}};
+}});
+function filterCatalog(){{
+  const terms=normalizeSearch(search.value).split(/\\s+/).filter(Boolean);
+  let total=0,available=0,active=0;
+  for(const group of groups){{
+    let visible=0;
+    for(const entry of group.items){{
+      const match=terms.every(term=>entry.key.includes(term));
+      entry.item.hidden=!match;
+      if(match)visible++;
+    }}
+    total+=visible;available+=group.items.length;
+    group.count.textContent='('+visible+')';
+    group.empty.hidden=!terms.length||visible>0;
+    if(!group.panel.hidden)active=visible;
+  }}
+  clearSearch.disabled=!search.value;
+  searchStatus.textContent=terms.length?total+' de '+available+' assets encontrados · '+active+' nesta categoria':available+' assets no catálogo · '+active+' nesta categoria';
+}}
+for(const tab of tabs)tab.addEventListener('click',()=>{{
+  for(const button of tabs)button.setAttribute('aria-selected',String(button===tab));
+  for(const panel of panels)panel.hidden=panel.dataset.tabPanel!==tab.dataset.tab;
+  filterCatalog();
+}});
+search.addEventListener('input',filterCatalog);
+clearSearch.addEventListener('click',()=>{{search.value='';filterCatalog();search.focus();}});
+filterCatalog();
 document.querySelectorAll('.actor-block').forEach(block=>{{const select=block.querySelector('.direction');function update(){{block.querySelectorAll('.sprite').forEach(sprite=>{{const m=clips[sprite.dataset.action+'_'+select.value];if(!m)return;sprite.style.setProperty('--y',(-m.row*{frame_h})+'px');sprite.style.setProperty('--end',(-(m.frames*{frame_w}))+'px');sprite.style.setProperty('--steps',m.frames);sprite.style.setProperty('--duration',(1000*m.frames/m.fps*{PREVIEW_SLOWDOWN})+'ms');sprite.style.animation='none';void sprite.offsetWidth;sprite.style.animation='';}})}}select.addEventListener('change',update)}});
 window.addEventListener('message',event=>{{if(event.source!==parent||event.data?.type!=='asset-preview-theme')return;const vars=event.data.variables||{{}};for(const name of ['foreground','muted-foreground','accent','border','card'])document.documentElement.style.setProperty('--'+name,vars[name]||'')}});
 {polling_script}

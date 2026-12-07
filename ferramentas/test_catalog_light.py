@@ -85,6 +85,58 @@ class LightCatalogTests(unittest.TestCase):
         self.assertIn('/asset/actors/survivor_atlas.png',page)
         self.assertIn('tab-texturas',page)
 
+    def test_search_filters_catalog_across_tabs_in_browser(self):
+        try:
+            from playwright.sync_api import sync_playwright, Error
+        except ImportError:
+            self.skipTest('Playwright not installed')
+        root,state,manifest=self.exported_fixture()
+        import light_asset_catalog as light
+        page_html=preview.make_light_page(state)
+        light.validate_light_page(page_html,manifest)
+        with sync_playwright() as browser_api:
+            try:
+                browser=browser_api.chromium.launch(channel='msedge',headless=True)
+            except Error:
+                try:
+                    browser=browser_api.chromium.launch(headless=True)
+                except Error:
+                    self.skipTest('Chromium browser not installed')
+            try:
+                page=browser.new_page(viewport={'width':1100,'height':800})
+                errors=[]
+                page.on('pageerror',lambda error:errors.append(str(error)))
+                # Exercise the generated UI, without an engine capture or network.
+                page.route('**/*',lambda route:route.abort())
+                page.set_content(page_html)
+                search=page.get_by_label('Buscar assets')
+                cards=page.locator('#panel-modelos [data-search]')
+                initial=cards.count()
+                self.assertEqual(initial,len(manifest['models']))
+                self.assertEqual(page.locator('#panel-modelos [data-search]:visible').count(),initial)
+                search.fill('CARTOGRAPHY pencil')
+                self.assertEqual(page.locator('#panel-modelos [data-search]:visible').count(),1)
+                self.assertIn('Pencil',page.locator('#panel-modelos [data-search]:visible').get_attribute('data-search').title())
+                search.fill('tr\u00e9e')
+                self.assertEqual(page.locator('#panel-modelos [data-search]:visible').count(),1)
+                search.fill('assets/cartography/paper_background.svg')
+                self.assertEqual(page.locator('#panel-modelos [data-search]:visible').count(),0)
+                self.assertTrue(page.locator('#panel-modelos .search-empty').is_visible())
+                page.locator('#tab-imagens').click()
+                self.assertEqual(page.locator('#panel-imagens [data-search]:visible').count(),1)
+                self.assertEqual(page.locator('#panel-imagens img:visible').get_attribute('data-source'),'assets/cartography/paper_background.svg')
+                search.fill('zz-no-such-asset')
+                self.assertTrue(page.locator('#panel-imagens .search-empty').is_visible())
+                self.assertIn('0 de ',page.locator('#catalog-search-status').inner_text())
+                page.get_by_role('button',name='Limpar').click()
+                self.assertEqual(search.input_value(),'')
+                self.assertFalse(page.locator('#panel-imagens .search-empty').is_visible())
+                page.locator('#tab-modelos').click()
+                self.assertEqual(page.locator('#panel-modelos [data-search]:visible').count(),initial)
+                self.assertEqual(errors,[])
+            finally:
+                browser.close()
+
     def test_allowlist_serves_only_manifest_assets_and_local_ui(self):
         import importlib.util
         self.assertIsNotNone(importlib.util.find_spec('light_asset_catalog'),'window-scoped server is missing')
