@@ -90,7 +90,7 @@ func run() -> void:
 	camera.far=150
 	camera.current=true
 	if not args.is_empty():
-		await capture(args[0],"v30_terrain_dry.png")
+		await capture(args[0],"v31_terrain_dry.png")
 	for i in grid.water.size():
 		var p: Vector2=grid.center_at(i)-at
 		if p.distance_to(Vector2(24,12))<4.0 and p.x<24.0:
@@ -99,7 +99,8 @@ func run() -> void:
 		stream.advance_local_flood(0.1)
 	check(grid.diagnostics().seam_transfer_m3>0.1 and absf(grid.diagnostics().error_m3)<0.000001, "conservative flow across actual seam")
 	if not args.is_empty():
-		await capture(args[0],"v30_terrain_flood.png")
+		await capture(args[0],"v31_terrain_flood.png")
+		await optical_check(args[0],adapter,focus)
 	var saved = grid.water.duplicate()
 	var old_patch: Node = adapter.chunks[left]
 	var old_ground: Node = ground
@@ -114,13 +115,13 @@ func run() -> void:
 	check(adapter.chunks.size()==2 and adapter.overlays.size()==2 and new_ground.material_overlay==adapter.wet_mat and grid.water==later, "reload attaches wetness without resetting state")
 	check(grid.water!=saved and absf(grid.diagnostics().error_m3)<0.000001, "unloaded simulation continues conservatively")
 	if not args.is_empty():
-		await capture(args[0],"v30_terrain_reloaded.png")
+		await capture(args[0],"v31_terrain_reloaded.png")
 	stream.refresh(focus,true)
 	new_ground=stream.chunks[left].get_node("Terrain") as MeshInstance3D
 	check(new_ground.material_overlay==adapter.wet_mat and adapter.overlays.size()==2, "forced chunk rebuild reattaches overlay")
 	stream.disable_local_flood()
 	check(new_ground.material_overlay==null and stream.flood_grid==null and not is_instance_valid(adapter), "disable restores original terrain")
-	print("V30 STREAM RESULT checks=",checks," failures=",failures," diagnostics=",grid.diagnostics())
+	print("V31 STREAM RESULT checks=",checks," failures=",failures," diagnostics=",grid.diagnostics())
 	stream.free()
 	quit(0 if failures==0 else 1)
 
@@ -128,3 +129,43 @@ func capture(directory: String, filename: String) -> void:
 	for i in 5:
 		await RenderingServer.frame_post_draw
 	check(root.get_texture().get_image().save_png(directory.path_join(filename))==OK, "capture "+filename)
+
+# GPU-only controlled geometry probe; never added to the campaign.
+func optical_check(directory: String, adapter: Node3D, focus: Vector3) -> void:
+	var probe := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size=Vector3(5.0,2.5,0.35)
+	probe.mesh=box
+	var material := StandardMaterial3D.new()
+	material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color=Color(0.85,0.32,0.04)
+	probe.material_override=material
+	root.add_child(probe)
+	probe.position=focus+Vector3(-3.5,1.25,-3.0)
+	probe.rotation.y=0.6
+	adapter.water_mat.set_shader_parameter("optical_debug",1)
+	await capture(directory,"v31_reflection_hits.png")
+	var count := count_debug_pixels(true)
+	adapter.water_mat.set_shader_parameter("screen_reflections",false)
+	for i in 5:
+		await RenderingServer.frame_post_draw
+	var disabled := count_debug_pixels(true)
+	check(count>20 and disabled==0,"visible geometry reflection hits=%d disabled=%d"%[count,disabled])
+	adapter.water_mat.set_shader_parameter("screen_reflections",true)
+	adapter.water_mat.set_shader_parameter("optical_debug",2)
+	await capture(directory,"v31_refraction_hits.png")
+	var transmitted := count_debug_pixels(false)
+	check(transmitted>20,"validated submerged refraction pixels=%d"%transmitted)
+	adapter.water_mat.set_shader_parameter("optical_debug",0)
+	await capture(directory,"v31_geometry_reflection.png")
+	probe.free()
+
+func count_debug_pixels(reflection: bool) -> int:
+	var img := root.get_texture().get_image()
+	var count := 0
+	for y in range(img.get_height()):
+		for x in range(img.get_width()):
+			var c := img.get_pixel(x,y)
+			if c.b>0.6 and (c.r>0.6 and c.g<0.15 if reflection else c.g>0.6 and c.r<0.15):
+				count+=1
+	return count

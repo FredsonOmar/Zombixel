@@ -1,7 +1,7 @@
 extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 ## Experimental adapter: water only, existing streamed ground and collision are retained.
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay.gdshader")
-const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v30.gdshader")
+const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v31.gdshader")
 var overlays: Dictionary = {}
 var wet_mat: ShaderMaterial
 
