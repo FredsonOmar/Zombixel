@@ -5,6 +5,22 @@ var encounter_samples: Array[Dictionary] = []
 var close_view: SubViewport
 var close_camera: Camera3D
 var attack_sequences: Array[Dictionary] = []
+var sequence_enabled := false
+var sequence_frames: Array[Dictionary] = []
+var sequence_capture_ok := true
+
+func sequence_capture(kind: String,stage: String) -> void:
+	var tick := Engine.get_physics_frames()
+	var stem := "voxel-sequence-%s-%06d" % [kind,tick]
+	close_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	RenderingServer.force_draw()
+	var close_path := "res://output/validation/"+stem+"-close.png"
+	var game_path := "res://output/validation/"+stem+"-game.png"
+	var close_image := close_view.get_texture().get_image()
+	var game_image := root.get_texture().get_image()
+	var ok := close_image.save_png(close_path)==OK and game_image.save_png(game_path)==OK
+	sequence_capture_ok = sequence_capture_ok and ok
+	sequence_frames.append({"kind":kind,"stage":stage,"tick":tick,"attack_time":enemy.attack_time,"health":game.session.health,"animation":str(enemy.sprite.animation),"close":stem+"-close.png","game":stem+"-game.png"})
 
 func close_capture(kind: String,label: String) -> void:
 	var target: Vector3 = enemy.global_position+Vector3.UP*0.55
@@ -23,7 +39,8 @@ func sample_actor(kind: String, label: String) -> void:
 
 func _run() -> void:
 	node_added.connect(isolate_scene)
-	create_timer(90).timeout.connect(func(): push_error("VOXEL CAMPAIGN ENCOUNTERS TIMEOUT"); quit(1))
+	sequence_enabled = OS.get_cmdline_user_args().has("--sequence")
+	create_timer(120 if sequence_enabled else 90).timeout.connect(func(): push_error("VOXEL CAMPAIGN ENCOUNTERS TIMEOUT"); quit(1))
 	if DisplayServer.get_name()=="headless" or not OS.get_cmdline_user_args().has("--capture"):
 		push_error("Run encounter capture with a real renderer and --capture")
 		quit(1)
@@ -113,6 +130,13 @@ func _run() -> void:
 		var presented: Vector3 = enemy.world_to_walk(enemy.facing)
 		check(found and presented.dot(committed)>0.999,kind+" stationary strike locks replicated presentation heading")
 		check(enemy.aim_direction.is_equal_approx(original_aim),kind+" strike heading preserves perception vector")
+		if sequence_enabled:
+			# Fixed independent camera, framing both actors for the entire strike.
+			var target: Vector3 = (enemy.global_position+game.player.global_position)*0.5+Vector3.UP*0.55
+			close_camera.global_position = target+Vector3(2.8,1.7,3.2)
+			close_camera.look_at(target)
+			close_camera.size = 2.8
+		var sequence_start := sequence_frames.size()
 		var samples: Array[Dictionary] = []
 		var direction_ok := true
 		var aligned_at_impact := false
@@ -128,6 +152,8 @@ func _run() -> void:
 			if game.session.health<100.0 and enemy.attack_time>0.0:
 				var front := Vector3(sin(rig.body.rotation.y),0,cos(rig.body.rotation.y))
 				aligned_at_impact = aligned_at_impact or front.dot(committed)>0.99
+			if sequence_enabled and (tick%4==0 or enemy.attack_time<=0.0):
+				sequence_capture(kind,"attack")
 			if enemy.attack_time<=0.0:
 				break
 			await frames(1)
@@ -142,7 +168,11 @@ func _run() -> void:
 			recovery_ok = recovery_ok and rig.body.visible and not rig.crowd_active and rig.combat_recovery_remaining<=previous_remaining+0.00001
 			previous_remaining = rig.combat_recovery_remaining
 			recovery.append({"tick":Engine.get_physics_frames(),"animation":str(enemy.sprite.animation),"remaining":previous_remaining,"torso_pitch":rig.torso.rotation.x,"left_arm":rig.shoulders[0].rotation.x,"right_arm":rig.shoulders[1].rotation.x,"health":game.session.health})
+			if sequence_enabled and (step%4==3 or step==9):
+				sequence_capture(kind,"recovery")
 		check(recovery_ok and previous_remaining==0.0 and game.session.health==100.0-(20.0 if kind=="special" else 12.0),kind+" recovery completes without repeated damage or hidden body")
+		if sequence_enabled:
+			check(sequence_capture_ok and sequence_frames.size()-sequence_start>=10,kind+" sequence captured in both actual viewports")
 		attack_sequences.append({"kind":kind,"samples":samples,"recovery":recovery})
 		clear_enemies()
 		await frames(2)
@@ -150,7 +180,7 @@ func _run() -> void:
 	if file==null:
 		check(false,"encounter manifest could not be written")
 	else:
-		file.store_string(JSON.stringify({"samples":encounter_samples,"attack_sequences":attack_sequences,"seed":812,"limits":"One staged enemy per encounter; ambient spawns suppressed; actual actor AI, collisions and attacks; no FPS or temporal visual acceptance."},"",true,true))
+		file.store_string(JSON.stringify({"samples":encounter_samples,"attack_sequences":attack_sequences,"sequence_frames":sequence_frames,"seed":812,"limits":"One staged enemy per encounter; ambient spawns suppressed; actual actor AI, collisions and attacks; no FPS or temporal visual acceptance."},"",true,true))
 		file.close()
 		check(encounter_samples.size()==16,"all four encounters recorded pursuit, windup, midwindup and impact")
 	close_view.free()
