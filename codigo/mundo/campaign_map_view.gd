@@ -176,6 +176,32 @@ func map_to_world(point: Vector2) -> Vector2:
 		delta = delta.rotated(-heading)
 	return delta + (Vector2(player_position.x, player_position.z) if minimap else map_center)
 
+## Presentation only: project the selected mark into the minimap, without
+## querying unexplored geometry. An off-screen mark hugs the inner border.
+func get_minimap_destination_marker() -> Dictionary:
+	if not minimap or not has_physical_map or model == null or model.layout == null or not model.has_active_destination():
+		return {}
+	var target: Vector2 = world_to_map(model.waypoints[model.active_destination])
+	if not target.is_finite():
+		return {}
+	var safe: Rect2 = map_content_rect.grow(-10.0)
+	var center: Vector2 = safe.get_center()
+	var delta: Vector2 = target - center
+	var half: Vector2 = safe.size * 0.5
+	var ratio: float = maxf(absf(delta.x) / half.x, absf(delta.y) / half.y)
+	if ratio <= 1.0:
+		return {"position": target, "offscreen": false, "direction": Vector2.ZERO}
+	return {"position": center + delta / ratio, "offscreen": true, "direction": delta.normalized()}
+
+func _draw_destination_arrow(marker: Dictionary) -> void:
+	var at: Vector2 = marker.position
+	var forward: Vector2 = marker.direction
+	var side: Vector2 = forward.orthogonal()
+	var shape := PackedVector2Array([at + forward * 5.0, at - forward * 5.0 + side * 4.0, at - forward * 2.0, at - forward * 5.0 - side * 4.0])
+	_canvas.draw_colored_polygon(shape, GOLD)
+	shape.append(shape[0])
+	_canvas.draw_polyline(shape, Color("13221f"), 1.0, true)
+
 func _gui_input(event: InputEvent) -> void:
 	if minimap or not has_physical_map or not is_visible_in_tree():
 		return
@@ -329,13 +355,17 @@ func _draw_cartography() -> void:
 				_text(_canvas, label_rect.position + Vector2(0, 9), str(poi.title), color, 9, label_rect.size.x)
 			else:
 				_handwriting.draw_label(_canvas, str(poi.title), label_rect.position, 7.5, color)
-	for point: Vector2 in model.waypoints:
-		_waypoint_icon(_canvas, world_to_map(point)) # Identical icons, no numbers/names.
+	var edge_marker: Dictionary = get_minimap_destination_marker()
+	for i: int in range(model.waypoints.size()):
+		if i == model.active_destination and edge_marker.get("offscreen", false):
+			continue
+		_waypoint_icon(_canvas, world_to_map(model.waypoints[i])) # Identical icons, no numbers/names.
 	if model.has_active_destination():
 		var target: Vector2 = world_to_map(model.waypoints[model.active_destination])
 		var destination_ink: Color = GOLD if minimap else Color("a34e2d")
-		_canvas.draw_arc(target, 5, 0, TAU, 16, destination_ink, 2.0, true)
-		_canvas.draw_circle(target, 1.3, destination_ink)
+		if not edge_marker.get("offscreen", false):
+			_canvas.draw_arc(target, 5, 0, TAU, 16, destination_ink, 2.0, true)
+			_canvas.draw_circle(target, 1.3, destination_ink)
 	if replacement_pending:
 		for i: int in range(model.waypoints.size()):
 			var mark: Vector2 = world_to_map(model.waypoints[i])
@@ -352,6 +382,9 @@ func _draw_cartography() -> void:
 	_canvas.draw_polyline(PackedVector2Array([tip - forward.normalized().rotated(-0.65) * 4, tip, tip - forward.normalized().rotated(0.65) * 4]), PLAYER, 1.5)
 	if _controller_active and not replacement_pending:
 		_canvas.draw_arc(_controller_cursor, 9.0, 0, TAU, 24, Color("386882"), 1.5, true)
+	# Last pass keeps the direction visible above recorded geometry.
+	if edge_marker.get("offscreen", false):
+		_draw_destination_arrow(edge_marker)
 	_canvas.draw_set_transform(Vector2.ZERO)
 
 ## Fit known-place names inside both viewports, even at the minimap edges.

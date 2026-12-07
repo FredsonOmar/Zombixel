@@ -104,6 +104,7 @@ func run() -> void:
 	check(hud.craft_map_button.disabled, "dead survivor cannot craft")
 	world.session.permadead = false
 	_test_carried_map(hud, world, changes)
+	_test_minimap_edge_marker(world.campaign.layout)
 	await _test_compass(hud, world)
 	hud.queue_free()
 	world.queue_free()
@@ -149,6 +150,43 @@ func _test_new_item_scrolls(hud) -> void:
 	for pair: Array in [["paper", "Papel"], ["pencil", "Lápis"], ["pen", "Caneta"], ["map", "Mapa"]]:
 		check(hud.inventory_counts[pair[0]].text.begins_with(pair[1]) and hud.stock_counts[pair[0]].text.begins_with(pair[1]), "new resource displays localized name in both lists: " + pair[0])
 	hud.show_tab("craft")
+
+func _test_minimap_edge_marker(layout: RefCounted) -> void:
+	var model = load("res://codigo/mundo/campaign_map.gd").new()
+	model.configure(layout)
+	var view = load("res://codigo/mundo/campaign_map_view.gd").new()
+	view.minimap = true
+	view.model = model
+	root.add_child(view)
+	check(view.get_minimap_destination_marker().is_empty(), "no active destination produces no minimap marker")
+	var safe: Rect2 = view.map_content_rect.grow(-10.0)
+	for direction: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN, Vector2(1, 1).normalized(), Vector2(-2, -1).normalized()]:
+		model.add_waypoint(direction * 100.0)
+		var marker: Dictionary = view.get_minimap_destination_marker()
+		var at: Vector2 = marker.get("position", Vector2.ZERO)
+		var offset: Vector2 = at - safe.get_center()
+		var on_edge: bool = is_equal_approx(absf(offset.x), safe.size.x / 2.0) or is_equal_approx(absf(offset.y), safe.size.y / 2.0)
+		check(marker.get("offscreen", false) and on_edge and safe.grow(0.01).has_point(at) and offset.normalized().is_equal_approx(direction) and marker.get("direction", Vector2.ZERO).is_equal_approx(direction), "distant minimap destination points along exact bearing at safe border " + str(direction))
+	model.replace_waypoint(model.active_destination, Vector2(100, 0))
+	model.minimap_rotates = true
+	view.heading = PI / 2.0
+	var rotated: Dictionary = view.get_minimap_destination_marker()
+	check(rotated.get("direction", Vector2.ZERO).is_equal_approx(Vector2.DOWN), "edge arrow uses same rotation as minimap geometry")
+	view.player_position = Vector3(95, 0, 0)
+	var near: Dictionary = view.get_minimap_destination_marker()
+	check(not near.is_empty() and not near.get("offscreen", true) and near.get("position", Vector2.ZERO).is_equal_approx(view.world_to_map(Vector2(100, 0))), "approaching a target restores its exact local marker")
+	view.player_position = Vector3(100, 0, 0)
+	check(view.get_minimap_destination_marker().get("position", Vector2.ZERO).is_equal_approx(view.map_content_rect.get_center()), "reaching destination keeps finite centered marker")
+	view.has_physical_map = false
+	check(view.get_minimap_destination_marker().is_empty(), "no carried paper map suppresses edge marker")
+	view.has_physical_map = true
+	view.minimap = false
+	check(view.get_minimap_destination_marker().is_empty(), "paper map retains original full-map marker behavior")
+	view.minimap = true
+	model.set_active_destination(-1)
+	check(view.get_minimap_destination_marker().is_empty() and model.waypoints.size() == 6, "clearing active destination hides arrow without removing saved marks")
+	check(model.visited.is_empty() and model.discovered.is_empty() and model.rooms.is_empty() and model.observations.is_empty(), "minimap projections never reveal world knowledge")
+	view.free()
 
 func _test_compass(hud, world) -> void:
 	check(hud.get("compass") is Control, "HUD exposes a real directional compass Control")
