@@ -4,6 +4,8 @@ extends "res://codigo/jogador/voxel_survivor_visual.gd"
 var infected_kind := "walker"
 var appearance_variant := 0
 var outfit_variant := 0
+var jaw: Node3D
+var lod_previous_alert := ""
 const OUTFITS := ["utility_jacket","work_shirt","hoodie","vest"]
 var enemy_initialized := false
 var collapse_progress := 0.0
@@ -54,14 +56,17 @@ func _ready() -> void:
 	var hair := Color(["#393832","#51473f","#292e30"][appearance_variant])
 	var eyes := Color("#c2bdb0")
 	var face_boxes := [
-		_raw_box(Vector3(0,0.15,0),Vector3(0.32,0.285,0.28),flesh,"skin",0.03),
-		_raw_box(Vector3(0,0.06,0.025),Vector3(0.255,0.09,0.24),shade,"skin"),
+		_raw_box(Vector3(0,0.19,0),Vector3(0.32,0.205,0.28),flesh,"skin",0.03),
+		_raw_box(Vector3(0,0.080,-0.050),Vector3(0.23,0.065,0.14),shade,"skin"),
+		_raw_box(Vector3(0,0.088,0.105),Vector3(0.17,0.035,0.075),Color("#38332f"),"skin"),
 		_raw_box(Vector3(-0.078,0.144,0.137),Vector3(0.105,0.10,0.035),shade,"skin"),
 		_raw_box(Vector3(0.078,0.144,0.137),Vector3(0.105,0.10,0.035),pale,"skin"),
 		_raw_box(Vector3(-0.077,0.185,0.158),Vector3(0.045,0.025,0.012),eyes,"skin"),
 		_raw_box(Vector3(0.077,0.175,0.158),Vector3(0.045,0.025,0.012),eyes,"skin"),
 		_raw_box(Vector3(0,0.125,0.166),Vector3(0.045,0.064,0.037),flesh,"skin"),
-		_raw_box(Vector3(0.015,0.071,0.147),Vector3(0.085,0.022,0.018),Color("#514b43"),"skin"),
+		_raw_box(Vector3(-0.077,0.208,0.150),Vector3(0.067,0.016,0.026),shade,"skin"),
+		_raw_box(Vector3(0.077,0.198,0.150),Vector3(0.067,0.016,0.026),shade,"skin"),
+		_raw_box(Vector3(0,0.095,0.146),Vector3(0.107,0.014,0.018),Color("#b3ad92"),"skin"),
 		_raw_box(Vector3(-0.164,0.13,0),Vector3(0.038,0.082,0.09),shade,"skin"),
 		_raw_box(Vector3(0.164,0.13,0),Vector3(0.038,0.082,0.09),shade,"skin")]
 	match appearance_variant:
@@ -73,8 +78,7 @@ func _ready() -> void:
 		1:
 			# Close-cropped scalp, broader jaw and beard stubble.
 			face_boxes.append_array([
-				_raw_box(Vector3(0,0.285,-0.025),Vector3(0.31,0.026,0.24),hair.lightened(0.12),"skin"),
-				_raw_box(Vector3(0,0.055,0.12),Vector3(0.22,0.072,0.09),hair.lightened(0.16),"skin")])
+				_raw_box(Vector3(0,0.285,-0.025),Vector3(0.31,0.026,0.24),hair.lightened(0.12),"skin")])
 			head.scale *= Vector3(1.05,0.97,1.02)
 		2:
 			# Uneven longer hair silhouette, not a recolored copy.
@@ -84,6 +88,15 @@ func _ready() -> void:
 				_raw_box(Vector3(0.10,0.22,-0.135),Vector3(0.16,0.17,0.07),hair,"cloth")])
 			head.scale *= Vector3(0.95,1.04,0.98)
 	_part(head,"InfectedFace",face_boxes)
+	# Hinge near the rear of the jaw; positive X rotation lowers the chin.
+	jaw = _joint(head,"JawPivot",Vector3(0,0.087,-0.045))
+	var jaw_boxes := [
+		_raw_box(Vector3(0,-0.044,0.07),Vector3(0.255,0.076,0.235),shade,"skin",0.018),
+		_raw_box(Vector3(0,-0.012,0.171),Vector3(0.17,0.024,0.032),flesh,"skin"),
+		_raw_box(Vector3(0,0.003,0.160),Vector3(0.105,0.012,0.018),Color("#a9a389"),"skin")]
+	if appearance_variant==1:
+		jaw_boxes.append(_raw_box(Vector3(0,-0.043,0.165),Vector3(0.22,0.046,0.045),hair.lightened(0.16),"skin"))
+	_part(jaw,"Jaw",jaw_boxes)
 	match infected_kind:
 		"runner":
 			scale = Vector3(0.90,1.04,0.92)
@@ -204,7 +217,7 @@ func _part(parent: Node3D,label: String,boxes: Array) -> void:
 			_box(Vector3(0,0,0),Vector3(0.112,0.085,0.13),JACKET_DARK),
 			_box(Vector3(0,-0.04,0),Vector3(0.115,0.04,0.135),JACKET_LIGHT)]
 	boxes = _distress_clothing(parent,label,boxes)
-	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Mutation","Claws"]:
+	if label in ["BeltAndHips","Jacket","Thigh","Shin","Boot","Sleeve","Forearm","Glove","InfectedFace","Jaw","Mutation","Claws"]:
 		var worn: Array = []
 		for source: Array in boxes:
 			var spec := source.duplicate()
@@ -294,7 +307,9 @@ func _physics_process(delta: float) -> void:
 	# Hit feedback is never throttled, including off-screen damage and death.
 	set_hit_flash(sprite.modulate.r>0.95 and sprite.modulate.g<0.7)
 	var tier := _camera_animation_lod(get_viewport().get_camera_3d())
-	var changed := not lod_started or tier!=animation_lod or state!=lod_previous_state or downed!=lod_previous_downed
+	var alert: String = actor.alert_state
+	var changed := not lod_started or tier!=animation_lod or state!=lod_previous_state or downed!=lod_previous_downed or alert!=lod_previous_alert
+	lod_previous_alert = alert
 	lod_started = true
 	animation_lod = tier
 	lod_previous_state = state
@@ -308,7 +323,7 @@ func _physics_process(delta: float) -> void:
 		return
 	var pose_delta := lod_elapsed
 	lod_elapsed = 0.0
-	apply_infected_pose(state,phase,yaw,pose_delta,downed)
+	apply_infected_pose(state,phase,yaw,pose_delta,downed,alert)
 	if tier==0:
 		_update_infected_contact(pose_delta,state,downed)
 	else:
@@ -494,7 +509,7 @@ func _stride(cycle: float,stance: float) -> Vector2:
 	var recovery := (p-stance)/(1.0-stance)
 	return Vector2(cos(PI*recovery),sin(PI*recovery))
 
-func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false) -> void:
+func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle") -> void:
 	var attacking := state == "attack" and not downed
 	# Faster response during the strike keeps the silhouette close to the hit timer.
 	var blend := 1.0 if not enemy_initialized else 1.0-exp(-maxf(delta,0.0)*(28.0 if attacking else 13.0))
@@ -550,7 +565,30 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var weight_shift := sway*sway_scale*(1.0-collapse)
 	var inertial := inertia_angles*(1.0-collapse) if not downed and state not in ["attack","hurt"] else Vector3.ZERO
 	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift)+inertial,blend)
-	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)-inertial*0.55,blend)
+	var expression := Vector3.ZERO
+	var opening := 0.04+0.035*float(appearance_variant)+0.025*(0.5+0.5*sin(t))
+	match alert:
+		"investigate":
+			expression = Vector3(-0.045,0.12*sin(t),lead*0.065)
+			opening += 0.055
+		"confirm":
+			expression = Vector3(-0.13,0,lead*0.12)
+			opening += 0.17
+		"chase":
+			expression = Vector3(0.09,0,-0.06)
+			opening += 0.16+0.045*(0.5+0.5*sin(t))
+	if attacking:
+		expression = Vector3(-0.10*windup+0.12*strike,0,0)
+		opening = 0.08+0.32*windup+0.55*strike
+	elif state=="hurt":
+		expression = Vector3(-0.09*recoil,0,0)
+		opening = 0.07+0.23*recoil
+	if downed or collapse_progress>0.0:
+		expression *= 1.0-collapse
+		opening = lerpf(opening,0.10,collapse)
+	var jaw_limit := 0.72 if special else 0.62
+	jaw.rotation.x = lerpf(jaw.rotation.x,clampf(opening,0.0,jaw_limit),blend)
+	head.rotation = head.rotation.lerp(Vector3(lerpf(-0.87 if crawler else -lean*0.35,-0.12,collapse)-attack_lean*0.4-gait_pitch*0.65,0.08*stagger-twist*0.6-weight_shift*0.35,0.09+0.04*stagger-weight_shift*0.6)+expression-inertial*0.55,blend)
 	for i in range(2):
 		var side := -1.0 if i==0 else 1.0
 		var limping := infected_kind == "walker" and side == lead

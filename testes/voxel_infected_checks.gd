@@ -59,7 +59,7 @@ func _run() -> void:
 		var rig = enemy.voxel_visual
 		check(rig != null and rig.visible and not enemy.sprite.visible,kind+" campaign model replaces sprite")
 		check(rig.infected_kind==kind and not rig.torso.has_node("Harness") and not rig.torso.has_node("PackPivot") and not rig.head.has_node("FaceAndCap"),kind+" has distinct civilian geometry")
-		check(rig.enemy_meshes.size()==(19 if kind=="special" else 15),kind+" expected mesh count")
+		check(rig.enemy_meshes.size()==(20 if kind=="special" else 16),kind+" expected mesh count")
 		check(enemy.get_node("AwarenessFeedback")==enemy.status,kind+" existing gameplay feedback retained")
 		rig.apply_infected_pose("walk",0.25,0.0,1.0)
 		check(absf(rig.shoulders[0].rotation.x-rig.shoulders[1].rotation.x)>0.08,kind+" asymmetric arms")
@@ -425,7 +425,7 @@ func _run() -> void:
 			for surface in range(jacket.mesh.get_surface_count()):
 				geometry.append(jacket.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX])
 			shapes[hash(geometry)] = true
-			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(19 if kind=="special" else 15)
+			mesh_budget_ok = mesh_budget_ok and rig.enemy_meshes.size()==(20 if kind=="special" else 16)
 			for sample in range(12):
 				rig.apply_infected_pose("walk",float(sample)/12.0,0.0,1.0)
 				contact_ok = contact_ok and absf(lowest_mesh(rig))<0.012
@@ -519,6 +519,38 @@ func _run() -> void:
 					if v.z< -0.129 and absf(v.y-0.168)<0.006 and v.x< -0.025:
 						repair = true
 		check(repair,kind+" raised repair stitches integrated into jacket mesh")
-		check(model.enemy_meshes.size()==(19 if kind=="special" else 15),kind+" damaged clothing preserves mesh node count")
+		check(model.enemy_meshes.size()==(20 if kind=="special" else 16),kind+" damaged clothing preserves mesh node count")
+	# Exercise actual face geometry and replicated alert state.
+	for kind: String in kinds:
+		var enemy := make_enemy(group,kind,"expression-"+kind)
+		var model = enemy.voxel_visual
+		var remote := make_enemy(group,kind,"expression-"+kind)
+		var mouth: MeshInstance3D = model.jaw.get_node("Jaw")
+		check(model.jaw.get_parent()==model.head and model.enemy_meshes.has(mouth),"jaw is articulated and included in hit feedback: "+kind)
+		model.apply_infected_pose("idle",0.25,0.0,1.0)
+		var idle_angle: float = model.jaw.rotation.x
+		var idle_head: Vector3 = model.head.rotation
+		var chin: Vector3 = model.head.to_local(model.jaw.to_global(Vector3(0,-0.044,0.17)))
+		model.apply_infected_pose("idle",0.25,0.0,1.0,false,"confirm")
+		check(model.jaw.rotation.x>idle_angle+0.15 and model.head.rotation.distance_to(idle_head)>0.1,kind+" alert visibly raises head and opens mouth")
+		model.apply_infected_pose("walk",0.25,0.0,1.0,false,"chase")
+		var chase: float = model.jaw.rotation.x
+		check(chase>idle_angle+0.1,kind+" chase sustains open mouth")
+		var impact: float = 1.0-0.12/float(model.ATTACK_DURATION[kind])
+		model.apply_infected_pose("attack",impact,0.0,1.0,false,"chase")
+		var open_chin: Vector3 = model.head.to_local(model.jaw.to_global(Vector3(0,-0.044,0.17)))
+		check(model.jaw.rotation.x>chase+0.2 and open_chin.y<chin.y-0.06,kind+" impact rotates actual jaw and lowers chin")
+		model.apply_infected_pose("attack",1.0,0.0,1.0,false,"chase")
+		check(model.jaw.rotation.x<0.10,kind+" attack recovery closes jaw")
+		model.apply_infected_pose("hurt",0.18,0.0,1.0,true,"chase")
+		check(absf(model.jaw.rotation.x-0.1)<0.001 and absf(lowest_mesh(model)-0.003)<0.008,kind+" collapse relaxes jaw and remains grounded")
+		enemy.alert_state = "confirm"
+		enemy.sprite.play("idle_south")
+		enemy.sprite.set_frame_and_progress(0,0.0)
+		Codec.apply_enemy_snapshot(remote,Codec.enemy_snapshot(enemy))
+		model.apply_infected_pose("idle",0.0,0.0,1.0)
+		model._physics_process(1.0)
+		remote.voxel_visual._physics_process(1.0)
+		check(remote.voxel_visual.lod_previous_alert=="confirm" and absf(remote.voxel_visual.jaw.rotation.x-model.jaw.rotation.x)<0.001,kind+" snapshot reproduces expression")
 	print("INFECTED RESULT ",JSON.stringify({"checks":checks,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)
