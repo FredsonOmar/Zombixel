@@ -35,29 +35,37 @@ func advance(dt: float,samples: Array[Dictionary]) -> void:
 			continue
 		seen[id]=true
 		var prev: Dictionary=tracks.get(id,{"foot":foot,"distance":0.0,"left":false})
-		var travel:=Vector2(foot.x-prev.foot.x,foot.z-prev.foot.z)
+		var last: Vector3=prev.foot
+		var travel:=Vector2(foot.x-last.x,foot.z-last.z)
 		prev.foot=foot
-		if travel.length()>1.0 or absf(velocity.y)>2.0:
+		var length_m:=travel.length()
+		if length_m>1.0 or absf(velocity.y)>2.0:
 			prev.distance=0.0
-		elif Vector2(velocity.x,velocity.z).length()>0.2:
-			prev.distance+=travel.length()
-			if prev.distance>=0.48:
-				prev.distance=fmod(prev.distance,0.48)
+		elif Vector2(velocity.x,velocity.z).length()>0.2 and length_m>0.000001:
+			# Locate every stride crossing along the actual capsule segment.
+			# A long but valid sample may cross more than one stride.
+			var crossed:=0.48-float(prev.distance)
+			var heading:=Vector2(velocity.x,velocity.z).normalized()
+			while crossed<=length_m+0.000001:
+				var fraction:=clampf(crossed/length_m,0.0,1.0)
 				prev.left=not prev.left
-				var heading:=Vector2(velocity.x,velocity.z).normalized()
 				var side:=Vector2(-heading.y,heading.x)*(0.11 if prev.left else -0.11)
-				var point:=foot+Vector3(side.x,0,side.y)
+				var point:=last.lerp(foot,fraction)+Vector3(side.x,0,side.y)
 				var contact: Dictionary=grid.sample_contact(point)
+				var elapsed:=dt*(1.0-fraction)
 				if not contact.is_empty() and grid.resident.has(grid.layout.chunk_key(Vector2(point.x,point.z))):
-					if contact.depth>=0.008:
-						_emit(point,heading,contact,true,Vector2(velocity.x,velocity.z).length())
-					elif contact.mud>0.35:
-						_emit(point,heading,contact,false,0.0)
+					if contact.depth>=0.008 and elapsed<1.35:
+						_emit(point,heading,contact,true,Vector2(velocity.x,velocity.z).length(),elapsed)
+					elif contact.depth<0.008 and contact.mud>0.35 and elapsed<45.0:
+						_emit(point,heading,contact,false,0.0,elapsed)
+				crossed+=0.48
+			prev.distance=clampf(length_m-crossed+0.48,0.0,0.48)
+
 		tracks[id]=prev
 	for id in tracks.keys():
 		if not seen.has(id): tracks.erase(id)
 
-func _emit(point: Vector3,heading: Vector2,s: Dictionary,splash: bool,speed: float) -> void:
+func _emit(point: Vector3,heading: Vector2,s: Dictionary,splash: bool,speed: float,elapsed: float=0.0) -> void:
 	if effects.size()>=LIMIT:
 		effects[0].node.free()
 		effects.remove_at(0)
@@ -99,7 +107,8 @@ func _emit(point: Vector3,heading: Vector2,s: Dictionary,splash: bool,speed: flo
 	add_child(n)
 	n.position=Vector3(point.x-grid.origin.x,(s.surface if splash else s.ground)+0.014,point.z-grid.origin.y)
 	if not splash: n.rotation.y=atan2(heading.x,heading.y)
-	effects.append({"node":n,"age":0.0,"life":1.35 if splash else 45.0,"key":grid.layout.chunk_key(Vector2(point.x,point.z)),"splash":splash,"heading":heading,"speed":speed,"depth":s.depth,"strength":strength,"walls":reflection_faces(Vector2(n.position.x,n.position.z)) if splash else PackedVector4Array()})
+	mat.set_shader_parameter("age",elapsed/(1.35 if splash else 45.0))
+	effects.append({"node":n,"age":elapsed,"life":1.35 if splash else 45.0,"key":grid.layout.chunk_key(Vector2(point.x,point.z)),"splash":splash,"heading":heading,"speed":speed,"depth":s.depth,"strength":strength,"walls":reflection_faces(Vector2(n.position.x,n.position.z)) if splash else PackedVector4Array()})
 	emitted+=1
 
 func prune() -> void:
