@@ -227,6 +227,7 @@ func attack_pressed() -> void:
 		if _pay("attack"):
 			swing_target = counter_target
 			counter_remaining = 0.0
+			counter_target = null
 			_start_swing("counter")
 		return
 	var downed = _target()
@@ -409,6 +410,9 @@ func tick(delta: float) -> void:
 	if melee_cooldown <= 0.0:
 		heavy_recovery = false
 	counter_remaining = maxf(0.0, counter_remaining - delta)
+	if counter_remaining <= 0.0 or not is_instance_valid(counter_target) or not counter_target.active or not counter_target in world.enemies:
+		counter_remaining = 0.0
+		counter_target = null
 	dodge_remaining = maxf(0.0, dodge_remaining - delta)
 	dodge_elapsed += delta
 	if mode == "charge":
@@ -584,10 +588,14 @@ func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
 		return false
 	if dodge_remaining <= 0.0:
 		return false
-	if dodge_elapsed <= 0.14 and world.session.has_skill("combat_counter"):
-		counter_remaining = 0.85
-		counter_target = enemy
-		world._show_notice("Esquiva perfeita • [Espaço] Contra-atacar")
+	if dodge_elapsed <= 0.14 and world.session.has_skill("combat_counter") and is_instance_valid(enemy) and enemy.active and enemy in world.enemies:
+		# The first avoided attacker owns this window; a crowd cannot extend it.
+		if counter_remaining <= 0.0:
+			counter_remaining = 0.85
+			counter_target = enemy
+			world._show_notice("Esquiva perfeita • [Espaço] Contra-atacar")
+	else:
+		_feedback("Esquiva • Ataque evitado")
 	return true
 
 func push() -> void:
@@ -639,6 +647,10 @@ func interrupt() -> void:
 	charge_elapsed = 0.0
 	swing_target = null
 	counter_remaining = 0.0
+	counter_target = null
+	dodge_remaining = 0.0
+	dodge_direction = Vector3.ZERO
+	dodge_elapsed = 0.0
 	reload_remaining = 0.0
 	reload_weapon_id = ""
 	melee_weapon_id = ""
@@ -656,8 +668,16 @@ func prompt() -> String:
 		"struggle": return "Disputa • pressione [E] repetidamente (%d/5)" % struggle_presses
 	if reload_remaining > 0.0:
 		return "Recarregando • %.1fs • vulnerável" % reload_remaining
-	if counter_remaining > 0.0:
-		return "[Espaço] Contra-atacar • janela breve"
+	if dodge_remaining > 0.0:
+		if counter_remaining > 0.0:
+			return "Esquiva perfeita • prepare o contra-ataque"
+		return feedback_text if feedback_remaining > 0.0 else "Esquivando"
+	if counter_remaining > 0.0 and is_instance_valid(counter_target) and counter_target.active and counter_target in world.enemies:
+		if not world.session.has_weapon("melee"):
+			return "Contra-ataque indisponível • sem arma corpo a corpo"
+		if melee_cooldown > 0.0:
+			return "Recuperando esquiva"
+		return "[Espaço] Contra-atacar • janela breve" if _can_counter(counter_target) else "Contra-ataque • aproxime-se e mire no atacante"
 	if swing_pending:
 		return "Golpe pesado • preparando impacto" if swing_kind == "heavy" else "Golpe • preparando impacto"
 	if heavy_recovery:

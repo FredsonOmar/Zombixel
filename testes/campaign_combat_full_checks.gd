@@ -1426,3 +1426,58 @@ func resource_feedback_checks() -> void:
 	game.combat.reload()
 	check(game.combat.feedback_remaining == 0.0 and game.combat.magazine == 3, "replica cannot generate resource feedback or transfer rounds")
 	game.authoritative = true
+	defense_window_checks()
+
+func defense_window_checks() -> void:
+	game.session = SessionFixture.new()
+	game.session.skills = {"combat_counter": true}
+	game.combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.velocity = Vector3.ZERO
+	var first = enemy(Vector3(1.0, 0, 0))
+	var second = enemy(Vector3(0, 0, 1.0))
+	game.combat.dodge()
+	check(game.combat.prompt().contains("Esquivando") and game.combat.dodge_direction == Vector3.LEFT, "dodge announces movement and keeps backward fallback")
+	check(game.combat.receive_attack(first, 12) and game.combat.prompt().contains("prepare o contra-ataque"), "perfect dodge announces preparation before attack is available")
+	game.combat.tick(0.08)
+	var remaining: float = game.combat.counter_remaining
+	check(game.combat.receive_attack(second, 12) and game.combat.counter_target == first and is_equal_approx(game.combat.counter_remaining, remaining), "second avoided attacker cannot steal or extend counter window")
+	game.combat.tick(0.1)
+	check(game.combat.receive_attack(second, 12) and game.combat.counter_target == first, "late dodge still avoids damage without changing counter owner")
+	game.combat.tick(0.13)
+	check(game.combat.prompt().contains("[Espaço] Contra-atacar"), "counter becomes available after dodge recovery")
+	game.player.aim_direction = Vector3.LEFT
+	check(game.combat.prompt().contains("mire no atacante"), "counter prompt explains facing requirement")
+	game.player.aim_direction = Vector3.RIGHT
+	game.combat.attack_pressed()
+	check(game.combat.swing_kind == "counter" and game.combat.swing_target == first and game.combat.counter_target == null, "counter transfers first attacker into committed swing only once")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.dodge()
+	game.combat.receive_attack(first, 12)
+	game.combat.interrupt()
+	check(game.combat.dodge_remaining == 0.0 and game.combat.dodge_direction == Vector3.ZERO and not game.combat.receive_attack(first, 12) and game.combat.counter_target == null, "interrupt removes dodge protection and counter ownership immediately")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.dodge()
+	game.combat.receive_attack(first, 12)
+	game.combat.tick(1.0)
+	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0 and not game.combat.receive_attack(first, 12), "expired window releases target and protection")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.dodge()
+	game.combat.receive_attack(first, 12)
+	game.enemies.erase(first)
+	game.combat.tick(0.3)
+	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0, "removed attacker invalidates uncommitted counter")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills = {}
+	game.combat.dodge()
+	check(game.combat.receive_attack(second, 12) and game.combat.counter_remaining == 0.0 and game.combat.prompt().contains("Ataque evitado"), "untrained dodge gives avoidance feedback without counter perk")
+	game.combat.reset()
+	game.authoritative = false
+	game.combat.dodge()
+	check(not game.combat.receive_attack(second, 12) and game.combat.dodge_remaining == 0.0, "replica cannot create dodge protection")
+	game.authoritative = true
