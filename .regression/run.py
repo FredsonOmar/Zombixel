@@ -276,6 +276,73 @@ def comparar_desempenho(base, atual, percentual=20.0, minimo_segundos=1.0):
     return resultado
 
 
+def comparar_eficiencia(base, atual):
+    """Compara custo total observado entre modos, sem atribuir causalidade."""
+    def medir(rel):
+        if consolidar_qualidade(rel)["resultado"] != "aprovado":
+            raise ValueError("Eficiencia exige duas rodadas finais aprovadas")
+        git = rel.get("git") or {}
+        if (not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", str(git.get("commit")))
+                or git.get("sujo") is not False or git.get("sparse") is not False
+                or git.get("estavel") is not True):
+            raise ValueError("Revisao Git nao atestada ou checkout parcial")
+        if not isinstance(rel.get("execucao"), str) or not rel["execucao"]:
+            raise ValueError("Identificador de execucao ausente")
+        if not isinstance(rel.get("godot"), str) or not rel["godot"] or not re.match(r"^4\.\d+", str(rel.get("motor_versao"))):
+            raise ValueError("Motor Godot nao identificado")
+        modo, jobs, _ = modo_execucao(rel)
+        if (type(jobs) is not int or not 1 <= jobs <= 4
+                or modo not in ("sequencial", "copia_por_suite")
+                or (modo == "sequencial" and jobs != 1)):
+            raise ValueError("Modo de execucao invalido")
+        campos = ("nome", "script", "motor", "argumentos", "protocolo", "grafico", "tipo", "verificacoes")
+        identidades = []
+        for suite in rel["suites"]:
+            if (any(k not in suite for k in campos) or suite["motor"] != "godot"
+                    or suite["grafico"] is not False or suite.get("timeout") is not False
+                    or len(suite.get("tentativas", [])) > 1
+                    or not tempo_valido(suite.get("segundos")) or suite["segundos"] <= 0):
+                raise ValueError("Suite sem medicao headless aprovada e comparavel")
+            identidades.append([suite[k] for k in campos])
+        imp = rel.get("importacao") or {}
+        copia = rel.get("copia") or {}
+        quantidade = len(identidades) if modo == "copia_por_suite" else 1
+        if (imp.get("status") != "aprovado" or imp.get("timeout") is not False
+                or copia.get("status") != "aprovado"
+                or (modo == "copia_por_suite" and (imp.get("modo") != "por_suite"
+                    or type(imp.get("importacoes")) is not int or imp["importacoes"] != quantidade))
+                or (modo == "sequencial" and imp.get("modo") == "por_suite")):
+            raise ValueError("Copia ou importacao incompleta ou incompativel")
+        tempos = {"parede": rel.get("segundos_rodada"), "copia": rel.get("segundos_copia"),
+                  "importacao": imp.get("segundos"), "suites": sum(s["segundos"] for s in rel["suites"])}
+        if any(not tempo_valido(v) for v in tempos.values()) or tempos["parede"] <= 0:
+            raise ValueError("Tempos de execucao ausentes ou invalidos")
+        return identidades, quantidade, tempos
+    ids_a, imports_a, a = medir(base)
+    ids_b, imports_b, b = medir(atual)
+    if (base["execucao"] == atual["execucao"] or base["git"]["commit"] != atual["git"]["commit"]
+            or Path(base["projeto"]).resolve() != Path(atual["projeto"]).resolve()
+            or Path(base["godot"]).resolve() != Path(atual["godot"]).resolve()
+            or base["motor_versao"] != atual["motor_versao"]
+            or base["escopo"] != atual["escopo"] or base["suites_descobertas"] != atual["suites_descobertas"]
+            or ids_a != ids_b):
+        raise ValueError("Execucoes, revisao, motor ou plano de suites incompativeis")
+    if modo_execucao(base)[0] == modo_execucao(atual)[0] == "sequencial":
+        raise ValueError("Comparacao de paralelismo exige ao menos uma rodada paralela")
+    def diferenca(chave):
+        delta = b[chave] - a[chave]
+        return {"segundos_base": a[chave], "segundos_atual": b[chave],
+                "delta_segundos": round(delta, 3),
+                "variacao_percentual": round(100 * delta / a[chave], 2) if a[chave] else None}
+    return {"execucao_base": base["execucao"], "execucao_atual": atual["execucao"],
+            "commit": base["git"]["commit"], "suites_comparadas": len(ids_a),
+            "observacional": True,
+            "paralelismo_base": base.get("paralelismo"), "paralelismo_atual": atual.get("paralelismo"),
+            "tempo_parede": {**diferenca("parede"), "aceleracao": round(a["parede"] / b["parede"], 4)},
+            "copia": diferenca("copia"), "suites": diferenca("suites"),
+            "importacao": {**diferenca("importacao"), "quantidade_base": imports_a, "quantidade_atual": imports_b}}
+
+
 def git_leitura(raiz, *argumentos):
     """Git somente leitura, sem atualização opcional do índice."""
     saida = subprocess.run(["git", "--no-optional-locks", "-C", str(raiz), *argumentos],
@@ -454,7 +521,8 @@ def consolidar_qualidade(atual, base=None, percentual=20.0, minimo_segundos=1.0)
         ressalvas.append("sem_gameplay_aprovado")
     comparacoes = {}
     for chave, comparar in (("revisoes", comparar_revisoes),
-                             ("desempenho", lambda a, b: comparar_desempenho(a, b, percentual, minimo_segundos))):
+                             ("desempenho", lambda a, b: comparar_desempenho(a, b, percentual, minimo_segundos)),
+                             ("eficiencia", comparar_eficiencia)):
         if base is None:
             comparacoes[chave] = {"status": "sem_base"}
             continue

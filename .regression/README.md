@@ -146,6 +146,16 @@ O diagnóstico é recalculado dos lotes, inclusive em relatórios históricos co
 
 Um `jobs_candidato` entre 2 e 3 só é sugerido para experimentar em outra rodada finalizada sem decisões bloqueadas, bloqueios de execução ou amostras ausentes, quando pelo menos duas decisões solicitaram toda a largura configurada e todas foram restringidas. O candidato corresponde à maior largura observada e nunca aumenta o paralelismo solicitado. Decisões da cauda da fila não contam como evidência de restrição repetida. Se apenas um job foi observado nessas condições, a ação é avaliar o modo sequencial, sem sugerir `--adaptive-jobs --jobs 1` (combinação inválida); o isolamento do modo sequencial é diferente. Relatórios parciais têm recomendações provisórias sem candidato numérico. A sugestão não prevê aceleração, nem garante capacidade futura; compare novas medições antes de adotar qualquer alteração.
 
+## Comparação histórica da eficiência do paralelismo
+
+```powershell
+python .regression/run.py --quality-report atual.json --baseline base.json
+```
+
+A seção `comparacoes.eficiencia` compara o tempo de parede total observado, inclusive quando os modos ou as quantidades de jobs diferem. Exige duas execuções distintas, finais e aprovadas, do mesmo worktree, commit limpo e estável (sem sparse checkout), executável e versão Godot, escopo e plano ordenado de suítes headless com identidades e contagens de verificações iguais. Não aceita falhas, timeouts, repetições diagnósticas ou importações incompletas. Pelo menos uma rodada precisa usar cópias por suíte. Relatórios seletivos são aceitos quando satisfazem todos esses critérios.
+
+A aceleração corresponde ao tempo de parede da base dividido pelo atual; um valor maior que 1 indica redução de duração observada. O relatório separa a variação de tempo total das somas de duração de cópias, importações e primeiras tentativas, incluindo a quantidade de importações. Em paralelo, essas somas podem superar o tempo de parede e não representam tempo de CPU. Os modos e decisões registrados são mantidos como contexto. A comparação não modifica relatórios nem executa testes, não substitui o comparador estrito de desempenho por suíte e não atribui causalidade: carga externa, cache do sistema e diferenças de isolamento podem afetar o resultado. Repetir medições em condições semelhantes é necessário para avaliar ganhos sustentados.
+
 ## Aprendizado de memória durante a rodada
 
 No modo `--adaptive-jobs`, mesmo sem `--ram-history`, o executor registra o maior pico válido do processo principal nas importações aprovadas já concluídas. O próximo lote usa o maior entre o piso configurado, o orçamento histórico individual (quando fornecido) e 150% desse pico observado, arredondado para cima em MiB. O piso observado nunca diminui dentro da rodada. Medições de launchers, timeouts, importações reprovadas e dados indisponíveis são ignorados; o pico de uma suíte de gameplay não é generalizado para outras suítes. Nenhum processo em andamento é interrompido por esse ajuste.

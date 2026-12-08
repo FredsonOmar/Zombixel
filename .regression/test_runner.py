@@ -697,6 +697,51 @@ class TesteValidacao(unittest.TestCase):
         self.assertEqual(q["comparacoes"]["desempenho"]["status"], "indisponivel")
         self.assertFalse(runner.consolidar_qualidade({**atual, "git": None})["evidencia_integral"])
 
+    def test_comparacao_eficiencia_separa_tempo_parede_e_custo_importacao(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        suites = [{"nome": n, "tipo": "gameplay", "status": "aprovado", "verificacoes": 10,
+                   "segundos": 20, "script": "tests/"+n+".gd", "argumentos": [], "motor": "godot",
+                   "protocolo": "checks", "grafico": False, "timeout": False} for n in ("a", "b")]
+        base = {"versao": 1, "execucao": "base", "completo": True, "status": "aprovado", "codigo": 0,
+                "escopo": "seletivo", "suites_descobertas": 3, "suites_total": 2,
+                "suites": suites, "problemas": [], "projeto": str(PASTA_ESTADO.resolve()),
+                "godot": "Godot.exe", "motor_versao": "4.7.2.stable",
+                "git": {"commit": "a"*40, "sujo": False, "sparse": False, "estavel": True},
+                "segundos_rodada": 60, "segundos_copia": 2, "copia": {"status": "aprovado"},
+                "importacao": {"status": "aprovado", "segundos": 15, "timeout": False}}
+        atual = {**base, "execucao": "atual", "segundos_rodada": 40, "segundos_copia": 4,
+                 "paralelismo": {"modo": "copia_por_suite", "jobs": 2, "solicitados": 2},
+                 "importacao": {"status": "aprovado", "segundos": 30, "timeout": False,
+                                "modo": "por_suite", "importacoes": 2}}
+        dados = runner.comparar_eficiencia(base, atual)
+        self.assertEqual(dados["tempo_parede"]["delta_segundos"], -20)
+        self.assertEqual(dados["tempo_parede"]["aceleracao"], 1.5)
+        self.assertEqual(dados["tempo_parede"]["variacao_percentual"], -33.33)
+        self.assertEqual(dados["importacao"]["delta_segundos"], 15)
+        self.assertEqual(dados["importacao"]["quantidade_atual"], 2)
+        self.assertEqual(dados["copia"]["delta_segundos"], 2)
+        self.assertEqual(dados["suites"]["delta_segundos"], 0)
+        self.assertEqual(runner.consolidar_qualidade(atual, base)["comparacoes"]["eficiencia"]["dados"], dados)
+        self.assertEqual(runner.consolidar_qualidade(atual, base)["comparacoes"]["desempenho"]["status"], "indisponivel")
+        self.assertEqual(runner.comparar_eficiencia(atual, base)["tempo_parede"]["aceleracao"], 0.6667)
+        for invalido in (
+            {**atual, "completo": False}, {**atual, "execucao": "base"},
+            {**atual, "git": {**atual["git"], "commit": "b"*40}},
+            {**atual, "git": {**atual["git"], "sparse": True}},
+            {**atual, "godot": "Godot_console.exe"}, {**atual, "segundos_rodada": 0},
+            {**atual, "suites": list(reversed(suites))},
+            {**atual, "suites": [{**suites[0], "verificacoes": 11}, suites[1]]},
+            {**atual, "suites": [{**suites[0], "tentativas": [{}, {}]}, suites[1]]},
+            {**atual, "importacao": {**atual["importacao"], "importacoes": 1}},
+            {**atual, "problemas": [{"status": "bloqueado"}], "codigo": 2, "status": "bloqueado"},
+        ):
+            with self.subTest(invalido=invalido), self.assertRaises(ValueError):
+                runner.comparar_eficiencia(base, invalido)
+        with self.assertRaises(ValueError):
+            runner.comparar_eficiencia(base, {**base, "execucao": "outra"})
+
     def test_comparacao_revisoes_distingue_regressoes_e_cobertura(self):
         spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
         runner = importlib.util.module_from_spec(spec)
