@@ -55,6 +55,18 @@ Antes da cópia, o runner estima quantidade de arquivos e bytes lógicos dos dir
 
 Rodadas que contêm exclusivamente suítes Blender dispensam a consulta de versão e a importação Godot; o relatório registra `importacao.status: dispensada`. Rodadas com qualquer suíte Godot mantêm a importação fria e a cópia isolada de todos os recursos. Não há hardlinks, reutilização de cache de importação nem alteração do checkout original. As suítes Blender continuam exigindo seu próprio executável e zero verificações de gameplay são atribuídas a elas.
 
+## Comparação entre revisões Git
+
+```powershell
+python .regression/run.py --compare-revisions '.regression/results/<BASE>/summary.json' '.regression/results/<ATUAL>/summary.json'
+```
+
+Cada rodada registra `git.commit`, `git.sujo` e `git.sparse` antes da descoberta e uma segunda observação ao finalizar (`git.fim`, `git.estavel`). A coleta é somente leitura; ausência do Git ou de repositório próprio não impede executar testes, mas impede atribuir a rodada a uma revisão. A igualdade das duas observações não é garantia de que não houve alterações transitórias, arquivos ignorados ou mudanças externas durante a execução.
+
+A comparação offline exige relatórios finais integrais, do mesmo worktree, com checkout completo, limpo nas duas observações, revisão estável e mesma versão Godot. Relatórios históricos sem identidade Git, parciais, seletivos ou de sparse checkout são rejeitados. Suítes novas/ausentes, identidade alterada, falha persistente, nova falha, correção e infraestrutura são categorias separadas. A classificação usa o resultado da primeira tentativa e não trata uma aprovação diagnóstica como correção. A comparação de Blender não é feita por falta de versão registrada. Mudanças de quantidade de verificações em suítes comparáveis são registradas separadamente; isso não equivale a cobertura de linhas de código.
+
+Se os dois commits estiverem disponíveis no repositório local correspondente, o JSON também inclui até 500 caminhos de `git diff --name-status` e a contagem total; se não estiverem disponíveis, o campo fica nulo. Os caminhos são contexto, não prova de causalidade. Código 0 indica que a comparação foi produzida, mesmo se identificar novas falhas, e código 2 indica entrada incompatível. Nenhum checkout, merge ou reexecução é feito pelo comparador.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

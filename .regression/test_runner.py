@@ -82,6 +82,60 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_comparacao_revisoes_distingue_regressoes_e_cobertura(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        def suite(nome, status="aprovado", verificacoes=10, natureza="aprovado"):
+            return {"nome": nome, "script": "tests/" + nome + ".gd", "argumentos": [],
+                    "motor": "godot", "protocolo": "checks", "grafico": False, "tipo": "gameplay",
+                    "status": status, "verificacoes": verificacoes, "natureza": natureza}
+        base = {"versao": 1, "completo": True, "codigo": 1, "status": "falhou",
+                "projeto": str(PASTA_ESTADO.resolve()), "motor_versao": "4.7.2.stable", "escopo": "integral",
+                "git": {"commit": "a"*40, "sujo": False, "sparse": False, "estavel": True},
+                "suites": [suite("regrediu"), suite("corrigiu", "falhou", natureza="verificacao"),
+                           suite("infra"), suite("cobertura"), suite("ausente")]}
+        atual = {**base, "git": {**base["git"], "commit": "b"*40},
+                 "suites": [suite("regrediu", "falhou", natureza="verificacao"), suite("corrigiu"),
+                            suite("infra", "falhou", 0, "infraestrutura"),
+                            suite("cobertura", verificacoes=12), suite("novo")]}
+        resultado = runner.comparar_revisoes(base, atual)
+        self.assertEqual(resultado["contagens"]["nova_falha"], 1)
+        self.assertEqual(resultado["contagens"]["corrigida"], 1)
+        self.assertEqual(resultado["contagens"]["infraestrutura"], 1)
+        self.assertEqual(resultado["contagens"]["nova_suite"], 1)
+        self.assertEqual(resultado["contagens"]["suite_ausente"], 1)
+        self.assertEqual(resultado["mudancas_verificacoes"], [{"nome": "cobertura", "base": 10, "atual": 12, "delta": 2}])
+        for alterado in ({**atual, "completo": False}, {**atual, "escopo": "seletivo"},
+                         {**atual, "git": {**atual["git"], "sujo": True}},
+                         {**atual, "git": {**atual["git"], "estavel": False}},
+                         {**atual, "git": {**atual["git"], "sparse": True}}):
+            with self.assertRaises(ValueError):
+                runner.comparar_revisoes(base, alterado)
+
+    def test_revisao_git_registra_commit_e_sujeira_sem_modificar_repo(self):
+        import tempfile
+        import subprocess
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args], text=True, stderr=subprocess.STDOUT).strip()
+            git("init", "-q")
+            (root / "fixture.txt").write_text("original", encoding="utf-8")
+            git("add", "fixture.txt")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
+            antes = runner.registrar_git(root)
+            self.assertEqual(antes["commit"], git("rev-parse", "HEAD"))
+            self.assertFalse(antes["sujo"])
+            (root / "fixture.txt").write_text("alterado", encoding="utf-8")
+            depois = runner.registrar_git(root)
+            self.assertTrue(depois["sujo"])
+            self.assertEqual(antes["commit"], depois["commit"])
+            self.assertIsNone(runner.registrar_git(root / "nao-existe")["commit"])
+
     def test_blender_isolado_nao_consulta_nem_importa_godot(self):
         import tempfile
         import sys

@@ -138,6 +138,105 @@ def comparar_desempenho(base, atual, percentual=20.0, minimo_segundos=1.0):
     return resultado
 
 
+def git_leitura(raiz, *argumentos):
+    """Git somente leitura, sem atualização opcional do índice."""
+    return subprocess.run(["git", "--no-optional-locks", "-C", str(raiz), *argumentos],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=20, check=True).stdout.strip()
+
+
+def registrar_git(raiz):
+    """Não atribui a um commit arquivos de fixtures dentro de outro repositório."""
+    indisponivel = {"commit": None, "sujo": None, "sparse": None}
+    try:
+        if Path(git_leitura(raiz, "rev-parse", "--show-toplevel")).resolve() != Path(raiz).resolve():
+            return indisponivel
+        commit = git_leitura(raiz, "rev-parse", "HEAD")
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+            return indisponivel
+        sujo = bool(git_leitura(raiz, "status", "--porcelain=v1", "--untracked-files=normal"))
+        try:
+            sparse = git_leitura(raiz, "config", "--bool", "--get", "core.sparseCheckout") == "true"
+        except subprocess.CalledProcessError as erro:
+            if erro.returncode != 1:
+                raise
+            sparse = False
+        return {"commit": commit, "sujo": sujo, "sparse": sparse}
+    except (OSError, subprocess.SubprocessError):
+        return indisponivel
+
+
+def comparar_revisoes(base, atual):
+    """Compara resultados observados; não atribui causalidade a arquivos alterados."""
+    def indexar(relatorio):
+        if (not isinstance(relatorio, dict) or relatorio.get("versao") != 1
+                or relatorio.get("completo") is not True or relatorio.get("escopo") != "integral"
+                or relatorio.get("codigo") not in (0, 1, 2)
+                or relatorio.get("status") != {0: "aprovado", 1: "falhou", 2: "bloqueado"}[relatorio["codigo"]]
+                or not isinstance(relatorio.get("suites"), list)
+                or not relatorio.get("projeto") or not isinstance(relatorio.get("git"), dict)):
+            raise ValueError("Comparação exige relatórios finais integrais com revisão Git")
+        git = relatorio["git"]
+        if (not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", str(git.get("commit")))
+                or git.get("sujo") is not False or git.get("estavel") is not True
+                or git.get("sparse") is not False):
+            raise ValueError("Revisão ausente, modificada, instável ou checkout parcial")
+        indice = {}
+        for item in relatorio["suites"]:
+            if (not isinstance(item, dict) or not isinstance(item.get("nome"), str)
+                    or not item["nome"] or item["nome"] in indice
+                    or item.get("status") not in ("aprovado", "falhou", "bloqueado")
+                    or type(item.get("verificacoes")) is not int or item["verificacoes"] < 0):
+                raise ValueError("Suíte inválida ou ambígua")
+            indice[item["nome"]] = item
+        if not indice:
+            raise ValueError("Nenhuma suíte registrada")
+        if "suites_total" in relatorio and relatorio["suites_total"] != len(indice):
+            raise ValueError("Contagem de suítes incompatível")
+        return indice
+
+    anteriores, recentes = indexar(base), indexar(atual)
+    if Path(base["projeto"]).resolve() != Path(atual["projeto"]).resolve():
+        raise ValueError("Relatórios de worktrees diferentes")
+    if (base.get("motor_versao") != atual.get("motor_versao")
+            or not re.match(r"^4\.\d+", str(base.get("motor_versao")))):
+        raise ValueError("Versões Godot diferentes ou indisponíveis")
+    resultado = {"commit_base": base["git"]["commit"], "commit_atual": atual["git"]["commit"],
+                 "contagens": {}, "suites": [], "mudancas_verificacoes": []}
+    campos = ("script", "motor", "argumentos", "protocolo", "grafico", "tipo")
+
+    def estado(item):
+        if item["status"] == "aprovado" and item["verificacoes"] > 0:
+            return "aprovado"
+        if item["status"] == "falhou" and item.get("natureza") == "verificacao":
+            return "falhou"
+        return "infraestrutura"
+
+    for nome in sorted(anteriores.keys() | recentes.keys()):
+        a, b = anteriores.get(nome), recentes.get(nome)
+        if a is None:
+            classe = "nova_suite"
+        elif b is None:
+            classe = "suite_ausente"
+        elif any(c not in a or c not in b or a[c] != b[c] for c in campos):
+            classe = "identidade_alterada"
+        elif a["motor"] != "godot":
+            classe = "motor_nao_comparavel"
+        elif "infraestrutura" in (estado(a), estado(b)):
+            classe = "infraestrutura"
+        else:
+            classe = {("aprovado", "falhou"): "nova_falha", ("falhou", "aprovado"): "corrigida",
+                      ("falhou", "falhou"): "falha_persistente", ("aprovado", "aprovado"): "aprovada"}[estado(a), estado(b)]
+            if a["verificacoes"] != b["verificacoes"]:
+                resultado["mudancas_verificacoes"].append({"nome": nome, "base": a["verificacoes"],
+                    "atual": b["verificacoes"], "delta": b["verificacoes"] - a["verificacoes"]})
+        resultado["contagens"][classe] = resultado["contagens"].get(classe, 0) + 1
+        resultado["suites"].append({"nome": nome, "classificacao": classe,
+                                    "status_base": a["status"] if a else None,
+                                    "status_atual": b["status"] if b else None})
+    return resultado
+
+
 def atualizar_contagens(resumo):
     resumo["suites_concluidas"] = len(resumo["suites"])
     diagnosticos = {}
@@ -226,6 +325,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     if type(repeticoes) is not int or not 0 <= repeticoes <= 3:
         raise ValueError("Repetições de diagnóstico devem estar entre 0 e 3")
     raiz = Path(raiz).resolve()
+    git_inicio = registrar_git(raiz)
     descobertas = descobrir_testes(raiz)
     suites = selecionar_suites(raiz, descobertas, nomes, reexecutar)
     seletivo = nomes is not None or reexecutar is not None
@@ -235,7 +335,8 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     estado = raiz / ".regression/state"
     estado.mkdir(parents=True, exist_ok=True)
     resumo = {"versao": 1, "execucao": identificador, "projeto": str(raiz), "godot": str(godot),
-              "suites": [], "problemas": [], "verificacoes": 0, "relatorio": str(resultados / "summary.json")}
+              "suites": [], "problemas": [], "verificacoes": 0, "relatorio": str(resultados / "summary.json"),
+              "git": {**git_inicio, "estavel": None}}
     parcial = resultados / "partial.json"
     resumo.update(completo=False, status="em_andamento", codigo=None,
                   escopo="seletivo" if seletivo else "integral",
@@ -365,6 +466,9 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     codigo = 1 if "falhou" in estados or not suites else 2 if "bloqueado" in estados else 0
     resumo["codigo"] = codigo
     resumo["status"] = {0: "aprovado", 1: "falhou", 2: "bloqueado"}[codigo]
+    git_fim = registrar_git(raiz)
+    resumo["git"].update(estavel=git_inicio["commit"] is not None and git_inicio == git_fim,
+                         fim=git_fim)
     resumo.update(completo=True, fase="finalizado", suite_atual=None,
                   segundos_rodada=round(time.monotonic() - inicio_rodada, 3),
                   atualizado_em=datetime.now(timezone.utc).isoformat())
@@ -513,12 +617,32 @@ if __name__ == "__main__":
     selecao.add_argument("--list-suites", action="store_true", help="Lista suítes descobertas sem importar nem executar.")
     selecao.add_argument("--compare-performance", nargs=2, type=Path, metavar=("BASE", "ATUAL"),
                          help="Compara dois relatórios finais, sem executar Godot.")
+    selecao.add_argument("--compare-revisions", nargs=2, type=Path, metavar=("BASE", "ATUAL"),
+                         help="Compara resultados de dois commits com relatórios integrais e checkout limpo.")
     parser.add_argument("--slowdown-percent", type=float, default=20.0)
     parser.add_argument("--min-delta-seconds", type=float, default=1.0)
     argumentos = parser.parse_args()
     if argumentos.import_timeout <= 0:
         parser.error("--import-timeout deve ser positivo")
     raiz = Path(__file__).resolve().parents[1]
+    if argumentos.compare_revisions:
+        try:
+            base, atual = (json.loads(p.read_text(encoding="utf-8")) for p in argumentos.compare_revisions)
+            comparacao = comparar_revisoes(base, atual)
+        except (OSError, ValueError, KeyError, TypeError) as erro:
+            parser.error(str(erro))
+        comparacao["relatorio_base"], comparacao["relatorio_atual"] = [str(p.resolve()) for p in argumentos.compare_revisions]
+        comparacao["arquivos_alterados"] = None
+        if Path(base["projeto"]).resolve() == raiz:
+            try:
+                diferencas = git_leitura(raiz, "diff", "--no-ext-diff", "--no-renames", "--name-status",
+                                        comparacao["commit_base"], comparacao["commit_atual"], "--").splitlines()
+                comparacao["arquivos_alterados"] = diferencas[:500]
+                comparacao["total_arquivos_alterados"] = len(diferencas)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        print(json.dumps(comparacao, ensure_ascii=True, indent=2))
+        raise SystemExit(0)
     if argumentos.compare_performance:
         try:
             base, atual = (json.loads(p.read_text(encoding="utf-8")) for p in argumentos.compare_performance)
