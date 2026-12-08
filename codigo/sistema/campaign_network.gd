@@ -43,7 +43,7 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 8 # Fixed numeric property IDs in compact masks.
+const PROTOCOL := 9 # Baseline-indexed entity property patches.
 # Protocol order is immutable. IDs are never included in this list.
 const MASK_FIELDS := ["position", "health", "active", "knockdown_time", "stun_time", "attack_pending", "attack_time", "alert_state", "aim_direction", "facing", "velocity", "animation", "frame", "frame_progress", "sprite_position", "sprite_rotation", "tint", "status", "status_visible", "kind"]
 const SNAPSHOT_COMPRESS_MIN_BYTES := 1024
@@ -737,7 +737,7 @@ func _delta_value_equal(before: Variant, after: Variant) -> bool:
 
 # Other fields remain top-level replacements. Only explicitly identified entity
 # collections get granular patches, preserving exact order and membership.
-func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true) -> Dictionary:
+func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true) -> Dictionary:
 	_delta_build_stats.builds += 1
 	var changes: Dictionary = {}
 	var removed: Array = []
@@ -751,7 +751,7 @@ func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_pat
 				var encoded := _encode_delta_value(state[key])
 				if _encode_delta_value(baseline[key]) == encoded:
 					continue
-				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields)
+				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields, indexed_fields)
 				if not patch.is_empty():
 					_delta_build_stats.reused_sizes += 1
 					if _encode_delta_value(patch).size() < encoded.size():
@@ -854,7 +854,7 @@ func _apply_record_fields(before: Dictionary, patch: Variant, id_field: String) 
 		result[key] = patch.changes[key]
 	return result
 
-func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true) -> Dictionary:
+func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true) -> Dictionary:
 	var old := _entity_index(before, id_field)
 	var current := _entity_index(after, id_field)
 	if old.is_empty() or current.is_empty():
@@ -889,9 +889,38 @@ func _build_entity_patch(before: Variant, after: Variant, id_field: String, prop
 		var candidate := patch.duplicate()
 		candidate.upserts = remaining
 		candidate["fields"] = fields
-		if _encode_delta_value(candidate).size() < _encode_delta_value(patch).size():
+		var candidate_size := _encode_delta_value(candidate).size()
+		if indexed_fields:
+			var indexed := _index_field_patch(candidate, old.order)
+			if not indexed.is_empty():
+				var indexed_size := _encode_delta_value(indexed).size()
+				if indexed_size < candidate_size:
+					candidate = indexed
+					candidate_size = indexed_size
+		if candidate_size < _encode_delta_value(patch).size():
 			return candidate
 	return patch
+
+# The sequence identifies the acknowledged snapshot; the digest additionally
+# binds numeric references to its exact ordered, typed identity list.
+func _slot_base_digest(order: Array) -> PackedByteArray:
+	var context := HashingContext.new()
+	context.start(HashingContext.HASH_SHA256)
+	context.update(var_to_bytes(order))
+	return context.finish()
+
+func _index_field_patch(patch: Dictionary, order: Array) -> Dictionary:
+	var slots := {}
+	for i in range(order.size()):
+		if patch.fields.has(order[i]):
+			slots[i] = patch.fields[order[i]]
+	if slots.size() != patch.fields.size() or slots.is_empty():
+		return {}
+	var result := patch.duplicate()
+	result.erase("fields")
+	result["slots"] = slots
+	result["slot_base"] = _slot_base_digest(order)
+	return result
 
 # IDs have already been restricted to scalar strings/StringNames/integers.
 # Type-strict equality avoids allocating serialized buffers for every ID.
@@ -903,7 +932,20 @@ func _apply_entity_patch(before: Variant, patch: Variant, id_field: String) -> D
 	if old.is_empty() or not patch is Dictionary or not patch.get("upserts") is Dictionary:
 		return {}
 	var fields: Variant = patch.get("fields", {})
-	if not fields is Dictionary or patch.size() != 1 + int(patch.has("order")) + int(patch.has("fields")) or patch.upserts.size() + fields.size() > MAX_ENTITY_PATCH_RECORDS:
+	var indexed: bool = patch.has("slots")
+	if patch.has("slot_base") != indexed or (indexed and patch.has("fields")):
+		return {}
+	if patch.size() != 1 + int(patch.has("order")) + int(patch.has("fields")) + (2 if indexed else 0):
+		return {}
+	if indexed:
+		if not patch.slots is Dictionary or patch.slots.is_empty() or patch.slots.size() > MAX_ENTITY_PATCH_RECORDS or not patch.slot_base is PackedByteArray or patch.slot_base.size() != 32 or patch.slot_base != _slot_base_digest(old.order):
+			return {}
+		fields = {}
+		for slot in patch.slots:
+			if not slot is int or slot < 0 or slot >= old.order.size():
+				return {}
+			fields[old.order[slot]] = patch.slots[slot]
+	if not fields is Dictionary or patch.upserts.size() + fields.size() > MAX_ENTITY_PATCH_RECORDS:
 		return {}
 	var order: Variant = patch.get("order", old.order)
 	if not order is Array or order.size() > MAX_ENTITY_PATCH_RECORDS:

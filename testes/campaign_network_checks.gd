@@ -82,6 +82,7 @@ func run() -> void:
 	await delta_build_optimization_checks()
 	await property_delta_checks()
 	await mask_delta_checks()
+	await indexed_delta_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -880,7 +881,7 @@ func property_delta_checks() -> void:
 	after.infected[0]["new_field"] = [1, 2]
 	var legacy: Dictionary = host._build_snapshot_delta(before, after, false)
 	var delta: Dictionary = host._build_snapshot_delta(before, after)
-	check(delta.entities.has("infected") and delta.entities.infected.get("fields", {}).size() == 180 and delta.entities.infected.upserts.is_empty(), "dense movement transmits individual changed fields")
+	check(delta.entities.has("infected") and delta.entities.infected.get("slots", delta.entities.infected.get("fields", {})).size() == 180 and delta.entities.infected.upserts.is_empty(), "dense movement transmits individual changed fields")
 	var restored: Dictionary = host._apply_entity_patch(before.infected, delta.entities.infected, "id")
 	check(var_to_bytes(restored.get("value")) == var_to_bytes(after.infected), "property patches preserve exact record types order additions and removals")
 	check(before.infected[0].has("obsolete") and not before.infected[0].has("new_field"), "property reconstruction leaves previous records intact")
@@ -931,7 +932,7 @@ func mask_delta_checks() -> void:
 		record.health -= 1
 	var generic: Dictionary = host._build_snapshot_delta(before, after, true, false)
 	var compact: Dictionary = host._build_snapshot_delta(before, after)
-	var fields: Dictionary = compact.entities.infected.fields
+	var fields: Dictionary = compact.entities.infected.get("slots", compact.entities.infected.get("fields", {}))
 	var numeric_count := 0
 	for id in fields:
 		if fields[id] is Array:
@@ -967,6 +968,104 @@ func mask_delta_checks() -> void:
 	check(host._apply_record_fields(base, [position_bit, [Vector3.ZERO]], "position").is_empty(), "numeric mask cannot modify identity")
 	check(base == before.infected[0] and base.health != after.infected[0].health, "mask reconstruction preserves previous state")
 	host.queue_free()
+	await process_frame
+
+func indexed_delta_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var client = script.new()
+	root.add_child(host)
+	root.add_child(client)
+	if not host.has_method("_index_field_patch"):
+		check(false, "baseline slot patch API exists")
+		host.queue_free()
+		client.queue_free()
+		await process_frame
+		return
+	var before := {"infected": [], "revision": 1}
+	for i in range(180):
+		before.infected.append(_pose_fixture("persistent_infected_%032x" % i, float(i), true))
+	var after := before.duplicate(true)
+	after.revision = 2
+	for record in after.infected:
+		record.position.x += 0.15
+		record.frame = 1
+	var legacy: Dictionary = host._build_snapshot_delta(before, after, true, true, false)
+	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	var patch: Dictionary = delta.entities.infected
+	check(patch.has("slots") and patch.slots.size() == 180 and not patch.has("fields"), "dense updates reference acknowledged baseline slots")
+	var restored: Dictionary = host._apply_entity_patch(before.infected, patch, "id")
+	check(var_to_bytes(restored.get("value")) == var_to_bytes(after.infected), "indexed fields reconstruct exact entity values and order")
+	var legacy_packet := {"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": legacy.changes, "removed": legacy.removed, "entities": legacy.entities}
+	var new_packet := {"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": delta.changes, "removed": delta.removed, "entities": delta.entities}
+	var old_raw := var_to_bytes(legacy_packet)
+	var new_raw := var_to_bytes(new_packet)
+	var old_wire: PackedByteArray = host._pack_snapshot_bytes(old_raw)
+	var new_wire: PackedByteArray = host._pack_snapshot_bytes(new_raw)
+	check(new_raw.size() < old_raw.size(), "baseline indices reduce raw update size")
+	print("INDEX_DELTA_BYTES ", JSON.stringify({"entities": 180, "v24_raw": old_raw.size(), "v25_raw": new_raw.size(), "v24_wire": old_wire.size(), "v25_wire": new_wire.size()}))
+	var reordered: Array = after.infected.duplicate(true)
+	reordered.remove_at(8)
+	reordered.push_front(reordered.pop_back())
+	reordered.append(_pose_fixture("new_infected", 12.0, false))
+	var mixed: Dictionary = host._build_entity_patch(before.infected, reordered, "id")
+	check(mixed.has("slots") and mixed.has("order") and mixed.upserts.has("new_infected") and var_to_bytes(host._apply_entity_patch(before.infected, mixed, "id").get("value")) == var_to_bytes(reordered), "slots resolve against old order across additions removals and reordering")
+	var wrong_base: Array = before.infected.duplicate(true)
+	wrong_base.push_front(wrong_base.pop_back())
+	check(host._apply_entity_patch(wrong_base, patch, "id").is_empty(), "same-sized reordered baseline rejects indexed patch")
+	var wrong_type: Array = before.infected.duplicate(true)
+	wrong_type[0].id = StringName(wrong_type[0].id)
+	check(host._apply_entity_patch(wrong_type, patch, "id").is_empty(), "typed baseline identity mismatch rejects indexed patch")
+	for slot in [-1, 180, "1", 1.5]:
+		var invalid := {"upserts": {}, "slots": {slot: patch.slots[0]}, "slot_base": patch.slot_base}
+		check(host._apply_entity_patch(before.infected, invalid, "id").is_empty(), "out-of-range or non-integer slot rejected")
+	var invalid_digest: Dictionary = patch.duplicate(true)
+	invalid_digest.slot_base[0] ^= 1
+	check(host._apply_entity_patch(before.infected, invalid_digest, "id").is_empty(), "corrupt baseline digest rejected")
+	var conflict: Dictionary = patch.duplicate(true)
+	conflict.upserts[before.infected[0].id] = before.infected[0]
+	check(host._apply_entity_patch(before.infected, conflict, "id").is_empty(), "slot and full record conflict rejected")
+	conflict = patch.duplicate(true)
+	conflict.fields = {}
+	check(host._apply_entity_patch(before.infected, conflict, "id").is_empty(), "mixed textual and indexed fields rejected")
+	var sparse := before.duplicate(true)
+	sparse.infected[0].health -= 1
+	var small: Dictionary = host._build_entity_patch(before.infected, sparse.infected, "id")
+	check(small.has("fields") and not small.has("slots"), "sparse update avoids digest overhead when textual ID is smaller")
+	var port := 42000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "slot-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "slot-fixture") == OK, "indexed fixture starts real ENet session")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "indexed fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var id: int = client._enet.get_unique_id()
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		host._quality.clear()
+		var states: Array = []
+		client.snapshot_received.connect(func(state): states.append(state.duplicate(true)))
+		host.send_snapshot(id, before)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 1 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		host.send_snapshot(id, after)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 2 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 2 and states.back() == after and host.get_snapshot_traffic(id).get("delta") == 1, "indexed delta converges over ENet")
+		var latest := after.duplicate(true)
+		latest.revision = 3
+		for record in latest.infected:
+			record.position.x += 0.15
+		# Keep the sequence but corrupt identity order in the private base.
+		client._snapshot_received_state.infected.push_front(client._snapshot_received_state.infected.pop_back())
+		host.send_snapshot(id, latest)
+		deadline = Time.get_ticks_msec() + 2000
+		while (states.size() < 3 or host._snapshot_inflight.has(id) or host._snapshot_pending.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 3 and states.back() == latest and host.get_snapshot_traffic(id).get("full") == 2 and client._snapshot_received_state == latest, "divergent indexed base triggers full repair without exposing incorrect state")
+	host.queue_free()
+	client.queue_free()
 	await process_frame
 
 func packed_snapshot_checks() -> void:
