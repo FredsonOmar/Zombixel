@@ -77,6 +77,7 @@ func run() -> void:
 	await connection_quality_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
+	await entity_delta_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -532,6 +533,106 @@ func snapshot_delta_checks() -> void:
 		while host.peers.has(id) and Time.get_ticks_msec() < deadline:
 			await process_frame
 		check(not host._snapshot_baseline.has(id) and not host._snapshot_sent_state.has(id) and host.get_snapshot_traffic(id).is_empty(), "disconnect removes all private delta state")
+	host.queue_free()
+	client.queue_free()
+	await process_frame
+
+func entity_delta_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var client = script.new()
+	root.add_child(host)
+	root.add_child(client)
+	if not host.has_method("_build_entity_patch"):
+		check(false, "entity-aware replication API exists")
+		host.queue_free()
+		client.queue_free()
+		await process_frame
+		return
+	var infected: Array = []
+	for i in range(120):
+		infected.append({"id": "infected_%03d" % i, "position": Vector3(i, 0, i % 12), "health": 100, "active": true, "animation": "idle_south", "frame": 0, "velocity": Vector3.ZERO, "status": "idle"})
+	var initial := {"revision": 1, "infected": infected, "survivors": [{"identity": "a", "health": 100}], "private": {"items": [1, 2, 3]}}
+	var next := initial.duplicate(true)
+	next.revision = 2
+	next.infected[11].position += Vector3(0.5, 0, 0)
+	next.infected[11].frame = 1
+	next.infected[50].health = 73
+	var delta: Dictionary = host._build_snapshot_delta(initial, next)
+	check(delta.entities.has("infected") and not delta.changes.has("infected"), "changed infected collection uses entity-aware patch")
+	if delta.entities.has("infected"):
+		check(delta.entities.infected.upserts.size() == 2 and not delta.entities.infected.has("order"), "only two changed infected records sent without repeating order")
+		var restored: Dictionary = host._apply_entity_patch(initial.infected, delta.entities.infected, "id")
+		check(restored.get("value") == next.infected, "entity patch restores exact complete infected array")
+	var reordered: Array = next.infected.duplicate(true)
+	reordered.remove_at(5)
+	reordered.push_front(reordered.pop_back())
+	reordered.append({"id": "new", "health": 100})
+	var patch: Dictionary = host._build_entity_patch(next.infected, reordered, "id")
+	check(patch.has("order") and host._apply_entity_patch(next.infected, patch, "id").get("value") == reordered, "entity addition removal and ordering reconstruct exactly")
+	check(host._apply_entity_patch(next.infected, {"upserts": {}, "order": []}, "id").get("value") == [], "empty entity collection clears all old entities")
+	check(host._apply_entity_patch(next.infected, {"upserts": {}, "order": ["infected_001", "infected_001"]}, "id").is_empty(), "duplicate identities in patch rejected")
+	check(host._apply_entity_patch(next.infected, {"upserts": {}, "order": ["unknown"]}, "id").is_empty(), "missing entity in patch rejected")
+	check(host._apply_entity_patch(next.infected, {"upserts": {"infected_001": {"id": "different"}}}, "id").is_empty(), "mismatched entity identity rejected")
+	var duplicated := {"infected": [{"id": "same"}, {"id": "same"}]}
+	var fallback: Dictionary = host._build_snapshot_delta(initial, duplicated)
+	check(fallback.entities.is_empty() and fallback.changes.get("infected") == duplicated.infected, "ambiguous identifiers fall back to complete array")
+	var all_changed := next.duplicate(true)
+	for record in all_changed.infected:
+		record.health = 1
+	var dense: Dictionary = host._build_snapshot_delta(next, all_changed)
+	check(not dense.entities.has("infected") and dense.changes.get("infected") == all_changed.infected, "dense changes fall back to smaller complete collection")
+	var survivors: Array = []
+	var weapons: Array = []
+	for i in range(7):
+		survivors.append({"identity": "%032x" % i, "health": 100, "position": Vector3(i, 0, 0)})
+		weapons.append({"id": "weapon_%d" % i, "position": Vector3(i, 0, 0), "kind": "axe"})
+	var other_before := {"survivors": survivors, "weapon_finds": weapons}
+	var other_after := other_before.duplicate(true)
+	other_after.survivors[0].health = 12
+	other_after.weapon_finds.remove_at(1)
+	var other: Dictionary = host._build_snapshot_delta(other_before, other_after)
+	check(other.entities.has("survivors") and host._apply_entity_patch(survivors, other.entities.survivors, "identity").get("value") == other_after.survivors, "survivors use persistent identity for granular updates")
+	check(other.entities.has("weapon_finds") and host._apply_entity_patch(weapons, other.entities.weapon_finds, "id").get("value") == other_after.weapon_finds, "collected weapon is removed without stale replica")
+	var port := 37000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "entity-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "entity-fixture") == OK, "entity fixture opens real ENet peers")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "entity fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var id: int = client._enet.get_unique_id()
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		host._quality.clear()
+		var states: Array = []
+		client.snapshot_received.connect(func(state): states.append(state.duplicate(true)))
+		host.send_snapshot(id, initial)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 1 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		var first: Dictionary = host.get_snapshot_traffic(id)
+		host.send_snapshot(id, next)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 2 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		var second: Dictionary = host.get_snapshot_traffic(id)
+		var incremental_bytes: int = second.get("bytes", 0) - first.get("bytes", 0)
+		var full_bytes: int = second.get("equivalent_full_bytes", 0) - first.get("equivalent_full_bytes", 0)
+		var legacy_packet := {"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": {"revision": 2, "infected": next.infected}, "removed": []}
+		var legacy_bytes := var_to_bytes(legacy_packet).size()
+		print("ENTITY_TRAFFIC ", JSON.stringify({"incremental_bytes": incremental_bytes, "full_bytes": full_bytes, "v7_bytes": legacy_bytes, "entities": infected.size(), "changed": 2}))
+		check(states.size() == 2 and states.back() == next, "live ENet delivers exact entity delta state")
+		check(incremental_bytes > 0 and incremental_bytes < legacy_bytes * 0.1 and full_bytes > incremental_bytes, "two changed infected use less than ten percent of V7 update bytes")
+		next.revision = 3
+		next.infected = reordered
+		host.send_snapshot(id, next)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 3 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 3 and states.back() == next, "live membership changes retain exact entity order")
+		var sequence: int = client._snapshot_received_sequence
+		client._packet(1, var_to_bytes({"type": "snapshot_delta", "sequence": sequence + 1, "base": sequence, "changes": {}, "removed": [], "entities": {"infected": {"upserts": {}, "order": ["unknown"]}}}))
+		check(client._snapshot_received_sequence == sequence and client._snapshot_received_state == next and states.size() == 3, "invalid entity patch leaves accepted baseline untouched")
 	host.queue_free()
 	client.queue_free()
 	await process_frame

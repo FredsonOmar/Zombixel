@@ -42,7 +42,9 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 4 # Acknowledged per-recipient snapshot deltas.
+const PROTOCOL := 5 # Entity-aware snapshot deltas.
+const ENTITY_ID_FIELDS := {"infected": "id", "survivors": "identity", "weapon_finds": "id"}
+const MAX_ENTITY_PATCH_RECORDS := 4096
 const FULL_SNAPSHOT_INTERVAL_MS := 5000
 const INPUT_CHANNEL := 3
 const INPUT_TIMEOUT_MS := 650
@@ -501,7 +503,9 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 	if _snapshot_baseline.has(peer_id) and now - int(_snapshot_full_at.get(peer_id, 0)) < FULL_SNAPSHOT_INTERVAL_MS:
 		var delta := _build_snapshot_delta(_snapshot_baseline[peer_id], state)
 		var candidate := {"type": "snapshot_delta", "sequence": sequence, "base": _snapshot_baseline_sequence[peer_id], "changes": delta.changes, "removed": delta.removed}
-		if var_to_bytes(candidate).size() < full_bytes:
+		if not delta.entities.is_empty():
+			candidate["entities"] = delta.entities
+		if _valid(candidate) and var_to_bytes(candidate).size() < full_bytes:
 			packet = candidate
 	_snapshot_sent_state[peer_id] = state.duplicate(true)
 	_snapshot_sent_delta[peer_id] = packet.type == "snapshot_delta"
@@ -521,18 +525,85 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 		_snapshot_wire_stats[peer_id] = stats
 	return result
 
-# Top-level replacement, not recursive merge: removed entities and private
-# collections cannot linger in a replica. Arrays remain complete values.
+# Other fields remain top-level replacements. Only explicitly identified entity
+# collections get granular patches, preserving exact order and membership.
 func _build_snapshot_delta(baseline: Dictionary, state: Dictionary) -> Dictionary:
 	var changes: Dictionary = {}
 	var removed: Array = []
+	var entities: Dictionary = {}
 	for key in state:
-		if not baseline.has(key) or var_to_bytes(baseline[key]) != var_to_bytes(state[key]):
-			changes[key] = state[key]
+		if baseline.has(key) and var_to_bytes(baseline[key]) == var_to_bytes(state[key]):
+			continue
+		if ENTITY_ID_FIELDS.has(key) and baseline.has(key):
+			var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key])
+			if not patch.is_empty() and var_to_bytes({key: patch}).size() < var_to_bytes({key: state[key]}).size():
+				entities[key] = patch
+				continue
+		changes[key] = state[key]
 	for key in baseline:
 		if not state.has(key):
 			removed.append(key)
-	return {"changes": changes, "removed": removed}
+	return {"changes": changes, "removed": removed, "entities": entities}
+
+func _entity_index(value: Variant, id_field: String) -> Dictionary:
+	if not value is Array or value.size() > MAX_ENTITY_PATCH_RECORDS:
+		return {}
+	var records: Dictionary = {}
+	var order: Array = []
+	for record in value:
+		if not record is Dictionary:
+			return {}
+		var id: Variant = record.get(id_field)
+		if not (id is String or id is StringName or id is int) or records.has(id):
+			return {}
+		records[id] = record
+		order.append(id)
+	return {"records": records, "order": order}
+
+func _build_entity_patch(before: Variant, after: Variant, id_field: String) -> Dictionary:
+	var old := _entity_index(before, id_field)
+	var current := _entity_index(after, id_field)
+	if old.is_empty() or current.is_empty():
+		return {}
+	var upserts: Dictionary = {}
+	for id in current.order:
+		if not old.records.has(id) or var_to_bytes(old.records[id]) != var_to_bytes(current.records[id]):
+			upserts[id] = current.records[id]
+	var patch := {"upserts": upserts}
+	# An explicit order is needed only for additions, removals or reordering.
+	if var_to_bytes(old.order) != var_to_bytes(current.order):
+		patch["order"] = current.order
+	return patch
+
+func _apply_entity_patch(before: Variant, patch: Variant, id_field: String) -> Dictionary:
+	var old := _entity_index(before, id_field)
+	if old.is_empty() or not patch is Dictionary or not patch.get("upserts") is Dictionary:
+		return {}
+	if patch.size() != (2 if patch.has("order") else 1) or patch.upserts.size() > MAX_ENTITY_PATCH_RECORDS:
+		return {}
+	var order: Variant = patch.get("order", old.order)
+	if not order is Array or order.size() > MAX_ENTITY_PATCH_RECORDS:
+		return {}
+	var records: Dictionary = old.records
+	for id in patch.upserts:
+		var record: Variant = patch.upserts[id]
+		if not record is Dictionary or not record.has(id_field) or var_to_bytes(record[id_field]) != var_to_bytes(id):
+			return {}
+		records[id] = record
+	var result: Array = []
+	var seen: Dictionary = {}
+	for id in order:
+		if not (id is String or id is StringName or id is int) or seen.has(id) or not records.has(id):
+			return {}
+		# Match the exact type as well as the value of the identity.
+		if var_to_bytes(records[id][id_field]) != var_to_bytes(id):
+			return {}
+		seen[id] = true
+		result.append(records[id])
+	for id in patch.upserts:
+		if not seen.has(id):
+			return {}
+	return {"value": result}
 
 func get_snapshot_traffic(peer_id: int) -> Dictionary:
 	if not active or not is_host or _closing or not peers.has(peer_id):
@@ -568,6 +639,19 @@ func _receive_snapshot(packet: Dictionary) -> void:
 				_send(1, {"type": "snapshot_resync", "sequence": sequence}, 2)
 				return
 			state.erase(key)
+		var entities: Variant = packet.get("entities", {})
+		if not entities is Dictionary or entities.size() > ENTITY_ID_FIELDS.size():
+			_request_snapshot_resync(sequence, "Invalid entity patches")
+			return
+		for key in entities:
+			if not ENTITY_ID_FIELDS.has(key) or not state.has(key) or packet.changes.has(key):
+				_request_snapshot_resync(sequence, "Conflicting entity patch")
+				return
+			var reconstructed := _apply_entity_patch(state[key], entities[key], ENTITY_ID_FIELDS[key])
+			if reconstructed.is_empty():
+				_request_snapshot_resync(sequence, "Invalid entity patch")
+				return
+			state[key] = reconstructed.value
 		state.merge(packet.changes, true)
 	if not _valid(state) or var_to_bytes(state).size() > MAX_SNAPSHOT_BYTES:
 		_fail(ERR_INVALID_DATA, "Reconstructed snapshot exceeds bound")
@@ -579,6 +663,12 @@ func _receive_snapshot(packet: Dictionary) -> void:
 	snapshot_received.emit(state)
 	if source == _api and active and not _closing:
 		_send(1, {"type": "snapshot_ack", "sequence": sequence}, 2)
+
+func _request_snapshot_resync(sequence: int, reason: String) -> void:
+	var source := _api
+	_fail(ERR_INVALID_DATA, reason)
+	if source == _api and active and not _closing:
+		_send(1, {"type": "snapshot_resync", "sequence": sequence}, 2)
 
 func _resync_snapshot(peer_id: int, sequence: int) -> void:
 	# Only a delta can lack a base. Never allow a full-packet resend loop.
