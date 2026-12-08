@@ -187,6 +187,7 @@ var _critical_turns := 0
 var _critical_turn_modes := {"short": 0, "normal": 0, "urgent": 0}
 var _critical_estimate_refreshes := 0
 var _critical_estimate_reuses := 0
+var _critical_direct_dispatches := 0
 var _critical_frame := -1
 var _critical_rows := 0
 var _critical_usec := 0
@@ -683,9 +684,22 @@ func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
 	if not _snapshot_critical_deferred.has(peer_id):
 		_critical_ticket += 1
 		_snapshot_critical_deferred[peer_id] = _critical_ticket
-	_drain_critical_scans()
+	# A sole normally due publication may leave on the next flush. Keep
+	# its scan queued until dispatch is certain or another peer competes.
+	if _critical_normal_only(Time.get_ticks_msec()) == 0:
+		_drain_critical_scans()
 	if _snapshot_critical_deferred.has(peer_id):
 		_critical_deferred_count += 1
+
+# Only one pending recipient means classification cannot change order.
+# Do not infer that a normally due packet is already sendable.
+func _critical_normal_only(now: int) -> int:
+	if not active or not is_host or _closing or _snapshot_pending.size() != 1:
+		return 0
+	var id: int = _snapshot_pending.keys()[0]
+	if not _snapshot_critical_deferred.has(id) or not peers.has(id) or _snapshot_inflight.has(id) or now < int(_snapshot_next_send.get(id, 0)):
+		return 0
+	return id
 
 func _refresh_critical_budget() -> void:
 	var frame := Engine.get_process_frames()
@@ -830,7 +844,7 @@ func _drain_critical_scans() -> void:
 
 func get_critical_scan_budget() -> Dictionary:
 	_refresh_critical_budget()
-	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size(), "turns": _critical_turns, "last_turn": _critical_last_turn, "turn_modes": _critical_turn_modes.duplicate(), "estimate_refreshes": _critical_estimate_refreshes, "estimate_reuses": _critical_estimate_reuses}
+	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size(), "turns": _critical_turns, "last_turn": _critical_last_turn, "turn_modes": _critical_turn_modes.duplicate(), "estimate_refreshes": _critical_estimate_refreshes, "estimate_reuses": _critical_estimate_reuses, "direct_dispatches": _critical_direct_dispatches}
 
 func _critical_fields(before: Dictionary, after: Dictionary, fields: Array) -> bool:
 	for field in fields:
@@ -2405,13 +2419,21 @@ func get_peer_snapshot_schedule(id: int) -> Dictionary:
 	return {"estimated_build_usec": float(_snapshot_build_cost.get(id, 0.0)), "pending": _snapshot_pending.has(id), "eligible": _snapshot_eligible(id, now), "wait_ms": _snapshot_wait_ms(id, now) if _snapshot_pending.has(id) else 0, "bypasses": int(_snapshot_queue_bypasses.get(id, 0)), "critical": bool(_snapshot_queue_critical.get(id, false))}
 
 func _flush_snapshots(now: int) -> void:
-	_drain_critical_scans()
+	# Skip optional entity work only when a sole normally due recipient
+	# can actually use the next slot and shared wire budget. Otherwise
+	# retain its classification and ordinary multi-peer priority rules.
+	var direct := _critical_normal_only(now)
+	if direct == 0 or not _host_snapshot_slot_available() or _choose_queued_snapshot(now) != direct:
+		direct = 0
+		_drain_critical_scans()
 	var source := _api
 	while source == _api and active and is_host and not _closing and _host_snapshot_slot_available():
 		var id := _choose_queued_snapshot(now)
 		if id == 0:
 			return
 		var latest: Dictionary = _snapshot_pending[id]
+		if id == direct:
+			_critical_direct_dispatches += 1
 		_record_snapshot_dispatch(id, now)
 		_snapshot_pending.erase(id)
 		_send_snapshot_now(id, latest)
@@ -2962,6 +2984,7 @@ func _teardown() -> void:
 	_critical_turn_modes = {"short": 0, "normal": 0, "urgent": 0}
 	_critical_estimate_refreshes = 0
 	_critical_estimate_reuses = 0
+	_critical_direct_dispatches = 0
 	_critical_frame = -1
 	_critical_rows = 0
 	_critical_usec = 0

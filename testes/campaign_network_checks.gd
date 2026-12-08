@@ -92,6 +92,7 @@ func run() -> void:
 	await critical_rotation_checks()
 	await critical_adaptive_turn_checks()
 	await critical_estimate_cache_checks()
+	await critical_direct_dispatch_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1610,6 +1611,90 @@ func critical_estimate_cache_checks() -> void:
 	print("CRITICAL_ESTIMATE ", JSON.stringify({"turns": turns, "refreshes": refreshes, "reuses": reuses, "visits": visits}))
 	host._teardown()
 	check(host.get_critical_scan_budget().estimate_refreshes == 0 and host.get_critical_scan_budget().estimate_reuses == 0, "teardown resets estimate telemetry")
+	host.queue_free()
+	await process_frame
+
+func critical_direct_dispatch_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var guest = script.new()
+	root.add_child(host)
+	root.add_child(guest)
+	if not host.has_method("_critical_normal_only"):
+		check(false, "sole normal dispatch optimization exists")
+		host.queue_free()
+		guest.queue_free()
+		await process_frame
+		return
+	var port := 47000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "direct-fixture", "127.0.0.1") == OK and guest.join("127.0.0.1", port, "direct-fixture") == OK, "direct fixture opens ENet session")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not guest.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(guest.active and host.peers.size() == 2, "direct fixture authenticates")
+	if guest.active and host.peers.size() == 2:
+		var id: int = guest._enet.get_unique_id()
+		var received: Array = []
+		guest.snapshot_received.connect(func(state): received.append(state.duplicate(true)))
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		var before := {"position": Vector3.ZERO, "magazine": 4, "infected": []}
+		for i in range(512):
+			before.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+		host.send_snapshot(id, before)
+		deadline = Time.get_ticks_msec() + 2000
+		while (received.is_empty() or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(received.size() == 1 and host._snapshot_baseline.has(id), "direct fixture establishes acknowledged horde")
+		if received.size() == 1 and host._snapshot_baseline.has(id):
+			var after := before.duplicate(true)
+			after.infected[511].health = 5.0
+			var now := Time.get_ticks_msec()
+			host._snapshot_next_send[id] = now
+			host._refresh_host_snapshot_budget()
+			host._host_snapshot_count = host._host_snapshot_limit()
+			var scans: Dictionary = host.get_snapshot_critical_stats()
+			host.send_snapshot(id, after)
+			check(host._snapshot_pending.has(id) and host._snapshot_critical_deferred.has(id) and not host._snapshot_critical_jobs.has(id), "sole normally due queued state postpones optional scan")
+			check(host._critical_normal_only(now) == id, "sole normally due recipient is candidate")
+			host._snapshot_inflight[id] = 9876
+			check(host._critical_normal_only(now) == 0, "pending ACK disallows normal bypass")
+			host._snapshot_inflight.erase(id)
+			host._snapshot_next_send[id] = now + 1000
+			check(host._critical_normal_only(now) == 0, "future normal deadline preserves optional classification")
+			host._snapshot_next_send[id] = now
+			var other := id + 1
+			host._snapshot_pending[other] = before
+			check(host._critical_normal_only(now) == 0, "another queued recipient prevents bypass")
+			host._snapshot_pending.erase(other)
+			host._host_snapshot_count = 0
+			host._host_snapshot_usec = 0
+			host._host_wire_credit = 65536
+			host._host_wire_refill_ms = now
+			host._flush_snapshots(now)
+			check(host.get_critical_scan_budget().direct_dispatches == 1 and not host._snapshot_pending.has(id) and not host._snapshot_critical_deferred.has(id), "actual normal dispatch skips optional horde scan")
+			var later: Dictionary = host.get_snapshot_critical_stats()
+			check(later.indexed_rows == scans.indexed_rows and later.actor_comparisons == scans.actor_comparisons, "direct dispatch performs zero entity classification work")
+			deadline = Time.get_ticks_msec() + 2000
+			while (received.size() < 2 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+				await process_frame
+			check(received.size() == 2 and received.back() == after and host._snapshot_baseline.get(id) == after, "skipped classification delivers exact acknowledged state")
+			if received.size() == 2 and not host._snapshot_inflight.has(id):
+				now = Time.get_ticks_msec()
+				host._snapshot_next_send[id] = now
+				host._host_wire_credit = -65536
+				host._host_wire_refill_ms = now
+				host._refresh_host_snapshot_budget()
+				host._host_snapshot_count = 0
+				host._host_snapshot_usec = 0
+				host._critical_frame = -1
+				host._queue_snapshot(id, before.duplicate(true))
+				host._flush_snapshots(now)
+				check(host._snapshot_pending.has(id) and host.get_critical_scan_budget().direct_dispatches == 1, "wire debt prevents direct dispatch")
+				check(host.get_snapshot_critical_stats().indexed_rows > later.indexed_rows, "blocked normal dispatch retains optional classification")
+			print("CRITICAL_DIRECT ", JSON.stringify({"avoided_index_rows": 512, "avoided_actor_comparisons": 512, "actual_index_rows": later.indexed_rows - scans.indexed_rows, "actual_actor_comparisons": later.actor_comparisons - scans.actor_comparisons}))
+	host._teardown()
+	check(host.get_critical_scan_budget().direct_dispatches == 0, "teardown clears direct dispatch telemetry")
+	guest.queue_free()
 	host.queue_free()
 	await process_frame
 
