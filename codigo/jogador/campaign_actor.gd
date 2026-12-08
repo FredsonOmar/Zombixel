@@ -21,6 +21,8 @@ var investigation_arrived: bool = false
 var investigation_noise_strength: float = 0.0
 var investigation_scan_time: float = 0.0
 const STEP_HEIGHT: float = 0.28
+const InfectedSteering = preload("res://codigo/inimigos/infected_steering_3d.gd")
+var infected_steering = InfectedSteering.new()
 
 func _ready() -> void:
 	super._ready()
@@ -135,6 +137,7 @@ func _enemy_direction(delta: float) -> Vector3:
 			# Last sighting is a fixed point, never the hidden survivor's current position.
 			_begin_investigation(investigation_target, 0.0)
 	if alert_state == "idle":
+		infected_steering.reset()
 		return Vector3.ZERO
 	var offset: Vector3 = investigation_target - global_position
 	offset.y = 0.0
@@ -146,8 +149,10 @@ func _enemy_direction(delta: float) -> Vector3:
 		cooldown = attack_windup + 0.9
 		charge_direction = offset.normalized()
 	if attack_time > 0.0:
+		infected_steering.reset()
 		return charge_direction * 1.7 if infected_type == "special" and attack_time <= 0.24 else Vector3.ZERO
 	if offset.length() < 0.35:
+		infected_steering.reset()
 		if not visible_target and alert_state == "investigate":
 			if not investigation_arrived:
 				investigation_arrived = true
@@ -158,17 +163,7 @@ func _enemy_direction(delta: float) -> Vector3:
 				investigation_scan_time -= 0.75
 				aim_at(global_position + aim_direction.rotated(Vector3.UP, PI / 2.0))
 		return Vector3.ZERO
-	var desired: Vector3 = offset.normalized()
-	var start: Vector3 = global_position + Vector3(0, 0.4, 0)
-	var query := PhysicsRayQueryParameters3D.create(start, start + desired, 1)
-	if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
-		for angle: float in [PI / 3.0, -PI / 3.0, PI / 2.0, -PI / 2.0]:
-			var side: Vector3 = desired.rotated(Vector3.UP, angle)
-			query.to = start + side
-			if get_world_3d().direct_space_state.intersect_ray(query).is_empty():
-				return side
-		return Vector3.ZERO
-	return desired
+	return infected_steering.direction(self, investigation_target, delta)
 
 func _player_motion() -> Vector3:
 	sprinting = false
