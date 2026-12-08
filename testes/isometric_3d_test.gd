@@ -194,6 +194,42 @@ func _camera_checks() -> void:
 	check(rate_stops, "all physics rates converge to exact framing after stopping")
 	check(rate_bounds, "all physics rates preserve the maximum tracking lag")
 
+	# Compare a repeated irregular schedule against a fixed 120 Hz reference.
+	var reference_camera: Camera3D = controller.build(rig)
+	var irregular_camera: Camera3D = controller.build(rig)
+	actor.position = Vector3.ZERO
+	controller.follow(reference_camera, actor, 1.0 / 120.0)
+	controller.follow(irregular_camera, actor, 1.0 / 120.0)
+	var clock := 0
+	var irregular_spread := 0.0
+	var irregular_bounds := true
+	for cycle in range(12):
+		for ticks: int in [1, 3, 2, 15, 1, 6, 4]:
+			for i in range(ticks):
+				clock += 1
+				actor.position = Vector3(4.0, 2.0, 2.0) * (float(clock) / 120.0)
+				controller.follow(reference_camera, actor, 1.0 / 120.0)
+			controller.follow(irregular_camera, actor, float(ticks) / 120.0)
+			irregular_bounds = irregular_bounds and irregular_camera.global_position.distance_to(actor.global_position + offset) <= 1.601
+			if cycle >= 2:
+				irregular_spread = maxf(irregular_spread, irregular_camera.global_position.distance_to(reference_camera.global_position))
+	print("Irregular trajectory maximum spread (m): ", irregular_spread)
+	check(irregular_spread < 0.025, "irregular updates including 125 ms spikes agree with fixed rate within 2.5 cm")
+	check(irregular_bounds, "irregular updates preserve maximum tracking lag")
+	# A zero-duration update must neither move the camera nor consume target history.
+	var zero_camera: Camera3D = controller.build(rig)
+	var baseline_camera: Camera3D = controller.build(rig)
+	actor.position = Vector3.ZERO
+	controller.follow(zero_camera, actor, 1.0 / 60.0)
+	controller.follow(baseline_camera, actor, 1.0 / 60.0)
+	var before_zero := zero_camera.global_position
+	actor.position.x = 2.0
+	controller.follow(zero_camera, actor, 0.0)
+	check(zero_camera.global_position == before_zero, "zero elapsed time does not move an established camera")
+	controller.follow(zero_camera, actor, 1.0 / 60.0)
+	controller.follow(baseline_camera, actor, 1.0 / 60.0)
+	check(zero_camera.global_position.is_equal_approx(baseline_camera.global_position), "zero elapsed time does not consume the next movement sample")
+
 	rig.free()
 
 func _run() -> void:
