@@ -1602,21 +1602,11 @@ func shelter_rally_status(identities: Array, candidate_index: int = -1) -> Dicti
 			result.reason = "invalid_team"
 			return result
 		seen[who] = true
-	var offsets: Array[Vector2] = [Vector2(0, 6), Vector2(-4, 6), Vector2(4, 6), Vector2(0, 10), Vector2(-4, 10), Vector2(4, 10)]
-	if candidate_index < -1 or candidate_index >= offsets.size():
+	if candidate_index < -1 or candidate_index >= 6:
 		result.reason = "invalid_candidate"
 		return result
 	result.valid = true
-	var entrance: Vector3 = _entry_position(id)
-	var start := Vector2(entrance.x, entrance.z + 1.5)
-	for i: int in range(offsets.size()):
-		var target := Vector2(entrance.x, entrance.z) + offsets[i]
-		var route: Dictionary = _rally_approach(start, target)
-		result.candidates.append({"index": i, "position": Vector3(target.x, layout.height_at(target), target.y), "approach": route})
-		if candidate_index == -1 and result.selected_index == -1 and route.reason == "clear":
-			result.selected_index = i
-	if candidate_index >= 0:
-		result.selected_index = candidate_index
+	_survey_rally_candidates(_entry_position(id), candidate_index, result)
 	if result.selected_index == -1:
 		result.reason = "no_clear_candidate"
 		return result
@@ -1661,6 +1651,19 @@ func shelter_rally_status(identities: Array, candidate_index: int = -1) -> Dicti
 			result.return_reason = "threat_unknown" if not bed_safe is bool else "local_threat" if bed_safe else "ready"
 			result.can_return = result.return_reason == "ready"
 	return result
+
+## Shared candidate geometry; the site-specific return checks stay separate.
+func _survey_rally_candidates(entrance: Vector3, candidate_index: int, result: Dictionary) -> void:
+	var offsets: Array[Vector2] = [Vector2(0, 6), Vector2(-4, 6), Vector2(4, 6), Vector2(0, 10), Vector2(-4, 10), Vector2(4, 10)]
+	var start := Vector2(entrance.x, entrance.z + 1.5)
+	for i: int in range(offsets.size()):
+		var target := Vector2(entrance.x, entrance.z) + offsets[i]
+		var route: Dictionary = _rally_approach(start, target)
+		result.candidates.append({"index": i, "position": Vector3(target.x, layout.height_at(target), target.y), "approach": route})
+		if candidate_index == -1 and result.selected_index == -1 and route.reason == "clear":
+			result.selected_index = i
+	if candidate_index >= 0:
+		result.selected_index = candidate_index
 
 func _rally_approach(start: Vector2, target: Vector2) -> Dictionary:
 	var result := {"reason": "clear", "geometry_reachable": true, "threat_known": true, "threat_detected": false, "distance": start.distance_to(target)}
@@ -2415,6 +2418,88 @@ func shelter_contingency_emergency_status(building_id: String) -> Dictionary:
 	result.reason = "ready" if result.can_exit_now else "attention_required"
 	if result.can_exit_now:
 		result.priorities.append("regroup_outside")
+	return result
+
+## An explicit evacuation roster may include survivors already outside.
+## Report omitted occupants separately; a gathered roster is not proof the
+## whole building has been evacuated. Return is to this refuge, not the
+## main bed, and needs fresh personal inspection and destination clearance.
+func shelter_contingency_rally_status(identities: Array, building_id: String, candidate_index: int = -1) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_refuge", "id": building_id, "candidates": [], "selected_index": -1, "point": null, "members": {}, "gathered": [], "missing": [], "needs_assistance": [], "remaining_inside": [], "unlisted_occupants": [], "all_gathered": false, "building_evacuated": false, "can_return": false, "return_reason": "unavailable", "return_sites": {}, "blocked_members": {}, "security": {}}
+	var building: Dictionary = _contingency_emergency_building(building_id)
+	if building.is_empty():
+		return result
+	result.reason = "invalid_team"
+	if identities.is_empty() or identities.size() > MAX_PLAYERS:
+		return result
+	var seen: Dictionary = {}
+	for who: Variant in identities:
+		if not who is String or seen.has(who) or not players.has(who) or players[who].status not in ["active", "downed"] or players[who].session.permadead:
+			return result
+		seen[who] = true
+	if candidate_index < -1 or candidate_index >= 6:
+		result.reason = "invalid_candidate"
+		return result
+	result.valid = true
+	result.security = shelter_security(building_id)
+	var all_ids: Array = players.keys()
+	all_ids.sort()
+	for who: String in all_ids:
+		var record: Dictionary = players[who]
+		if record.status in ["active", "downed"] and not record.session.permadead and _building_contains(building, record.position):
+			result.remaining_inside.append(who)
+			if not seen.has(who):
+				result.unlisted_occupants.append(who)
+	result.building_evacuated = result.remaining_inside.is_empty()
+	_survey_rally_candidates(building.entrance, candidate_index, result)
+	if result.selected_index < 0:
+		result.reason = "no_clear_candidate"
+		result.return_reason = "no_clear_candidate"
+		return result
+	var selected: Dictionary = result.candidates[result.selected_index]
+	var point: Vector3 = selected.position
+	result.point = point
+	result.reason = selected.approach.reason
+	var ids: Array = identities.duplicate()
+	ids.sort()
+	for who: String in ids:
+		var record: Dictionary = players[who]
+		var inside: bool = _building_contains(building, record.position)
+		var present: bool = not inside and _near(record.position, point, 3.0) and layout.building_at(Vector2(record.position.x, record.position.z)).is_empty()
+		var reason: String = "not_gathered"
+		if present:
+			var observed: Variant = threat_at.call(record.position) if threat_at.is_valid() else null
+			reason = "member_unavailable" if not _actor_ready(who) else "threat_unknown" if not observed is bool else "local_threat" if observed else "ready"
+		result.members[who] = {"present": present, "inside": inside, "ready": reason == "ready", "reason": reason, "connected": record.connected, "sleeping": record.sleeping, "status": record.status, "carrier": record.carried_by, "distance": record.position.distance_to(point)}
+		if present:
+			result.gathered.append(who)
+		else:
+			result.missing.append(who)
+		if record.status == "downed" or not record.carried_by.is_empty():
+			result.needs_assistance.append(who)
+		if reason != "ready":
+			result.blocked_members[who] = reason
+	result.all_gathered = result.missing.is_empty()
+	if selected.approach.reason != "clear":
+		result.return_reason = selected.approach.reason
+	elif not result.all_gathered:
+		result.return_reason = "team_not_gathered"
+	elif not result.needs_assistance.is_empty():
+		result.return_reason = "assistance_required"
+	elif not result.blocked_members.is_empty():
+		result.return_reason = "member_blocked"
+	elif result.security.alert != "clear":
+		result.return_reason = "security_" + str(result.security.alert)
+	elif result.security.entry_state != "open":
+		result.return_reason = "remove_reinforcement" if barricades.get(building_id, {}).get("reinforced", false) else "open_door"
+	else:
+		for who: String in ids:
+			var site: Dictionary = shelter_contingency_site_status(who, building_id)
+			result.return_sites[who] = site
+			if not site.recommended or not site.route.get("can_exit_now", false):
+				result.blocked_members[who] = site.reason
+		result.can_return = result.blocked_members.is_empty()
+		result.return_reason = "ready" if result.can_return else "refuge_not_ready"
 	return result
 
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.

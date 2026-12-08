@@ -78,6 +78,7 @@ func _run_late_checks(c) -> void:
 	_test_contingency_watch_handoff(c)
 	_test_contingency_watch_reserves(c)
 	_test_contingency_emergency(c)
+	_test_contingency_rally(c)
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -2557,6 +2558,104 @@ func _test_contingency_emergency(c) -> void:
 	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter.building == primary.id and restored.players.remote.sleeping, "refuge emergency preserves existing checkpoint contract")
 	c.stop_sleep("remote")
 	c.stop_sleep("scout")
+
+func _test_contingency_rally(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	_empty(b.session)
+	_empty(scout.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.medicine = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternate: Dictionary = c.layout.buildings[1]
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternate, alternate.rooms[0])
+	var threats := {"inside": false, "outside": false, "destinations": false, "member": false}
+	var origin: Vector3 = alternate.position
+	var footprint := Rect2(Vector2(origin.x, origin.z) - alternate.size * 0.5, alternate.size)
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(pos: Vector3) -> bool:
+		return threats.outside or (threats.destinations and footprint.has_point(Vector2(pos.x, pos.z))) or (threats.member and pos.distance_to(threats.get("member_point", Vector3.ZERO)) < 0.1)
+	check(not c.shelter_contingency_rally_status(["a"], aid).valid, "refuge rally requires primary context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", primary.id)
+	_inspect(c, "a", alternate)
+	c.set_position("a", q)
+	_inspect(c, "b", alternate)
+	c.set_position("b", q)
+	c.set_position("scout", q)
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_rally_status(["b", "a"], aid)
+	check(plan.valid and plan.candidates.size() == 6 and plan.selected_index >= 0 and plan.reason == "clear", "refuge rally surveys bounded exterior candidates")
+	if plan.selected_index < 0:
+		return
+	var index: int = plan.selected_index
+	var point: Vector3 = plan.point
+	check(plan.remaining_inside == ["a", "b", "scout"] and plan.unlisted_occupants == ["scout"] and not plan.building_evacuated and plan.missing == ["a", "b"], "refuge rally distinguishes roster from physical occupants")
+	check(c.to_dict() == before and c.shelter_contingency_rally_status(["a", "b"], aid) == plan, "refuge rally preview is deterministic and read-only")
+	check(not c.shelter_contingency_rally_status(["a", "a"], aid).valid and not c.shelter_contingency_rally_status(["missing"], aid).valid and not c.shelter_contingency_rally_status(["a"], aid, 6).valid and not c.shelter_contingency_rally_status(["a"], primary.id).valid, "refuge rally rejects invalid team candidate and site")
+	c.set_position("a", point)
+	c.set_position("b", point)
+	var gathered: Dictionary = c.shelter_contingency_rally_status(["a", "b"], aid, index)
+	check(gathered.all_gathered and gathered.can_return and not gathered.building_evacuated and gathered.unlisted_occupants == ["scout"], "refuge rally does not equate gathered roster with complete evacuation")
+	check(gathered.return_sites.a.recommended and gathered.return_sites.b.recommended and not c.beds.has(aid) and c.shelter.position == p, "refuge rally return uses inspected alternate rooms without a second bed")
+	c.set_position("scout", p)
+	check(c.shelter_contingency_rally_status(["a", "b"], aid, index).building_evacuated, "refuge rally confirms empty building after omitted occupant leaves")
+	c.set_connected("b", false)
+	check(c.shelter_contingency_rally_status(["a", "b"], aid, index).blocked_members.get("b") == "member_unavailable", "refuge rally blocks disconnected survivor")
+	c.set_connected("b", true)
+	c.damage("b", 200.0)
+	var downed: Dictionary = c.shelter_contingency_rally_status(["a", "b"], aid, index)
+	check(downed.all_gathered and downed.needs_assistance == ["b"] and downed.return_reason == "assistance_required", "refuge rally counts downed survivor but blocks unassisted return")
+	c.begin_revive("a", "b")
+	check(c.hold_revive("a", "b", 3.0) and c.shelter_contingency_rally_status(["a", "b"], aid, index).can_return, "refuge rally revalidates after actual revival")
+	var member_point: Vector3 = point + Vector3(0.3, 0, 0)
+	c.set_position("b", member_point)
+	threats.member_point = member_point
+	threats.member = true
+	var local: Dictionary = c.shelter_contingency_rally_status(["a", "b"], aid, index)
+	check(local.reason == "clear" and local.blocked_members.get("b") == "local_threat" and not local.can_return, "refuge rally checks actual member position separately from sampled path")
+	threats.member = false
+	c.set_position("b", point)
+	threats.outside = true
+	var danger: Dictionary = c.shelter_contingency_rally_status(["a", "b"], aid, index)
+	check(danger.point == point and danger.reason == "local_threat" and not danger.can_return and c.shelter_contingency_rally_status(["a", "b"], aid).selected_index == -1, "refuge rally keeps explicit point stable when approach becomes unsafe")
+	threats.outside = false
+	threats.inside = true
+	check(c.shelter_contingency_rally_status(["a", "b"], aid, index).return_reason == "security_infected", "refuge rally rejects infected interior")
+	threats.inside = false
+	threats.destinations = true
+	var destinations: Dictionary = c.shelter_contingency_rally_status(["a", "b"], aid, index)
+	check(destinations.return_reason == "refuge_not_ready" and destinations.blocked_members.get("a") == "local_threat", "refuge rally requires clear personal return point")
+	threats.destinations = false
+	check(c.shelter_contingency_rally_status(["a", "b"], aid, index).can_return, "refuge rally restores readiness with fresh clearance")
+	c.set_position("a", alternate.entrance)
+	check(c.set_entry_closed("a", aid, alternate.entrance, true), "refuge rally fixture closes entry")
+	c.set_position("a", point)
+	check(c.shelter_contingency_rally_status(["a", "b"], aid, index).return_reason == "open_door", "refuge rally closed door needs explicit opening")
+	c.damage_barricade(aid, 30.0)
+	var breached: Dictionary = c.shelter_contingency_rally_status(["a", "b"], aid, index)
+	check(breached.return_reason == "refuge_not_ready" and breached.blocked_members == {"a": "rooms_unchecked", "b": "rooms_unchecked"}, "refuge rally requires reinspection after breach")
+	for who: String in ["a", "b"]:
+		_inspect(c, who, alternate)
+		c.set_position(who, point)
+	check(c.shelter_contingency_rally_status(["a", "b"], aid, index).can_return, "refuge rally permits return after fresh personal inspection")
+	var obstacle := Rect2(Vector2(alternate.entrance.x - 2.0, alternate.entrance.z + 1.0), Vector2(4.0, 4.0))
+	c.layout.cliffs.append(obstacle)
+	check(c.shelter_contingency_rally_status(["a", "b"], aid, index).reason == "approach_obstructed", "refuge rally rejects blocked exterior terrain")
+	c.layout.cliffs.pop_back()
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_contingency_rally_status(["a", "b"], aid, index).return_reason == "threat_unknown", "refuge rally checkpoint requires new observation")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.shelter_contingency_rally_status(["a", "b"], aid, index) == c.shelter_contingency_rally_status(["a", "b"], aid, index), "refuge rally reconstructs without persistent rally state")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
