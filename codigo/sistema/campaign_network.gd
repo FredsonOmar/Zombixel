@@ -44,6 +44,11 @@ const PROTOCOL := 3 # Dedicated sequenced movement stream.
 const INPUT_CHANNEL := 3
 const INPUT_TIMEOUT_MS := 650
 const INPUT_RATE := 60
+const QUALITY_SAMPLE_MS := 500
+const SNAPSHOT_SLOW_MS := 250
+const SNAPSHOT_POOR_MS := 500
+const SNAPSHOT_STALL_MS := 1500
+const QUALITY_RECOVERY_SAMPLES := 3
 
 var is_host := false
 var active := false
@@ -66,6 +71,10 @@ var _snapshot_inflight: Dictionary = {}
 var _snapshot_pending: Dictionary = {}
 var _snapshot_sequence := 0
 var _snapshot_received_sequence := 0
+var _snapshot_sent_at: Dictionary = {}
+var _snapshot_next_send: Dictionary = {}
+var _quality: Dictionary = {}
+var _quality_next_sample := 0
 var _input_sequence := 0
 var _input_received: Dictionary = {}
 var _input_pending: Dictionary = {}
@@ -164,6 +173,13 @@ func _process(_delta: float) -> void:
 		return
 	if is_host and active and not _closing:
 		_flush_inputs(Time.get_ticks_msec())
+	if polled_api == _api and active and not _closing:
+		var now := Time.get_ticks_msec()
+		if now >= _quality_next_sample:
+			_quality_next_sample = now + QUALITY_SAMPLE_MS
+			_sample_quality(now)
+		if is_host:
+			_flush_snapshots(now)
 
 func _authenticating(id: int) -> void:
 	if not is_host:
@@ -308,6 +324,9 @@ func _disconnected(id: int) -> void:
 	_rates.erase(str(id) + ":voice")
 	_snapshot_inflight.erase(id)
 	_snapshot_pending.erase(id)
+	_snapshot_sent_at.erase(id)
+	_snapshot_next_send.erase(id)
+	_quality.erase(id)
 	_input_received.erase(id)
 	_input_pending.erase(id)
 	_input_deadlines.erase(id)
@@ -403,19 +422,25 @@ func send_snapshot(peer_id: int, state: Dictionary) -> Error:
 		return _fail(ERR_INVALID_PARAMETER, "Snapshot recipient is not an authenticated client")
 	if not _valid(state) or var_to_bytes(state).size() > MAX_SNAPSHOT_BYTES:
 		return _fail(ERR_INVALID_DATA, "Snapshot too large or invalid")
-	if _snapshot_inflight.has(peer_id):
+	var now := Time.get_ticks_msec()
+	if _snapshot_inflight.has(peer_id) or now < int(_snapshot_next_send.get(peer_id, 0)):
 		# The caller may mutate its dictionary after returning.
 		_snapshot_pending[peer_id] = state.duplicate(true)
 		return OK
+	_snapshot_pending.erase(peer_id)
 	return _send_snapshot_now(peer_id, state)
 
 func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 	_snapshot_sequence += 1
 	var sequence := _snapshot_sequence
 	_snapshot_inflight[peer_id] = sequence
+	var now := Time.get_ticks_msec()
+	_snapshot_sent_at[peer_id] = now
+	_snapshot_next_send[peer_id] = now + _snapshot_interval(peer_id)
 	var result := _send(peer_id, {"type": "snapshot", "sequence": sequence, "data": state}, 2)
 	if result != OK and _snapshot_inflight.get(peer_id) == sequence:
 		_snapshot_inflight.erase(peer_id)
+		_snapshot_sent_at.erase(peer_id)
 	return result
 
 func _ack_snapshot(peer_id: int, sequence: int) -> void:
@@ -423,10 +448,83 @@ func _ack_snapshot(peer_id: int, sequence: int) -> void:
 	if _snapshot_inflight.get(peer_id) != sequence:
 		return
 	_snapshot_inflight.erase(peer_id)
-	if _snapshot_pending.has(peer_id):
-		var latest: Dictionary = _snapshot_pending[peer_id]
-		_snapshot_pending.erase(peer_id)
-		_send_snapshot_now(peer_id, latest)
+	var now := Time.get_ticks_msec()
+	var quality: Dictionary = _quality.get(peer_id, {})
+	if _snapshot_sent_at.has(peer_id):
+		quality["snapshot_ack_ms"] = now - int(_snapshot_sent_at[peer_id])
+		_quality[peer_id] = quality
+	_snapshot_sent_at.erase(peer_id)
+	_flush_snapshot(peer_id, now)
+
+func _flush_snapshots(now: int) -> void:
+	var source := _api
+	for id in _snapshot_pending.keys():
+		if source != _api or not active or _closing:
+			return
+		_flush_snapshot(id, now)
+
+func _flush_snapshot(id: int, now: int) -> void:
+	if not active or not is_host or _closing or not peers.has(id) or _snapshot_inflight.has(id) or now < int(_snapshot_next_send.get(id, 0)) or not _snapshot_pending.has(id):
+		return
+	var latest: Dictionary = _snapshot_pending[id]
+	_snapshot_pending.erase(id)
+	_send_snapshot_now(id, latest)
+
+# Local telemetry only; the client cannot report a forged quality tier.
+# ENet packet loss refers to reliable packets, not arbitrary UDP loss.
+func get_connection_quality(peer_id: int = 1) -> Dictionary:
+	if not active or _closing or not peers.has(peer_id) or peer_id == (1 if is_host else _enet.get_unique_id()) or not _quality.has(peer_id):
+		return {}
+	var result: Dictionary = _quality[peer_id].duplicate(true)
+	if not result.has("rtt_ms"):
+		return {}
+	if is_host:
+		# Zero means no extra pacing limit; the campaign normally sends every 150 ms.
+		result["snapshot_min_interval_ms"] = _snapshot_interval(peer_id)
+		result["snapshot_inflight_ms"] = maxi(0, Time.get_ticks_msec() - int(_snapshot_sent_at[peer_id])) if _snapshot_sent_at.has(peer_id) else 0
+	result.erase("recovery_samples")
+	return result
+
+func _sample_quality(now: int) -> void:
+	for id in peers.keys():
+		if id == (1 if is_host else _enet.get_unique_id()) or (not is_host and id != 1):
+			continue
+		var peer := _enet.get_peer(id)
+		if peer == null or not peer.is_active() or peer.get_state() != ENetPacketPeer.STATE_CONNECTED:
+			continue
+		var rtt := peer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME)
+		var variation := peer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME_VARIANCE)
+		var loss := 100.0 * peer.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS) / ENetPacketPeer.PACKET_LOSS_SCALE
+		var loss_ready := peer.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS_EPOCH) > 0.0
+		var age := maxi(0, now - int(_snapshot_sent_at[id])) if _snapshot_sent_at.has(id) else 0
+		_record_quality(id, rtt, variation, loss, loss_ready, age)
+
+func _record_quality(id: int, rtt: float, variation: float, loss: float, loss_ready: bool, inflight_age: int) -> void:
+	var record: Dictionary = _quality.get(id, {})
+	var previous: int = record.get("tier", 0)
+	var target := 0
+	if inflight_age >= SNAPSHOT_STALL_MS or rtt >= 300.0 or variation >= 100.0 or (loss_ready and loss >= 8.0):
+		target = 2
+	elif rtt >= 150.0 or variation >= 40.0 or (loss_ready and loss >= 3.0):
+		target = 1
+	var recovery: int = record.get("recovery_samples", 0)
+	if target < previous:
+		recovery += 1
+		if recovery < QUALITY_RECOVERY_SAMPLES:
+			target = previous
+		else:
+			recovery = 0
+	else:
+		recovery = 0
+	record.merge({"rtt_ms": rtt, "rtt_variation_ms": variation, "reliable_loss_percent": loss if loss_ready else null,
+		"tier": target, "status": ["good", "degraded", "poor"][target], "recovery_samples": recovery}, true)
+	_quality[id] = record
+
+func _snapshot_interval(id: int) -> int:
+	match int(_quality.get(id, {}).get("tier", 0)):
+		2: return SNAPSHOT_POOR_MS
+		1: return SNAPSHOT_SLOW_MS
+	return 0 # Healthy peers retain the campaign's existing 150 ms cadence.
 
 func broadcast_snapshot(state: Dictionary) -> Error:
 	if not active or not is_host or _closing:
@@ -649,6 +747,10 @@ func _teardown() -> void:
 	_snapshot_pending.clear()
 	_snapshot_sequence = 0
 	_snapshot_received_sequence = 0
+	_snapshot_sent_at.clear()
+	_snapshot_next_send.clear()
+	_quality.clear()
+	_quality_next_sample = 0
 	_input_sequence = 0
 	_input_received.clear()
 	_input_pending.clear()

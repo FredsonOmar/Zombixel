@@ -74,6 +74,7 @@ func run() -> void:
 	await reconnect_lifecycle_checks()
 	await snapshot_backpressure_checks()
 	await input_stream_checks()
+	await connection_quality_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -260,6 +261,76 @@ func input_stream_checks() -> void:
 			check(not host.peers.has(id) and not host._input_received.has(id) and not host._input_pending.has(id) and not host._input_deadlines.has(id), "disconnect clears movement stream state")
 		else:
 			check(false, "host exposes coalesced movement stream")
+	client.queue_free()
+	host.queue_free()
+	await process_frame
+
+func connection_quality_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var client = script.new()
+	root.add_child(host)
+	root.add_child(client)
+	if not host.has_method("get_connection_quality"):
+		check(false, "connection quality API exists")
+		host.queue_free()
+		client.queue_free()
+		await process_frame
+		return
+	check(host.get_connection_quality().is_empty(), "inactive transport reports no quality rather than zero latency")
+	var port := 34000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "quality-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "quality-fixture") == OK, "quality fixture opens real loopback connection")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "quality fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var id: int = client._enet.get_unique_id()
+		host._sample_quality(Time.get_ticks_msec())
+		client._sample_quality(Time.get_ticks_msec())
+		var real: Dictionary = host.get_connection_quality(id)
+		check(real.has("rtt_ms") and real.get("rtt_ms", -1) >= 0 and real.get("rtt_variation_ms", -1) >= 0 and client.get_connection_quality().has("rtt_ms"), "both endpoints sample native ENet statistics")
+		check(host.get_connection_quality(1).is_empty() and client.get_connection_quality(id).is_empty(), "local player is not a network measurement")
+		# Disable automatic resampling while injecting deterministic degraded metrics.
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		host._quality.clear()
+		host._record_quality(id, 30.0, 5.0, 99.0, false, 0)
+		check(host.get_connection_quality(id).status == "good" and host.get_connection_quality(id).reliable_loss_percent == null, "uninitialized loss is unknown and cannot degrade connection")
+		host._record_quality(id, 160.0, 5.0, 0.0, true, 0)
+		check(host.get_connection_quality(id).status == "degraded" and host._snapshot_interval(id) == 250, "high RTT reduces snapshot cadence")
+		host._record_quality(id, 30.0, 5.0, 9.0, true, 0)
+		check(host.get_connection_quality(id).status == "poor" and host._snapshot_interval(id) == 500, "measured reliable packet loss further reduces cadence")
+		var detached: Dictionary = host.get_connection_quality(id)
+		detached.status = "forged"
+		check(host.get_connection_quality(id).status == "poor", "telemetry is a detached read-only copy")
+		var states: Array = []
+		client.snapshot_received.connect(func(state): states.append(state))
+		check(host.send_snapshot(id, {"revision": 1}) == OK, "poor connection sends initial full state")
+		deadline = Time.get_ticks_msec() + 1000
+		while (states.is_empty() or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 1 and host.get_connection_quality(id).has("snapshot_ack_ms"), "real snapshot ACK duration recorded")
+		host.send_snapshot(id, {"revision": 2})
+		host.send_snapshot(id, {"revision": 3})
+		check(host._snapshot_pending.get(id, {}).get("revision") == 3 and not host._snapshot_inflight.has(id), "poor link coalesces updates even after ACK")
+		deadline = Time.get_ticks_msec() + 1200
+		while states.size() < 2 and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 2 and states.back().revision == 3, "cadence timer flushes latest state without another publication")
+		for i in range(2):
+			host._record_quality(id, 30.0, 5.0, 0.0, true, 0)
+		check(host.get_connection_quality(id).status == "poor", "two good samples cannot cause rapid tier oscillation")
+		host._record_quality(id, 30.0, 5.0, 0.0, true, 0)
+		check(host.get_connection_quality(id).status == "good" and host._snapshot_interval(id) == 0, "three good samples restore normal campaign cadence")
+		host._record_quality(id, 30.0, 45.0, 0.0, true, 0)
+		check(host.get_connection_quality(id).status == "degraded", "RTT variation independently detects instability")
+		host._record_quality(id, 30.0, 5.0, 0.0, true, 1600)
+		check(host.get_connection_quality(id).status == "poor", "unacknowledged snapshot stall detects congestion")
+		client.close_session()
+		deadline = Time.get_ticks_msec() + 1500
+		while host.peers.has(id) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(not host.peers.has(id) and host.get_connection_quality(id).is_empty() and not host._snapshot_next_send.has(id) and not host._quality.has(id), "disconnect clears quality and pacing state")
 	client.queue_free()
 	host.queue_free()
 	await process_frame
