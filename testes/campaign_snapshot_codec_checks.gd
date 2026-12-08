@@ -103,6 +103,7 @@ func _run() -> void:
 	check(not Codec.credential_data_valid({"127.0.0.1:7777": {"identity": "ab", "token": record.token}}), "short credential identities are rejected")
 	_check_recipient_projection()
 	_check_entity_batch()
+	_check_spatial_batch()
 	_check_remote_blend(restored, snapshot)
 	_check_adaptive_blend(restored, snapshot)
 	var floor := _test_world_box(Vector3(4, -0.25, -7), Vector3(20, 0.5, 20))
@@ -578,6 +579,53 @@ func _check_entity_batch() -> void:
 		actor.free()
 	for find in weapons.values():
 		find.free()
+
+func _check_spatial_batch() -> void:
+	var replication = load("res://codigo/sistema/campaign_replication.gd")
+	if not replication.has_method("_observer_grid"):
+		check(false, "spatial observer index exists")
+		return
+	var observers: Array[Vector3] = []
+	var enemies: Array[CharacterBody3D] = []
+	for i in range(7):
+		var center := Vector3((i - 3) * 1200 - 1, 0, -161)
+		observers.append(center)
+		for j in range(40):
+			enemies.append(_batch_enemy("cluster_%d_%d" % [i, j], center + Vector3(j * 3 - 60, 0, j % 8)))
+		enemies.append(_batch_enemy("edge_%d" % i, center + Vector3(160, 0, 0)))
+		enemies.append(_batch_enemy("height_%d" % i, center + Vector3(0, 161, 0)))
+	for i in range(140):
+		enemies.append(_batch_enemy("remote_%d" % i, Vector3(i * 15, 0, 4000)))
+	var batch: Dictionary = replication.prepare_entity_batch(observers, {}, {}, enemies, {}, {})
+	var legacy_checks := 0
+	for enemy in enemies:
+		for observer in observers:
+			legacy_checks += 1
+			if enemy.position.distance_squared_to(observer) < Replication.ACTOR_RADIUS_SQUARED:
+				break
+	legacy_checks += batch.infected.size() * observers.size()
+	var exact := true
+	for observer in observers:
+		var expected := {"position": observer, "survivors": [], "infected": [], "weapon_finds": []}
+		var actual := expected.duplicate(true)
+		Replication.add_entities(expected, {}, {}, enemies, {}, {})
+		exact = exact and replication.add_prepared_entities(actual, batch) and var_to_bytes(actual) == var_to_bytes(expected) and actual.infected.size() == 40
+	check(exact, "spatial memberships match brute-force order and exact three-dimensional radius")
+	check(batch.infected.size() == 280 and batch.spatial_stats.points == enemies.size(), "spatial capture excludes remote actors and strict radius boundaries")
+	check(batch.spatial_stats.distance_checks < legacy_checks / 4, "dispersed horde uses less than one quarter of previous distance comparisons")
+	print("SPATIAL_BATCH_WORK ", JSON.stringify({"entities": enemies.size(), "observers": observers.size(), "v21_checks": legacy_checks, "v22_checks": batch.spatial_stats.distance_checks, "cells": batch.spatial_stats.cells}))
+	var same: Array[Vector3] = [observers[0], observers[0]]
+	var duplicate_batch: Dictionary = replication.prepare_entity_batch(same, {}, {}, enemies, {}, {})
+	check(duplicate_batch.membership[0] == duplicate_batch.membership[1] and duplicate_batch.infected.size() == 40, "duplicate observer positions preserve identical membership without duplicate captures")
+	var huge := Vector3(200000000, 0, -200000000)
+	var huge_observers: Array[Vector3] = [huge, observers[0]]
+	var huge_actor := _batch_enemy("huge", huge)
+	enemies.append(huge_actor)
+	var fallback: Dictionary = replication.prepare_entity_batch(huge_observers, {}, {}, enemies, {}, {})
+	var projected := {"position": huge, "survivors": [], "infected": [], "weapon_finds": []}
+	check(fallback.spatial_stats.cells == 0 and replication.add_prepared_entities(projected, fallback) and projected.infected.size() == 1 and projected.infected[0].id == "huge", "extreme coordinates fall back to exact linear visibility")
+	for actor in enemies:
+		actor.free()
 
 func _check_recipient_projection() -> void:
 	var campaign = load("res://codigo/sistema/campaign_state.gd").new()
