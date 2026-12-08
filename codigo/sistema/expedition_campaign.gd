@@ -71,6 +71,8 @@ var _close_checkpoint_saved: bool = false
 var _autosave_remaining: float = AUTOSAVE_INTERVAL
 var _autosave_terminal_saved: bool = false
 var _coop_checkpoint_remaining: float = -1.0
+var _pending_checkpoint_reasons: Dictionary = {}
+const MILESTONE_LABELS := {"shelter": "abrigo", "hospital": "hospital", "cure_found": "cura encontrada", "cure_used": "infecção curada"}
 var _checkpoint_history_error: Error = OK
 var _shelter_feedback: Dictionary = {}
 var _remote_shelter_context: Dictionary = {}
@@ -654,6 +656,7 @@ func _apply_command(identity: String, payload: Dictionary) -> void:
 				if identity == local_identity: _show_notice("Comida/água: caminhe ou pare, fora do combate.")
 			elif record.session.consume(kind):
 				sync_actor(identity)
+				if kind == "cure": _queue_milestone_checkpoint("cure_used")
 		"interact": _interact(identity)
 		"build":
 			_handle_shelter_action(identity, "activate_shelter")
@@ -746,6 +749,7 @@ func _interact(identity: String) -> void:
 			nearest = id
 	if nearest != "":
 		var result: Dictionary = campaign.loot(identity, nearest)
+		if int(result.get("taken", {}).get("cure", 0)) > 0: _queue_milestone_checkpoint("cure_found")
 		if identity == local_identity: _show_notice("Vasculhado. %s • excedentes ficam no contêiner." % str(result.get("taken", {})))
 
 func _bind_shelter_callbacks() -> void:
@@ -878,6 +882,7 @@ func _handle_shelter_action(identity: String, action: String) -> void:
 			message = "Cama recolhida." if ok else "Aproxime-se da cama; para recolher a cama ativa, esvazie e abandone o abrigo."
 		"activate_shelter":
 			ok = campaign.activate_shelter(identity, id)
+			if ok: _queue_milestone_checkpoint("shelter")
 			message = "Abrigo da equipe ativado. Reforçar entradas é opcional." if ok else _shelter_reason(str(campaign.shelter_status(identity, id).get("reason", "")))
 		"abandon_shelter":
 			ok = campaign.abandon_shelter(identity)
@@ -1125,7 +1130,10 @@ func _observe_nearby() -> void:
 	for identity: String in survivors:
 		var record: Dictionary = campaign.players[identity]
 		if record.status != "active": continue
+		var knew_hospital: bool = record.session.exploration_rewards.has("poi:hospital")
 		record.session.award_exploration(record.map.exploration_cell(record.position), record.map.nearby_poi_ids(record.position))
+		if record.connected and not knew_hospital and record.session.exploration_rewards.has("poi:hospital"):
+			_queue_milestone_checkpoint("hospital")
 		if not record.session.has_map(): continue
 		record.map.visit(record.position)
 		var region: Dictionary = campaign.layout.region_at(Vector2(record.position.x, record.position.z))
@@ -1799,12 +1807,27 @@ func _autosave_safe() -> bool:
 		if contexts[identity].combat.provisions_blocked(): return false
 	return true
 
-## Authenticated roster changes are persistence-critical: do not defer them
-## indefinitely for combat or a paused/empty session. Coalesce bursts of events.
+## Roster changes and confirmed progression events share one priority queue.
+## Milestones already represented by the model need no new save schema.
 func _queue_coop_checkpoint() -> void:
+	_queue_priority_checkpoint("coop")
+
+func _queue_milestone_checkpoint(reason: String) -> void:
+	if MILESTONE_LABELS.has(reason): _queue_priority_checkpoint(reason)
+
+func _queue_priority_checkpoint(reason: String) -> void:
 	if not authoritative or not automatic_persistence or _developer_mode or _startup_choice_pending: return
+	_pending_checkpoint_reasons[reason] = true
 	if _coop_checkpoint_remaining < 0.0:
 		_coop_checkpoint_remaining = COOP_CHECKPOINT_DELAY
+
+func _priority_checkpoint_label() -> String:
+	var labels: Array[String] = []
+	for reason: String in MILESTONE_LABELS:
+		if _pending_checkpoint_reasons.has(reason): labels.append(MILESTONE_LABELS[reason])
+	if labels.is_empty(): return "progresso cooperativo"
+	if _pending_checkpoint_reasons.has("coop"): labels.append("equipe")
+	return "marcos: " + ", ".join(labels)
 
 func _tick_coop_checkpoint(delta: float) -> void:
 	if _coop_checkpoint_remaining < 0.0: return
@@ -1812,13 +1835,15 @@ func _tick_coop_checkpoint(delta: float) -> void:
 	if not is_finite(delta) or delta <= 0.0: return
 	_coop_checkpoint_remaining = maxf(0.0, _coop_checkpoint_remaining - delta)
 	if _coop_checkpoint_remaining > 0.0: return
+	var label: String = _priority_checkpoint_label()
 	var error: Error = save_campaign(checkpoint_path)
 	if error != OK:
 		_coop_checkpoint_remaining = AUTOSAVE_RETRY_INTERVAL
-		_show_notice("Falha ao salvar progresso cooperativo: " + error_string(error) + ". Nova tentativa automática.")
+		_show_notice("Falha ao salvar " + label + ": " + error_string(error) + ". Nova tentativa automática.")
 	else:
 		_coop_checkpoint_remaining = -1.0
-		_show_notice(_checkpoint_success_notice("Progresso cooperativo salvo."))
+		_pending_checkpoint_reasons.clear()
+		_show_notice(_checkpoint_success_notice("Checkpoint salvo — " + label + "."))
 
 func _tick_autosave(delta: float) -> void:
 	if _startup_choice_pending or not automatic_persistence or _developer_mode or not authoritative or campaign == null: return
@@ -1861,6 +1886,7 @@ func save_campaign(path: String) -> Error:
 			push_warning("Checkpoint saved; history unavailable: " + error_string(_checkpoint_history_error))
 		if path == checkpoint_path:
 			_coop_checkpoint_remaining = -1.0
+			_pending_checkpoint_reasons.clear()
 			_autosave_remaining = AUTOSAVE_INTERVAL
 			_autosave_terminal_saved = campaign.ended
 	return error
@@ -2147,6 +2173,7 @@ func load_campaign(path: String) -> Error:
 	else:
 		checkpoint_path = path
 	_coop_checkpoint_remaining = -1.0
+	_pending_checkpoint_reasons.clear()
 	_autosave_remaining = AUTOSAVE_INTERVAL
 	_autosave_terminal_saved = campaign.ended and not _is_checkpoint_recovery(path)
 	_reset_ally_runtime()

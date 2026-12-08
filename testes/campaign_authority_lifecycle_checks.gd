@@ -75,6 +75,7 @@ func _run() -> void:
 	await _coop_checkpoint_lifecycle()
 	_history_lifecycle()
 	_autosave_lifecycle()
+	_milestone_lifecycle()
 	_observation_xp()
 	_magazine_lifecycle()
 	await _disconnect_lifecycle()
@@ -317,6 +318,46 @@ func _autosave_lifecycle() -> void:
 	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX]:
 		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
 
+func _milestone_lifecycle() -> void:
+	var path := "res://output/validation/milestone-lifecycle.json"
+	var prior_path: String = game.checkpoint_path
+	var original_inventory: Dictionary = game.session.inventory.duplicate(true)
+	var original_infection: float = game.session.infection
+	var original_immunity: float = game.session.immunity_minutes
+	game.checkpoint_path = path
+	game.automatic_persistence = true
+	game.session.infection = 20.0
+	game.session.immunity_minutes = 0.0
+	game.session.inventory.cure = 0
+	game.consume("cure")
+	check(game._pending_checkpoint_reasons.is_empty(), "failed cure consumption never queues a milestone")
+	game.session.inventory.cure = 1
+	game.consume("cure")
+	check(game.session.infection == 0.0 and game._pending_checkpoint_reasons.has("cure_used"), "successful real cure consumption queues a milestone")
+	game._queue_milestone_checkpoint("shelter")
+	game._queue_milestone_checkpoint("cure_found")
+	game._queue_coop_checkpoint()
+	check(game._pending_checkpoint_reasons.size() == 4 and game._priority_checkpoint_label().contains("equipe"), "progression and roster milestones coalesce into one checkpoint")
+	game._tick_coop_checkpoint(game.COOP_CHECKPOINT_DELAY)
+	var saved = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(saved is Dictionary and game._pending_checkpoint_reasons.is_empty() and game._coop_checkpoint_remaining < 0.0 and game.notice_text.contains("marcos"), "priority checkpoint publishes full state and clears all milestone reasons")
+	game.consume("cure")
+	check(game._pending_checkpoint_reasons.is_empty(), "consuming cure again without infection cannot duplicate milestone")
+	game._queue_milestone_checkpoint("hospital")
+	game.checkpoint_path = path.get_base_dir()
+	game._tick_coop_checkpoint(game.COOP_CHECKPOINT_DELAY)
+	check(game._pending_checkpoint_reasons.has("hospital") and game._coop_checkpoint_remaining == game.AUTOSAVE_RETRY_INTERVAL, "write failure retains milestones for retry")
+	game.checkpoint_path = path
+	check(game.save_campaign(path) == OK and game._pending_checkpoint_reasons.is_empty(), "manual checkpoint satisfies pending milestones")
+	game.automatic_persistence = false
+	game.session.inventory = original_inventory
+	game.session.infection = original_infection
+	game.session.immunity_minutes = original_immunity
+	game.checkpoint_path = prior_path
+	for archive: String in game._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
+	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX, path + game.CHECKPOINT_PENDING_SUFFIX]:
+		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
+
 func _observation_xp() -> void:
 	var remote := "c".repeat(32)
 	game._peer_joined(2, remote)
@@ -341,7 +382,14 @@ func _observation_xp() -> void:
 		if not own.session.exploration_rewards.has("poi:" + id): new_pois += 1
 	var before_xp: int = own.session.xp
 	check(new_pois > 0, "POI XP fixture reaches an actual undiscovered generated hospital")
+	game.automatic_persistence = true
 	game._observe_nearby()
+	check(game._pending_checkpoint_reasons.has("hospital"), "first real hospital discovery queues checkpoint even without paper map")
+	game._pending_checkpoint_reasons.clear()
+	game._coop_checkpoint_remaining = -1.0
+	game._observe_nearby()
+	check(game._pending_checkpoint_reasons.is_empty(), "reobserving known hospital does not queue another milestone")
+	game.automatic_persistence = false
 	check(not own.session.has_map() and own.session.xp == before_xp + cells * 2 + new_pois * 8 and other.session.xp == other_xp and not own.map.discovered.has("hospital"), "mapless observer earns unchanged physical exploration XP without recording the hospital or rewarding the other survivor")
 	check(own.session.add_item("paper", 1) == 1 and own.session.add_item("pencil", 1) == 1, "observation XP fixture explicitly carries paper and pencil without exceeding twelve slots")
 	game.command({"op": "craft_map"})
