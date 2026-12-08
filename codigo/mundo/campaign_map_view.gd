@@ -54,6 +54,7 @@ var pending_destination: Vector2 = Vector2.ZERO
 var has_pending_destination: bool = false
 var navigation_notice: String = ""
 var _pending_saved: bool = false
+var _replacement_snapshot: Array[Vector2] = []
 var _canvas: Control
 var _display: Dictionary = {"regions": {}, "pois": {}, "containers": {}, "observations": {}}
 
@@ -116,6 +117,7 @@ func _visibility_updated() -> void:
 
 func _clear_pending() -> void:
 	replacement_pending = false
+	_replacement_snapshot.clear()
 	_replacement_hover = -1
 	for button: Button in _replacement_buttons: button.hide()
 	has_pending_destination = false
@@ -136,6 +138,7 @@ func _apply_mode() -> void:
 
 func refresh() -> void:
 	_apply_mode()
+	_validate_pending()
 	_display = {"regions": {}, "pois": {}, "containers": {}, "observations": {}}
 	if has_physical_map and model != null and model.layout != null:
 		if not _centered or _configured_layout != model.layout:
@@ -152,6 +155,18 @@ func refresh() -> void:
 	queue_redraw()
 	if is_instance_valid(_canvas):
 		_canvas.queue_redraw()
+
+## Never overwrite a different saved mark after an authority update.
+func _validate_pending() -> void:
+	if not has_pending_destination:
+		return
+	if not has_physical_map or model == null or model.layout == null:
+		_clear_pending()
+	elif replacement_pending and model.waypoints != _replacement_snapshot:
+		_clear_pending()
+	elif _pending_saved and not model.waypoints.has(pending_destination):
+		_clear_pending()
+
 
 func get_display_data() -> Dictionary:
 	return _display.duplicate(true)
@@ -223,6 +238,11 @@ func _gui_input(event: InputEvent) -> void:
 	accept_event() # Includes the sidebar: modal map buttons must not hit the world.
 	if not event.pressed or model == null or model.layout == null or not map_content_rect.has_point(event.position):
 		return
+	var was_replacing: bool = replacement_pending
+	_validate_pending()
+	if was_replacing and not replacement_pending:
+		refresh()
+		return
 	match event.button_index:
 		MOUSE_BUTTON_LEFT:
 			if replacement_pending:
@@ -231,12 +251,13 @@ func _gui_input(event: InputEvent) -> void:
 			else:
 				_select_or_confirm(event.position)
 		MOUSE_BUTTON_RIGHT:
-			model.remove_waypoint(_waypoint_at(event.position, CONFIRM_RADIUS))
+			if not replacement_pending:
+				model.remove_waypoint(_waypoint_at(event.position, CONFIRM_RADIUS))
 			_clear_pending()
 	refresh()
 
 func start_controller() -> void:
-	if model == null or model.layout == null:
+	if minimap or not has_physical_map or model == null or model.layout == null:
 		return
 	_controller_cursor = _clamp_cursor(world_to_map(Vector2(player_position.x, player_position.z)))
 	_controller_active = true
@@ -253,7 +274,16 @@ func handle_controller(event: InputEventJoypadButton) -> bool:
 		return false
 	if not _controller_active:
 		start_controller()
+	var was_replacing: bool = replacement_pending
+	_validate_pending()
+	if was_replacing and not replacement_pending:
+		refresh()
+		return true
 	if replacement_pending:
+		if event.button_index == JOY_BUTTON_X:
+			_clear_pending()
+			refresh()
+			return true
 		var count: int = model.waypoints.size()
 		if count > 0:
 			if event.button_index == JOY_BUTTON_A:
@@ -296,6 +326,7 @@ func _select_or_confirm(point: Vector2) -> void:
 			_clear_pending()
 		else:
 			replacement_pending = true
+			_replacement_snapshot.assign(model.waypoints)
 			navigation_notice = "Limite 10 · substitua a marca:"
 		return
 	var candidate: Vector2 = model.waypoints[saved] if saved >= 0 else map_to_world(point)
@@ -312,7 +343,7 @@ func _waypoint_at(point: Vector2, radius: float) -> int:
 	var distance: float = radius * radius
 	for i: int in range(model.waypoints.size()):
 		var candidate: float = world_to_map(model.waypoints[i]).distance_squared_to(point)
-		if candidate <= distance:
+		if candidate < distance or (candidate == distance and (closest == -1 or i == model.active_destination)):
 			closest = i
 			distance = candidate
 	return closest
@@ -328,11 +359,14 @@ func _draw() -> void:
 	_text(self, Vector2(520, 22), "N ↑", INK, 11)
 	var instructions: String = Copy.MAP_MOUSE
 	if _controller_active:
-		instructions = Copy.MAP_CONTROLLER_REPLACE if replacement_pending else Copy.MAP_CONTROLLER
+		instructions = "Direcional: escolher marca | A: substituir | X: cancelar | B: voltar" if replacement_pending else Copy.MAP_CONTROLLER
 	_text(self, Vector2(24, 288), instructions, INK, 10)
 	var message: String = navigation_notice
 	if message.is_empty():
-		message = "Seleção aguardando confirmação" if has_pending_destination else "Sem destino ativo" if model == null or not model.has_active_destination() else "Destino ativo · sem rota automática"
+		if has_pending_destination:
+			message = "Confirme para ativar esta marca" if _pending_saved else "Confirme para salvar e ativar a nova marca"
+		else:
+			message = "Sem destino ativo" if model == null or not model.has_active_destination() else "Destino ativo · sem rota automática"
 	_text(self, Vector2(24, 316), message, INK, 10)
 	if has_physical_map and not replacement_pending:
 		_draw_paper_legend()
@@ -393,7 +427,8 @@ func _draw_cartography() -> void:
 		var target: Vector2 = world_to_map(model.waypoints[model.active_destination])
 		var destination_ink: Color = GOLD if minimap else Color("a34e2d")
 		if not edge_marker.get("offscreen", false):
-			_canvas.draw_arc(target, 5, 0, TAU, 16, destination_ink, 2.0, true)
+			_canvas.draw_arc(target, 6, 0, TAU, 24, Color("13221f") if minimap else Color("e6d6b2"), 3.5, true)
+			_canvas.draw_arc(target, 6, 0, TAU, 24, destination_ink, 1.6, true)
 			_canvas.draw_circle(target, 1.3, destination_ink)
 	if replacement_pending:
 		for i: int in range(model.waypoints.size()):
@@ -401,7 +436,11 @@ func _draw_cartography() -> void:
 			_text(_canvas, mark + Vector2(5, -4), str(i + 1), Color("386882"), 9)
 			if i == _replacement_hover: _canvas.draw_arc(mark, 8, 0, TAU, 20, GOLD, 2)
 	if has_pending_destination and not minimap:
-		_canvas.draw_arc(world_to_map(pending_destination), 7.0, 0, TAU, 24, Color("386882"), 1.0)
+		var candidate: Vector2 = world_to_map(pending_destination)
+		for segment: int in range(4):
+			var angle: float = segment * PI * 0.5
+			_canvas.draw_arc(candidate, 8.0, angle + 0.15, angle + PI * 0.5 - 0.15, 8, Color("386882"), 1.5, true)
+		_canvas.draw_circle(candidate, 1.2, Color("386882"))
 	var player: Vector2 = world_to_map(Vector2(player_position.x, player_position.z))
 	_canvas.draw_circle(player, 4.0, Color("10231d"))
 	_canvas.draw_circle(player, 2.5, PLAYER)
@@ -650,6 +689,7 @@ func _rotates() -> bool:
 	return model != null and model.get("minimap_rotates") == true
 
 func replace_selected_waypoint(index: int) -> void:
+	_validate_pending()
 	if not replacement_pending or not has_pending_destination or model == null or not has_physical_map:
 		return
 	if model.has_method("replace_waypoint") and model.replace_waypoint(index, pending_destination):

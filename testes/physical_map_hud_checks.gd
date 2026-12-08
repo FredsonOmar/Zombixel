@@ -110,6 +110,7 @@ func run() -> void:
 	_test_paper_symbols_and_culling(world.campaign.layout)
 	_test_dense_cartography(world.campaign.layout)
 	_test_interior_presentation()
+	_test_destination_safety(world.campaign.layout)
 	await _test_compass(hud, world)
 	hud.queue_free()
 	world.queue_free()
@@ -435,6 +436,55 @@ func _test_interior_presentation() -> void:
 	check(not view._paper_leader_clear(Vector2(6, 3), Vector2(12, 3), symbol, label, occupied, labels), "leader cannot cross an existing leader")
 	labels[0] = {"leader_from": Vector2(20, -2), "leader_to": Vector2(20, 8)}
 	check(not view._paper_leader_clear(Vector2(6, 3), Vector2(12, 3), symbol, label, occupied, labels), "new lettering cannot cover an existing leader")
+	view.free()
+
+func _test_destination_safety(layout: RefCounted) -> void:
+	var model = load("res://codigo/mundo/campaign_map.gd").new()
+	model.configure(layout)
+	var view = load("res://codigo/mundo/campaign_map_view.gd").new()
+	view.model = model
+	root.add_child(view)
+	var candidate: Vector2 = view.map_content_rect.get_center() + Vector2(0, -60)
+	view._select_or_confirm(candidate)
+	check(view.has_pending_destination and model.waypoints.is_empty(), "new destination stays provisional")
+	view.has_physical_map = false
+	view.refresh()
+	check(not view.has_pending_destination and model.waypoints.is_empty(), "losing carried map discards provisional destination")
+	view.has_physical_map = true
+	view.refresh()
+	for i: int in range(10):
+		model.add_waypoint(Vector2(-2000 + i * 300, 1800))
+	var saved: Vector2 = view.world_to_map(model.waypoints[0])
+	view._select_or_confirm(saved)
+	model.remove_waypoint(0)
+	view.refresh()
+	check(not view.has_pending_destination and model.waypoints.size() == 9, "removed saved candidate cannot be reactivated")
+	model.add_waypoint(Vector2(1500, 1800))
+	view._select_or_confirm(candidate)
+	view._select_or_confirm(candidate)
+	check(view.replacement_pending and view._replacement_snapshot == model.waypoints, "full map captures explicit replacement choices")
+	var cancel := InputEventJoypadButton.new()
+	cancel.button_index = JOY_BUTTON_X
+	cancel.pressed = true
+	var before: Array = model.waypoints.duplicate()
+	check(view.handle_controller(cancel) and not view.replacement_pending and not view.has_pending_destination and model.waypoints == before, "controller X cancels replacement without deleting marks")
+	view._select_or_confirm(candidate)
+	view._select_or_confirm(candidate)
+	model.remove_waypoint(0)
+	model.add_waypoint(Vector2(1900, 1800))
+	before = model.waypoints.duplicate()
+	view.replace_selected_waypoint(0)
+	check(not view.replacement_pending and model.waypoints == before, "stale replacement index cannot overwrite another saved mark")
+	view._select_or_confirm(candidate)
+	view._select_or_confirm(candidate)
+	view.replace_selected_waypoint(2)
+	check(model.waypoints.size() == 10 and model.active_destination == 2 and not view.has_pending_destination, "fresh explicit replacement still succeeds")
+	model.waypoints[0] = model.waypoints[1]
+	model.set_active_destination(1)
+	check(view._waypoint_at(view.world_to_map(model.waypoints[0]), 8.0) == 1, "coincident marks prioritize active destination")
+	model.set_active_destination(-1)
+	check(view._waypoint_at(view.world_to_map(model.waypoints[0]), 8.0) == 0, "coincident inactive marks use stable earliest index")
+	check(model.discovered.is_empty() and model.visited.is_empty(), "destination interaction never discovers terrain")
 	view.free()
 
 func _test_compass(hud, world) -> void:
