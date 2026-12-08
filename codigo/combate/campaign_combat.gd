@@ -47,29 +47,44 @@ const SFX_COUNTER = preload("res://assets/weapons/sfx/melee_counter.wav")
 const SFX_MISS = preload("res://assets/weapons/sfx/melee_miss.wav")
 const SFX_SHOT = preload("res://assets/weapons/sfx/firearm_shot.wav")
 const SFX_RELOAD = preload("res://assets/weapons/sfx/reload_click.wav")
+const SFX_SHOT_FLESH = preload("res://assets/weapons/sfx/shot_impact_flesh.wav")
+const SFX_SHOT_SURFACE = preload("res://assets/weapons/sfx/shot_impact_surface.wav")
+const SFX_RELOAD_OPEN = preload("res://assets/weapons/sfx/reload_open.wav")
 var combat_audio: AudioStreamPlayer3D
+var contact_audio: AudioStreamPlayer3D
+var handling_audio: AudioStreamPlayer3D
 
+## Separate reusable voices keep the shot, contact and reload handling from cutting each other off.
 ## Cosmetic sound is independent of the AI's authoritative noise radius.
-func _play_sound(stream: AudioStream, point: Vector3) -> void:
+func _play_cue(voice: AudioStreamPlayer3D, node_name: String, stream: AudioStream, point: Vector3, volume: float) -> AudioStreamPlayer3D:
 	if not world.authoritative:
-		return
-	if not is_instance_valid(combat_audio):
-		combat_audio = AudioStreamPlayer3D.new()
-		combat_audio.name = "CombatAudio"
-		combat_audio.top_level = true
-		combat_audio.unit_size = 4.0
-		combat_audio.max_distance = 32.0
-		combat_audio.volume_db = -8.0
-		add_child(combat_audio)
-	combat_audio.stop()
-	combat_audio.stream = stream
-	combat_audio.global_position = point
-	combat_audio.play()
+		return voice
+	if not is_instance_valid(voice):
+		voice = AudioStreamPlayer3D.new()
+		voice.name = node_name
+		voice.top_level = true
+		voice.unit_size = 4.0
+		voice.max_distance = 32.0
+		voice.volume_db = volume
+		add_child(voice)
+	voice.stop()
+	voice.stream = stream
+	voice.global_position = point
+	voice.play()
+	return voice
+
+func _play_sound(stream: AudioStream, point: Vector3) -> void:
+	combat_audio = _play_cue(combat_audio, "CombatAudio", stream, point, -8.0)
+
+func _clear_voice(voice: AudioStreamPlayer3D) -> void:
+	if is_instance_valid(voice):
+		voice.stop()
+		voice.stream = null
 
 func _stop_sound() -> void:
-	if is_instance_valid(combat_audio):
-		combat_audio.stop()
-		combat_audio.stream = null
+	_clear_voice(combat_audio)
+	_clear_voice(contact_audio)
+	_clear_voice(handling_audio)
 
 func _ready() -> void:
 	set_process(false)
@@ -187,6 +202,7 @@ func _process(delta: float) -> void:
 		_hide_impact()
 		_hide_shot_trail()
 		_release_firearm_pose()
+		_stop_sound()
 		return
 	if is_instance_valid(firearm_pose_sprite) and (not is_instance_valid(world.player) or not world.player.active):
 		_release_firearm_pose()
@@ -545,10 +561,12 @@ func tick(delta: float) -> void:
 		if not _same_weapon("firearm", reload_weapon_id):
 			reload_remaining = 0.0
 			reload_weapon_id = ""
+			_clear_voice(handling_audio)
 			_feedback("Recarga cancelada • arma alterada")
 		else:
 			reload_remaining = maxf(0.0, reload_remaining - delta)
 			if reload_remaining == 0.0:
+				_clear_voice(handling_audio)
 				var rounds: int = mini(maxi(0, 4 - magazine), maxi(0, int(world.session.inventory.get("ammo", 0))))
 				if rounds > 0:
 					magazine += rounds
@@ -678,6 +696,7 @@ func shoot() -> void:
 	effort_remaining = 0.6
 	var origin: Vector3 = world.player.global_position + Vector3(0.0, 0.4, 0.0)
 	_play_sound(SFX_SHOT, origin)
+	_clear_voice(contact_audio)
 	spread = maxf(spread, _base_spread())
 	var direction: Vector3 = world.player.aim_direction.rotated(Vector3.UP, randf_range(-spread, spread))
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * 40.0, 1 | 4)
@@ -685,10 +704,12 @@ func shoot() -> void:
 	var hit: Dictionary = world.get_world_3d().direct_space_state.intersect_ray(query)
 	_show_shot_trail(origin, hit.position if not hit.is_empty() else query.to)
 	if not hit.is_empty() and hit.collider is CharacterBody3D and hit.collider in world.enemies:
+		contact_audio = _play_cue(contact_audio, "ShotContactAudio", SFX_SHOT_FLESH, hit.position, -12.0)
 		_show_impact(hit.position + hit.normal * 0.025, Color(1.0, 0.92, 0.65), 0.28, 0.14)
 		world.damage_enemy(hit.collider, 35)
 		_feedback("Disparo • Acerto")
 	elif not hit.is_empty():
+		contact_audio = _play_cue(contact_audio, "ShotContactAudio", SFX_SHOT_SURFACE, hit.position, -12.0)
 		_show_impact(hit.position + hit.normal * 0.025, Color(0.8, 0.85, 0.9), 0.22, 0.12)
 		_feedback("Disparo • Obstáculo")
 	else:
@@ -715,6 +736,7 @@ func reload() -> void:
 	reload_pose_duration = reload_remaining
 	shot_pose_remaining = 0.0
 	_sync_firearm_pose()
+	handling_audio = _play_cue(handling_audio, "ReloadHandlingAudio", SFX_RELOAD_OPEN, world.player.global_position + Vector3.UP * 0.4, -12.0)
 
 func dodge() -> void:
 	if not _available() or mode != "idle" or dodge_remaining > 0.0 or swing_remaining > 0.0 or reload_remaining > 0.0 or melee_cooldown > 0.0:

@@ -1121,6 +1121,9 @@ func impact_fx_checks() -> void:
 	await frames(2)
 	game.combat.shoot()
 	check(burst_visible() and absf(burst.global_position.x - 1.325) < 0.06, "blocked shot shows a burst at the actual wall intersection")
+	var contact_audio = game.combat.get_node_or_null("ShotContactAudio")
+	check(sound_is("firearm_shot") and sound_is("shot_impact_surface", "ShotContactAudio"), "wall impact layers distinct sound without replacing shot")
+	check(is_instance_valid(contact_audio) and absf(contact_audio.global_position.x - 1.35) < 0.02, "wall impact audio uses resolved ray contact")
 	var trail = game.combat.get_node_or_null("ShotTrail")
 	check(is_instance_valid(trail) and trail.visible and absf(trail.to_global(Vector3(0, 0, -0.5)).x - 1.35) < 0.02, "shot trail ends at actual wall intersection")
 	check(is_instance_valid(trail) and trail.to_global(Vector3(0, 0, 0.5)).distance_to(Vector3(0, 0.4, 0)) < 0.02, "shot trail starts at actual ray origin")
@@ -1136,11 +1139,13 @@ func impact_fx_checks() -> void:
 	await frames(2)
 	game.combat.shoot()
 	check(burst_visible() and shot_target.health == shot_target.max_health - 35, "confirmed shot creates a burst without changing firearm damage")
+	check(sound_is("firearm_shot") and sound_is("shot_impact_flesh", "ShotContactAudio") and contact_audio == game.combat.get_node_or_null("ShotContactAudio"), "enemy impact selects distinct cue and reuses spatial voice")
 	check(is_instance_valid(trail) and trail == game.combat.get_node_or_null("ShotTrail") and trail.visible and trail.to_global(Vector3(0, 0, -0.5)).distance_to(burst.global_position) < 0.04, "enemy shot reuses trail and matches contact point")
 	game.authoritative = false
 	if is_instance_valid(burst):
 		game.combat._process(0.01)
 	check(not burst_visible(), "loss of authority hides an existing burst")
+	check(is_instance_valid(contact_audio) and contact_audio.stream == null and not sound_is("firearm_shot"), "authority loss clears shot and contact audio")
 	check(is_instance_valid(trail) and not trail.visible and not game.combat.is_processing(), "loss of authority clears trail and presentation processing")
 	game.combat.reset()
 	game.combat.shoot()
@@ -1153,6 +1158,7 @@ func impact_fx_checks() -> void:
 	game.combat.magazine = 4
 	game.combat.shoot()
 	check(is_instance_valid(trail) and trail.visible and absf(trail.scale.z - 40.0) < 0.02 and not burst_visible(), "miss displays full resolved ray without false contact")
+	check(sound_is("firearm_shot") and is_instance_valid(contact_audio) and contact_audio.stream == null, "miss has shot audio without stale impact cue")
 	game.paused = true
 	game.combat._process(0.11)
 	check(is_instance_valid(trail) and not trail.visible, "miss trail expires even during pause")
@@ -1233,8 +1239,8 @@ func heavy_recovery_checks() -> void:
 	check(game.combat.reload_remaining > 0.0, "normal swing retains previous reload transition timing")
 	await sound_checks()
 
-func sound_is(cue: String) -> bool:
-	var audio = game.combat.get_node_or_null("CombatAudio")
+func sound_is(cue: String, voice_name: String = "CombatAudio") -> bool:
+	var audio = game.combat.get_node_or_null(voice_name)
 	return is_instance_valid(audio) and audio.stream != null and audio.stream.resource_path.ends_with("/" + cue + ".wav")
 
 func sound_checks() -> void:
@@ -1286,13 +1292,33 @@ func sound_checks() -> void:
 	game.combat.shoot()
 	check(sound_is("firearm_shot") and game.last_noise_radius == 32 and game.combat.magazine == 3, "shot audio leaves gameplay noise and ammo unchanged")
 	game.combat.reload()
+	var handling = game.combat.get_node_or_null("ReloadHandlingAudio")
+	check(sound_is("reload_open", "ReloadHandlingAudio") and sound_is("firearm_shot") and game.combat.magazine == 3, "reload start layers handling sound without cutting shot or transferring ammo")
 	game.combat.interrupt()
+	check(is_instance_valid(handling) and handling.stream == null, "interrupted reload clears handling sound")
 	game.combat.tick(3.0)
 	check(not sound_is("reload_click") and game.combat.magazine == 3, "cancelled reload does not play completion sound")
 	game.session.inventory.ammo = 12
 	game.combat.reload()
 	game.combat.tick(3.0)
 	check(sound_is("reload_click") and game.combat.magazine == 4, "completed reload selects mechanical click")
+	check(is_instance_valid(handling) and handling == game.combat.get_node_or_null("ReloadHandlingAudio") and handling.stream == null, "completed reload clears opening cue and reuses voice")
+	game.combat.reset()
+	game.combat.reload()
+	check(is_instance_valid(handling) and handling.stream == null, "full magazine rejects reload handling audio")
+	game.combat.magazine = 2
+	game.session.inventory.ammo = 2
+	game.combat.reload()
+	game.session.replace_weapon("firearm")
+	game.combat.tick(0.1)
+	check(is_instance_valid(handling) and handling.stream == null and not sound_is("reload_click") and game.combat.magazine == 2, "weapon swap cancels reload audio without completion")
+	game.combat.reload()
+	game.session.inventory.ammo = 0
+	game.combat.tick(3.0)
+	check(is_instance_valid(handling) and handling.stream == null and not sound_is("reload_click") and game.combat.magazine == 2, "empty reserve at completion never plays success cue")
+	game.combat.reload()
+	check(is_instance_valid(handling) and handling.stream == null, "empty reserve rejects opening cue")
+	game.combat.magazine = 4
 	game.combat.reset()
 	game.authoritative = false
 	game.combat.shoot()
