@@ -29,6 +29,13 @@ var locomotion_weight := 0.0
 static var materials: Dictionary = {}
 static var mesh_cache: Dictionary = {}
 var initial_pose := true
+var idle_turn_active := false
+var idle_turn_elapsed := 0.0
+var idle_turn_start := 0.0
+var idle_turn_angle := 0.0
+var idle_turn_foot := 0
+var idle_turn_next := -1
+const IDLE_TURN_STEP_TIME := 0.20
 const THIGH_LENGTH := 0.24
 const SHIN_LENGTH := 0.22
 const SOLE_DEPTH := 0.0725
@@ -386,8 +393,12 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		stride_weight *= lerpf(1.0,0.25,smoothstep(deg_to_rad(20.0),deg_to_rad(110.0),absf(yaw_error)))
 		var max_step := 22.0*maxf(delta,0.0)
 		body.rotation.y += clampf(yaw_error*blend,-max_step,max_step)
+	elif alive and not snap_pose and state in ["idle","crouch_idle"] and (not is_instance_valid(actor) or actor.is_on_floor()):
+		_update_idle_turn(yaw,delta,blend)
 	else:
 		body.rotation.y = lerp_angle(body.rotation.y,yaw,blend)
+	if moving or snap_pose or not alive or state not in ["idle","crouch_idle"] or (is_instance_valid(actor) and not actor.is_on_floor()):
+		_clear_idle_turn()
 	# Solve pelvis height from the lowest boot after the joint interpolation.
 	body.rotation.z = lerp_angle(body.rotation.z,-PI*0.5 if not alive else 0.0,blend)
 	body.position.y = lerpf(body.position.y,0.19 if not alive else 0.0,blend)
@@ -417,6 +428,10 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		var gait := swing * side * stride_weight
 		var hip := gait * amplitude - (0.85 if crouched else 0.0)
 		var knee := maxf(0.0,-gait) * (0.95 if running else 0.60) + (1.55 if crouched else 0.05)
+		if idle_turn_active and i==idle_turn_foot:
+			var step_lift := sin(PI*clampf(idle_turn_elapsed/IDLE_TURN_STEP_TIME,0.0,1.0))
+			hip -= step_lift*(0.08 if crouched else 0.18)
+			knee += step_lift*(0.28 if crouched else 0.65)
 		# Keep the authored gait separate from the terrain solution so IK never
 		# feeds its previous correction back into the next animation sample.
 		gait_hips[i] = lerpf(gait_hips[i],hip,blend)
@@ -440,8 +455,34 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	pelvis.position.y = support_height + (0.008*absf(lift) if running else 0.0)
 	# A small upper-body shift follows the supporting leg; never moves the capsule.
 	var weight_shift := 0.018*upper_swing if moving else 0.0
+	if idle_turn_active:
+		weight_shift += (0.018 if idle_turn_foot==0 else -0.018)*sin(PI*clampf(idle_turn_elapsed/IDLE_TURN_STEP_TIME,0.0,1.0))
 	weight_shift -= inertial.z*0.12
 	torso.position.x = lerpf(torso.position.x,weight_shift,blend)
+
+func _clear_idle_turn() -> void:
+	idle_turn_active = false
+	idle_turn_elapsed = 0.0
+	idle_turn_next = -1
+
+func _update_idle_turn(yaw: float,delta: float,blend: float) -> void:
+	if not idle_turn_active:
+		var error := wrapf(yaw-body.rotation.y,-PI,PI)
+		if absf(error)<deg_to_rad(15.0):
+			body.rotation.y = lerp_angle(body.rotation.y,yaw,blend)
+			idle_turn_next = -1
+			return
+		idle_turn_active = true
+		idle_turn_elapsed = 0.0
+		idle_turn_start = body.rotation.y
+		idle_turn_angle = clampf(error,-deg_to_rad(45.0),deg_to_rad(45.0))
+		idle_turn_foot = idle_turn_next if idle_turn_next>=0 else (1 if error>0.0 else 0)
+		idle_turn_next = 1-idle_turn_foot
+	idle_turn_elapsed = minf(IDLE_TURN_STEP_TIME,idle_turn_elapsed+maxf(delta,0.0))
+	var progress := idle_turn_elapsed/IDLE_TURN_STEP_TIME
+	body.rotation.y = idle_turn_start+idle_turn_angle*smoothstep(0.0,1.0,progress)
+	if progress>=1.0:
+		idle_turn_active = false
 
 func _survivor_arm_pose(state: String,phase: float,index: int,alive: bool) -> Vector2:
 	var running := state == "run"
@@ -463,6 +504,7 @@ func _survivor_arm_pose(state: String,phase: float,index: int,alive: bool) -> Ve
 	return Vector2(arm,clampf(elbow,-1.35,-0.05))
 
 func reset_secondary_motion() -> void:
+	_clear_idle_turn()
 	motion_initialized = false
 	filtered_velocity = Vector3.ZERO
 	inertia_angles = Vector3.ZERO
