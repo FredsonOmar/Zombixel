@@ -32,6 +32,7 @@ func _run() -> void:
 			_test_abandon_repair(c)
 			_test_entry_authority(c)
 			_test_progressive_repair(c)
+			_test_dynamic_security(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -254,6 +255,62 @@ func _test_progressive_repair(c) -> void:
 	check(c.barricades.get(id, {}).get("health", -1.0) == 20.0, "closed ordinary door takes obstruction damage")
 	c.setup(812)
 	check(c.barricades.is_empty(), "new campaign resets partial damage and repairs")
+
+func _test_dynamic_security(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 2
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	var threats := {"inside": false, "attack": false}
+	c.building_threat = func(_id: String) -> bool: return threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return threats.attack
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.enter_shelter("b")
+	if not c.has_method("shelter_security"):
+		check(false, "live building security report exists")
+		return
+	check(c.shelter_status("a", id).security.entry_state == "open", "active unfortified shelter reports exposed entrance")
+	check(c.start_sleep("a") and is_equal_approx(c.sleep_exposure("a"), 0.35), "unfortified shelter has ordinary indoor exposure")
+	c.stop_sleep("a")
+	c.set_position("a", building.entrance)
+	c.set_entry_closed("a", id, building.entrance, true)
+	check(c.shelter_security(id).entry_state == "door", "closed ordinary door reports distinct defense")
+	c.set_barricade("a", id, building.entrance)
+	c.set_position("a", p)
+	c.enter_shelter("a")
+	check(c.shelter_security(id).entry_state == "reinforced" and c.start_sleep("a") and is_equal_approx(c.sleep_exposure("a"), 0.15), "intact reinforcement grants best sleeping concealment")
+	c.damage_barricade(id, 80.0)
+	check(c.shelter_security(id).entry_state == "critical" and is_equal_approx(c.sleep_exposure("a"), 0.35), "critical reinforcement loses concealment without destroying base")
+	c.start_sleep("b")
+	threats.attack = true
+	var before: float = c.elapsed_minutes
+	c.tick(0.1)
+	check(not a.sleeping and not b.sleeping and is_equal_approx(c.elapsed_minutes - before, 0.15), "entrance assault wakes all sheltered sleepers before acceleration")
+	check(c.shelter_security(id).alert == "under_attack" and not c.start_sleep("a"), "ongoing assault prevents rest")
+	threats.attack = false
+	threats.inside = true
+	check(c.shelter_security(id).alert == "infected" and not c.start_sleep("a"), "interior threat prevents rest even far from bed")
+	threats.inside = false
+	check(c.start_sleep("a") and c.start_sleep("b"), "cleared threat permits rest again")
+	c.damage_barricade(id, 20.0)
+	check(not a.sleeping and not b.sleeping and c.shelter_security(id).entry_state == "open", "destroyed defense immediately wakes sheltered team")
+	check(c.shelter.building == id and a.session.in_shelter and b.session.in_shelter, "breach preserves base and shared storage access")
+	c.building_threat = func(_id: String) -> Variant: return null
+	check(c.shelter_security(id).alert == "unknown" and not c.start_sleep("a"), "unknown building threat cannot authorize safe rest")
+	c.building_threat = func(_id: String) -> bool: return false
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_security(id).entry_state == "open" and restored.shelter_security(id).alert == "unknown", "checkpoint derives current defense without serializing stale threat")
+	check(c.shelter_security("missing").entry_state == "unknown", "invented building has no claimed protection")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

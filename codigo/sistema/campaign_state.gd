@@ -2,6 +2,7 @@ extends RefCounted
 ## Shared host authority. Presentation/physics/network belong to the parent world.
 const RATE := 1.5
 const BARRICADE_REPAIR_POINTS := 35.0
+const CRITICAL_BARRICADE_INTEGRITY := 30.0
 const ENTRY_MIN_INTEGRITY := 0.0000001
 const MAX_PLAYERS := 8
 const PROXIMITY_VOICE_REACH := 18.0
@@ -349,6 +350,40 @@ func _building(id: String) -> Dictionary:
 func _room_key(id: String, room: Dictionary) -> String:
 	return "%s:%d:%s" % [id, int(room.floor), str(room.id)]
 
+func _entry_defense(building_id: String) -> String:
+	var entry: Dictionary = barricades.get(building_id, {})
+	if not entry.get("closed", false):
+		return "open"
+	if entry.health <= CRITICAL_BARRICADE_INTEGRITY and entry.get("reinforced", false):
+		return "critical"
+	return "reinforced" if entry.get("reinforced", false) else "door"
+
+## Live report, derived from the host's current building and entry observations.
+## Never serialized: an old checkpoint is not proof of current safety.
+func shelter_security(building_id: String) -> Dictionary:
+	var result := {"entry_state": "unknown", "integrity": 0.0, "alert": "unknown", "infected": true, "threat_known": false, "attack_known": false, "under_attack": false}
+	if layout == null or _building(building_id).is_empty():
+		return result
+	result.entry_state = _entry_defense(building_id)
+	result.integrity = float(barricades.get(building_id, {}).get("health", 0.0))
+	if building_threat.is_valid():
+		var threat: Variant = building_threat.call(building_id)
+		result.threat_known = threat is bool
+		result.infected = not result.threat_known or threat
+	if result.entry_state == "open":
+		result.attack_known = true # No closed obstruction to assault.
+	elif entry_under_attack.is_valid():
+		var attack: Variant = entry_under_attack.call(building_id)
+		result.attack_known = attack is bool
+		result.under_attack = result.attack_known and attack
+	if result.threat_known and result.infected:
+		result.alert = "infected"
+	elif result.under_attack:
+		result.alert = "under_attack"
+	elif result.threat_known and result.attack_known:
+		result.alert = "clear"
+	return result
+
 func shelter_status(identity: String, building_id: String) -> Dictionary:
 	var result: Dictionary = {"checked": 0, "total": 0, "infected": true, "bed": beds.has(building_id), "active": not shelter.is_empty() and shelter.get("building", "") == building_id, "reason": "invalid_building", "can_activate": false}
 	var building: Dictionary = _building(building_id)
@@ -361,9 +396,8 @@ func shelter_status(identity: String, building_id: String) -> Dictionary:
 	for room: Dictionary in building.rooms:
 		if players[identity].inspected_rooms.has(_room_key(building_id, room)):
 			result.checked += 1
-	if building_threat.is_valid():
-		var threat: Variant = building_threat.call(building_id)
-		result.infected = not threat is bool or threat
+	result.security = shelter_security(building_id)
+	result.infected = result.security.infected
 	if not _actor_ready(identity):
 		result.reason = "invalid_actor"
 	elif result.active:
@@ -546,17 +580,31 @@ func sleep_exposure(identity: String) -> float:
 	if not players.has(identity) or not players[identity].sleeping:
 		return 1.0
 	if players[identity].session.in_shelter:
-		return 0.15
+		if shelter.get("legacy", false):
+			return 0.15
+		var defense: String = _entry_defense(str(shelter.get("building", "")))
+		if defense == "reinforced":
+			return 0.15
+		if defense == "door":
+			return 0.25
+		return 0.35
 	return 0.35 if _inside(players[identity].position) else 1.0
 
 func _threat(position: Vector3) -> bool:
 	return threat_at.is_valid() and bool(threat_at.call(position))
+
+func _shelter_rest_alert() -> bool:
+	if shelter.is_empty() or shelter.get("legacy", false):
+		return false
+	return shelter_security(str(shelter.get("building", ""))).alert != "clear"
 
 func start_sleep(identity: String) -> bool:
 	if not _active(identity) or not players[identity].connected:
 		return false
 	var record: Dictionary = players[identity]
 	if not record.carried_by.is_empty() or not _floor_free(record.position) or _threat(record.position):
+		return false
+	if record.session.in_shelter and _shelter_rest_alert():
 		return false
 	var until: float = fposmod(360.0 - minute, 1440.0)
 	if until < 0.000001:
@@ -573,9 +621,14 @@ func stop_sleep(identity: String) -> void:
 func _sleep_scale() -> float:
 	var sleepers := 0
 	var all_asleep := true
+	var alert_checked := false
+	var shelter_alert := false
 	for identity in players:
 		var record: Dictionary = players[identity]
-		if record.sleeping and (_threat(record.position) or elapsed_minutes + 0.0000001 >= record.sleep_target or record.status != "active"):
+		if record.sleeping and record.session.in_shelter and not alert_checked:
+			shelter_alert = _shelter_rest_alert()
+			alert_checked = true
+		if record.sleeping and (_threat(record.position) or (record.session.in_shelter and shelter_alert) or elapsed_minutes + 0.0000001 >= record.sleep_target or record.status != "active"):
 			stop_sleep(identity)
 		if record.connected and record.status == "active":
 			if not record.sleeping:
@@ -659,6 +712,10 @@ func damage_barricade(id: String, amount: float) -> void:
 		# Do not leave a residual obstruction below the checkpoint's minimum.
 		if barricades[id].health < ENTRY_MIN_INTEGRITY:
 			barricades.erase(id)
+			if shelter.get("building", "") == id:
+				for identity: String in players:
+					if players[identity].sleeping and players[identity].session.in_shelter:
+						stop_sleep(identity)
 
 func _near(a: Vector3, b: Vector3, reach: float = 2.5) -> bool:
 	return absf(a.y - b.y) <= 1.0 and Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z)) <= reach
