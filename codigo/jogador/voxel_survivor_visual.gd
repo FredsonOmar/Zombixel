@@ -34,6 +34,12 @@ const SHIN_LENGTH := 0.22
 const SOLE_DEPTH := 0.0725
 const SOLE_CENTER := 0.045
 const CONTACT_RANGE := 0.22
+const SOLE_CORNERS := [
+	Vector3(-0.075,-SOLE_DEPTH,SOLE_CENTER-0.12),
+	Vector3(-0.075,-SOLE_DEPTH,SOLE_CENTER+0.12),
+	Vector3(0.075,-SOLE_DEPTH,SOLE_CENTER-0.12),
+	Vector3(0.075,-SOLE_DEPTH,SOLE_CENTER+0.12)
+]
 # Reuse query storage; the actor RID is stable for the lifetime of this rig.
 var ground_ray: PhysicsRayQueryParameters3D
 var ground_ray_owner: RID
@@ -644,12 +650,16 @@ func _survivor_sole_clearance(at: Vector3,ankle_world: Basis) -> float:
 	# Match the actual boot sole bounds. Ignore unsupported corners rather
 	# than creating a virtual floor across a gap. Never pull a foot down.
 	var lift := 0.0
-	for x: float in [-0.075,0.075]:
-		for z: float in [-0.12,0.12]:
-			var corner := at+ankle_world*Vector3(x,-SOLE_DEPTH,SOLE_CENTER+z)
-			var hit := _ground_probe(corner)
-			if not hit.is_empty():
-				lift = maxf(lift,float(hit.position.y)-corner.y)
+	var ceiling := actor.global_position.y+CONTACT_RANGE
+	for local_corner: Vector3 in SOLE_CORNERS:
+		var corner := at+ankle_world*local_corner
+		# The ground probe rejects hits above this ceiling. Skip only if no
+		# accepted hit could increase the correction already found.
+		if corner.y+lift >= ceiling:
+			continue
+		var hit := _ground_probe(corner)
+		if not hit.is_empty():
+			lift = maxf(lift,float(hit.position.y)-corner.y)
 	return clampf(lift,0.0,CONTACT_RANGE)
 
 func _survivor_support_load(state: String,phase: float,weights: Vector2) -> Vector2:
