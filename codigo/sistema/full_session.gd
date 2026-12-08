@@ -291,14 +291,11 @@ func study_manual(kind: String) -> bool:
 
 func effort_cost(action: String) -> float:
 	var base: float = float({"attack": 12.0, "normal": 12.0, "heavy": 28.0, "execution": 20.0, "sprint": 10.0, "dodge": 22.0, "push": 18.0}.get(action, 0.0))
-	return base * needs_effort_scale() * (0.6 if action == "push" and has_skill("combat_push") else 1.0) * (0.8 if has_skill("survival_effort") else 1.0)
+	return base * (0.6 if action == "push" and has_skill("combat_push") else 1.0) * (0.8 if has_skill("survival_effort") else 1.0)
 
-## Pure, bounded surcharge: existing actor/combat callers still own actual spending.
-func needs_effort_scale() -> float:
-	var threshold: float = ConteudoSessao.EFFORT_RESERVE_THRESHOLD
-	var hunger_deficit: float = clampf(1.0 - hunger / threshold, 0.0, 1.0)
-	var thirst_deficit: float = clampf(1.0 - thirst / threshold, 0.0, 1.0)
-	return 1.0 + hunger_deficit * ConteudoSessao.EFFORT_HUNGER_SURCHARGE + thirst_deficit * ConteudoSessao.EFFORT_THIRST_SURCHARGE
+## Reserve penalties are bounded and independent; no extra action surcharge.
+func _reserve_deficit(reserve: float) -> float:
+	return clampf(1.0 - reserve / ConteudoSessao.NEEDS_RESERVE_THRESHOLD, 0.0, 1.0)
 
 func counter_window_duration() -> float:
 	return 0.7 if has_skill("combat_counter") else 0.0
@@ -343,11 +340,13 @@ func skill_effects() -> Dictionary:
 
 func stamina_limit() -> float:
 	var disease_scale: float = 0.2 if infection >= 80.0 else (0.5 if infection >= 35.0 else (0.8 if infection > 0.0 else 1.0))
-	return 100.0 * (0.4 + 0.6 * minf(hunger, thirst) / 100.0) * disease_scale
+	var hunger_scale: float = 1.0 - _reserve_deficit(hunger) * ConteudoSessao.HUNGER_CAPACITY_PENALTY
+	return 100.0 * hunger_scale * disease_scale
 
 func recovery_rate(moving: bool) -> float:
 	var disease_scale: float = 0.25 if infection >= 80.0 else (0.5 if infection >= 35.0 else (0.75 if infection > 0.0 else 1.0))
-	return (6.0 if moving else 18.0) * (1.5 if not moving and has_skill("survival_recovery") else 1.0) * (0.5 + 0.5 * minf(hunger, thirst) / 100.0) * disease_scale
+	var thirst_scale: float = 1.0 - _reserve_deficit(thirst) * ConteudoSessao.THIRST_RECOVERY_PENALTY
+	return (6.0 if moving else 18.0) * (1.5 if not moving and has_skill("survival_recovery") else 1.0) * thirst_scale * disease_scale
 
 func mobility_scale() -> float:
 	return 0.3 if infection >= 80.0 else (0.7 if infection >= 35.0 else 1.0)

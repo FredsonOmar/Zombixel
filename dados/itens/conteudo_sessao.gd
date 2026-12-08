@@ -27,10 +27,10 @@ const SKILLS: Dictionary = {
 	"workshop_special": {"tree": "workshop", "title": "Reparo econômico", "description": "Reparo proporcional custa metade da sucata, arredondada para cima.", "cost": 0, "prerequisites": [], "manual": "manual_workshop"},
 }
 const SPECIALS: Dictionary = {"manual_combat": "combat_special", "manual_stealth": "stealth_special", "manual_survival": "survival_special", "manual_workshop": "workshop_special"}
-## Below this reserve, physical effort gets progressively more expensive.
-const EFFORT_RESERVE_THRESHOLD: float = 60.0
-const EFFORT_HUNGER_SURCHARGE: float = 0.20
-const EFFORT_THIRST_SURCHARGE: float = 0.30
+## Below this reserve, hunger limits capacity and thirst slows recovery.
+const NEEDS_RESERVE_THRESHOLD: float = 60.0
+const HUNGER_CAPACITY_PENALTY: float = 0.30
+const THIRST_RECOVERY_PENALTY: float = 0.40
 const GAME_MINUTES_PER_SECOND: float = 1.5
 ## 80 -> 100 at 0.1/game-minute leaves 200 game-minutes, never <180.
 const INFECTION_PER_MINUTE: float = 0.1
