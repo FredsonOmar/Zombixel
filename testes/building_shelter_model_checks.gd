@@ -55,6 +55,7 @@ func _run() -> void:
 			_test_resilience(c)
 			_test_egress(c)
 			_test_team_egress(c)
+			_test_rally(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1647,6 +1648,77 @@ func _test_team_egress(c) -> void:
 	check(restored.shelter_team_egress_status() == report, "fresh clearance reproduces collective plan without saved reservations")
 	c.setup(812)
 	check(not c.shelter_team_egress_status().valid, "new campaign clears collective evacuation context")
+
+func _test_rally(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	var threats := {"inside": false, "local": false, "bed": false}
+	c.building_threat = func(_id: String) -> bool: return threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(pos: Vector3) -> bool: return threats.local or (threats.bed and pos.distance_to(p) < 0.5)
+	check(c.shelter_rally_status(["a"]).reason == "no_shelter", "rally requires active base")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	var before: Dictionary = c.to_dict()
+	var report: Dictionary = c.shelter_rally_status(["b", "a"])
+	check(report.valid and report.candidates.size() == 6 and report.selected_index >= 0 and report.reason == "clear", "rally selects an exterior candidate with clear sampled approach")
+	if report.selected_index < 0:
+		return
+	var point: Vector3 = report.point
+	var index: int = report.selected_index
+	check(report.missing == ["a", "b"] and report.members.a.inside and not report.members.has("scout") and report.return_reason == "team_not_gathered", "rally tracks selected survivors without including remote scout")
+	check(c.to_dict() == before and c.shelter_rally_status(["a", "b"]) == report, "rally forecast is deterministic and read-only")
+	check(not c.shelter_rally_status(["a", "a"]).valid and not c.shelter_rally_status(["missing"]).valid and not c.shelter_rally_status(["a"], 6).valid, "invalid rally selection rejected")
+	c.set_position("a", point)
+	c.set_position("b", point + Vector3(1, 0, 0))
+	report = c.shelter_rally_status(["a", "b"], index)
+	check(report.all_gathered and report.can_return and report.return_reason == "ready", "gathered active survivors have a clear sampled return")
+	c.set_connected("b", false)
+	check(c.shelter_rally_status(["a", "b"], index).return_reason == "member_unavailable", "disconnected member at rally prevents group return")
+	c.set_connected("b", true)
+	c.damage("b", 200.0)
+	report = c.shelter_rally_status(["a", "b"], index)
+	check(report.all_gathered and report.needs_assistance == ["b"] and report.return_reason == "assistance_required", "downed member counts as present but requires assistance")
+	a.session.inventory.medicine = 1
+	c.begin_revive("a", "b")
+	check(c.hold_revive("a", "b", 3.0) and c.shelter_rally_status(["a", "b"], index).can_return, "actual revival resolves rally assistance blocker")
+	threats.local = true
+	report = c.shelter_rally_status(["a", "b"], index)
+	check(report.point == point and report.reason == "local_threat" and not report.can_return and c.shelter_rally_status(["a", "b"]).selected_index == -1, "selected rally remains stable when approach becomes threatened")
+	threats.local = false
+	threats.inside = true
+	check(c.shelter_rally_status(["a", "b"], index).return_reason == "security_infected", "interior infection blocks return despite clear exterior")
+	threats.inside = false
+	threats.bed = true
+	check(c.shelter_rally_status(["a", "b"], index).return_reason == "local_threat", "return point threat independently blocks return")
+	threats.bed = false
+	c.set_position("a", building.entrance)
+	c.set_entry_closed("a", id, building.entrance, true)
+	c.set_position("a", point)
+	check(c.shelter_rally_status(["a", "b"], index).return_reason == "open_door", "closed door requires action before return")
+	c.set_position("a", building.entrance)
+	c.set_entry_closed("a", id, building.entrance, false)
+	c.set_position("a", point)
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_rally_status(["a", "b"], index).return_reason == "threat_unknown", "restored rally never assumes previous exterior clearance")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.shelter_rally_status(["a", "b"], index) == c.shelter_rally_status(["a", "b"], index), "fresh observations reconstruct rally without persistent selection")
+	var obstacle := Rect2(Vector2(building.entrance.x - 2.0, building.entrance.z + 1.0), Vector2(4.0, 4.0))
+	c.layout.cliffs.append(obstacle)
+	check(c.shelter_rally_status(["a", "b"], index).reason == "approach_obstructed", "terrain obstacle invalidates sampled exterior approach")
+	c.layout.cliffs.pop_back()
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

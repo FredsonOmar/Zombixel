@@ -1571,6 +1571,106 @@ func shelter_team_egress_status() -> Dictionary:
 	result.reason = "ready" if result.can_exit_now else "no_occupants" if result.members.is_empty() else "attention_required"
 	return result
 
+## Local regrouping survey. Candidates are fixed relative to the modeled
+## entrance, so a selected index remains stable when threats change.
+## Only the short exterior approach is sampled, not each survivor's journey.
+func shelter_rally_status(identities: Array, candidate_index: int = -1) -> Dictionary:
+	var result := {"valid": false, "reason": "no_shelter", "candidates": [], "selected_index": -1, "point": null, "members": {}, "gathered": [], "missing": [], "needs_assistance": [], "all_gathered": false, "can_return": false, "return_reason": "unavailable", "return_access": {}}
+	if shelter.is_empty() or shelter.get("legacy", false):
+		return result
+	var id: String = str(shelter.get("building", ""))
+	if layout == null or ended or _building(id).is_empty():
+		result.reason = "unavailable"
+		return result
+	if identities.is_empty() or identities.size() > MAX_PLAYERS:
+		result.reason = "invalid_team"
+		return result
+	var seen: Dictionary = {}
+	for who: Variant in identities:
+		if not who is String or seen.has(who) or not players.has(who) or players[who].status not in ["active", "downed"] or players[who].session.permadead:
+			result.reason = "invalid_team"
+			return result
+		seen[who] = true
+	var offsets: Array[Vector2] = [Vector2(0, 6), Vector2(-4, 6), Vector2(4, 6), Vector2(0, 10), Vector2(-4, 10), Vector2(4, 10)]
+	if candidate_index < -1 or candidate_index >= offsets.size():
+		result.reason = "invalid_candidate"
+		return result
+	result.valid = true
+	var entrance: Vector3 = _entry_position(id)
+	var start := Vector2(entrance.x, entrance.z + 1.5)
+	for i: int in range(offsets.size()):
+		var target := Vector2(entrance.x, entrance.z) + offsets[i]
+		var route: Dictionary = _rally_approach(start, target)
+		result.candidates.append({"index": i, "position": Vector3(target.x, layout.height_at(target), target.y), "approach": route})
+		if candidate_index == -1 and result.selected_index == -1 and route.reason == "clear":
+			result.selected_index = i
+	if candidate_index >= 0:
+		result.selected_index = candidate_index
+	if result.selected_index == -1:
+		result.reason = "no_clear_candidate"
+		return result
+	var selected: Dictionary = result.candidates[result.selected_index]
+	var point: Vector3 = selected.position
+	result.point = point
+	result.reason = selected.approach.reason
+	var ids: Array = identities.duplicate()
+	ids.sort()
+	for who: String in ids:
+		var record: Dictionary = players[who]
+		var present: bool = not _shelter_contains(record.position) and _near(record.position, point, 3.0)
+		var ready: bool = present and _actor_ready(who)
+		result.members[who] = {"present": present, "ready": ready, "inside": _shelter_contains(record.position), "connected": record.connected, "sleeping": record.sleeping, "status": record.status, "carrier": record.carried_by, "distance": record.position.distance_to(point)}
+		if present:
+			result.gathered.append(who)
+		else:
+			result.missing.append(who)
+		if record.status == "downed" or not record.carried_by.is_empty():
+			result.needs_assistance.append(who)
+	result.all_gathered = result.missing.is_empty()
+	var access: Dictionary = shelter_return_access_status(id)
+	result.return_access = access
+	if selected.approach.reason != "clear":
+		result.return_reason = selected.approach.reason
+	elif not result.all_gathered:
+		result.return_reason = "team_not_gathered"
+	elif not result.needs_assistance.is_empty():
+		result.return_reason = "assistance_required"
+	elif not access.geometry_reachable:
+		result.return_reason = "return_route_unconfirmed"
+	elif not access.can_exit_now:
+		result.return_reason = access.reason
+	else:
+		var ready := true
+		for member: Dictionary in result.members.values():
+			ready = ready and member.ready
+		if not ready:
+			result.return_reason = "member_unavailable"
+		else:
+			var bed_safe: Variant = threat_at.call(beds[id].position) if threat_at.is_valid() else null
+			result.return_reason = "threat_unknown" if not bed_safe is bool else "local_threat" if bed_safe else "ready"
+			result.can_return = result.return_reason == "ready"
+	return result
+
+func _rally_approach(start: Vector2, target: Vector2) -> Dictionary:
+	var result := {"reason": "clear", "geometry_reachable": true, "threat_known": true, "threat_detected": false, "distance": start.distance_to(target)}
+	var steps: int = maxi(1, ceili(start.distance_to(target)))
+	var last_height: float = layout.height_at(start)
+	for i: int in range(steps + 1):
+		var point: Vector2 = start.lerp(target, float(i) / steps)
+		var height: float = layout.height_at(point)
+		if not layout.passable(point) or not layout.building_at(point).is_empty() or absf(height - last_height) > 0.5:
+			result.geometry_reachable = false
+			result.reason = "approach_obstructed"
+			return result
+		last_height = height
+		var observed: Variant = threat_at.call(Vector3(point.x, height, point.y)) if threat_at.is_valid() else null
+		if not observed is bool:
+			result.threat_known = false
+		elif observed:
+			result.threat_detected = true
+	result.reason = "local_threat" if result.threat_detected else "threat_unknown" if not result.threat_known else "clear"
+	return result
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:
