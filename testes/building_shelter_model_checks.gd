@@ -56,6 +56,7 @@ func _run() -> void:
 			_test_egress(c)
 			_test_team_egress(c)
 			_test_rally(c)
+			_test_contingency(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1719,6 +1720,72 @@ func _test_rally(c) -> void:
 	c.layout.cliffs.append(obstacle)
 	check(c.shelter_rally_status(["a", "b"], index).reason == "approach_obstructed", "terrain obstacle invalidates sampled exterior approach")
 	c.layout.cliffs.pop_back()
+
+func _test_contingency(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	b.session.inventory.scrap = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternate: Dictionary = c.layout.buildings[1]
+	var other: Dictionary = c.layout.buildings[2]
+	var id: String = primary.id
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternate, alternate.rooms[0])
+	var threats := {"primary": true, "alternate": false, "local": false}
+	c.building_threat = func(site: String) -> bool: return threats.primary if site == id else threats.alternate if site == aid else true
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return threats.local
+	check(c.shelter_contingency_site_status("b", aid).reason == "no_primary_shelter", "contingency requires primary base")
+	threats.primary = false
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.shelter.stash.food = 5
+	threats.primary = true
+	check(c.shelter_contingency_site_status("b", id).reason == "primary_shelter" and c.shelter_contingency_site_status("b", aid).reason == "rooms_unchecked", "temporary refuge excludes primary and requires personal inspection")
+	_inspect(c, "b", alternate)
+	c.set_position("b", p)
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_status("b", [other.id, aid, id, "missing"])
+	check(plan.valid and plan.recommended_id == aid and plan.sites[0].recommended and plan.sites[0].reason == "travel_required", "contingency recommends inspected alternative despite primary invasion")
+	check(plan.sites[1].reason == "security_infected" and plan.rejected.size() == 2 and c.to_dict() == before, "infected and invalid alternatives are excluded without campaign changes")
+	check(not c.start_contingency_sleep("b", aid) and not c.shelter_contingency_status("b", [aid, aid]).valid, "remote or malformed contingency cannot authorize sleep")
+	c.set_position("b", q)
+	var report: Dictionary = c.shelter_contingency_site_status("b", aid)
+	check(report.can_rest_now and report.point == q and report.route.geometry_reachable and not c.beds.has(aid), "inspected indoor refuge works without a second installed bed")
+	check(c.shelter_contingency_site_status("a", aid).reason == "rooms_unchecked", "inspection evidence is personal to survivor")
+	threats.alternate = true
+	check(not c.start_contingency_sleep("b", aid) and c.shelter_contingency_site_status("b", aid).reason == "security_infected", "new infection invalidates refuge recommendation")
+	threats.alternate = false
+	threats.local = true
+	check(c.shelter_contingency_site_status("b", aid).reason == "local_threat" and not c.start_contingency_sleep("b", aid), "local threat blocks contingency rest")
+	threats.local = false
+	c.threat_at = Callable()
+	check(c.shelter_contingency_site_status("b", aid).reason == "threat_unknown", "missing local observation is not clearance")
+	c.threat_at = func(_p: Vector3) -> bool: return threats.local
+	c.set_position("b", alternate.entrance)
+	c.set_entry_closed("b", aid, alternate.entrance, true)
+	c.set_barricade("b", aid, alternate.entrance)
+	c.set_position("b", q)
+	check(c.shelter_contingency_site_status("b", aid).reason == "reinforced_exit", "refuge with reinforced exit needs removal before recommendation")
+	c.damage_barricade(aid, 100.0)
+	check(c.shelter_contingency_site_status("b", aid).reason == "rooms_unchecked", "breach invalidates temporary refuge inspection")
+	_inspect(c, "b", alternate)
+	c.set_position("b", q)
+	check(c.start_contingency_sleep("b", aid) and b.sleeping and not b.session.in_shelter, "guarded contingency starts ordinary indoor camping")
+	check(c.shelter.get("building", "") == id and c.shelter.position == p and c.shelter.stash.food == 5 and c.beds.size() == 1 and c.sleep_exposure("b") == 0.35, "temporary rest preserves primary depot bed and return anchor")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.players.b.sleeping and restored.shelter.position == p and restored.shelter.stash.food == 5, "ordinary camping persists without new refuge save state")
+	threats.local = true
+	c.tick(0.1)
+	check(not b.sleeping, "local threat wakes temporary camper through existing sleep rules")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

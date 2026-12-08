@@ -1671,6 +1671,110 @@ func _rally_approach(start: Vector2, target: Vector2) -> Dictionary:
 	result.reason = "local_threat" if result.threat_detected else "threat_unknown" if not result.threat_known else "clear"
 	return result
 
+## Temporary refuge candidates use ordinary indoor camping, never another
+## shared depot or return anchor. Require personal inspection, live clearance
+## and a sampled escape route that does not require destroying reinforcement.
+func shelter_contingency_site_status(identity: String, building_id: String) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_building", "id": building_id, "security": {}, "checked": 0, "total": 0, "point": null, "route": {}, "distance": null, "recommended": false, "can_rest_now": false}
+	if layout == null or not _actor_ready(identity):
+		result.reason = "invalid_actor"
+		return result
+	var building: Dictionary = _building(building_id)
+	if building.is_empty():
+		return result
+	if shelter.is_empty() or shelter.get("legacy", false):
+		result.reason = "no_primary_shelter"
+		return result
+	if shelter.get("building", "") == building_id:
+		result.reason = "primary_shelter"
+		return result
+	result.valid = true
+	var inspection: Dictionary = shelter_room_status(identity, building_id)
+	result.checked = inspection.checked
+	result.total = inspection.total
+	var security: Dictionary = shelter_security(building_id)
+	result.security = security
+	if security.alert != "clear":
+		result.reason = "security_" + str(security.alert)
+		return result
+	if barricades.get(building_id, {}).get("reinforced", false):
+		result.reason = "reinforced_exit"
+		return result
+	if not inspection.complete:
+		result.reason = "rooms_unchecked"
+		return result
+	var actor: Vector3 = players[identity].position
+	var points: Array[Vector3] = []
+	# Prefer the actual standing position if it is inside an authored room.
+	var actual_room: Dictionary = layout.room_at(actor)
+	if not actual_room.is_empty() and layout.building_at(Vector2(actor.x, actor.z)).get("id", "") == building_id and not str(actual_room.id).begins_with("hall"):
+		points.append(actor)
+	for room: Dictionary in building.rooms:
+		if not str(room.id).begins_with("hall"):
+			var point: Vector3 = layout.room_position(building, room)
+			if not points.has(point):
+				points.append(point)
+	points.sort_custom(func(a: Vector3, b: Vector3) -> bool:
+		return actor.distance_squared_to(a) < actor.distance_squared_to(b))
+	result.reason = "no_rest_point"
+	for point: Vector3 in points:
+		if not _floor_free(point):
+			continue
+		var observed: Variant = threat_at.call(point) if threat_at.is_valid() else null
+		if not observed is bool or observed:
+			result.reason = "local_threat" if observed is bool else "threat_unknown"
+			continue
+		var route: Dictionary = shelter_egress_status(building_id, point)
+		if not route.geometry_reachable:
+			continue
+		result.point = point
+		result.route = route
+		result.distance = actor.distance_to(point)
+		result.recommended = true
+		result.can_rest_now = actor.is_equal_approx(point) and not players[identity].session.in_shelter
+		result.reason = "ready" if result.can_rest_now else "travel_required"
+		return result
+	return result
+
+## Selected sites only: no scan of the entire generated world and no claim
+## that straight-line distance is a navigable exterior route.
+func shelter_contingency_status(identity: String, building_ids: Array) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "primary_id": str(shelter.get("building", "")), "sites": [], "rejected": [], "recommended_id": ""}
+	if not _actor_ready(identity) or building_ids.is_empty() or building_ids.size() > 8:
+		return result
+	var seen: Dictionary = {}
+	for id: Variant in building_ids:
+		if not id is String or seen.has(id):
+			return result
+		seen[id] = true
+	if shelter.is_empty() or shelter.get("legacy", false):
+		result.reason = "no_primary_shelter"
+		return result
+	result.valid = true
+	for id: String in building_ids:
+		var site: Dictionary = shelter_contingency_site_status(identity, id)
+		if site.valid:
+			result.sites.append(site)
+		else:
+			result.rejected.append({"id": id, "reason": site.reason})
+	result.sites.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.recommended != b.recommended:
+			return a.recommended
+		if a.recommended and a.distance != b.distance:
+			return a.distance < b.distance
+		return a.id < b.id)
+	result.reason = "no_clear_refuge"
+	if not result.sites.is_empty() and result.sites[0].recommended:
+		result.recommended_id = result.sites[0].id
+		result.reason = "ready"
+	return result
+
+## Explicit guarded entry into ordinary camping. No special persistent mode,
+## inventory withdrawal, base activation or automatic movement.
+func start_contingency_sleep(identity: String, building_id: String) -> bool:
+	var status: Dictionary = shelter_contingency_site_status(identity, building_id)
+	return status.can_rest_now and start_sleep(identity)
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:
