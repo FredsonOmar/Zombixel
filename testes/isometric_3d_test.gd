@@ -78,6 +78,29 @@ func _camera_checks() -> void:
 	controller.follow(camera, replacement)
 	check(camera.global_position.is_equal_approx(replacement.global_position + offset), "camera resets when the tracked actor changes")
 	check(camera.projection == Camera3D.PROJECTION_ORTHOGONAL and is_equal_approx(camera.size, 18.5), "camera preserves original orthographic framing")
+	# Reversing while the camera still trails must not pan the old way.
+	var reversal_ok := true
+	var resumes_ok := true
+	var reversal_lag_ok := true
+	for direction: Vector3 in [Vector3.RIGHT, Vector3.BACK, Vector3(1.0, 0.0, 1.0).normalized()]:
+		var turn_camera: Camera3D = controller.build(rig)
+		actor.position = Vector3.ZERO
+		controller.follow(turn_camera, actor, 1.0 / 60.0)
+		for i in range(30):
+			actor.position += direction * 0.08
+			controller.follow(turn_camera, actor, 1.0 / 60.0)
+		var reverse_start := turn_camera.global_position
+		for i in range(30):
+			var before := turn_camera.global_position
+			actor.position -= direction * 0.08
+			controller.follow(turn_camera, actor, 1.0 / 60.0)
+			reversal_ok = reversal_ok and (turn_camera.global_position - before).dot(direction) <= 0.00001
+			reversal_lag_ok = reversal_lag_ok and turn_camera.global_position.distance_to(actor.global_position + offset) <= 1.601
+		resumes_ok = resumes_ok and (turn_camera.global_position - reverse_start).dot(direction) < -0.5
+	check(reversal_ok, "camera never pans in the old direction after a reversal")
+	check(resumes_ok, "camera resumes following after the actor crosses the old focus")
+	check(reversal_lag_ok, "camera lag stays bounded throughout cardinal and diagonal reversals")
+
 	rig.free()
 
 func _run() -> void:

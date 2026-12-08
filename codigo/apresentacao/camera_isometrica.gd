@@ -41,6 +41,14 @@ static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> voi
 		var weight := 1.0 - exp(-log(2.0) * step / FOLLOW_HALF_LIFE)
 		var current := camera.global_position - VIEW_OFFSET
 		focus = current.lerp(target, weight)
+		# During a reversal, let the actor catch up instead of panning
+		# against its new motion. Keep smoothing perpendicular to that motion.
+		var movement := target - previous
+		if movement.length_squared() > 0.00000001:
+			var direction := movement.normalized()
+			var opposing := (focus - current).dot(direction)
+			if opposing < 0.0:
+				focus -= direction * opposing
 		focus = target + (focus - target).limit_length(MAX_LAG)
 		# Stop sub-centimeter drift only when the tracked target is stationary.
 		if previous == target and focus.distance_to(target) <= REST_EPSILON:
