@@ -15,6 +15,8 @@ const CURSOR_STEP := 6.0
 const PAPER_SYMBOL_RADIUS := 3.5
 const PAPER_MIN_SYMBOL_SCALE := 0.38
 const PAPER_STREET_INK := Color("77654e")
+const INTERIOR_PATCH_INK := Color("42675a")
+const INTERIOR_WALL_INK := Color("e3eadb")
 const PAPER_LEGEND := [
 	["house", "Casa"], ["shop", "Comércio"], ["workshop", "Oficina"], ["clinic", "Saúde"], ["", "Outro"]]
 
@@ -585,10 +587,26 @@ func get_poi_label_layout() -> Array[Dictionary]:
 			if not blocked:
 				var leader_to: Vector2 = at.clamp(rect.position, rect.end)
 				var leader_from: Vector2 = leader_to.clamp(symbol.position, symbol.end)
+				if not minimap and not _paper_leader_clear(leader_from, leader_to, symbol, rect, occupied, labels):
+					continue
 				labels.append({"id": id, "title": title, "rect": rect, "leader_from": leader_from, "leader_to": leader_to})
 				occupied.append(rect.grow(2.0))
 				break
 	return labels
+
+## Paper leaders are cardinal, so their padded bounding box is the exact
+## conservative corridor. Coincident symbol bounds share the same origin.
+func _paper_leader_clear(a: Vector2, b: Vector2, symbol: Rect2, label: Rect2, occupied: Array[Rect2], labels: Array[Dictionary]) -> bool:
+	var corridor: Rect2 = Rect2(a, Vector2.ZERO).expand(b).grow(0.5)
+	for reserved: Rect2 in occupied:
+		if reserved != symbol and reserved.intersects(corridor):
+			return false
+	for previous: Dictionary in labels:
+		var previous_corridor: Rect2 = Rect2(previous.leader_from, Vector2.ZERO).expand(previous.leader_to).grow(0.5)
+		if previous_corridor.intersects(corridor) or previous_corridor.intersects(label.grow(1.0)):
+			return false
+	return true
+
 
 ## Fit known-place names inside both viewports, even at the minimap edges.
 func poi_label_rect(at: Vector2, title: String) -> Rect2:
@@ -617,6 +635,8 @@ func _waypoint_icon(canvas: CanvasItem, at: Vector2) -> void:
 
 func _world_rect(rect: Rect2, color: Color, filled: bool) -> void:
 	var points: PackedVector2Array = PackedVector2Array([world_to_map(rect.position), world_to_map(Vector2(rect.end.x, rect.position.y)), world_to_map(rect.end), world_to_map(Vector2(rect.position.x, rect.end.y))])
+	if minimap and not _projected_bounds(points).grow(1.0).intersects(map_content_rect):
+		return
 	if filled:
 		_canvas.draw_colored_polygon(points, color)
 	else:
@@ -650,7 +670,7 @@ func _draw_paper_edges() -> void:
 		draw_line(Vector2(4, y), Vector2(18, y + 5), Color(0.4, 0.3, 0.2, 0.17))
 		draw_line(Vector2(size.x - 15, y), Vector2(size.x - 3, y + 3), Color(0.4, 0.3, 0.2, 0.17))
 
-func _draw_world_stroke(stroke: Variant, color: Color) -> void:
+func _draw_world_stroke(stroke: Variant, color: Color, width: float = -1.0) -> void:
 	if not (stroke is Array or stroke is PackedVector2Array) or stroke.size() < 2:
 		return
 	var points := PackedVector2Array()
@@ -658,23 +678,54 @@ func _draw_world_stroke(stroke: Variant, color: Color) -> void:
 		if value is Vector2: points.append(world_to_map(value))
 	if points.size() < 2: return
 	if minimap:
-		var bounds := Rect2(points[0], Vector2.ZERO)
-		for point: Vector2 in points:
-			bounds = bounds.expand(point)
-		if not bounds.grow(2.0).intersects(map_content_rect):
+		if not _projected_bounds(points).grow(2.0).intersects(map_content_rect):
 			return
 	# One fine stroke on paper keeps close parallel curbs and crossings legible.
 	# Never join, erase or extrapolate recorded curb segments.
-	_canvas.draw_polyline(points, color, 1.2 if minimap else 0.8, true)
+	_canvas.draw_polyline(points, color, width if width > 0.0 else (1.2 if minimap else 0.8), true)
+
+func _projected_bounds(points: PackedVector2Array) -> Rect2:
+	var bounds := Rect2(points[0], Vector2.ZERO)
+	for point: Vector2 in points:
+		bounds = bounds.expand(point)
+	return bounds
+
+
+## Merge only contiguous rectangles on the same row. Never fill a gap or
+## combine different room records. The model's individual samples stay intact.
+func get_interior_draw_areas(records: Array) -> Array[Rect2]:
+	var areas: Array[Rect2] = []
+	for record: Dictionary in records:
+		var row_areas: Array[Rect2] = []
+		row_areas.assign(record.areas)
+		row_areas.sort_custom(func(a: Rect2, b: Rect2) -> bool:
+			if a.position.y != b.position.y:
+				return a.position.y < b.position.y
+			if a.size.y != b.size.y:
+				return a.size.y < b.size.y
+			return a.position.x < b.position.x)
+		var merged: Array[Rect2] = []
+		for area: Rect2 in row_areas:
+			if not merged.is_empty():
+				var previous: Rect2 = merged[-1]
+				if previous.position.y == area.position.y and previous.size.y == area.size.y and previous.end.x == area.position.x:
+					merged[-1] = previous.merge(area)
+					continue
+			merged.append(area)
+		areas.append_array(merged)
+	return areas
+
 
 func _draw_interior(records: Array, color: Color) -> void:
-	# Paint only recorded patches; walls are above all patches, not dimmed by
-	# later rooms. No inferred floor plan or filled building interior.
-	for record: Dictionary in records:
-		for area: Rect2 in record.areas:
-			_world_rect(area, Color(color, 0.26), true)
+	# Opaque, subdued visited patches avoid dark seams from repeated blending.
+	# Walls use a separate brighter ink, and are drawn over the patches.
+	var looted: bool = not records.is_empty() and bool(records[0].looted)
+	var patch_ink: Color = INTERIOR_PATCH_INK.darkened(0.30) if looted else INTERIOR_PATCH_INK
+	var wall_ink: Color = color if looted else INTERIOR_WALL_INK
+	for area: Rect2 in get_interior_draw_areas(records):
+		_world_rect(area, patch_ink, true)
 	for record: Dictionary in records:
 		for wall: PackedVector2Array in record.walls:
-			_draw_world_stroke(wall, color)
+			_draw_world_stroke(wall, wall_ink, 1.6)
 
 

@@ -36,6 +36,7 @@ var _street_cells: Dictionary = {}
 var _street_geometry: Array = []
 var _street_geometry_dirty: bool = true
 var _interior_cells: Dictionary = {}
+var _interior_geometry: Dictionary = {}
 var _faded_buildings: Dictionary = {}
 
 func configure(world_layout: RefCounted) -> void:
@@ -58,6 +59,7 @@ func configure(world_layout: RefCounted) -> void:
 	_street_geometry.clear()
 	_street_geometry_dirty = true
 	_interior_cells = {}
+	_interior_geometry.clear()
 	_faded_buildings = {}
 	if layout == null:
 		return
@@ -138,7 +140,10 @@ func visit(position: Vector3) -> int:
 				if not _interior_cells.has(room_key):
 					_interior_cells[room_key] = {}
 				var cell: Vector2i = Vector2i(((point - origin - room.rect.position) / TRACE_SIZE).floor())
-				_interior_cells[room_key]["%d,%d" % [cell.x, cell.y]] = true
+				var cell_key: String = "%d,%d" % [cell.x, cell.y]
+				if not _interior_cells[room_key].has(cell_key):
+					_interior_cells[room_key][cell_key] = true
+					_interior_geometry.erase(room_key)
 	if visited.has(key):
 		return 0
 	visited[key] = true
@@ -261,6 +266,11 @@ func get_recorded_interiors(building_id: String, floor_index: int) -> Array:
 		var room: Dictionary = definition.room
 		if definition.building != building_id or int(room.floor) != floor_index:
 			continue
+		if _interior_geometry.has(key):
+			var cached: Dictionary = _interior_geometry[key].duplicate(true)
+			cached.looted = _building_looted(building_id)
+			result.append(cached)
+			continue
 		var areas: Array[Rect2] = []
 		var walls: Array[PackedVector2Array] = []
 		for cell_key: String in _interior_cells[key]:
@@ -293,7 +303,9 @@ func get_recorded_interiors(building_id: String, floor_index: int) -> Array:
 				var clipped: PackedVector2Array = _clip_axis_line(a, b, wall_patch)
 				if clipped.size() == 2:
 					walls.append(PackedVector2Array([clipped[0] + origin, clipped[1] + origin]))
-		result.append({"room": str(room.id), "floor": floor_index, "areas": areas, "walls": walls, "looted": _building_looted(building_id)})
+		var record: Dictionary = {"room": str(room.id), "floor": floor_index, "areas": areas, "walls": walls, "looted": _building_looted(building_id)}
+		_interior_geometry[key] = record
+		result.append(record.duplicate(true))
 	return result
 
 func _clip_axis_line(a: Vector2, b: Vector2, rect: Rect2) -> PackedVector2Array:
@@ -421,7 +433,12 @@ func apply_dict(data: Dictionary) -> Error:
 	if _street_cells != restored_streets:
 		_street_cells = restored_streets.duplicate(true)
 		_street_geometry_dirty = true
-	_interior_cells = state.get("interior_cells", {}).duplicate(true)
+	var restored_interiors: Dictionary = state.get("interior_cells", {})
+	if _interior_cells != restored_interiors:
+		for key: String in _interior_geometry.keys():
+			if _interior_cells.get(key, {}) != restored_interiors.get(key, {}):
+				_interior_geometry.erase(key)
+		_interior_cells = restored_interiors.duplicate(true)
 	_minimap_rotates = state.get("minimap_rotates", false)
 	_faded_buildings = state.get("faded_buildings", {}).duplicate(true)
 	if data.version < 3:
