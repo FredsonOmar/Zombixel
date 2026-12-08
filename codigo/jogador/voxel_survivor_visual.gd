@@ -832,8 +832,10 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	var target_bases: Array[Basis] = []
 	var finish_bounds: Array[AABB] = []
 	var finish_adjusted := [false,false]
+	var finish_rising := false
 	if survivor_lock and actor.has_method("voxel_finish_visual_bounds"):
 		finish_bounds = actor.voxel_finish_visual_bounds()
+		finish_rising = actor.has_method("voxel_finish_support_rising") and actor.voxel_finish_support_rising()
 	var offsets_sum := 0.0
 	var supported_weight := 0.0
 	var support_weights := Vector2.ZERO
@@ -887,6 +889,10 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 			if not finish_bounds.is_empty():
 				var safe_at := _finish_safe_ankle(i,at,finish_bounds)
 				var desired := body_basis.inverse()*(safe_at-at)
+				# The rising silhouette is moving through the previous support
+				# area. Keep a safe stationary stance until it has cleared.
+				if finish_rising and not moving and _finish_boot_overlap(i,at+body_basis*shift,finish_bounds)<=0.0:
+					desired = shift
 				var next := shift.move_toward(desired,FINISH_FOOT_RETURN_SPEED*maxf(delta,0.0))
 				# Safety wins over smoothing if the previous stance already intersects.
 				if _finish_boot_overlap(i,at+body_basis*next,finish_bounds)>0.0:

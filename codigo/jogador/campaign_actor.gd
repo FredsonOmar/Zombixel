@@ -223,6 +223,10 @@ func voxel_finish_visual_bounds() -> Array[AABB]:
 			bounds.append(part.global_transform*part.get_aabb())
 	return bounds
 
+func voxel_finish_support_rising() -> bool:
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	return is_instance_valid(target) and target.active and target.knockdown_time<=0.0 and is_instance_valid(target.voxel_visual) and target.voxel_visual.collapse_progress>0.0
+
 func voxel_melee_pose_kind() -> String:
 	# Only the survivor whose combat controller is represented by this rig.
 	if home == null or home.player != self:
