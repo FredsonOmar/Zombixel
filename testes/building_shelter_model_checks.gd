@@ -34,6 +34,7 @@ func _run() -> void:
 			_test_progressive_repair(c)
 			_test_dynamic_security(c)
 			_test_construction_space(c)
+			_test_fortification_integrity(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -351,6 +352,35 @@ func _test_construction_space(c) -> void:
 	check(c.pickup_bed("a", id) and c.bed_placement_status("a", p) == "ready", "pickup frees the site for valid replacement")
 	c.setup(812)
 	check(c.beds.is_empty(), "new campaign clears construction occupancy")
+
+func _test_fortification_integrity(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	_empty(a.session)
+	a.session.inventory.scrap = 3
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var entry: Vector3 = building.entrance
+	c.set_position("a", entry)
+	c.set_entry_closed("a", id, entry, true)
+	c.damage_barricade(id, 24.0)
+	var status: Dictionary = c.shelter_security(id)
+	check(status.entry_state == "critical" and status.get("max_integrity", 0) == 30.0 and is_equal_approx(float(status.get("integrity_ratio", -1)), 0.2), "damaged ordinary door reports critical normalized integrity")
+	check(c.set_entry_closed("a", id, entry, false) and c.set_entry_closed("a", id, entry, true) and c.barricades[id].health == 6.0, "opening and reclosing preserves structural damage")
+	check(c.set_barricade("a", id, entry) and c.barricades[id].health == 76.0 and a.session.inventory.scrap == 2, "reinforcement adds 70 points without healing existing door damage")
+	status = c.shelter_security(id)
+	check(status.get("max_integrity", 0) == 100.0 and is_equal_approx(float(status.get("integrity_ratio", -1)), 0.76), "reinforcement reports actual rather than nominal integrity")
+	check(not c.set_barricade("a", id, entry) and a.session.inventory.scrap == 2, "repeated reinforcement cannot erase damage or spend more")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.barricades[id].health == 76.0, "upgraded damaged structure persists unchanged in checkpoint")
+	c.construction_rules.repair = {"scrap": 1}
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	check(c.repair_barricade("a", id) and c.barricades[id].health == 100.0 and a.session.inventory.scrap == 1, "paid repair restores remaining structural damage")
+	c.ended = true
+	c.damage_barricade(id, 20.0)
+	check(c.barricades[id].health == 100.0, "finished campaign freezes defense integrity")
+	c.setup(812)
+	check(c.barricades.is_empty(), "new campaign clears fortifications")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

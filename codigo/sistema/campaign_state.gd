@@ -2,7 +2,9 @@ extends RefCounted
 ## Shared host authority. Presentation/physics/network belong to the parent world.
 const RATE := 1.5
 const BARRICADE_REPAIR_POINTS := 35.0
-const CRITICAL_BARRICADE_INTEGRITY := 30.0
+const DOOR_MAX_INTEGRITY := 30.0
+const BARRICADE_MAX_INTEGRITY := 100.0
+const CRITICAL_ENTRY_RATIO := 0.3
 const ENTRY_MIN_INTEGRITY := 0.0000001
 const MAX_PLAYERS := 8
 const PROXIMITY_VOICE_REACH := 18.0
@@ -350,22 +352,31 @@ func _building(id: String) -> Dictionary:
 func _room_key(id: String, room: Dictionary) -> String:
 	return "%s:%d:%s" % [id, int(room.floor), str(room.id)]
 
+func _entry_max_integrity(entry: Dictionary) -> float:
+	if entry.is_empty():
+		return 0.0
+	return BARRICADE_MAX_INTEGRITY if entry.get("reinforced", false) else DOOR_MAX_INTEGRITY
+
 func _entry_defense(building_id: String) -> String:
 	var entry: Dictionary = barricades.get(building_id, {})
 	if not entry.get("closed", false):
 		return "open"
-	if entry.health <= CRITICAL_BARRICADE_INTEGRITY and entry.get("reinforced", false):
+	if entry.health <= _entry_max_integrity(entry) * CRITICAL_ENTRY_RATIO:
 		return "critical"
 	return "reinforced" if entry.get("reinforced", false) else "door"
 
 ## Live report, derived from the host's current building and entry observations.
 ## Never serialized: an old checkpoint is not proof of current safety.
 func shelter_security(building_id: String) -> Dictionary:
-	var result := {"entry_state": "unknown", "integrity": 0.0, "alert": "unknown", "infected": true, "threat_known": false, "attack_known": false, "under_attack": false}
+	var result := {"entry_state": "unknown", "integrity": 0.0, "max_integrity": 0.0, "integrity_ratio": 0.0, "alert": "unknown", "infected": true, "threat_known": false, "attack_known": false, "under_attack": false}
 	if layout == null or _building(building_id).is_empty():
 		return result
 	result.entry_state = _entry_defense(building_id)
-	result.integrity = float(barricades.get(building_id, {}).get("health", 0.0))
+	var entry: Dictionary = barricades.get(building_id, {})
+	result.integrity = float(entry.get("health", 0.0))
+	result.max_integrity = _entry_max_integrity(entry)
+	if result.max_integrity > 0.0:
+		result.integrity_ratio = clampf(result.integrity / result.max_integrity, 0.0, 1.0)
 	if building_threat.is_valid():
 		var threat: Variant = building_threat.call(building_id)
 		result.threat_known = threat is bool
@@ -732,7 +743,7 @@ func set_entry_closed(identity: String, id: String, position: Vector3, closed: b
 			return false
 		barricades[id].closed = closed
 	else:
-		barricades[id] = {"position": _entry_position(id), "health": 30.0, "closed": closed, "reinforced": false}
+		barricades[id] = {"position": _entry_position(id), "health": DOOR_MAX_INTEGRITY, "closed": closed, "reinforced": false}
 	return true
 
 func set_barricade(identity: String, entry_id: String, position: Vector3) -> bool:
@@ -742,7 +753,9 @@ func set_barricade(identity: String, entry_id: String, position: Vector3) -> boo
 		return false
 	_pay(identity, "barricade")
 	var entrance: Vector3 = _entry_position(entry_id)
-	barricades[entry_id] = {"position": entrance, "health": 100.0, "closed": true, "reinforced": true}
+	var existing_health: float = float(barricades.get(entry_id, {}).get("health", DOOR_MAX_INTEGRITY))
+	var reinforced_health: float = clampf(existing_health, 0.0, DOOR_MAX_INTEGRITY) + BARRICADE_MAX_INTEGRITY - DOOR_MAX_INTEGRITY
+	barricades[entry_id] = {"position": entrance, "health": reinforced_health, "closed": true, "reinforced": true}
 	if noise.is_valid():
 		noise.call(entrance, 20.0)
 	return true
@@ -772,17 +785,17 @@ func repair_barricade(identity: String, id: String) -> bool:
 	if not barricades.has(id) or not _can_pay(identity, "repair") or not _valid_entry(identity, id, barricades[id].position):
 		return false
 	var entry: Dictionary = barricades[id]
-	if not entry.get("reinforced", false) or not _number(entry.health, ENTRY_MIN_INTEGRITY, 100.0) or entry.health >= 100.0 or not entry_under_attack.is_valid():
+	if not entry.get("reinforced", false) or not _number(entry.health, ENTRY_MIN_INTEGRITY, BARRICADE_MAX_INTEGRITY) or entry.health >= BARRICADE_MAX_INTEGRITY or not entry_under_attack.is_valid():
 		return false
 	var attacked: Variant = entry_under_attack.call(id)
 	if not attacked is bool or attacked:
 		return false
 	_pay(identity, "repair")
-	entry.health = minf(100.0, entry.health + BARRICADE_REPAIR_POINTS)
+	entry.health = minf(BARRICADE_MAX_INTEGRITY, entry.health + BARRICADE_REPAIR_POINTS)
 	return true
 
 func damage_barricade(id: String, amount: float) -> void:
-	if barricades.has(id) and barricades[id].closed and is_finite(amount) and amount > 0.0:
+	if not ended and barricades.has(id) and barricades[id].closed and is_finite(amount) and amount > 0.0:
 		barricades[id].health = maxf(0.0, barricades[id].health - amount)
 		# Do not leave a residual obstruction below the checkpoint's minimum.
 		if barricades[id].health < ENTRY_MIN_INTEGRITY:
@@ -1337,7 +1350,7 @@ func _restore(data: Dictionary) -> Error:
 		box.cycle = int(raw.cycle)
 	for id in data.barricades:
 		var raw: Variant = data.barricades[id]
-		if not id is String or not _keys(raw, ["position", "health", "closed", "reinforced"]) or not _position(raw.position) or not raw.closed is bool or not raw.reinforced is bool or not _number(raw.health, ENTRY_MIN_INTEGRITY, 100.0 if raw.reinforced else 30.0):
+		if not id is String or not _keys(raw, ["position", "health", "closed", "reinforced"]) or not _position(raw.position) or not raw.closed is bool or not raw.reinforced is bool or not _number(raw.health, ENTRY_MIN_INTEGRITY, BARRICADE_MAX_INTEGRITY if raw.reinforced else DOOR_MAX_INTEGRITY):
 			return ERR_INVALID_DATA
 		var entry: Variant = _entry_position(id)
 		if not entry is Vector3 or entry.distance_to(_v3(raw.position)) > 0.25 or (raw.reinforced and not raw.closed):
