@@ -179,7 +179,8 @@ func respawn(identity: String) -> bool:
 		return false
 	var record: Dictionary = players[identity]
 	var position: Vector3 = _return_position(record)
-	if _threat(position):
+	# The bed's local radius is not enough if another room or entrance is under attack.
+	if _shelter_rest_alert() or _threat(position):
 		return false
 	record.position = position
 	record.status = "active"
@@ -724,7 +725,7 @@ func start_sleep(identity: String) -> bool:
 	var record: Dictionary = players[identity]
 	if not record.carried_by.is_empty() or not _floor_free(record.position) or _threat(record.position):
 		return false
-	if record.session.in_shelter and _shelter_rest_alert():
+	if _shelter_contains(record.position) and _shelter_rest_alert():
 		return false
 	var until: float = fposmod(360.0 - minute, 1440.0)
 	if until < 0.000001:
@@ -745,10 +746,11 @@ func _sleep_scale() -> float:
 	var shelter_alert := false
 	for identity in players:
 		var record: Dictionary = players[identity]
-		if record.sleeping and record.session.in_shelter and not alert_checked:
+		var at_shelter: bool = record.sleeping and _shelter_contains(record.position)
+		if at_shelter and not alert_checked:
 			shelter_alert = _shelter_rest_alert()
 			alert_checked = true
-		if record.sleeping and (_threat(record.position) or (record.session.in_shelter and shelter_alert) or elapsed_minutes + 0.0000001 >= record.sleep_target or record.status != "active"):
+		if record.sleeping and (_threat(record.position) or (at_shelter and shelter_alert) or elapsed_minutes + 0.0000001 >= record.sleep_target or record.status != "active"):
 			stop_sleep(identity)
 		if record.connected and record.status == "active":
 			if not record.sleeping:
@@ -836,7 +838,7 @@ func damage_barricade(id: String, amount: float) -> void:
 			barricades.erase(id)
 			if shelter.get("building", "") == id:
 				for identity: String in players:
-					if players[identity].sleeping and players[identity].session.in_shelter:
+					if players[identity].sleeping and _shelter_contains(players[identity].position):
 						stop_sleep(identity)
 
 func _near(a: Vector3, b: Vector3, reach: float = 2.5) -> bool:

@@ -36,6 +36,7 @@ func _run() -> void:
 			_test_construction_space(c)
 			_test_fortification_integrity(c)
 			_test_shared_storage(c)
+			_test_shelter_invasion(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -435,6 +436,65 @@ func _test_shared_storage(c) -> void:
 	check(c.shelter_storage_status("b").capacity == 0 and not c.shelter_storage_status("b").can_access, "no active base exposes zero storage")
 	c.setup(812)
 	check(c.site_storage_levels.is_empty(), "new campaign resets site investments")
+
+func _test_shelter_invasion(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	var threats := {"inside": false, "attack": false}
+	c.building_threat = func(_id: String) -> bool: return threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return threats.attack
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.set_position("a", building.entrance)
+	c.set_barricade("a", id, building.entrance)
+	c.set_position("a", p)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.shelter.stash.food = 5
+	check(c.start_sleep("a") and c.start_sleep("b") and not b.session.in_shelter, "physical occupant can camp without opening shared stock")
+	var outside: Vector3 = scout.position
+	check(c.start_sleep("scout"), "remote survivor can camp independently")
+	threats.attack = true
+	var before: float = c.elapsed_minutes
+	c.tick(0.1)
+	check(not a.sleeping and not b.sleeping and scout.sleeping and is_equal_approx(c.elapsed_minutes - before, 0.15), "assault wakes physical occupants but not remote camper before time skip")
+	check(not c.start_sleep("b"), "closing stock menu cannot bypass shelter assault guard")
+	c.damage("b", 200.0)
+	c.tick(15.0)
+	check(b.status == "waiting" and not c.respawn("b") and not c.ended, "assault blocks respawn even when bed itself has no nearby enemy")
+	var bag_count: int = c.bags.size()
+	threats.attack = false
+	threats.inside = true
+	c.damage_barricade(id, 100.0)
+	check(c.shelter_security(id).entry_state == "open" and not c.respawn("b"), "breached occupied building blocks return after assault ends")
+	check(c.shelter.stash.food == 5 and c.beds.has(id) and c.bags.size() == bag_count, "invasion preserves depot bed and dropped supplies")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.respawn("b"), "restored waiting survivor cannot return before fresh clearance")
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.respawn("b") and restored.players.b.position == p, "fresh clear observation permits saved survivor to return")
+	threats.inside = false
+	check(c.respawn("b") and b.position == p and scout.position == outside, "cleared base resumes normal shared-bed return without moving scout")
+	c.stop_sleep("scout")
+	c.set_position("a", building.entrance)
+	a.session.inventory.scrap = 1
+	c.set_barricade("a", id, building.entrance)
+	c.set_position("a", p)
+	check(c.start_sleep("a") and c.start_sleep("b"), "secured site allows both occupants to rest again")
+	c.damage_barricade(id, 100.0)
+	check(not a.sleeping and not b.sleeping, "destruction immediately wakes occupants even without depot access")
+	c.setup(812)
+	check(c.shelter.is_empty() and c.bags.is_empty(), "new campaign clears invasion consequences")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
