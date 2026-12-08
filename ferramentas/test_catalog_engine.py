@@ -16,7 +16,7 @@ import asset_preview_server as preview
 
 ROOT=Path(__file__).resolve().parents[1]
 SCRATCH=Path('C:/Users/Freds/AppData/Local/hermes/cache/scratch')
-GODOT=Path('C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe')
+GODOT=preview.GODOT_DEFAULT
 EVIDENCE=ROOT/'output/validation/catalog-hardening'
 
 def source_hashes(root):
@@ -26,7 +26,9 @@ class EngineIntegrationTests(unittest.TestCase):
     def test_archived_on_open_exports_current_glbs_and_changed_source_rebuilds(self):
         self.assertTrue(GODOT.is_file(),'Godot engine dependency unavailable')
         EVIDENCE.mkdir(parents=True,exist_ok=True)
-        fixture=Path(tempfile.mkdtemp(prefix='catalog-engine-',dir=SCRATCH))
+        temporary=tempfile.TemporaryDirectory(prefix='catalog-engine-',dir=SCRATCH)
+        self.addCleanup(temporary.cleanup)
+        fixture=Path(temporary.name)
         root=fixture/'project'; root.mkdir()
         for name in ('assets','codigo','cenas','dados','ferramentas','tools'):
             shutil.copytree(ROOT/name,root/name,ignore=shutil.ignore_patterns('__pycache__','*.pyc','browser-profile','node_modules'))
@@ -98,7 +100,9 @@ class EngineIntegrationTests(unittest.TestCase):
         import threading
         self.assertTrue(GODOT.is_file(),'Godot engine dependency unavailable')
         EVIDENCE.mkdir(parents=True,exist_ok=True)
-        fixture=Path(tempfile.mkdtemp(prefix='catalog-light-engine-',dir=SCRATCH))
+        temporary=tempfile.TemporaryDirectory(prefix='catalog-light-engine-',dir=SCRATCH)
+        self.addCleanup(temporary.cleanup)
+        fixture=Path(temporary.name)
         root=fixture/'project';root.mkdir()
         original=source_hashes(ROOT)
         for name in ('assets','codigo','cenas','dados','ferramentas','tools'):

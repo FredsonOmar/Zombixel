@@ -405,7 +405,7 @@ def create_server(root,page,manifest):
             self.end_headers()
             if self.command!='HEAD':
                 try:self.wfile.write(body)
-                except (ConnectionResetError,BrokenPipeError):pass
+                except (ConnectionError,BrokenPipeError):self.close_connection=True
         def do_GET(self):
             host='127.0.0.1:'+str(self.server.server_address[1])
             if self.headers.get('Host')!=host or self.headers.get('Origin', 'http://'+host)!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site':

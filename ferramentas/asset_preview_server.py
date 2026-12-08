@@ -36,10 +36,37 @@ MODEL_PREVIEWS = {
 }
 ASSETS = ROOT / "assets"
 CAPTURE_SCRIPT = ROOT / "ferramentas" / "asset_preview_capture.gd"
-GODOT_DEFAULT = Path(
+STEAM_GODOT = Path(
     "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/"
     "godot.windows.opt.tools.64.exe"
 )
+
+
+def resolve_godot() -> Path:
+    """Explicit override, existing Steam install, then console binary on PATH."""
+    override = os.environ.get("ZOMBIXEL_GODOT")
+    if override:
+        return Path(override).expanduser().resolve()
+    if STEAM_GODOT.is_file():
+        return STEAM_GODOT
+    for name in ("godot_console.exe", "godot4.exe", "godot.exe", "godot4", "godot"):
+        executable = shutil.which(name)
+        if executable:
+            path = Path(executable)
+            console = path.with_name(path.stem + "_console.exe")
+            return console if console.is_file() else path
+    if os.name == "nt":
+        # WinGet's versioned executables need not have a stable command alias.
+        packages = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft/WinGet/Packages"
+        candidates = sorted(packages.glob("GodotEngine.GodotEngine_*/Godot_v*-stable_win64_console.exe"),
+                            key=lambda path: tuple(int(v) for v in re.findall(r"\d+", path.name.split("-stable")[0])),
+                            reverse=True)
+        if candidates:
+            return candidates[0]
+    return STEAM_GODOT
+
+
+GODOT_DEFAULT = resolve_godot()
 
 
 def default_scratch_dir() -> Path:

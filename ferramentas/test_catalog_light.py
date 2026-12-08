@@ -36,6 +36,24 @@ class LightCatalogTests(unittest.TestCase):
         state.viewer_models={entry['slug']:entry for entry in manifest['models']}
         return root,state,manifest
 
+    def test_godot_resolution_explicit_override_and_path(self):
+        import os
+        with patch.dict(os.environ,{"ZOMBIXEL_GODOT":"custom-godot.exe"}):
+            self.assertEqual(preview.resolve_godot(),Path("custom-godot.exe").resolve())
+        with patch.dict(os.environ,{},clear=True), patch.object(preview,"STEAM_GODOT",Path("missing-engine.exe")), patch.object(preview.shutil,"which",return_value="custom-console.exe"):
+            self.assertEqual(preview.resolve_godot(),Path("custom-console.exe"))
+
+    @unittest.skipUnless(sys.platform=="win32","WinGet layout is Windows-specific")
+    def test_godot_resolution_winget_selects_latest_numeric_version(self):
+        import os
+        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
+            package=Path(tmp)/"Microsoft/WinGet/Packages/GodotEngine.GodotEngine_fixture"
+            package.mkdir(parents=True)
+            for version in ("4.9.0","4.10.0","4.7.2"):
+                (package/f"Godot_v{version}-stable_win64_console.exe").touch()
+            with patch.dict(os.environ,{"LOCALAPPDATA":tmp},clear=True), patch.object(preview,"STEAM_GODOT",Path("missing-engine.exe")), patch.object(preview.shutil,"which",return_value=None):
+                self.assertEqual(preview.resolve_godot(),package/"Godot_v4.10.0-stable_win64_console.exe")
+
     def test_prepare_caches_engine_and_failure_preserves_generation(self):
         import light_asset_catalog as light
         self.assertTrue(hasattr(light,'prepare_catalog'),'light manifest transaction missing')

@@ -18,7 +18,9 @@ class ResidentialCatalogTests(unittest.TestCase):
     def engine_snapshot(self):
         import hashlib
         import shutil
-        root = Path(tempfile.mkdtemp(prefix='residential-catalog-', dir=SCRATCH))
+        temporary = tempfile.TemporaryDirectory(prefix='residential-catalog-', dir=SCRATCH)
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
         for folder in ('ferramentas', 'exports', 'assets/shaders'):
             (root / folder).mkdir(parents=True)
         for folder in ('codigo/mundo/residencial', 'codigo/apresentacao/iluminacao',
