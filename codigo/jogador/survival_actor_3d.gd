@@ -17,6 +17,10 @@ var home: Node3D
 var knockdown_time := 0.0
 var balance_damage := 0
 
+func _lateral_walk_cadence_scale() -> float:
+	# The campaign's articulated rig uses this sprite as its animation clock.
+	return 1.0
+
 func _ready() -> void:
 	super._ready()
 	home = get_parent().get_parent()

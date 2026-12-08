@@ -132,6 +132,11 @@ func locomotion_state(moved: bool, running: bool, crouched: bool) -> String:
 		return "idle"
 	return "run" if running else "walk"
 
+func _lateral_walk_cadence_scale() -> float:
+	# The legacy lateral walk shifts a planted boot by three pixels per frame.
+	# A modest 16 Hz cadence reduces slip without changing the physical speed.
+	return 4.0 / 3.0 if is_player and actor_kind == "survivor" else 1.0
+
 func animate_actor(state: String, direction: Vector2, travel_speed: float = -1.0) -> void:
 	if sprite == null:
 		return
@@ -156,7 +161,8 @@ func animate_actor(state: String, direction: Vector2, travel_speed: float = -1.0
 		return
 	# Cadence follows actual horizontal displacement, not requested input.
 	# Other clips keep their authored timing, including melee and hit reactions.
-	sprite.speed_scale = clampf(travel_speed / float(GAIT_SPEEDS[state]), 0.08, 2.5) if GAIT_SPEEDS.has(state) and travel_speed >= 0.0 else 1.0
+	var cadence := _lateral_walk_cadence_scale() if state == "walk" and suffix in ["east", "west"] else 1.0
+	sprite.speed_scale = clampf(travel_speed / float(GAIT_SPEEDS[state]) * cadence, 0.08, 2.5) if GAIT_SPEEDS.has(state) and travel_speed >= 0.0 else 1.0
 	if previous == clip:
 		return
 	var preserve_stride := GAIT_SPEEDS.has(state) and GAIT_SPEEDS.has(previous_state)
