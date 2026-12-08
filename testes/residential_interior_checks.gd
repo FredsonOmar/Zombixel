@@ -288,11 +288,57 @@ func run() -> void:
 			await physics_frame
 		check(door.openness() > 0.998 and not door.locked, "unlocked door returns to open pose: " + label)
 	actor.free()
+	# Explicit opt-in: the default architectural model owns no runtime lights.
+	check(house.find_children("*", "Light3D", true, false).is_empty(), "architecture stays light-free before inspection controller is installed")
+	var lighting_script: GDScript = load("res://codigo/mundo/residencial/residential_room_lighting.gd")
+	var lighting = lighting_script.install(house)
+	check(lighting_script.install(house) == lighting, "room lighting installation is idempotent")
+	check(lighting.switches.size() == 10 and house.find_children("RoomLight", "OmniLight3D", true, false).size() == 13, "ten circuits feed thirteen physical luminaires")
+	for key: String in lighting.requested:
+		check(not lighting.is_energized(key), "circuit starts off: " + key)
+		check(lighting.toggle_circuit(key), "switch responds: " + key)
+		var exclusive: bool = true
+		for other: String in lighting.requested:
+			for fixture: Dictionary in lighting.fixtures[other]:
+				exclusive = exclusive and fixture.light.visible == (key == other) and fixture.surface.emission_enabled == (key == other)
+				exclusive = exclusive and fixture.light.shadow_enabled and fixture.light.omni_range > 0.0
+				exclusive = exclusive and fixture.holder.find_children("*", "CollisionShape3D", true, false).is_empty()
+		check(exclusive, "only selected circuit lights and diffuser activate with shadows: " + key)
+		check(lighting.switches[key].get_node("Rocker").rotation.x > 0.0, "rocker reflects requested power: " + key)
+		lighting.set_power(false)
+		check(not lighting.is_energized(key) and lighting.requested[key], "outage preserves requested switch state: " + key)
+		var all_dark: bool = true
+		for fixture: Dictionary in lighting.fixtures[key]:
+			all_dark = all_dark and not fixture.light.visible and not fixture.surface.emission_enabled
+		check(all_dark, "outage disables light and visible emission: " + key)
+		lighting.set_power(true)
+		check(lighting.is_energized(key), "restoration resumes requested circuit: " + key)
+		lighting.toggle_circuit(key)
+	check(not lighting.toggle_circuit("unknown"), "invalid circuit safely rejected")
+	lighting.set_power(false)
+	lighting.toggle_circuit("garage")
+	check(not lighting.is_energized("garage") and lighting.requested["garage"], "switch may be changed during blackout")
+	lighting.set_power(true)
+	check(lighting.is_energized("garage"), "changed switch takes effect on power restoration")
+	lighting.toggle_circuit("garage")
+	lighting.toggle_circuit("bedroom_two")
+	var upper_floor: Node3D = interior.get_node("UpperFloor")
+	var bedroom_light: OmniLight3D = lighting.fixtures["bedroom_two"][0].light
+	upper_floor.hide()
+	check(lighting.is_energized("bedroom_two") and not bedroom_light.is_visible_in_tree(), "cutaway hides upper lights without mutating circuit state")
+	upper_floor.show()
+	check(bedroom_light.is_visible_in_tree(), "returning to upper floor restores requested visibility")
+	lighting.toggle_circuit("bedroom_two")
 	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "interior does not replace campaign entry or player controller")
 	var hoop: Node3D = house.get_node("GarageBasketballHoop")
 	check(hoop.position == Vector3(2.6, -0.21, -0.075) and hoop.get_child_count() == 5, "approved exterior hoop placement and assembly retained")
 	var rebuilt: Node3D = factory.build(holder, materials)
 	check(rebuilt.get_node_or_null("Interior") != null and rebuilt.get_node_or_null("Furniture") != null, "fresh reconstruction includes complete interior again")
+	var second = lighting_script.install(rebuilt)
+	second.toggle_circuit("garage")
+	check(second.is_energized("garage") and not lighting.is_energized("garage"), "separate residences own independent electrical state")
+	second.set_power(false)
+	check(lighting.powered and not second.powered, "outage is local to its own residence")
 	holder.free()
 	await process_frame
 	finish()
