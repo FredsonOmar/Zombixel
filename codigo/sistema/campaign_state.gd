@@ -9,6 +9,11 @@ const WORN_ENTRY_RATIO := 0.75
 const ENTRY_MIN_INTEGRITY := 0.0000001
 const DEPOT_CAPACITIES: Array[int] = preload("res://dados/itens/conteudo_sessao.gd").STORAGE_CAPACITIES
 const DEPOT_KINDS: Array[String] = preload("res://dados/itens/conteudo_sessao.gd").KINDS
+# Mirror full_session's existing awake drain and consumption rules; parity is tested.
+const PROVISION_DRAIN := {"food": 0.10, "water": 0.16}
+const PROVISION_GAIN := {"food": 35.0, "water": 40.0}
+const PROVISION_RESERVE := 20.0
+const PROVISION_MAX_HORIZON := 10080.0
 const MAX_PLAYERS := 8
 const PROXIMITY_VOICE_REACH := 18.0
 const GENERATION_VERSION: int = preload("res://codigo/mundo/world_layout.gd").GENERATION_VERSION
@@ -710,6 +715,44 @@ func shelter_storage_status(identity: String) -> Dictionary:
 		result.used += int(count)
 	result.free = maxi(0, result.capacity - result.used)
 	result.can_access = _actor_ready(identity) and players[identity].session.in_shelter and _shelter_contains(players[identity].position)
+	return result
+
+## Awake-time forecast in world minutes, not real-time duration. Each survivor
+## uses carried supplies first. Shared stock is allocated once, only to actors
+## with current depot access. No automatic eating, transfer or reservation.
+func shelter_provision_status(horizon_minutes: float = 1440.0) -> Dictionary:
+	var result := {"valid": false, "horizon_minutes": 0.0, "reserve": PROVISION_RESERVE, "survivors": {}, "excluded": [], "stored": {"food": 0, "water": 0}, "unallocated": {"food": 0, "water": 0}, "shortfall": {"food": 0, "water": 0}, "covered": false}
+	if layout == null or ended or not is_finite(horizon_minutes) or horizon_minutes < 0.0 or horizon_minutes > PROVISION_MAX_HORIZON:
+		return result
+	result.valid = true
+	result.horizon_minutes = horizon_minutes
+	for kind: String in PROVISION_DRAIN:
+		result.stored[kind] = int(shelter.get("stash", {}).get(kind, 0))
+		result.unallocated[kind] = result.stored[kind]
+	var ids: Array = players.keys()
+	ids.sort()
+	for identity: String in ids:
+		var record: Dictionary = players[identity]
+		if not _active(identity) or not record.connected or record.session.health <= 0.0:
+			result.excluded.append(identity)
+			continue
+		var session = record.session
+		var access: bool = _actor_ready(identity) and session.in_shelter and _shelter_contains(record.position)
+		var forecast := {"depot_access": access, "food": {}, "water": {}}
+		for kind: String in PROVISION_DRAIN:
+			var current: float = session.hunger if kind == "food" else session.thirst
+			var rate: float = float(PROVISION_DRAIN[kind]) * session.needs_drain_scale() / session.GAME_MINUTES_PER_SECOND
+			var gain: float = PROVISION_GAIN[kind]
+			var carried: int = int(session.inventory[kind])
+			var needed: int = ceili(maxf(0.0, PROVISION_RESERVE + horizon_minutes * rate - current) / gain)
+			var from_bag: int = mini(needed, carried)
+			var from_depot: int = mini(needed - from_bag, int(result.unallocated[kind])) if access else 0
+			result.unallocated[kind] -= from_depot
+			var missing: int = needed - from_bag - from_depot
+			result.shortfall[kind] += missing
+			forecast[kind] = {"current": current, "carried": carried, "required": needed, "from_bag": from_bag, "from_depot": from_depot, "shortfall": missing, "portable_minutes_to_empty": (current + carried * gain) / rate}
+		result.survivors[identity] = forecast
+	result.covered = not result.survivors.is_empty() and result.shortfall.food == 0 and result.shortfall.water == 0
 	return result
 
 ## An evacuation snapshot assigns only currently accessible physical capacity.

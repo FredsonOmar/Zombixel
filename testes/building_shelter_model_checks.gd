@@ -42,6 +42,7 @@ func _run() -> void:
 			_test_maintenance_plan(c)
 			_test_reinspection(c)
 			_test_evacuation(c)
+			_test_provision_forecast(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -791,6 +792,69 @@ func _test_evacuation(c) -> void:
 	check(not c.shelter_evacuation_status().active and c.withdraw_shelter_supplies("a", {"food": 1}).reason == "no_shelter", "deactivated base cannot provide phantom supplies")
 	var restored = c.get_script().new()
 	check(restored.apply_dict(c.to_dict()) == OK and restored.players.a.session.inventory.bed == 1 and restored.players.b.session.inventory.scrap == 6, "evacuated physical inventories survive checkpoint")
+
+func _test_provision_forecast(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	var offline: Dictionary = c.add_player("offline")
+	_empty(a.session)
+	_empty(b.session)
+	_empty(scout.session)
+	a.session.inventory.bed = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.enter_shelter("b")
+	c.set_connected("offline", false)
+	a.session.hunger = 20.0
+	a.session.thirst = 20.0
+	b.session.hunger = 20.0
+	b.session.thirst = 20.0
+	b.session.xp = 8
+	b.session.buy_skill("survival_1")
+	a.session.inventory.food = 1
+	b.session.inventory.water = 1
+	c.shelter.stash.food = 1
+	c.shelter.stash.water = 2
+	var before: Dictionary = c.to_dict()
+	var report: Dictionary = c.shelter_provision_status(600.0)
+	check(report.valid and report.reserve == 20.0 and report.excluded == ["offline"], "provision forecast covers connected active survivors with explicit reserve")
+	check(report.survivors.a.food.required == 2 and report.survivors.a.water.required == 2 and report.survivors.b.food.required == 1 and report.survivors.b.water.required == 2, "forecast accounts for personal hunger thirst and survival skill")
+	check(report.survivors.a.food.from_bag == 1 and report.survivors.a.food.from_depot == 1 and report.survivors.b.water.from_bag == 1, "carried provisions take precedence over shared stock")
+	check(report.unallocated == {"food": 0, "water": 0} and report.shortfall == {"food": 1, "water": 1} and not report.covered, "shared provisions are allocated only once across teammates")
+	check(not report.survivors.scout.depot_access and report.survivors.scout.food.required == 0 and report.survivors.scout.water.required == 0, "remote survivor uses only portable provisions and current needs")
+	report.stored.food = 99
+	check(c.to_dict() == before and c.shelter.stash.food == 1, "provision forecast is read-only and detached")
+	check(is_equal_approx(float(report.survivors.a.food.portable_minutes_to_empty), 825.0) and is_equal_approx(float(report.survivors.a.water.portable_minutes_to_empty), 187.5), "portable autonomy uses world minutes and actual consumption gains")
+	var fixture = load("res://codigo/sistema/full_session.gd").new()
+	fixture.hunger = 20.0
+	fixture.thirst = 20.0
+	fixture.inventory.food = 1
+	fixture.inventory.water = 1
+	check(fixture.consume("food") and fixture.consume("water") and fixture.hunger == 55.0 and fixture.thirst == 60.0, "forecast gain constants agree with actual consumption")
+	fixture.tick(60.0)
+	check(is_equal_approx(fixture.hunger, 49.0) and is_equal_approx(fixture.thirst, 50.4) and is_equal_approx(fixture.elapsed_minutes, 90.0), "forecast rates agree with actual awake simulation")
+	c.shelter.stash.food += 1
+	c.shelter.stash.water += 1
+	check(c.shelter_provision_status(600.0).covered, "replenishing identified shortfalls covers planned horizon")
+	scout.session.thirst = 20.0
+	check(c.shelter_provision_status(600.0).survivors.scout.water.shortfall == 2, "remote shortage cannot borrow inaccessible depot supplies")
+	check(not c.shelter_provision_status(NAN).valid and not c.shelter_provision_status(-1.0).valid and not c.shelter_provision_status(10081.0).valid, "invalid forecast horizons are rejected")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_provision_status(600.0) == c.shelter_provision_status(600.0), "provision forecasts derive identically after checkpoint")
+	c.setup(812)
+	check(c.shelter_provision_status(600.0).valid and not c.shelter_provision_status(600.0).covered, "empty campaign does not report vacuous supply coverage")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
