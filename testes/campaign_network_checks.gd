@@ -89,6 +89,7 @@ func run() -> void:
 	await slot_run_checks()
 	await differential_vector_checks()
 	await wire_selection_checks()
+	await selection_learning_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -1451,6 +1452,75 @@ func wire_selection_checks() -> void:
 		check((selected_stats.wins == 1 and traffic.full == 2 and traffic.delta == 0) or (selected_stats.wins == 0 and traffic.full == 1 and traffic.delta == 1), "acknowledged packet type matches adaptive selection even under load")
 		print("WIRE_SELECTION_LIVE ", JSON.stringify({"full": traffic.full, "delta": traffic.delta, "selection": selected_stats}))
 	client.queue_free()
+	host.queue_free()
+	await process_frame
+
+func selection_learning_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("get_peer_snapshot_selection_stats"):
+		check(false, "recipient compression learning exists")
+		host.queue_free()
+		await process_frame
+		return
+	host.peers[21] = "first"
+	host.peers[22] = "second"
+	var random := RandomNumberGenerator.new()
+	random.seed = 16032
+	var entropy := PackedByteArray()
+	entropy.resize(16000)
+	for i in range(entropy.size()):
+		entropy[i] = random.randi_range(0, 255)
+	var full := var_to_bytes({"type": "snapshot", "sequence": 2, "data": {"stable": entropy, "changed": "a".repeat(640)}})
+	var delta := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": {"changed": "a".repeat(640)}, "removed": []})
+	var winning_full := var_to_bytes({"type": "snapshot", "sequence": 2, "data": {"stable": "a".repeat(16000), "changed": "a".repeat(640)}})
+	check(host._pack_snapshot_bytes(full).size() > delta.size() and host._pack_snapshot_bytes(winning_full).size() < delta.size() - 64, "learning fixture supplies losing and winning alternatives")
+	var exact := true
+	for i in range(24):
+		await process_frame
+		host._host_frame_ms = 16.0
+		host._host_snapshot_usec = 0
+		var selection: Dictionary = host._choose_snapshot_wire(full, delta, Time.get_ticks_usec(), 21)
+		exact = exact and selection.delta and selection.wire == delta
+	var history: Dictionary = host.get_peer_snapshot_selection_stats(21)
+	check(exact and history.samples + history.learned_skips == 24 and history.wins == 0, "learning preserves original representation on losing alternatives")
+	check(history.samples >= 4 and history.samples <= 5 and history.learned_skips >= 19, "repeated misses suppress most optional comparisons with bounded reprobes")
+	check(host.get_peer_snapshot_selection_stats(22).is_empty(), "learning does not leak across recipients")
+	print("SELECTION_LEARNING ", JSON.stringify({"opportunities": 24, "comparisons": history.samples, "learned_skips": history.learned_skips, "remaining": history.remaining}))
+	await process_frame
+	host._host_frame_ms = 16.0
+	var other: Dictionary = host._choose_snapshot_wire(winning_full, delta, Time.get_ticks_usec(), 22)
+	check(not other.delta and host.get_peer_snapshot_selection_stats(22).wins == 1, "another recipient can immediately discover profitable compression")
+	var remaining: int = history.remaining
+	await process_frame
+	host._host_frame_ms = 40.0
+	host._choose_snapshot_wire(full, delta, Time.get_ticks_usec(), 21)
+	check(host.get_peer_snapshot_selection_stats(21).remaining == remaining, "global load skip does not consume learning probe interval")
+	# Change the compressibility without changing the size regime; the
+	# bounded probe must eventually detect it and restore full effort.
+	var recovered := false
+	for i in range(16):
+		await process_frame
+		host._host_frame_ms = 16.0
+		var selection: Dictionary = host._choose_snapshot_wire(winning_full, delta, Time.get_ticks_usec(), 21)
+		if not selection.delta:
+			recovered = true
+			break
+	history = host.get_peer_snapshot_selection_stats(21)
+	check(recovered and history.wins == 1 and history.remaining == 0 and history.misses == 0, "periodic probe recovers when similar-sized content becomes compressible")
+	var policy: Dictionary = host._selection_history_for(21, true, delta.size(), delta.size(), full.size())
+	for i in range(3):
+		host._record_selection_result(policy, false, 700, 0)
+	check(policy.remaining == 15, "expensive unproductive comparisons increase backoff")
+	var changed: Dictionary = host._selection_history_for(21, true, delta.size() * 3, delta.size(), full.size())
+	check(changed.remaining == 0 and changed.misses == 0, "major size regime change immediately clears backoff")
+	var detached: Dictionary = host.get_peer_snapshot_selection_stats(21)
+	detached.shape[0] = -1
+	check(host.get_peer_snapshot_selection_stats(21).shape[0] > 0, "per-recipient telemetry is deeply detached")
+	host._disconnected(21)
+	check(host.get_peer_snapshot_selection_stats(21).is_empty() and not host.get_peer_snapshot_selection_stats(22).is_empty(), "disconnect clears only departing recipient history")
+	host._teardown()
+	check(host.get_peer_snapshot_selection_stats(22).is_empty(), "teardown clears all learned history")
 	host.queue_free()
 	await process_frame
 
