@@ -37,6 +37,10 @@ var idle_turn_foot := 0
 var idle_turn_next := -1
 var idle_pivot_valid := false
 var idle_pivot_world := Vector3.ZERO
+var pivot_handoff_index := -1
+var pivot_handoff_world := Vector3.ZERO
+var pivot_handoff_time := 0.0
+const PIVOT_HANDOFF_TIME := 0.12
 const IDLE_TURN_STEP_TIME := 0.20
 const THIGH_LENGTH := 0.24
 const SHIN_LENGTH := 0.22
@@ -376,6 +380,18 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	var moving := state in ["walk","run","crouch_walk"]
 	var running := state == "run"
 	var crouched := state in ["crouch_walk","crouch_idle"]
+	if moving and alive and not snap_pose and is_instance_valid(actor) and actor.is_on_floor():
+		if idle_pivot_valid:
+			pivot_handoff_index = 1-idle_turn_foot
+			pivot_handoff_world = idle_pivot_world
+			pivot_handoff_time = PIVOT_HANDOFF_TIME
+		else:
+			pivot_handoff_time = maxf(0.0,pivot_handoff_time-maxf(delta,0.0))
+			if pivot_handoff_time<=0.0:
+				pivot_handoff_index = -1
+	else:
+		pivot_handoff_index = -1
+		pivot_handoff_time = 0.0
 	var t := phase * TAU
 	# Blend upper-body gait continuously across starts, stops and gait changes.
 	var swing := sin(t) if moving else 0.0
@@ -563,6 +579,8 @@ func _update_secondary_motion(sample: Vector3,yaw: float,state: String,phase: fl
 	pack_offset_velocity = result[1]
 
 func reset_terrain_contact() -> void:
+	pivot_handoff_index = -1
+	pivot_handoff_time = 0.0
 	idle_pivot_valid = false
 	for i in range(2):
 		ground_offsets[i] = 0.0
@@ -614,6 +632,13 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	var vertical_scale := body_basis.y.length()
 	var lowest := minf(feet[0].global_position.y,feet[1].global_position.y)
 	var pivot_index := 1-idle_turn_foot if survivor_lock and idle_pivot_valid and state in ["idle","crouch_idle"] else -1
+	var handoff := survivor_lock and moving and pivot_handoff_index>=0 and pivot_handoff_time>0.0
+	var pivot_weight := 1.0
+	var pivot_world := idle_pivot_world
+	if handoff:
+		pivot_index = pivot_handoff_index
+		pivot_world = pivot_handoff_world
+		pivot_weight = smoothstep(0.0,PIVOT_HANDOFF_TIME,pivot_handoff_time)
 	for i in range(2):
 		var at := feet[i].global_position
 		var clearance := maxf(0.0,at.y-lowest)
@@ -628,22 +653,31 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 				# as grounded indefinitely. The swing phase must rearm the latch.
 				var foot_phase := fposmod(phase+(0.5 if i==0 else 0.0),1.0)
 				anchor_support *= 1.0-smoothstep(0.45,0.60,foot_phase)
-			at = _survivor_stride_anchor(i,at,sole_forward,body_forward,anchor_support,moving)
+			if handoff and i==pivot_index:
+				# Avoid competing longitudinal and lateral constraints until release.
+				anchored[i] = false
+				stance_released[i] = true
+			else:
+				at = _survivor_stride_anchor(i,at,sole_forward,body_forward,anchor_support,moving)
 		else:
 			at = _stride_anchor(i,at,sole_forward,body_forward,support,moving)
 		if i==pivot_index:
-			var correction := idle_pivot_world-(at+sole_forward)
+			var correction := pivot_world-(at+sole_forward)
 			correction.y = 0.0
-			if correction.length()<=0.14:
-				at += correction
+			if correction.length()<=(0.20 if handoff else 0.14):
+				at += correction*pivot_weight
 			else:
 				idle_pivot_valid = false
+				pivot_handoff_index = -1
+				pivot_handoff_time = 0.0
 				pivot_index = -1
 		var sole_at := at + sole_forward
 		var hit := _ground_probe(sole_at)
 		if survivor_lock and hit.is_empty():
 			if i==pivot_index:
 				idle_pivot_valid = false
+				pivot_handoff_index = -1
+				pivot_handoff_time = 0.0
 				pivot_index = -1
 			# Never hold a planted foot over an unsupported ledge.
 			if anchored[i]:
@@ -673,6 +707,8 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		var pitch := 0.0
 		if contact_valid[i]:
 			pitch = _survivor_foot_pitch(i,state,phase,support) if survivor_lock and phase >= 0.0 else _contact_ankle_pitch(i,support)
+		if handoff and i==pivot_index:
+			pitch *= 1.0-pivot_weight
 		if absf(pitch)>0.0001:
 			var edge := Vector3(0,-SOLE_DEPTH,SOLE_CENTER+signf(pitch)*0.12)
 			var can_roll := true
