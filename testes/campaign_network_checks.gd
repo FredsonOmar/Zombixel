@@ -101,6 +101,7 @@ func run() -> void:
 	await critical_ack_quantum_checks()
 	await critical_ack_index_first_checks()
 	await critical_ack_restore_order_checks()
+	await critical_sample_priority_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1267,8 +1268,9 @@ func critical_near_first_checks() -> void:
 	while not job.done:
 		visits += host._critical_step(job, cache, 64)
 	var stats: Dictionary = host.get_snapshot_critical_stats()
-	check(job.critical and stats.actor_comparisons == 1 and stats.medium_deferred == 511, "near tail damage is compared before 511 medium threats")
-	check(visits == 1025 + (8 if stats.has("spatial_samples") else 0) and stats.indexed_rows == 512, "near-first respects complete baseline validation and bounded visits")
+	var priority_enabled: bool = stats.has("sample_priority_visits")
+	check(job.critical and stats.actor_comparisons == 1 and stats.medium_deferred == (0 if priority_enabled else 511), "near tail damage is compared before 511 medium threats")
+	check(visits == (521 if priority_enabled else 1025 + (8 if stats.has("spatial_samples") else 0)) and stats.indexed_rows == 512, "near-first respects complete baseline validation and bounded visits")
 	var medium := before.duplicate(true)
 	medium.infected[0].attack_pending = true
 	var medium_job: Dictionary = host._new_critical_job(before, medium)
@@ -2322,6 +2324,60 @@ func critical_ack_restore_order_checks() -> void:
 	check(not small_job.critical and stats.spatial_samples == start.spatial_samples and stats.actor_comparisons - start.actor_comparisons == 64, "small remaining suffix avoids unnecessary sampling")
 	print("CRITICAL_ACK_RESTORE ", JSON.stringify({"comparisons": comparisons, "v56_direct_comparisons": 512, "visits": visits}))
 	host._teardown()
+	host.queue_free()
+	await process_frame
+
+func critical_sample_priority_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0})
+	for index in [0, 73, 511]:
+		before.infected[index].position = Vector3(5, 0, 0)
+	var after := before.duplicate(true)
+	after.infected[511].health = 5.0
+	var cache := {}
+	var job: Dictionary = host._new_critical_job(before, after)
+	var visits := 0
+	var bounded := true
+	while not job.done:
+		var used: int = host._critical_step(job, cache, 1)
+		bounded = bounded and used <= 1
+		visits += used
+	check(job.critical and bounded and visits == 523, "sample priority detects third close sample within single-row slices")
+	var stats: Dictionary = host.get_snapshot_critical_stats()
+	check(stats.get("sample_priority_visits", 0) == 3 and stats.actor_comparisons == 3 and stats.medium_deferred == 0, "sampled close threats are compared before scanning medium actors")
+	var stable: Dictionary = host._new_critical_job(before, before)
+	var warm_visits := 0
+	while not stable.done:
+		warm_visits += host._critical_step(stable, cache, 64)
+	var later: Dictionary = host.get_snapshot_critical_stats()
+	check(not stable.critical and later.actor_comparisons - stats.actor_comparisons == 512 and warm_visits == 1029, "stable mixed scan compares every actor exactly once")
+	check(later.index_builds == 1 and later.get("sample_priority_visits", 0) - stats.get("sample_priority_visits", 0) == 3, "warm priority uses existing validated index")
+	var unsampled := before.duplicate(true)
+	unsampled.infected[1].position = Vector3(5, 0, 0)
+	unsampled.infected[1].health = 5.0
+	check(host._critical_snapshot(before, unsampled, cache), "unsampled close damage still detected")
+	var medium := before.duplicate(true)
+	medium.infected[200].health = 5.0
+	check(host._critical_snapshot(before, medium, cache), "unsampled medium damage still detected")
+	var malformed := before.duplicate(true)
+	malformed.infected[511].id = malformed.infected[0].id
+	var malformed_cache := {}
+	check(not host._critical_snapshot(malformed, after, malformed_cache) and malformed_cache.infected.records.is_empty(), "priority never compares against partially validated duplicate index")
+	var novel := after.duplicate(true)
+	novel.infected[511].id = "new_actor"
+	check(not host._critical_snapshot(before, novel, cache), "sampled new membership is not falsely classified as damage")
+	var cold_restore: Dictionary = host._new_critical_job(before, after)
+	var restore_cache := {}
+	var restore_visits: int = host._critical_step(cold_restore, restore_cache, 8, true)
+	while not cold_restore.done:
+		restore_visits += host._critical_step(cold_restore, restore_cache, 64)
+	check(cold_restore.critical and restore_visits == 524, "restored tiny preparation prioritizes sampled threats after index validation")
+	print("CRITICAL_SAMPLE_PRIORITY ", JSON.stringify({"cold_visits": visits, "warm_stable_visits": warm_visits, "restored_visits": restore_visits}))
+	host._teardown()
+	check(host.get_snapshot_critical_stats().get("sample_priority_visits", -1) == 0, "teardown resets sample priority telemetry")
 	host.queue_free()
 	await process_frame
 

@@ -213,7 +213,7 @@ var _critical_rows := 0
 var _critical_usec := 0
 var _critical_scans := 0
 var _critical_deferred_count := 0
-var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0}
+var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0}
 var _snapshot_build_cost: Dictionary = {}
 var _snapshot_queue_serial := 0
 var _host_snapshot_frame := -1
@@ -1076,7 +1076,7 @@ func _critical_entities(before: Dictionary, after: Dictionary, cache: Dictionary
 	return job.critical
 
 func _new_critical_job(before: Dictionary, after: Dictionary) -> Dictionary:
-	return {"before": before, "after": after, "collection": 0, "cursor": 0, "loaded": false, "indexing": false, "medium": [], "medium_phase": false, "sample_cursor": 0, "sample_near": 0, "sample_medium": 0, "near_first": false, "strategy_ready": false, "done": not after.get("position") is Vector3, "critical": false}
+	return {"before": before, "after": after, "collection": 0, "cursor": 0, "loaded": false, "indexing": false, "medium": [], "medium_phase": false, "sample_cursor": 0, "sample_near": 0, "sample_medium": 0, "sample_priority": [], "sample_priority_cursor": 0, "sample_skip_cursor": 0, "near_first": false, "strategy_ready": false, "done": not after.get("position") is Vector3, "critical": false}
 
 func _critical_next_collection(job: Dictionary) -> void:
 	job.erase("turn_remaining")
@@ -1089,6 +1089,9 @@ func _critical_next_collection(job: Dictionary) -> void:
 	job.sample_cursor = 0
 	job.sample_near = 0
 	job.sample_medium = 0
+	job.sample_priority = []
+	job.sample_priority_cursor = 0
+	job.sample_skip_cursor = 0
 	job.near_first = false
 	job.strategy_ready = false
 	job.erase("restore_order")
@@ -1168,11 +1171,14 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 							var distance: float = point.distance_squared_to(observer_sample)
 							if distance <= SNAPSHOT_CRITICAL_NEAR_SQUARED:
 								job.sample_near += 1
+								job.sample_priority.append(sample_index)
 							elif distance <= SNAPSHOT_CRITICAL_RADIUS_SQUARED:
 								job.sample_medium += 1
 				if job.sample_cursor < SNAPSHOT_CRITICAL_SPATIAL_SAMPLES:
 					break
 				job.near_first = job.sample_near > 0 and job.sample_medium >= 2
+				if not job.near_first:
+					job.sample_priority.clear()
 				job.strategy_ready = true
 				job.erase("turn_remaining")
 				# A suffix sample may not describe the full collection.
@@ -1210,6 +1216,40 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 				else:
 					job.prepared_index_rows = int(job.get("prepared_index_rows", 0)) + int(entry.get("prepared_rows", 0))
 			continue
+		# Sampled close actors have already passed the spatial check.
+		# In mixed hordes, compare them first, but only against a completely
+		# validated immutable index. Each comparison charges one row visit.
+		var priority: Array = job.sample_priority
+		if int(job.sample_priority_cursor) < priority.size():
+			if not job.loaded:
+				if not cache.has(collection) or not is_same(cache[collection].source, old):
+					cache[collection] = {"source": old, "records": {}, "cursor": 0, "complete": false}
+					_snapshot_critical_stats.index_builds += 1
+				if not cache[collection].complete:
+					job.indexing = true
+					continue
+				job.loaded = true
+				if not cache[collection].records.is_empty():
+					job.prepared_index_rows = int(job.get("prepared_index_rows", 0)) + int(cache[collection].get("prepared_rows", 0))
+				_snapshot_critical_stats.index_hits += 1
+			var sample_records: Dictionary = cache[collection].records
+			if sample_records.is_empty():
+				_critical_next_collection(job)
+				continue
+			while int(job.sample_priority_cursor) < priority.size() and visits < allowance:
+				var sampled_actor: Dictionary = current[priority[job.sample_priority_cursor]]
+				job.sample_priority_cursor += 1
+				visits += 1
+				_snapshot_critical_stats.sample_priority_visits += 1
+				var sampled_previous: Variant = sample_records.get(sampled_actor.get(id_field))
+				if sampled_previous is Dictionary:
+					_snapshot_critical_stats.actor_comparisons += 1
+					if _critical_actor_changed(sampled_previous, sampled_actor, collection):
+						job.done = true
+						job.critical = true
+						break
+			if job.done or visits >= allowance:
+				break
 		var cursor: int = job.cursor
 		var loaded: bool = job.loaded
 		var records: Dictionary = cache[collection].records if loaded else {}
@@ -1222,7 +1262,16 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 		var comparisons := 0
 		var postponed := 0
 		var invalid_index := false
+		var skip_cursor: int = job.sample_skip_cursor
+		var skip_index: int = priority[skip_cursor] if not medium_phase and skip_cursor < priority.size() else -1
 		while cursor < current.size() and visits < allowance:
+			# These positions were already compared in this immutable job.
+			# Skipping at most eight indices does not read another record.
+			if cursor == skip_index:
+				cursor += 1
+				skip_cursor += 1
+				skip_index = priority[skip_cursor] if skip_cursor < priority.size() else -1
+				continue
 			var actor: Variant = current[cursor]
 			visits += 1
 			if not medium_phase:
@@ -1271,6 +1320,7 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 		_snapshot_critical_stats.actor_comparisons += comparisons
 		_snapshot_critical_stats.medium_deferred += postponed
 		job.cursor = cursor
+		job.sample_skip_cursor = skip_cursor
 		job.loaded = loaded
 		if not job.done:
 			if invalid_index:
@@ -3213,7 +3263,7 @@ func _teardown() -> void:
 	_critical_usec = 0
 	_critical_scans = 0
 	_critical_deferred_count = 0
-	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0}
+	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0}
 	_snapshot_build_cost.clear()
 	_snapshot_queue_serial = 0
 	_host_snapshot_frame = -1
