@@ -72,6 +72,7 @@ func _run() -> void:
 		check(game.load_campaign(PATH) == OK, "new envelope never mixes an obsolete separate sidecar into its generation")
 		DirAccess.remove_absolute(PATH + ".host.json")
 	await _startup_resume_lifecycle()
+	_catalog_organization_lifecycle()
 	await _coop_checkpoint_lifecycle()
 	_history_lifecycle()
 	_autosave_lifecycle()
@@ -176,6 +177,32 @@ func _startup_resume_lifecycle() -> void:
 	check(game._latest_campaign_path(directory).is_empty(), "empty startup directory offers no saved campaign")
 	DirAccess.remove_absolute(directory)
 	await process_frame
+
+func _catalog_organization_lifecycle() -> void:
+	var directory := "res://output/validation/catalog-organization"
+	DirAccess.make_dir_recursive_absolute(directory)
+	var path := directory.path_join("campaign_2026-12-07T12-00-00_fixture_v3.json")
+	var protected_path: String = path + game.CHECKPOINT_FAVORITE_SUFFIX
+	var original_ammo: int = game.session.inventory.ammo
+	check(game.save_campaign(path) == OK, "organization fixture writes complete campaign")
+	var original: String = FileAccess.get_file_as_string(path)
+	check(game._set_campaign_metadata(path, "Abrigo do Sul", false) == OK and game._checkpoint_display_name(path + game.CHECKPOINT_BACKUP_SUFFIX) == "Abrigo do Sul", "custom name applies to all campaign versions")
+	check(game._set_campaign_metadata(path, "x".repeat(41), false) == ERR_INVALID_PARAMETER and game._checkpoint_display_name(path) == "Abrigo do Sul", "invalid title leaves metadata unchanged")
+	check(game._protect_checkpoint(path) == OK and FileAccess.get_file_as_string(protected_path) == original, "protected copy is complete and byte-identical")
+	check(game._protect_checkpoint(path) == ERR_ALREADY_EXISTS and game.save_campaign(protected_path) == ERR_INVALID_PARAMETER, "protected generation cannot be overwritten")
+	check(game._checkpoint_preview(path).contains("Solo"), "solo checkpoint is identified")
+	for i: int in range(5):
+		game.session.inventory.ammo = i
+		game.save_campaign(path)
+	check(game._checkpoint_history_paths(path).size() == game.CHECKPOINT_HISTORY_LIMIT and FileAccess.get_file_as_string(protected_path) == original, "protected generation survives history rotation")
+	check(game._set_campaign_metadata(path, "Abrigo do Sul", true) == OK and game._latest_campaign_path(directory).is_empty() and game._checkpoint_catalog(directory).has(protected_path), "archive hides automatic resume but preserves catalog access")
+	check(game._set_campaign_metadata(path, "Abrigo do Sul", false) == OK and game._latest_campaign_path(directory) == path, "restore returns campaign to automatic resume")
+	check(game._checkpoint_preview(protected_path).contains("Abrigo do Sul") and game._is_checkpoint_recovery(protected_path), "protected version remains a recoverable named checkpoint")
+	game.session.inventory.ammo = original_ammo
+	for archive: String in game._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
+	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX, path + game.CHECKPOINT_PENDING_SUFFIX, path + game.CHECKPOINT_CATALOG_SUFFIX, protected_path]:
+		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
+	DirAccess.remove_absolute(directory)
 
 func _coop_checkpoint_lifecycle() -> void:
 	var world = load("res://cenas/principal/expedition_campaign.tscn").instantiate()

@@ -4,6 +4,8 @@ const CampaignReplication = preload("res://codigo/sistema/campaign_replication.g
 const CampaignIdentity = preload("res://codigo/sistema/campaign_identity.gd")
 const CHECKPOINT_BACKUP_SUFFIX := ".backup.json"
 const CHECKPOINT_PENDING_SUFFIX := ".pending.json"
+const CHECKPOINT_CATALOG_SUFFIX := ".catalog.json"
+const CHECKPOINT_FAVORITE_SUFFIX := ".favorite.json"
 const CHECKPOINT_MAX_BYTES := 33554432
 const CHECKPOINT_HISTORY_MARKER := ".history-"
 const CHECKPOINT_HISTORY_LIMIT := 3
@@ -65,6 +67,9 @@ var load_dialog: FileDialog
 var checkpoint_browser: ConfirmationDialog
 var checkpoint_list: ItemList
 var checkpoint_details: Label
+var checkpoint_name_edit: LineEdit
+var checkpoint_archive_toggle: Button
+var checkpoint_favorite_button: Button
 var _checkpoint_browser_open: bool = false
 var _checkpoint_browser_from_startup: bool = false
 var _checkpoint_browser_paths: Array[String] = []
@@ -147,7 +152,7 @@ func _ready() -> void:
 	load_dialog = FileDialog.new()
 	load_dialog.access = FileDialog.ACCESS_USERDATA
 	load_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	load_dialog.filters = PackedStringArray(["*_v3.json, *.backup.json, *.history-*.json ; Campanhas e recuperação", "*.json ; Outros checkpoints compatíveis"])
+	load_dialog.filters = PackedStringArray(["*_v3.json, *.backup.json, *.history-*.json, *.favorite.json ; Campanhas e recuperação", "*.json ; Outros checkpoints compatíveis"])
 	load_dialog.title = "Carregar campanha — saves anteriores são preservados"
 	load_dialog.file_selected.connect(_checkpoint_file_selected)
 	load_dialog.canceled.connect(_checkpoint_file_canceled)
@@ -1684,6 +1689,8 @@ func _latest_campaign_path(directory_path: String) -> String:
 		var primary: String = _checkpoint_primary_name(name_)
 		if not primary.begins_with("campaign_") or not primary.ends_with("_v3.json"): continue
 		var path: String = directory_path.path_join(primary)
+		if _read_campaign_metadata(path).archived: continue
+		if _is_checkpoint_favorite(name_) and FileAccess.file_exists(path): continue
 		var modified: int = FileAccess.get_modified_time(directory_path.path_join(name_))
 		if modified > newest or (modified == newest and path > latest):
 			latest = path
@@ -1703,18 +1710,84 @@ func _checkpoint_catalog(directory_path: String) -> Array[String]:
 		var modified: int = FileAccess.get_modified_time(directory_path.path_join(name_))
 		primaries[primary] = maxi(int(primaries.get(primary, -1)), modified)
 	var names: Array = primaries.keys()
-	names.sort_custom(func(a, b): return primaries[a] > primaries[b] if primaries[a] != primaries[b] else a > b)
+	var ranks: Dictionary = {}
+	for name_: String in names:
+		var path: String = directory_path.path_join(name_)
+		ranks[name_] = 2 if _read_campaign_metadata(path).archived else (0 if FileAccess.file_exists(path + CHECKPOINT_FAVORITE_SUFFIX) else 1)
+	names.sort_custom(func(a, b):
+		if ranks[a] != ranks[b]: return ranks[a] < ranks[b]
+		return primaries[a] > primaries[b] if primaries[a] != primaries[b] else a > b)
 	for name_: String in names:
 		result.append_array(_startup_checkpoint_candidates(directory_path.path_join(name_)))
 	return result
 
+func _campaign_primary_path(path: String) -> String:
+	return path.get_base_dir().path_join(_checkpoint_primary_name(path.get_file()))
+
+func _read_campaign_metadata(primary: String) -> Dictionary:
+	var defaults := {"version": 1, "name": "", "archived": false}
+	var file := FileAccess.open(primary + CHECKPOINT_CATALOG_SUFFIX, FileAccess.READ)
+	if file == null: return defaults
+	if file.get_length() > 4096:
+		file.close()
+		return defaults
+	var parser := JSON.new()
+	var error: Error = parser.parse(file.get_as_text())
+	file.close()
+	if error != OK or not parser.data is Dictionary: return defaults
+	var data: Dictionary = parser.data
+	if data.size() != 3 or data.get("version") != 1 or not data.get("name") is String or not data.get("archived") is bool: return defaults
+	if not _valid_campaign_name(data.name): return defaults
+	return data
+
+func _valid_campaign_name(value: String) -> bool:
+	if value.length() > 40: return false
+	for character: String in value:
+		if character.unicode_at(0) < 32 or character.unicode_at(0) == 127: return false
+	return true
+
+func _set_campaign_metadata(path: String, title: String, archived: bool) -> Error:
+	var primary: String = _campaign_primary_path(path)
+	if not primary.get_file().begins_with("campaign_") or not primary.ends_with("_v3.json"): return ERR_INVALID_PARAMETER
+	if not FileAccess.file_exists(path) or not _valid_campaign_name(title): return ERR_INVALID_PARAMETER
+	return _write_checkpoint(primary + CHECKPOINT_CATALOG_SUFFIX, JSON.stringify({"version": 1, "name": title.strip_edges(), "archived": archived}))
+
+## One detached protected generation per campaign. No overwrite or rotation.
+func _protect_checkpoint(path: String) -> Error:
+	var primary: String = _campaign_primary_path(path)
+	if not primary.get_file().begins_with("campaign_") or not primary.ends_with("_v3.json"): return ERR_INVALID_PARAMETER
+	var target: String = primary + CHECKPOINT_FAVORITE_SUFFIX
+	if FileAccess.file_exists(target): return ERR_ALREADY_EXISTS
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null: return FileAccess.get_open_error()
+	if file.get_length() > CHECKPOINT_MAX_BYTES:
+		file.close()
+		return ERR_INVALID_DATA
+	var encoded: String = file.get_as_text()
+	file.close()
+	var parser := JSON.new()
+	if parser.parse(encoded) != OK or not parser.data is Dictionary: return ERR_INVALID_DATA
+	var document: Dictionary = parser.data
+	# Legacy split sidecars cannot be copied safely as a single file.
+	if document.get("model") != "campaign_checkpoint" or not _bounded_integer(document.get("version"), 1, 2) or not document.get("campaign") is Dictionary: return ERR_INVALID_DATA
+	if document.size() != (5 if int(document.version) == 2 else 4): return ERR_INVALID_DATA
+	var candidate = load("res://codigo/sistema/campaign_state.gd").new()
+	if candidate.apply_dict(document.campaign) != OK or _validate_private_data(document.get("authority"), candidate) != OK: return ERR_INVALID_DATA
+	if int(document.version) == 2:
+		var ally_candidate = load("res://codigo/sistema/ally_travel_state.gd").new()
+		if not ally_candidate.from_dict(document.get("allies"), candidate.layout, candidate.players.keys()): return ERR_INVALID_DATA
+	return _write_checkpoint(target, encoded)
+
 func _checkpoint_version_label(path: String) -> String:
+	if _is_checkpoint_favorite(path): return "Protegido"
 	if _is_checkpoint_backup(path): return "Backup"
 	if _is_checkpoint_history(path): return "Histórico"
 	return "Principal"
 
 func _checkpoint_display_name(path: String) -> String:
 	var primary: String = _checkpoint_primary_name(path.get_file())
+	var metadata: Dictionary = _read_campaign_metadata(_campaign_primary_path(path))
+	if not str(metadata.name).is_empty(): return str(metadata.name)
 	var stamp: String = primary.substr(9, 19)
 	if stamp.length() == 19:
 		return stamp.substr(0, 10) + " " + stamp.substr(11).replace("-", ":")
@@ -1744,7 +1817,7 @@ func _checkpoint_preview(path: String) -> String:
 		if record is Dictionary and record.get("status") == "active": active += 1
 	var hours: float = float(elapsed) / 60.0
 	var modified: String = Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(path)).replace("T", " ")
-	return "%s • %s\nEquipe: %d/%d ativos • %.1f h no jogo\n%s • %s\nAlterado: %s UTC\nResumo informativo; validação completa ao carregar." % [_checkpoint_version_label(path), _checkpoint_display_name(path), active, players.size(), hours, "Abrigo ativo" if not shelter.is_empty() else "Sem abrigo", "Encerrada" if ended else "Em andamento", modified]
+	return "%s • %s\n%s • Equipe: %d/%d ativos • %.1f h no jogo\n%s • %s\nAlterado: %s UTC\nResumo informativo; validação completa ao carregar." % [_checkpoint_version_label(path), _checkpoint_display_name(path), "Solo" if players.size() == 1 else "Cooperativa", active, players.size(), hours, "Abrigo ativo" if not shelter.is_empty() else "Sem abrigo", "Encerrada" if ended else "Em andamento", modified]
 
 func _open_checkpoint_browser(from_startup: bool = false) -> void:
 	if _checkpoint_browser_open or not authoritative or network.active or _developer_mode: return
@@ -1782,7 +1855,30 @@ func _open_checkpoint_browser(from_startup: bool = false) -> void:
 		checkpoint_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		checkpoint_details.custom_minimum_size = Vector2(530, 90)
 		content.add_child(checkpoint_details)
+		var actions := HBoxContainer.new()
+		content.add_child(actions)
+		checkpoint_name_edit = LineEdit.new()
+		checkpoint_name_edit.placeholder_text = "Nome da campanha"
+		checkpoint_name_edit.max_length = 40
+		checkpoint_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		actions.add_child(checkpoint_name_edit)
+		var rename_button := Button.new()
+		rename_button.text = "Nomear"
+		rename_button.pressed.connect(_rename_checkpoint_campaign)
+		actions.add_child(rename_button)
+		checkpoint_archive_toggle = Button.new()
+		checkpoint_archive_toggle.text = "Arquivar"
+		checkpoint_archive_toggle.pressed.connect(_toggle_checkpoint_archive)
+		actions.add_child(checkpoint_archive_toggle)
+		checkpoint_favorite_button = Button.new()
+		checkpoint_favorite_button.text = "Proteger"
+		checkpoint_favorite_button.pressed.connect(_favorite_checkpoint_selected)
+		actions.add_child(checkpoint_favorite_button)
 		hud.add_child(checkpoint_browser)
+	_refresh_checkpoint_browser()
+	checkpoint_browser.popup_centered(Vector2i(590, 340))
+
+func _refresh_checkpoint_browser(preferred: String = "") -> void:
 	_checkpoint_browser_paths = _checkpoint_catalog(resume_directory)
 	checkpoint_list.clear()
 	for path: String in _checkpoint_browser_paths:
@@ -1790,17 +1886,55 @@ func _open_checkpoint_browser(from_startup: bool = false) -> void:
 		if _is_checkpoint_history(path):
 			var token: String = path.get_file().substr(path.get_file().rfind(CHECKPOINT_HISTORY_MARKER) + CHECKPOINT_HISTORY_MARKER.length())
 			version += " " + Time.get_datetime_string_from_unix_time(int(token.left(20)) / 1000).substr(11, 8)
-		checkpoint_list.add_item("%s  |  %s  |  %s" % [_checkpoint_display_name(path), version, _checkpoint_primary_name(path.get_file()).substr(29, 8)])
+		var primary: String = _campaign_primary_path(path)
+		var prefix: String = "[Arquivo] " if _read_campaign_metadata(primary).archived else ("★ " if FileAccess.file_exists(primary + CHECKPOINT_FAVORITE_SUFFIX) else "")
+		checkpoint_list.add_item("%s%s  |  %s  |  %s" % [prefix, _checkpoint_display_name(path), version, _checkpoint_primary_name(path.get_file()).substr(29, 8)])
 	checkpoint_browser.get_ok_button().disabled = _checkpoint_browser_paths.is_empty()
 	checkpoint_details.text = "Nenhuma campanha encontrada. Use Arquivos JSON para localizar outro checkpoint."
+	checkpoint_archive_toggle.disabled = _checkpoint_browser_paths.is_empty()
+	checkpoint_favorite_button.disabled = _checkpoint_browser_paths.is_empty()
+	checkpoint_name_edit.editable = not _checkpoint_browser_paths.is_empty()
 	if not _checkpoint_browser_paths.is_empty():
-		checkpoint_list.select(0)
-		_checkpoint_browser_selected(0)
-	checkpoint_browser.popup_centered(Vector2i(590, 320))
+		var index: int = maxi(0, _checkpoint_browser_paths.find(preferred))
+		checkpoint_list.select(index)
+		_checkpoint_browser_selected(index)
 
 func _checkpoint_browser_selected(index: int) -> void:
 	if index < 0 or index >= _checkpoint_browser_paths.size(): return
-	checkpoint_details.text = _checkpoint_preview(_checkpoint_browser_paths[index])
+	var path: String = _checkpoint_browser_paths[index]
+	var primary: String = _campaign_primary_path(path)
+	var metadata: Dictionary = _read_campaign_metadata(primary)
+	checkpoint_details.text = _checkpoint_preview(path)
+	checkpoint_name_edit.text = metadata.name
+	checkpoint_archive_toggle.text = "Restaurar" if metadata.archived else "Arquivar"
+	checkpoint_favorite_button.disabled = FileAccess.file_exists(primary + CHECKPOINT_FAVORITE_SUFFIX)
+
+func _selected_checkpoint_path() -> String:
+	var selected: PackedInt32Array = checkpoint_list.get_selected_items()
+	if selected.is_empty() or selected[0] >= _checkpoint_browser_paths.size(): return ""
+	return _checkpoint_browser_paths[selected[0]]
+
+func _rename_checkpoint_campaign() -> void:
+	var path: String = _selected_checkpoint_path()
+	if path.is_empty(): return
+	var error: Error = _set_campaign_metadata(path, checkpoint_name_edit.text, _read_campaign_metadata(_campaign_primary_path(path)).archived)
+	if error == OK: _refresh_checkpoint_browser(path)
+	else: checkpoint_details.text = "Não foi possível nomear: " + error_string(error)
+
+func _toggle_checkpoint_archive() -> void:
+	var path: String = _selected_checkpoint_path()
+	if path.is_empty(): return
+	var metadata: Dictionary = _read_campaign_metadata(_campaign_primary_path(path))
+	var error: Error = _set_campaign_metadata(path, metadata.name, not metadata.archived)
+	if error == OK: _refresh_checkpoint_browser(path)
+	else: checkpoint_details.text = "Não foi possível organizar: " + error_string(error)
+
+func _favorite_checkpoint_selected() -> void:
+	var path: String = _selected_checkpoint_path()
+	if path.is_empty(): return
+	var error: Error = _protect_checkpoint(path)
+	if error == OK: _refresh_checkpoint_browser(_campaign_primary_path(path) + CHECKPOINT_FAVORITE_SUFFIX)
+	else: checkpoint_details.text = "Não foi possível proteger: " + error_string(error)
 
 func _close_checkpoint_browser() -> void:
 	_checkpoint_browser_open = false
@@ -1817,13 +1951,13 @@ func _checkpoint_browser_action(action: StringName) -> void:
 
 func _checkpoint_file_canceled() -> void:
 	if _checkpoint_browser_open:
-		checkpoint_browser.popup_centered.call_deferred(Vector2i(590, 320))
+		checkpoint_browser.popup_centered.call_deferred(Vector2i(590, 340))
 
 func _checkpoint_file_selected(path: String) -> void:
 	if not _checkpoint_browser_open: return
 	_load_from_checkpoint_browser(path)
 	if _checkpoint_browser_open:
-		checkpoint_browser.popup_centered.call_deferred(Vector2i(590, 320))
+		checkpoint_browser.popup_centered.call_deferred(Vector2i(590, 340))
 
 func _confirm_checkpoint_browser() -> void:
 	if not _checkpoint_browser_open: return
@@ -1846,6 +1980,7 @@ func _load_from_checkpoint_browser(path: String) -> void:
 		checkpoint_details.text = "Não foi possível carregar: " + error_string(error) + ". Selecione outra versão ou volte."
 
 func _checkpoint_primary_name(name_: String) -> String:
+	if _is_checkpoint_favorite(name_): return name_.left(name_.length() - CHECKPOINT_FAVORITE_SUFFIX.length())
 	if _is_checkpoint_backup(name_): return name_.trim_suffix(CHECKPOINT_BACKUP_SUFFIX)
 	if _is_checkpoint_history(name_): return name_.left(name_.rfind(CHECKPOINT_HISTORY_MARKER))
 	return name_
@@ -1892,6 +2027,7 @@ func _startup_checkpoint_candidates(primary: String) -> Array[String]:
 	var history: Array[String] = _checkpoint_history_paths(primary)
 	history.reverse()
 	candidates.append_array(history)
+	if FileAccess.file_exists(primary + CHECKPOINT_FAVORITE_SUFFIX): candidates.append(primary + CHECKPOINT_FAVORITE_SUFFIX)
 	return candidates
 
 func _offer_startup_resume() -> void:
@@ -2062,7 +2198,7 @@ func save_campaign(path: String) -> Error:
 ## If the primary write fails, the recovery copy still contains the attempted
 ## generation. The caller receives the failure; no automatic rollback occurs.
 func _write_checkpoint_pair(path: String, encoded: String) -> Error:
-	if path.is_empty() or _is_checkpoint_recovery(path) or path.ends_with(CHECKPOINT_PENDING_SUFFIX): return ERR_INVALID_PARAMETER
+	if path.is_empty() or _is_checkpoint_recovery(path) or path.ends_with(CHECKPOINT_PENDING_SUFFIX) or path.to_lower().ends_with(CHECKPOINT_CATALOG_SUFFIX): return ERR_INVALID_PARAMETER
 	var bytes: int = encoded.to_utf8_buffer().size()
 	if DirAccess.dir_exists_absolute(path) or bytes > CHECKPOINT_MAX_BYTES: return ERR_FILE_CANT_WRITE
 	# Persist a small intent first. A crash between mirror and primary publication
@@ -2096,8 +2232,11 @@ func _is_checkpoint_history(path: String) -> bool:
 		if not "0123456789abcdef".contains(digit): return false
 	return true
 
+func _is_checkpoint_favorite(path: String) -> bool:
+	return path.to_lower().ends_with(CHECKPOINT_FAVORITE_SUFFIX)
+
 func _is_checkpoint_recovery(path: String) -> bool:
-	return _is_checkpoint_backup(path) or _is_checkpoint_history(path)
+	return _is_checkpoint_backup(path) or _is_checkpoint_history(path) or _is_checkpoint_favorite(path)
 
 func _checkpoint_history_paths(path: String) -> Array[String]:
 	var result: Array[String] = []
@@ -2236,7 +2375,7 @@ func load_campaign(path: String) -> Error:
 	if network.active or not authoritative: return ERR_UNAUTHORIZED
 	if campaign.ended or session.permadead: return ERR_UNAUTHORIZED
 	var candidate = load("res://codigo/sistema/campaign_state.gd").new()
-	if path.is_empty() or path.ends_with(CHECKPOINT_PENDING_SUFFIX): return ERR_INVALID_PARAMETER
+	if path.is_empty() or path.ends_with(CHECKPOINT_PENDING_SUFFIX) or path.to_lower().ends_with(CHECKPOINT_CATALOG_SUFFIX): return ERR_INVALID_PARAMETER
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null: return FileAccess.get_open_error()
 	if file.get_length() > CHECKPOINT_MAX_BYTES:
@@ -2349,12 +2488,14 @@ func load_campaign(path: String) -> Error:
 func _load_selected(path: String) -> Error:
 	var error: Error = load_campaign(path)
 	if error == OK:
-		if _is_checkpoint_history(path):
+		if _is_checkpoint_favorite(path):
+			_show_notice("Versão protegida recuperada. Próximos saves usam outro arquivo.")
+		elif _is_checkpoint_history(path):
 			_show_notice("Histórico recuperado. Próximos saves usam outro arquivo; fontes preservadas.")
 		else:
 			_show_notice("Backup recuperado. Próximos saves usam outro arquivo; fontes preservadas." if _is_checkpoint_backup(path) else "Campanha carregada.")
-	elif error in [ERR_PARSE_ERROR, ERR_INVALID_DATA, ERR_FILE_NOT_FOUND] and not _is_checkpoint_recovery(path) and (FileAccess.file_exists(path + CHECKPOINT_BACKUP_SUFFIX) or not _checkpoint_history_paths(path).is_empty()):
-		_show_notice("Checkpoint indisponível. Use F9 e selecione .backup.json ou .history- para recuperar.")
+	elif error in [ERR_PARSE_ERROR, ERR_INVALID_DATA, ERR_FILE_NOT_FOUND] and not _is_checkpoint_recovery(path) and (FileAccess.file_exists(path + CHECKPOINT_BACKUP_SUFFIX) or FileAccess.file_exists(path + CHECKPOINT_FAVORITE_SUFFIX) or not _checkpoint_history_paths(path).is_empty()):
+		_show_notice("Checkpoint indisponível. Use F9 e selecione .backup.json, .history- ou uma versão protegida para recuperar.")
 	else:
 		_show_notice("Não foi possível carregar: " + error_string(error))
 	return error
