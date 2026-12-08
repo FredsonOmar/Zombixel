@@ -70,6 +70,7 @@ func _run_late_checks(c) -> void:
 	_test_rally(c)
 	_test_contingency(c)
 	_test_contingency_provisions(c)
+	_test_contingency_redistribution(c)
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -1875,6 +1876,83 @@ func _test_contingency_provisions(c) -> void:
 	check(restored.shelter_contingency_provision_status(["a", "b"], aid, 60, 300, 90, 30) == c.shelter_contingency_provision_status(["a", "b"], aid, 60, 300, 90, 30), "portable contingency forecast reconstructs from saved inventories")
 	c.damage("b", 200.0)
 	check(c.shelter_contingency_provision_status(["a", "b"], aid, 0, 60, 0).blocked_members == ["b"], "portable contingency flags downed members")
+
+func _test_contingency_redistribution(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	_empty(b.session)
+	_empty(scout.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternate: Dictionary = c.layout.buildings[1]
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternate, alternate.rooms[0])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", primary.id)
+	_inspect(c, "b", alternate)
+	for who: String in ["a", "b", "scout"]:
+		c.set_position(who, q)
+		c.players[who].session.hunger = 20.0
+		c.players[who].session.thirst = 20.0
+	a.session.inventory.food = 3
+	a.session.inventory.water = 4
+	scout.session.inventory.food = 2
+	scout.session.inventory.water = 2
+	c.shelter.stash.food = 10
+	c.shelter.stash.water = 10
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_redistribution_status(["scout", "b", "a"], aid, 60, 300, 90, 30)
+	check(plan.valid and not plan.baseline.covered and plan.covered and plan.return_covered, "redistribution resolves portable supply gaps")
+	check(plan.steps.size() == 3 and plan.steps[0] == {"sender": "a", "receiver": "b", "kind": "food", "count": 1} and plan.steps[1].kind == "water" and plan.steps[1].count == 1 and plan.steps[2].kind == "water" and plan.steps[2].count == 1, "redistribution prioritizes travel reserve before stay")
+	check(plan.members.a.food == 2 and plan.members.a.water == 2 and plan.members.b.food == 1 and plan.members.b.water == 2, "redistribution preserves donor requirement")
+	check(plan.moved == {"food": 1, "water": 2} and plan.members.scout.food == 2 and plan.members.scout.water == 2, "redistribution conserves provisions without unnecessary transfers")
+	check(is_equal_approx(plan.max_stay_minutes, 345.0) and plan.max_stay_minutes > plan.baseline.max_stay_minutes, "redistribution improves collective autonomy")
+	check(c.to_dict() == before and c.shelter_contingency_redistribution_status(["a", "b", "scout"], aid, 60, 300, 90, 30) == plan, "redistribution is deterministic and read-only")
+	c.set_position("a", p)
+	var remote: Dictionary = c.shelter_contingency_redistribution_status(["a", "b"], aid, 60, 300, 90, 30)
+	check(remote.steps.is_empty() and not remote.covered and remote.shortfall.water == 2, "redistribution cannot transfer remotely or use depot")
+	c.set_position("a", q)
+	b.session.inventory.scrap = b.session.capacity
+	var full: Dictionary = c.shelter_contingency_redistribution_status(["a", "b"], aid, 60, 300, 90, 30)
+	check(full.steps.is_empty() and full.members.b.free == 0 and not full.covered, "redistribution respects full receiver capacity")
+	b.session.inventory.scrap -= 2
+	var partial: Dictionary = c.shelter_contingency_redistribution_status(["a", "b"], aid, 60, 300, 90, 30)
+	check(partial.moved == {"food": 1, "water": 1} and partial.return_covered and not partial.covered and partial.members.b.free == 0, "redistribution spends limited slots on return first")
+	b.session.inventory.scrap = 0
+	check(c.start_contingency_sleep("b", aid), "redistribution fixture starts sleeping recipient")
+	var asleep: Dictionary = c.shelter_contingency_redistribution_status(["a", "b"], aid, 60, 300, 90, 30)
+	check(asleep.valid and not asleep.members.b.ready and asleep.steps.is_empty(), "redistribution does not plan transfers to sleeping survivors")
+	c.stop_sleep("b")
+	c.set_connected("b", false)
+	check(not c.shelter_contingency_redistribution_status(["a", "b"], aid, 60, 300, 90, 30).valid, "redistribution rejects unavailable team members")
+	c.set_connected("b", true)
+	check(not c.shelter_contingency_redistribution_status(["a", "a"], aid, 0, 60, 0).valid and not c.shelter_contingency_redistribution_status(["a"], aid, NAN, 60, 0).valid, "redistribution inherits team and duration validation")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK, "redistribution checkpoint restores")
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.shelter_contingency_redistribution_status(["a", "b", "scout"], aid, 60, 300, 90, 30) == plan, "redistribution reconstructs from saved inventory and positions")
+	var applied := true
+	for step: Dictionary in plan.steps:
+		applied = c.transfer(step.sender, step.receiver, step.kind, step.count) == step.count and applied
+	check(applied and c.shelter.stash.food == 10 and c.shelter.stash.water == 10, "redistribution steps execute with existing transfer authority")
+	var after: Dictionary = c.shelter_contingency_provision_status(["a", "b", "scout"], aid, 60, 300, 90, 30)
+	check(after.covered and is_equal_approx(after.max_stay_minutes, plan.max_stay_minutes) and after.carried == plan.baseline.carried, "redistribution projection agrees with executed transfers")
+	var settled: Dictionary = c.shelter_contingency_redistribution_status(["a", "b", "scout"], aid, 60, 300, 90, 30)
+	check(settled.covered and settled.steps.is_empty(), "redistribution does not move supplies after needs are covered")
+	a.session.inventory.water = 2
+	b.session.inventory.water = 0
+	scout.session.inventory.water = 2
+	var scarce: Dictionary = c.shelter_contingency_redistribution_status(["a", "b", "scout"], aid, 60, 300, 90, 30)
+	check(scarce.steps.is_empty() and scarce.shortfall.water == 2 and not scarce.return_covered, "redistribution reports scarcity rather than consuming donor reserve")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

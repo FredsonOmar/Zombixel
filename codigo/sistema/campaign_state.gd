@@ -1846,6 +1846,65 @@ func shelter_contingency_provision_status(identities: Array, building_id: String
 	result.reason = "ready" if result.covered else "stay_shortfall" if result.return_covered else "travel_reserve_shortfall"
 	return result
 
+## A conservative direct-transfer plan for the selected refuge team.
+## Preserve each donor's entire planned requirement; prioritize recipients'
+## travel reserve before their stay. Never borrow depot items or assume relay
+## transfers, simultaneous swaps, movement, consumption, or future free slots.
+func shelter_contingency_redistribution_status(identities: Array, building_id: String, outbound_minutes: float, stay_minutes: float, return_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, outbound_minutes, stay_minutes, return_minutes, buffer_minutes)
+	var result := {"valid": baseline.valid, "reason": baseline.reason, "baseline": baseline, "steps": [], "members": {}, "shortfall": {"food": 0, "water": 0}, "return_shortfall": {"food": 0, "water": 0}, "covered": false, "return_covered": false, "max_stay_minutes": 0.0, "moved": {"food": 0, "water": 0}}
+	if not baseline.valid:
+		return result
+	var ids: Array = baseline.members.keys()
+	ids.sort()
+	for who: String in ids:
+		var session = players[who].session
+		result.members[who] = {"food": int(session.inventory.food), "water": int(session.inventory.water), "free": maxi(0, session.capacity - session.bag_count()), "ready": _actor_ready(who), "shortfall": {}, "return_shortfall": {}, "max_stay_minutes": 0.0}
+	for requirement: String in ["travel_and_buffer_required", "required"]:
+		for receiver: String in ids:
+			var target: Dictionary = result.members[receiver]
+			if not target.ready:
+				continue
+			for kind: String in PROVISION_DRAIN:
+				var wanted: int = int(baseline.members[receiver][kind][requirement])
+				for sender: String in ids:
+					if sender == receiver or not result.members[sender].ready or not _near(players[sender].position, players[receiver].position):
+						continue
+					var source: Dictionary = result.members[sender]
+					var spare: int = maxi(0, int(source[kind]) - int(baseline.members[sender][kind].required))
+					var amount: int = mini(spare, mini(int(target.free), maxi(0, wanted - int(target[kind]))))
+					if amount <= 0:
+						continue
+					source[kind] -= amount
+					source.free += amount
+					target[kind] += amount
+					target.free -= amount
+					result.moved[kind] += amount
+					result.steps.append({"sender": sender, "receiver": receiver, "kind": kind, "count": amount})
+	var fixed_minutes: float = baseline.travel_and_buffer_minutes
+	result.max_stay_minutes = PROVISION_MAX_HORIZON - fixed_minutes
+	for who: String in ids:
+		var member: Dictionary = result.members[who]
+		var session = players[who].session
+		var raw_stay: float = INF
+		for kind: String in PROVISION_DRAIN:
+			var forecast: Dictionary = baseline.members[who][kind]
+			var missing: int = maxi(0, int(forecast.required) - int(member[kind]))
+			var return_missing: int = maxi(0, int(forecast.travel_and_buffer_required) - int(member[kind]))
+			member.shortfall[kind] = missing
+			member.return_shortfall[kind] = return_missing
+			result.shortfall[kind] += missing
+			result.return_shortfall[kind] += return_missing
+			var rate: float = float(PROVISION_DRAIN[kind]) * session.needs_drain_scale() / session.GAME_MINUTES_PER_SECOND
+			var margin: float = (float(forecast.current) + int(member[kind]) * float(PROVISION_GAIN[kind]) - PROVISION_RESERVE) / rate - fixed_minutes
+			raw_stay = minf(raw_stay, margin)
+		member.max_stay_minutes = clampf(raw_stay, 0.0, PROVISION_MAX_HORIZON - fixed_minutes)
+		result.max_stay_minutes = minf(result.max_stay_minutes, member.max_stay_minutes)
+	result.covered = result.shortfall.food == 0 and result.shortfall.water == 0
+	result.return_covered = result.return_shortfall.food == 0 and result.return_shortfall.water == 0
+	result.reason = "ready" if result.covered else "stay_shortfall" if result.return_covered else "travel_reserve_shortfall"
+	return result
+
 ## Explicit guarded entry into ordinary camping. No special persistent mode,
 ## inventory withdrawal, base activation or automatic movement.
 func start_contingency_sleep(identity: String, building_id: String) -> bool:
