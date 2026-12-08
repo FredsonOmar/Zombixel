@@ -104,6 +104,7 @@ func run() -> void:
 	await critical_sample_priority_checks()
 	await critical_threat_history_checks()
 	await critical_multi_threat_checks()
+	await critical_interleaved_threat_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -2505,9 +2506,10 @@ func critical_multi_threat_checks() -> void:
 		return
 	var hints: Array = host._snapshot_critical_threat[21]
 	check(hints.size() == 4 and hints[0].id == "500" and hints[0].score == 5, "history retains four highest-ranked identities and reinforces detection")
-	check(repeat.critical and bounded and visits == 5 and repeat.sample_priority[0] == 500, "highest frequency threat wins after at most four one-row probes")
+	var interleaved: bool = host.has_method("_critical_threat_probe_pending")
+	check(repeat.critical and bounded and visits == (2 if interleaved else 5) and repeat.sample_priority[0] == 500, "highest frequency threat wins within bounded one-row slices")
 	var stats: Dictionary = host.get_snapshot_critical_stats()
-	check(stats.threat_probes - start.threat_probes == 4 and stats.actor_comparisons - start.actor_comparisons == 1, "four revalidations and one combat comparison")
+	check(stats.threat_probes - start.threat_probes == (1 if interleaved else 4) and stats.actor_comparisons - start.actor_comparisons == 1, "ranked revalidation precedes one combat comparison")
 	var stable: Dictionary = host._new_critical_job(before, before)
 	stable.peer_id = 21
 	start = host.get_snapshot_critical_stats()
@@ -2535,6 +2537,91 @@ func critical_multi_threat_checks() -> void:
 	check(not expired.critical and not host._snapshot_critical_threat.has(21), "all expired hints removed without stale priority")
 	host._teardown()
 	check(host._snapshot_critical_threat.is_empty(), "multi-threat history clears on teardown")
+	host.queue_free()
+	await process_frame
+
+func critical_interleaved_threat_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0})
+	for slot in [100, 200, 300, 400, 511]:
+		before.infected[slot].position = Vector3(5, 0, 0)
+	var cache := {}
+	host._critical_entities(before, before, cache)
+	var after := before.duplicate(true)
+	after.infected[400].health = 5.0
+	var seed := []
+	for i in range(4):
+		var slot := 400 - i * 100
+		seed.append({"id": str(slot), "slot": slot, "at": Time.get_ticks_msec(), "remaining": 3, "score": 4 - i})
+	host._snapshot_critical_threat[21] = seed.duplicate(true)
+	host._snapshot_critical_strategy[21] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+	var job: Dictionary = host._new_critical_job(before, after)
+	job.peer_id = 21
+	var first: int = host._critical_step(job, cache, 1)
+	var second: int = host._critical_step(job, cache, 1)
+	check(first == 1 and second == 1 and job.done and job.critical, "first ranked threat completes in two single-row slices")
+	if not host.has_method("_critical_threat_probe_pending"):
+		host.queue_free()
+		await process_frame
+		return
+	var hints: Array = host._snapshot_critical_threat[21]
+	check(hints[1].remaining == 3 and hints[2].remaining == 3 and hints[3].remaining == 3, "early detection preserves unvisited hints")
+	# Stable first hint followed by critical second hint.
+	host._snapshot_critical_threat[21] = seed.duplicate(true)
+	var later := before.duplicate(true)
+	later.infected[300].health = 5.0
+	var second_job: Dictionary = host._new_critical_job(before, later)
+	second_job.peer_id = 21
+	var visits := 0
+	var initial: Dictionary = host.get_snapshot_critical_stats()
+	while not second_job.done:
+		visits += host._critical_step(second_job, cache, 1)
+	var stats: Dictionary = host.get_snapshot_critical_stats()
+	check(second_job.critical and visits == 4 and stats.threat_probes - initial.threat_probes == 2 and stats.actor_comparisons - initial.actor_comparisons == 2, "second ranked threat stops after two interleaved pairs")
+	# Invalid first hint consumes just its probe, not a comparison.
+	host._snapshot_critical_threat[21] = seed.duplicate(true)
+	var shifted := later.duplicate(true)
+	shifted.infected[400].position = Vector3(80, 0, 0)
+	var invalid: Dictionary = host._new_critical_job(before, shifted)
+	invalid.peer_id = 21
+	visits = 0
+	while not invalid.done:
+		visits += host._critical_step(invalid, cache, 1)
+	check(invalid.critical and visits == 3 and not host._snapshot_critical_threat[21].any(func(h): return h.id == "400"), "invalid leading hint falls through immediately")
+	# Cold index must still validate all baseline IDs before comparing.
+	host._snapshot_critical_threat[21] = seed.duplicate(true)
+	host._snapshot_critical_strategy[21] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+	var cold: Dictionary = host._new_critical_job(before, after)
+	cold.peer_id = 21
+	var cold_cache := {}
+	visits = 0
+	while not cold.done:
+		visits += host._critical_step(cold, cold_cache, 1)
+	check(cold.critical and visits == 514 and cold_cache.infected.complete, "cold priority resumes after entire immutable index validation")
+	host._snapshot_critical_threat[21] = seed.duplicate(true)
+	var malformed := before.duplicate(true)
+	malformed.infected[511].id = malformed.infected[0].id
+	var broken: Dictionary = host._new_critical_job(malformed, after)
+	broken.peer_id = 21
+	var bad_cache := {}
+	initial = host.get_snapshot_critical_stats()
+	while not broken.done:
+		host._critical_step(broken, bad_cache, 64)
+	check(not broken.critical and bad_cache.infected.records.is_empty() and host.get_snapshot_critical_stats().actor_comparisons == initial.actor_comparisons, "late duplicate rejects pending prioritized comparison")
+	# Stable scan must also merge non-sorted priorities with samples.
+	host._snapshot_critical_threat[21] = seed.duplicate(true)
+	host._snapshot_critical_strategy.erase(21)
+	var stable: Dictionary = host._new_critical_job(before, before)
+	stable.peer_id = 21
+	initial = host.get_snapshot_critical_stats()
+	while not stable.done:
+		host._critical_step(stable, cache, 1)
+	check(not stable.critical and host.get_snapshot_critical_stats().actor_comparisons - initial.actor_comparisons == 512, "complete scan compares every actor once with both priority sources")
+	print("CRITICAL_INTERLEAVED_THREAT ", JSON.stringify({"first": first + second, "second": 4, "invalid_first": 3, "cold": visits}))
+	host._teardown()
 	host.queue_free()
 	await process_frame
 

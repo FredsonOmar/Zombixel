@@ -1197,7 +1197,11 @@ func _probe_critical_threat(job: Dictionary, current: Array, allowance: int = 1)
 		var actor: Variant = current[slot]
 		if actor is Dictionary and actor.get("id") == hint.id and actor.get("position") is Vector3 and actor.position.distance_squared_to(job.after.position) <= SNAPSHOT_CRITICAL_NEAR_SQUARED:
 			job.threat_priority.append(slot)
+			# Insert before unprocessed spatial samples. Compare this one
+			# before spending another visit on a lower-ranked hint.
+			job.sample_priority.insert(int(job.sample_priority_cursor), slot)
 			_snapshot_critical_stats.threat_hits += 1
+			break
 		else:
 			hints.erase(hint)
 	if hints.is_empty():
@@ -1205,10 +1209,15 @@ func _probe_critical_threat(job: Dictionary, current: Array, allowance: int = 1)
 	if int(job.threat_cursor) >= candidates.size():
 		job.threat_checked = true
 		if not job.threat_priority.is_empty():
-			job.sample_priority = job.threat_priority + job.sample_priority
 			job.priority_skip = job.sample_priority.duplicate()
 			job.priority_skip.sort()
 	return visits
+
+func _critical_threat_probe_pending(job: Dictionary) -> bool:
+	return job.has("threat_candidates") and not job.get("threat_checked", false)
+
+func _critical_threat_probe_ready(job: Dictionary) -> bool:
+	return int(job.sample_priority_cursor) >= job.get("threat_priority", []).size()
 
 # Each step consumes at most the supplied number of actual record visits.
 # Partial indexes are validated completely before any match can be used.
@@ -1307,15 +1316,16 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 				else:
 					job.prepared_index_rows = int(job.get("prepared_index_rows", 0)) + int(entry.get("prepared_rows", 0))
 			continue
-		if collection == "infected" and current.size() >= SNAPSHOT_CRITICAL_NEAR_FIRST_MIN and not index_first and not job.medium_phase and not job.get("threat_checked", false) and int(job.sample_priority_cursor) == 0:
+		if collection == "infected" and current.size() >= SNAPSHOT_CRITICAL_NEAR_FIRST_MIN and (not index_first or _critical_threat_probe_pending(job)) and not job.medium_phase and not job.get("threat_checked", false) and _critical_threat_probe_ready(job):
 			visits += _probe_critical_threat(job, current, allowance - visits)
-			if visits >= allowance or not job.get("threat_checked", false):
+			if visits >= allowance:
 				break
 		# Sampled close actors have already passed the spatial check.
 		# In mixed hordes, compare them first, but only against a completely
 		# validated immutable index. Each comparison charges one row visit.
 		var priority: Array = job.sample_priority
-		if int(job.sample_priority_cursor) < priority.size():
+		var priority_end: int = job.threat_priority.size() if _critical_threat_probe_pending(job) else priority.size()
+		if int(job.sample_priority_cursor) < priority_end:
 			if not job.loaded:
 				if not cache.has(collection) or not is_same(cache[collection].source, old):
 					cache[collection] = {"source": old, "records": {}, "cursor": 0, "complete": false}
@@ -1331,7 +1341,7 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 			if sample_records.is_empty():
 				_critical_next_collection(job)
 				continue
-			while int(job.sample_priority_cursor) < priority.size() and visits < allowance:
+			while int(job.sample_priority_cursor) < priority_end and visits < allowance:
 				var sampled_actor: Dictionary = current[priority[job.sample_priority_cursor]]
 				job.sample_priority_cursor += 1
 				visits += 1
@@ -1346,6 +1356,8 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 						break
 			if job.done or visits >= allowance:
 				break
+		if _critical_threat_probe_pending(job):
+			continue
 		var cursor: int = job.cursor
 		var loaded: bool = job.loaded
 		var records: Dictionary = cache[collection].records if loaded else {}
