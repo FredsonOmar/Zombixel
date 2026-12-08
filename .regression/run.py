@@ -237,6 +237,112 @@ def comparar_revisoes(base, atual):
     return resultado
 
 
+def consolidar_qualidade(atual, base=None, percentual=20.0, minimo_segundos=1.0):
+    """Consolida evidências sem alterar o resultado ou atribuir aprovação ausente."""
+    if (not isinstance(atual, dict) or atual.get("versao") != 1
+            or type(atual.get("completo")) is not bool
+            or atual.get("escopo") not in ("integral", "seletivo")
+            or not isinstance(atual.get("suites"), list)
+            or not isinstance(atual.get("problemas"), list)
+            or not isinstance(atual.get("projeto"), str) or not atual["projeto"]):
+        raise ValueError("Relatório de qualidade exige esquema de execução com escopo e conclusão")
+    if not tempo_valido(percentual) or percentual <= 0 or not tempo_valido(minimo_segundos):
+        raise ValueError("Limiares inválidos")
+    suites = atual["suites"]
+    total, descobertas = atual.get("suites_total"), atual.get("suites_descobertas")
+    if (type(total) is not int or type(descobertas) is not int
+            or not 0 <= len(suites) <= total <= descobertas
+            or (atual["escopo"] == "integral" and total != descobertas)
+            or (atual["completo"] and len(suites) != total)):
+        raise ValueError("Contagens de suítes incompatíveis")
+    estados = {"aprovado": [], "falhou": [], "bloqueado": []}
+    nomes = set()
+    tipos = {"gameplay": {"observadas": 0, "em_suites_aprovadas": 0},
+             "recursos": {"observadas": 0, "em_suites_aprovadas": 0}}
+    instabilidade = {"intermitentes": [], "persistentes": [], "inconclusivas": [], "nao_repetidas": []}
+    infra = []
+    for item in suites:
+        if (not isinstance(item, dict) or not isinstance(item.get("nome"), str)
+                or not item["nome"] or item["nome"] in nomes
+                or item.get("status") not in estados or item.get("tipo") not in tipos
+                or type(item.get("verificacoes")) is not int or item["verificacoes"] < 0
+                or (item["status"] == "aprovado" and item["verificacoes"] == 0)
+                or (item["status"] == "bloqueado" and item["verificacoes"] != 0)):
+            raise ValueError("Suíte inválida, duplicada ou com contagem incompatível")
+        nome, status = item["nome"], item["status"]
+        nomes.add(nome)
+        estados[status].append(nome)
+        tipos[item["tipo"]]["observadas"] += item["verificacoes"]
+        if status == "aprovado":
+            tipos[item["tipo"]]["em_suites_aprovadas"] += item["verificacoes"]
+        elif status == "bloqueado" or item.get("natureza") != "verificacao":
+            infra.append(nome)
+        categoria = {"intermitente": "intermitentes", "persistente": "persistentes",
+                     "inconclusivo": "inconclusivas", "nao_repetido": "nao_repetidas"}.get(item.get("diagnostico"))
+        if categoria:
+            if status != "falhou":
+                raise ValueError("Diagnóstico de falha incompatível com estado da suíte")
+            instabilidade[categoria].append(nome)
+    problemas = atual["problemas"]
+    if any(not isinstance(p, dict) or p.get("status") not in ("falhou", "bloqueado") for p in problemas):
+        raise ValueError("Problema de execução inválido")
+    if atual["completo"]:
+        codigo = 1 if estados["falhou"] or not suites or any(p["status"] == "falhou" for p in problemas) else 2 if estados["bloqueado"] or problemas else 0
+        resultado = {0: "aprovado", 1: "falhou", 2: "bloqueado"}[codigo]
+        if atual.get("codigo") != codigo or atual.get("status") != resultado:
+            raise ValueError("Resultado final incompatível com as evidências")
+    else:
+        if atual.get("codigo") is not None or atual.get("status") != "em_andamento":
+            raise ValueError("Relatório parcial não pode declarar resultado final")
+        resultado = "incompleto"
+    verificacoes = {chave: sum(t[chave] for t in tipos.values()) for chave in ("observadas", "em_suites_aprovadas")}
+    verificacoes["por_tipo"] = tipos
+    git = atual.get("git") or {}
+    revisao_confiavel = (isinstance(git, dict) and bool(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", str(git.get("commit"))))
+                         and git.get("sujo") is False and git.get("sparse") is False and git.get("estavel") is True)
+    ressalvas = []
+    if not atual["completo"]:
+        ressalvas.append("execucao_incompleta")
+    if atual["escopo"] != "integral":
+        ressalvas.append("escopo_seletivo")
+    if not revisao_confiavel:
+        ressalvas.append("revisao_nao_atestada")
+    if not tipos["gameplay"]["em_suites_aprovadas"]:
+        ressalvas.append("sem_gameplay_aprovado")
+    comparacoes = {}
+    for chave, comparar in (("revisoes", comparar_revisoes),
+                             ("desempenho", lambda a, b: comparar_desempenho(a, b, percentual, minimo_segundos))):
+        if base is None:
+            comparacoes[chave] = {"status": "sem_base"}
+            continue
+        try:
+            base_validada = consolidar_qualidade(base)
+            if base_validada["resultado"] == "incompleto" or resultado == "incompleto":
+                raise ValueError("Comparação exige duas execuções finais")
+            dados = comparar(base, atual)
+            if chave == "desempenho" and not dados["comparaveis"]:
+                comparacoes[chave] = {"status": "indisponivel", "motivo": "Nenhuma suíte comparável", "dados": dados}
+            else:
+                comparacoes[chave] = {"status": "disponivel", "dados": dados}
+        except (ValueError, KeyError, TypeError) as erro:
+            comparacoes[chave] = {"status": "indisponivel", "motivo": str(erro)}
+    return {"versao_qualidade": 1, "execucao": atual.get("execucao"), "projeto": atual["projeto"],
+            "resultado": resultado, "codigo_original": atual.get("codigo"), "escopo": atual["escopo"],
+            "fase": atual.get("fase"), "git": atual.get("git"), "ressalvas": ressalvas,
+            "evidencia_integral": resultado == "aprovado" and not ressalvas,
+            "suites": {"descobertas": descobertas, "selecionadas": total, "registradas": len(suites),
+                       "aprovadas": len(estados["aprovado"]), "falhas": len(estados["falhou"]),
+                       "bloqueadas": len(estados["bloqueado"]), "pendentes": total - len(suites),
+                       "fora_escopo": descobertas - total},
+            "verificacoes": verificacoes,
+            "falhas": sorted(estados["falhou"]), "bloqueios": sorted(estados["bloqueado"]),
+            "instabilidade": {k: sorted(v) for k, v in instabilidade.items()},
+            "infraestrutura": {"suites": sorted(infra), "problemas": problemas,
+                               "copia": atual.get("copia"), "importacao": atual.get("importacao")},
+            "desempenho": {**resumir_desempenho(atual), "segundos_rodada": atual.get("segundos_rodada")},
+            "comparacoes": comparacoes}
+
+
 def atualizar_contagens(resumo):
     resumo["suites_concluidas"] = len(resumo["suites"])
     diagnosticos = {}
@@ -619,12 +725,28 @@ if __name__ == "__main__":
                          help="Compara dois relatórios finais, sem executar Godot.")
     selecao.add_argument("--compare-revisions", nargs=2, type=Path, metavar=("BASE", "ATUAL"),
                          help="Compara resultados de dois commits com relatórios integrais e checkout limpo.")
+    selecao.add_argument("--quality-report", type=Path, metavar="ATUAL",
+                         help="Consolida um relatório final ou parcial sem executar testes.")
+    parser.add_argument("--baseline", type=Path, help="Relatório final de referência para --quality-report.")
     parser.add_argument("--slowdown-percent", type=float, default=20.0)
     parser.add_argument("--min-delta-seconds", type=float, default=1.0)
     argumentos = parser.parse_args()
     if argumentos.import_timeout <= 0:
         parser.error("--import-timeout deve ser positivo")
     raiz = Path(__file__).resolve().parents[1]
+    if argumentos.baseline is not None and argumentos.quality_report is None:
+        parser.error("--baseline exige --quality-report")
+    if argumentos.quality_report:
+        try:
+            atual = json.loads(argumentos.quality_report.read_text(encoding="utf-8"))
+            base = json.loads(argumentos.baseline.read_text(encoding="utf-8")) if argumentos.baseline else None
+            qualidade = consolidar_qualidade(atual, base, argumentos.slowdown_percent, argumentos.min_delta_seconds)
+        except (OSError, ValueError, KeyError, TypeError) as erro:
+            parser.error(str(erro))
+        qualidade["relatorio_atual"] = str(argumentos.quality_report.resolve())
+        qualidade["relatorio_base"] = str(argumentos.baseline.resolve()) if argumentos.baseline else None
+        print(json.dumps(qualidade, ensure_ascii=True, indent=2))
+        raise SystemExit(0)
     if argumentos.compare_revisions:
         try:
             base, atual = (json.loads(p.read_text(encoding="utf-8")) for p in argumentos.compare_revisions)

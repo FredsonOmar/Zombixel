@@ -67,6 +67,18 @@ A comparação offline exige relatórios finais integrais, do mesmo worktree, co
 
 Se os dois commits estiverem disponíveis no repositório local correspondente, o JSON também inclui até 500 caminhos de `git diff --name-status` e a contagem total; se não estiverem disponíveis, o campo fica nulo. Os caminhos são contexto, não prova de causalidade. Código 0 indica que a comparação foi produzida, mesmo se identificar novas falhas, e código 2 indica entrada incompatível. Nenhum checkout, merge ou reexecução é feito pelo comparador.
 
+## Relatório consolidado de qualidade
+
+```powershell
+python .regression/run.py --quality-report '.regression/results/<ATUAL>/summary.json'
+python .regression/run.py --quality-report atual.json --baseline base.json
+python .regression/run.py --quality-report parcial.json
+```
+
+O comando é offline e somente leitura; imprime JSON consolidado com origem do relatório, resultado original, revisão Git, escopo, suítes aprovadas/reprovadas/bloqueadas/pendentes/fora do escopo, verificações observadas e verificações em suítes aprovadas (separadas por gameplay e recursos), diagnósticos, infraestrutura e duração. Aceita checkpoints parciais com esquema de escopo (V3 em diante); eles são sempre classificados como incompletos. As contagens são recalculadas a partir das suítes registradas e não incluem tentativas diagnósticas extras. O estado da suíte em andamento não equivale a resultado concluído.
+
+A referência opcional consolida as comparações de revisões e desempenho conforme os critérios anteriores. Cada comparação declara disponível, indisponível com motivo, ou sem referência; nenhuma comparação indisponível altera o resultado da rodada atual. `evidencia_integral` exige aprovação integral, revisão Git observada limpa/estável sem sparse checkout e verificações de gameplay em suítes aprovadas; não representa certificação de release, cobertura de linhas, aprovação visual nem prova de ausência de bugs. Não há nota artificial de qualidade ou percentual de aprovação que oculte bloqueios. O código 0 deste comando indica somente que o relatório foi gerado; o resultado da regressão permanece em `resultado` e `codigo_original`. Entradas inconsistentes são rejeitadas com código 2. O comando não altera os relatórios de origem nem o contrato central.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

@@ -82,6 +82,67 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_qualidade_consolidada_nao_confunde_bloqueio_com_cobertura(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        suites = [
+            {"nome": "passou", "tipo": "gameplay", "status": "aprovado", "verificacoes": 10, "segundos": 4},
+            {"nome": "instavel", "tipo": "gameplay", "status": "falhou", "verificacoes": 3,
+             "diagnostico": "intermitente", "natureza": "verificacao", "segundos": 5,
+             "tentativas": [{"segundos": 5}, {"segundos": 2}]},
+            {"nome": "erro", "tipo": "gameplay", "status": "falhou", "verificacoes": 2,
+             "diagnostico": "infraestrutura", "natureza": "infraestrutura"},
+            {"nome": "bloqueio", "tipo": "recursos", "status": "bloqueado", "verificacoes": 0}]
+        relatorio = {"versao": 1, "completo": True, "status": "falhou", "codigo": 1,
+                     "escopo": "seletivo", "suites_descobertas": 8, "suites_total": 4,
+                     "suites": suites, "problemas": [], "projeto": str(PASTA_ESTADO.resolve()),
+                     "git": {"commit": "a"*40, "sujo": False, "sparse": True, "estavel": True}}
+        qualidade = runner.consolidar_qualidade(relatorio)
+        self.assertEqual(qualidade["resultado"], "falhou")
+        self.assertFalse(qualidade["evidencia_integral"])
+        self.assertEqual(qualidade["suites"], {"descobertas": 8, "selecionadas": 4, "registradas": 4,
+            "aprovadas": 1, "falhas": 2, "bloqueadas": 1, "pendentes": 0, "fora_escopo": 4})
+        self.assertEqual(qualidade["verificacoes"]["observadas"], 15)
+        self.assertEqual(qualidade["verificacoes"]["em_suites_aprovadas"], 10)
+        self.assertEqual(qualidade["instabilidade"]["intermitentes"], ["instavel"])
+        self.assertEqual(qualidade["infraestrutura"]["suites"], ["bloqueio", "erro"])
+        self.assertEqual(qualidade["desempenho"]["segundos_repeticoes"], 2)
+        self.assertEqual(qualidade["comparacoes"]["revisoes"]["status"], "sem_base")
+        parcial = {**relatorio, "completo": False, "status": "em_andamento", "codigo": None,
+                   "suites": suites[:1]}
+        p = runner.consolidar_qualidade(parcial)
+        self.assertEqual(p["resultado"], "incompleto")
+        self.assertEqual(p["suites"]["pendentes"], 3)
+        self.assertFalse(p["evidencia_integral"])
+        with self.assertRaises(ValueError):
+            runner.consolidar_qualidade({**relatorio, "status": "aprovado", "codigo": 0})
+
+    def test_qualidade_com_base_incompativel_preserva_resultado_atual(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        suite = {"nome": "a", "tipo": "gameplay", "status": "aprovado", "verificacoes": 1,
+                 "segundos": 1, "script": "tests/a.gd", "argumentos": [], "motor": "godot",
+                 "protocolo": "checks", "grafico": False, "timeout": False}
+        atual = {"versao": 1, "completo": True, "status": "aprovado", "codigo": 0,
+                 "escopo": "integral", "suites_descobertas": 1, "suites_total": 1,
+                 "suites": [suite], "problemas": [], "projeto": str(PASTA_ESTADO.resolve()),
+                 "motor_versao": "4.7.2.stable",
+                 "git": {"commit": "a"*40, "sujo": False, "sparse": False, "estavel": True}}
+        base = {**atual, "git": {**atual["git"], "commit": "b"*40},
+                "suites": [{**suite, "segundos": 3}]}
+        q = runner.consolidar_qualidade(atual, base)
+        self.assertTrue(q["evidencia_integral"])
+        self.assertEqual(q["comparacoes"]["desempenho"]["status"], "disponivel")
+        self.assertEqual(q["comparacoes"]["desempenho"]["dados"]["mais_rapidas"], 1)
+        self.assertEqual(q["comparacoes"]["revisoes"]["dados"]["contagens"], {"aprovada": 1})
+        q = runner.consolidar_qualidade(atual, {**base, "motor_versao": "4.8"})
+        self.assertEqual(q["resultado"], "aprovado")
+        self.assertEqual(q["comparacoes"]["revisoes"]["status"], "indisponivel")
+        self.assertEqual(q["comparacoes"]["desempenho"]["status"], "indisponivel")
+        self.assertFalse(runner.consolidar_qualidade({**atual, "git": None})["evidencia_integral"])
+
     def test_comparacao_revisoes_distingue_regressoes_e_cobertura(self):
         spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
         runner = importlib.util.module_from_spec(spec)
