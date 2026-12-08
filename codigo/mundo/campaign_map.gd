@@ -106,6 +106,14 @@ func nearby_poi_ids(position: Vector3) -> Array[String]:
 		result.append(id)
 	return result
 
+## Resolve the nearest physical floor only within the recording tolerance.
+## Mid-stair/airborne positions do not select a floor.
+static func floor_at_height(relative_height: float) -> int:
+	if not is_finite(relative_height):
+		return -1
+	var index: int = roundi(relative_height / FLOOR_HEIGHT)
+	return index if index >= 0 and absf(relative_height - index * FLOOR_HEIGHT) <= 0.75 else -1
+
 func visit(position: Vector3) -> int:
 	var key: String = exploration_cell(position)
 	if key.is_empty():
@@ -115,8 +123,8 @@ func visit(position: Vector3) -> int:
 		var building: Dictionary = _buildings[id]
 		var origin: Vector2 = Vector2(building.position.x, building.position.z)
 		var point: Vector2 = Vector2(position.x, position.z)
-		var floor_index: int = floori((position.y - float(building.position.y) + 0.05) / FLOOR_HEIGHT)
-		if absf(position.y - float(building.position.y) - floor_index * FLOOR_HEIGHT) > 0.75:
+		var floor_index: int = floor_at_height(position.y - float(building.position.y))
+		if floor_index < 0:
 			continue
 		for room: Dictionary in building.rooms:
 			if int(room.floor) == floor_index and room.rect.has_point(point - origin):

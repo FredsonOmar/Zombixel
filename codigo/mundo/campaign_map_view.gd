@@ -329,7 +329,9 @@ func _draw() -> void:
 	_text(self, Vector2(24, 316), message, INK, 10)
 
 func _draw_cartography() -> void:
-	_canvas.draw_rect(Rect2(Vector2.ZERO, map_content_rect.size), Color("13221f") if minimap else Color("e6d6b2"))
+	# Let the parent's continuous paper grain and creases show through the map.
+	if minimap or _paper_texture == null:
+		_canvas.draw_rect(Rect2(Vector2.ZERO, map_content_rect.size), Color("13221f") if minimap else Color("e6d6b2"))
 	if minimap and not has_physical_map:
 		_text(_canvas, Vector2(20, 51), "SEM MAPA", Color("9eac9c"), 10)
 		_text(_canvas, Vector2(11, 66), "Fabrique em Criação", Color("9eac9c"), 8)
@@ -353,9 +355,8 @@ func _draw_cartography() -> void:
 				if not minimap:
 					_world_rect(footprint, Color(color, 0.09), true)
 				_world_rect(footprint, color, false)
-		if minimap and model.has_method("get_recorded_interiors"):
-			var floor_index: int = floori((player_position.y - float(poi.position.y) + 0.05) / MapModel.FLOOR_HEIGHT)
-			_draw_interior(model.get_recorded_interiors(id, floor_index), color)
+		if minimap:
+			_draw_interior(get_minimap_interior_records(id), color)
 	# Names are a separate pass: geometry cannot paint over an earlier label.
 	for label: Dictionary in get_poi_label_layout():
 		var label_rect: Rect2 = label.rect
@@ -364,6 +365,7 @@ func _draw_cartography() -> void:
 			_canvas.draw_rect(label_rect.grow(1.0), Color("13221f"))
 			_text(_canvas, label_rect.position + Vector2(0, 9), label.title, color, 9, label_rect.size.x)
 		else:
+			_canvas.draw_line(label.leader_from, label.leader_to, Color(color, 0.65), 0.8, true)
 			_handwriting.draw_label(_canvas, label.title, label_rect.position, 7.5, color)
 	for i: int in range(model.waypoints.size()):
 		if i == model.active_destination and edge_marker.get("offscreen", false):
@@ -396,6 +398,27 @@ func _draw_cartography() -> void:
 		_draw_destination_arrow(edge_marker)
 	_canvas.draw_set_transform(Vector2.ZERO)
 
+## Only recorded interiors on the player's current physical level.
+func get_minimap_interior_records(id: String) -> Array:
+	if not minimap or not has_physical_map or model == null or not _display.pois.has(id):
+		return []
+	var poi: Dictionary = _display.pois[id]
+	var floor_index: int = MapModel.floor_at_height(player_position.y - float(poi.position.y))
+	return model.get_recorded_interiors(id, floor_index) if floor_index >= 0 else []
+
+## Screen-space bounds of the symbol, including rotated building outlines.
+func _poi_symbol_rect(poi: Dictionary) -> Rect2:
+	var at: Vector2 = world_to_map(Vector2(poi.position.x, poi.position.z))
+	var symbol := Rect2(at - Vector2.ONE * 2.0, Vector2.ONE * 4.0)
+	if not poi.get("footprint") is Rect2:
+		return symbol
+	var footprint: Rect2 = poi.footprint
+	if not minimap and maxf(footprint.size.x, footprint.size.y) * _scale() < 4.0:
+		return symbol
+	for corner: Vector2 in [footprint.position, Vector2(footprint.end.x, footprint.position.y), footprint.end, Vector2(footprint.position.x, footprint.end.y)]:
+		symbol = symbol.expand(world_to_map(corner))
+	return symbol
+
 func _poi_ink(poi: Dictionary) -> Color:
 	return (Color("91a18e") if poi.looted else Color("dce6d6")) if minimap else (Color("756650") if poi.looted else INK)
 
@@ -420,6 +443,9 @@ func get_poi_label_layout() -> Array[Dictionary]:
 	var ids: Array[String] = []
 	for id: String in _display.pois:
 		var poi: Dictionary = _display.pois[id]
+		var symbol: Rect2 = _poi_symbol_rect(poi)
+		if symbol.intersects(map_content_rect):
+			occupied.append(symbol)
 		if inset.has_point(world_to_map(Vector2(poi.position.x, poi.position.z))):
 			ids.append(id)
 	ids.sort_custom(func(a: String, b: String) -> bool:
@@ -441,7 +467,12 @@ func get_poi_label_layout() -> Array[Dictionary]:
 		var extent := Vector2(ceilf(width), 12.0)
 		if extent.x <= 0.0 or extent.x > inset.size.x:
 			continue
-		var candidates: Array[Vector2] = [at + Vector2(7, -6), at + Vector2(-7 - extent.x, -6), at + Vector2(-extent.x * 0.5, 9), at + Vector2(-extent.x * 0.5, -21)]
+		var symbol: Rect2 = _poi_symbol_rect(poi)
+		var candidates: Array[Vector2] = [
+			Vector2(symbol.end.x + 5, at.y - 6),
+			Vector2(symbol.position.x - 5 - extent.x, at.y - 6),
+			Vector2(at.x - extent.x * 0.5, symbol.end.y + 7),
+			Vector2(at.x - extent.x * 0.5, symbol.position.y - 7 - extent.y)]
 		for candidate: Vector2 in candidates:
 			var rect := Rect2(candidate, extent)
 			if not inset.encloses(rect):
@@ -452,7 +483,9 @@ func get_poi_label_layout() -> Array[Dictionary]:
 					blocked = true
 					break
 			if not blocked:
-				labels.append({"id": id, "title": title, "rect": rect})
+				var leader_to: Vector2 = at.clamp(rect.position, rect.end)
+				var leader_from: Vector2 = leader_to.clamp(symbol.position, symbol.end)
+				labels.append({"id": id, "title": title, "rect": rect, "leader_from": leader_from, "leader_to": leader_to})
 				occupied.append(rect.grow(2.0))
 				break
 	return labels

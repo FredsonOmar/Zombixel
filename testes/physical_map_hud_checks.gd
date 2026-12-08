@@ -106,6 +106,7 @@ func run() -> void:
 	_test_carried_map(hud, world, changes)
 	_test_minimap_edge_marker(world.campaign.layout)
 	_test_cartographic_labels(world.campaign.layout)
+	_test_cartographic_floor_and_leaders()
 	await _test_compass(hud, world)
 	hud.queue_free()
 	world.queue_free()
@@ -234,6 +235,48 @@ func _test_cartographic_labels(layout: RefCounted) -> void:
 	view.has_physical_map = false
 	check(view.get_poi_label_layout().is_empty(), "label placement respects carried map gate even with cached data")
 	check(model.discovered.is_empty() and model.visited.is_empty() and model.rooms.is_empty(), "label placement never mutates cartographic knowledge")
+	view.free()
+
+func _test_cartographic_floor_and_leaders() -> void:
+	var layout = load("res://testes/physical_cartography_checks.gd").FixtureLayout.new()
+	var model = load("res://codigo/mundo/campaign_map.gd").new()
+	model.configure(layout)
+	var view = load("res://codigo/mundo/campaign_map_view.gd").new()
+	view.model = model
+	view.minimap = true
+	view.player_position = Vector3(0, 0, 54)
+	root.add_child(view)
+	check(view.get_minimap_interior_records("house").is_empty(), "unvisited building has no minimap interior")
+	model.visit(Vector3(0, 0, 54))
+	model.visit(Vector3(0, 3.1, 54))
+	view.refresh()
+	var lower: Array = view.get_minimap_interior_records("house")
+	check(lower.size() == 1 and lower[0].floor == 0, "ground floor shows only its recorded patches")
+	view.player_position.y = 3.1
+	var upper: Array = view.get_minimap_interior_records("house")
+	check(upper.size() == 1 and upper[0].floor == 1, "slightly below upper floor resolves the same level for recording and display")
+	view.player_position.y = 1.6
+	var before: Dictionary = model.discovered.duplicate(true)
+	check(view.get_minimap_interior_records("house").is_empty(), "mid-stair height does not show a different floor plan")
+	model.visit(Vector3(5, 1.6, 54))
+	check(model.get_recorded_interiors("house", 0) == lower and model.get_recorded_interiors("house", 1) == upper, "mid-stair traversal records no additional interior patches")
+	view.player_position.y = 3.2
+	view.has_physical_map = false
+	check(view.get_minimap_interior_records("house").is_empty(), "interior display respects physical map gate")
+	view.has_physical_map = true
+	view.minimap = false
+	view.player_position = Vector3(-100, 0, -100)
+	view.refresh()
+	check(view.get_minimap_interior_records("house").is_empty(), "paper map never displays interior plans")
+	var labels: Array = view.get_poi_label_layout()
+	var symbol: Rect2 = view._poi_symbol_rect(view.get_display_data().pois.house)
+	var valid: bool = labels.size() == 1
+	if valid:
+		var label: Dictionary = labels[0]
+		var rect: Rect2 = label.rect
+		valid = not rect.intersects(symbol) and symbol.grow(0.01).has_point(label.leader_from) and rect.grow(0.01).has_point(label.leader_to) and label.leader_from.distance_to(label.leader_to) > 0.0
+	check(valid, "paper label avoids footprint and leader connects symbol to its own name")
+	check(model.get_recorded_interiors("house", 0) == lower and model.get_recorded_interiors("house", 1) == upper and model.discovered == before, "presentation does not discover additional buildings or interiors")
 	view.free()
 
 func _test_compass(hud, world) -> void:
