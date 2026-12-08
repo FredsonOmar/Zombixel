@@ -40,6 +40,10 @@ uniform float damp_history : hint_range(0.0, 1.0, 0.01) = 0.65;
 uniform vec4 dust_color : source_color = vec4(0.49, 0.43, 0.34, 1.0);
 uniform vec4 moss_color : source_color = vec4(0.25, 0.32, 0.13, 1.0);
 uniform vec4 mineral_color : source_color = vec4(0.73, 0.72, 0.66, 1.0);
+// 0 = sheltered, 1 = exposed; neutral midpoint retains the previous exposure.
+uniform float deposit_exposure : hint_range(0.0, 1.0, 0.01) = 0.5;
+uniform float deposit_detail : hint_range(0.0, 1.0, 0.01) = 0.8;
+uniform float deposit_relief : hint_range(0.0, 0.008, 0.0005) = 0.0025;
 group_uniforms;
 varying vec3 world_at;
 
@@ -235,31 +239,70 @@ void fragment() {
 		float mottling = filtered_noise(at * 1.9 + vec2(67.1, 11.8), footprint * 1.9);
 		float fine = filtered_noise(at * 18.0 + vec2(13.9, 94.3), footprint * 18.0);
 		float deposition = shelter * 0.70 + mottling * 0.30;
+		float detail = clamp(deposit_detail, 0.0, 1.0);
+		float exposure = clamp(deposit_exposure, 0.0, 1.0);
+		float grain = filtered_noise(at * 57.0 + vec2(24.8, 19.1), footprint * 57.0);
+		float granularity = 1.0 - smoothstep(0.006, 0.022, footprint);
+		float edge_noise = filtered_noise(at * 7.3 + vec2(38.2, 72.1), footprint * 7.3);
+		float broken_deposition = deposition + (edge_noise - 0.5) * 0.19 * detail;
+		float deposit_height = 0.0;
 		if (dust_amount > 0.0) {
 			float dust = clamp(dust_amount, 0.0, 1.0)
-				* smoothstep(0.30, 0.72, deposition)
+				* smoothstep(0.30, 0.72, broken_deposition)
 				* mix(1.0, 0.28, current_wet) * mix(0.72, 1.0, ROUGHNESS);
-			ALBEDO = mix(ALBEDO, dust_color.rgb * mix(0.74, 1.12, fine), dust * 0.66);
+			dust *= mix(1.28, 0.72, exposure);
+			dust = clamp(dust, 0.0, 1.0);
+			float powder = 1.0 + (grain - 0.5) * 0.42 * detail * granularity;
+			ALBEDO = mix(ALBEDO, dust_color.rgb * mix(0.74, 1.12, fine) * powder, dust * 0.66);
 			ROUGHNESS = mix(ROUGHNESS, 0.96, dust);
 			NORMAL_MAP_DEPTH *= mix(1.0, 0.62, dust);
+			deposit_height += dust * (grain - 0.5) * 0.16;
 		}
 		if (mineral_amount > 0.0) {
 			// Efflorescence is most visible after drying, not under a wet film.
 			// A narrow band around simulated damp zones is a visual proxy only.
 			float band = 1.0 - smoothstep(0.035, 0.15, abs(deposition - 0.57));
+			// Replace continuous rings with interrupted, powdery mineral crusts.
+			float crust = smoothstep(0.30, 0.74, broken_deposition)
+				* smoothstep(0.36, 0.74, mottling * 0.6 + edge_noise * 0.4);
+			float salt_mask = mix(band * smoothstep(0.36, 0.70, mottling), crust, detail);
 			mineral_cover = clamp(mineral_amount, 0.0, 1.0) * history
-				* max(band * smoothstep(0.36, 0.70, mottling), crack_retention * 0.7)
-				* mix(1.0, 0.15, current_wet);
-			ALBEDO = mix(ALBEDO, mineral_color.rgb * mix(0.75, 1.1, fine), mineral_cover * 0.72);
+				* max(salt_mask, crack_retention * 0.7)
+				* mix(1.0, 0.15, current_wet) * mix(1.16, 0.84, exposure);
+			mineral_cover = clamp(mineral_cover, 0.0, 1.0);
+			float crystals = 1.0 + (grain - 0.5) * 0.48 * detail * granularity;
+			ALBEDO = mix(ALBEDO, mineral_color.rgb * mix(0.75, 1.1, fine) * crystals, mineral_cover * 0.72);
 			ROUGHNESS = mix(ROUGHNESS, 0.98, mineral_cover);
+			deposit_height += mineral_cover * (0.3 + grain * 0.7) * 0.45;
 		}
 		if (moss_amount > 0.0) {
 			// Colonization follows long-term dampness, not a single rain shower.
-			float colonization = smoothstep(0.48, 0.78, deposition + crack_retention * 0.13);
-			moss_cover = clamp(moss_amount, 0.0, 1.0) * history * colonization;
-			ALBEDO = mix(ALBEDO, moss_color.rgb * mix(0.55, 1.27, fine), moss_cover * 0.90);
+			float colonization = smoothstep(0.48, 0.78, broken_deposition + crack_retention * 0.13);
+			float tuft = smoothstep(0.22, 0.76, fine * 0.55 + grain * 0.45);
+			moss_cover = clamp(moss_amount, 0.0, 1.0) * history * colonization
+				* mix(1.36, 0.64, exposure) * mix(1.0, mix(0.55, 1.15, tuft), detail * granularity);
+			moss_cover = clamp(moss_cover, 0.0, 1.0);
+			vec3 tuft_color = moss_color.rgb * mix(0.55, 1.27, fine)
+				* (1.0 + (grain - 0.5) * 0.6 * detail * granularity);
+			ALBEDO = mix(ALBEDO, tuft_color, moss_cover * 0.90);
 			ROUGHNESS = mix(ROUGHNESS, 0.97, moss_cover);
 			NORMAL_MAP_DEPTH *= mix(1.0, 0.55, moss_cover);
+			deposit_height += moss_cover * (0.15 + tuft * 0.85);
+		}
+		// Virtual micro-height uses screen derivatives in the uniform deposit branch.
+		// Fade unresolved detail, leave the existing scan and crack normal intact.
+		if (deposit_relief > 0.0 && detail > 0.0) {
+			float h_deposit = deposit_height * clamp(deposit_relief, 0.0, 0.008) * detail * granularity;
+			vec3 dx_p = dFdx(VERTEX);
+			vec3 dy_p = dFdy(VERTEX);
+			vec3 n_deposit = normalize(NORMAL);
+			vec3 a_deposit = cross(dy_p, n_deposit);
+			vec3 b_deposit = cross(n_deposit, dx_p);
+			float det_deposit = dot(dx_p, a_deposit);
+			float safe_deposit = (det_deposit < 0.0 ? -1.0 : 1.0) * max(abs(det_deposit), 0.00000001);
+			vec3 slope = (a_deposit * dFdx(h_deposit) + b_deposit * dFdy(h_deposit)) / safe_deposit;
+			slope /= max(1.0, length(slope) / 0.45);
+			NORMAL = normalize(n_deposit - slope);
 		}
 	}
 	// Apply moisture after weathering so the film responds to the aged substrate.
