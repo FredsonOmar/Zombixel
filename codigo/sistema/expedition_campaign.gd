@@ -21,6 +21,8 @@ var combat: Node
 var hud: CanvasLayer
 var network: Node
 var voice: Node
+var local_ambience: Node
+var _ambience_clock: float = 0.0
 var environment_stream: Node3D
 var local_identity: String = ""
 var authoritative: bool = true
@@ -100,6 +102,9 @@ func _ready() -> void:
 	voice = load("res://codigo/sistema/campaign_voice.gd").new()
 	voice.transport = network
 	add_child(voice)
+	local_ambience = preload("res://codigo/apresentacao/audio/ambiente_campanha.gd").new()
+	local_ambience.name = "LocalAmbience"
+	add_child(local_ambience)
 	_spawn_survivors()
 	enemy_context = load("res://codigo/sistema/campaign_avatar_context.gd").new()
 	enemy_context.name = "InfectedContext"
@@ -142,6 +147,7 @@ func _ready() -> void:
 		_show_notice("Não foi possível ler credenciais privadas: " + error_string(credentials_error))
 	get_tree().auto_accept_quit = false
 	_refresh_world_labels()
+	_update_ambience(0.0)
 
 func local_record() -> Dictionary:
 	return campaign.players[local_identity]
@@ -418,6 +424,7 @@ func _physics_process(delta: float) -> void:
 			var movement: Vector2 = Vector2.ZERO if not hud.active_tab.is_empty() else Input.get_vector("move_left", "move_right", "move_up", "move_down")
 			network.submit({"op": "input", "move": movement, "sprint": Input.is_key_pressed(KEY_SHIFT), "crouch": Input.is_key_pressed(KEY_CTRL), "aim": player.aim_direction})
 	_follow_camera(delta)
+	_update_ambience(delta)
 	_update_grass_contact(delta)
 	scene_lighting.set_time(campaign.minute)
 	if dark_overlay != null:
@@ -428,6 +435,18 @@ func _physics_process(delta: float) -> void:
 	if campaign.minute < 1020:
 		dusk_warned = false
 	hud.refresh()
+
+## Presentation-only: use the local actor and current layout on host and client.
+func _update_ambience(delta: float) -> void:
+	_ambience_clock -= delta
+	if _ambience_clock > 0.0 or not is_instance_valid(player) or campaign == null or campaign.layout == null:
+		return
+	_ambience_clock = 0.25
+	var p := Vector2(player.global_position.x, player.global_position.z)
+	var night: bool = campaign.minute >= 1080 or campaign.minute < 360
+	var err: Error = local_ambience.set_context(campaign.layout.biome_weights(p), local_ambience.water_proximity(p, campaign.layout.water), night)
+	if err != OK:
+		push_error("Invalid local ambience context: " + error_string(err))
 
 func _update_grass_contact(delta: float) -> void:
 	if environment_stream == null or paused or skills_open or remote_panels.values().has("skills"):
