@@ -251,6 +251,101 @@ class LightCatalogTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_comparison_syncs_relative_camera_and_displays_actual_metrics(self):
+        try:
+            from playwright.sync_api import sync_playwright, Error
+        except ImportError:
+            self.skipTest('Playwright not installed')
+        import threading,hashlib
+        import light_asset_catalog as light
+        from test_catalog_validation import glb,glb_document,material_fixture
+        root,state,manifest=self.exported_fixture()
+        models={m["slug"]:m for m in manifest["models"]}
+        document=glb_document()
+        document["nodes"][0]["scale"]=[2,3,1]
+        for slug,payload in (("tree",glb(document)),("sedan",material_fixture()[0])):
+            model=models[slug]
+            (root/model["path"]).write_bytes(payload)
+            model["sha256"]=hashlib.sha256(payload).hexdigest()
+        manifest=light.inspect_exports(root,state.scene_image.parent,manifest)
+        state.inventory=manifest
+        state.viewer_models={m["slug"]:m for m in manifest["models"]}
+        page_html=preview.make_light_page(state)
+        light.validate_light_page(page_html,manifest)
+        server=light.create_server(root,page_html,manifest)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join,3)
+        self.addCleanup(server.shutdown)
+        with sync_playwright() as api:
+            args=['--use-angle=swiftshader','--enable-unsafe-swiftshader']
+            try:
+                browser=api.chromium.launch(channel='msedge',headless=True,args=args)
+            except Error:
+                try:
+                    browser=api.chromium.launch(headless=True,args=args)
+                except Error:
+                    self.skipTest('Chromium browser not installed')
+            try:
+                page=browser.new_page(viewport={'width':1200,'height':900})
+                errors=[]
+                page.on('pageerror',lambda error:errors.append(str(error)))
+                page.route('**/viewer/*',lambda route:route.continue_() if 'compare=1' in route.request.url else route.fulfill(body='<html></html>'))
+                page.goto('http://127.0.0.1:'+str(server.server_address[1])+'/?session='+server.session_token)
+                search=page.get_by_label('Buscar assets')
+                search.fill('sedan')
+                trigger=page.get_by_role('button',name='Comparar modelos 3D')
+                trigger.click()
+                dialog=page.locator('#model-comparison')
+                self.assertTrue(dialog.is_visible())
+                self.assertEqual(dialog.locator('iframe').count(),2)
+                dialog.get_by_label('Modelo A').select_option('sedan')
+                dialog.get_by_label('Modelo B').select_option('tree')
+                dialog.get_by_text("Modelos prontos para comparar.",exact=True).wait_for(timeout=20000)
+                self.assertEqual(dialog.locator('#compare-metrics tr').count(),9)
+                self.assertEqual(dialog.locator('#compare-metrics tr').first.locator('td').all_text_contents(),['1 \u00d7 1 \u00d7 0 m','2 \u00d7 3 \u00d7 0 m'])
+                self.assertEqual(dialog.locator('#compare-metrics tr').nth(5).locator('td').all_text_contents(),['1','0'])
+                self.assertIn('Paint <sample>: 0,7 / 0,25',dialog.locator('#compare-metrics tr').last.inner_text())
+                a=dialog.locator('#compare-stage-a iframe').element_handle().content_frame()
+                b=dialog.locator('#compare-stage-b iframe').element_handle().content_frame()
+                pose="""()=>{const a=window.__modelViewerTest;const offset=a.camera.position.clone().sub(a.controls.target);return {direction:offset.clone().normalize().toArray(),distance:offset.length()}}"""
+                initial_a=a.evaluate(pose)
+                initial_b=b.evaluate(pose)
+                self.assertNotAlmostEqual(initial_a['distance'],initial_b['distance'])
+                dialog.get_by_role('button',name='Frontal').click()
+                self.assertAlmostEqual(a.evaluate(pose)['direction'][0],0,places=5)
+                self.assertAlmostEqual(b.evaluate(pose)['direction'][0],0,places=5)
+                dialog.get_by_role('button',name='Reiniciar').click()
+                start_a=a.evaluate(pose)
+                start_b=b.evaluate(pose)
+                # Simulate a camera change from the first viewer.
+                a.evaluate("""()=>{const a=window.__modelViewerTest;const offset=a.camera.position.clone().sub(a.controls.target).multiplyScalar(1.3);offset.x*= -1;a.camera.position.copy(a.controls.target).add(offset);a.controls.update()}""")
+                moved_a=a.evaluate(pose)
+                moved_b=b.evaluate(pose)
+                for x,y in zip(moved_a['direction'],moved_b['direction']):
+                    self.assertAlmostEqual(x,y,places=5)
+                self.assertAlmostEqual(moved_a['distance']/start_a['distance'],moved_b['distance']/start_b['distance'],places=5)
+                dialog.locator('#compare-sync').uncheck()
+                b_before=b.evaluate(pose)
+                a.evaluate("window.__modelViewerTest.setView('front')")
+                self.assertEqual(b.evaluate(pose),b_before)
+                dialog.locator('#compare-sync').check()
+                for x,y in zip(a.evaluate(pose)['direction'],b.evaluate(pose)['direction']):
+                    self.assertAlmostEqual(x,y,places=5)
+                dialog.get_by_label('Modelo B').select_option('cartography-pencil')
+                dialog.get_by_text("Modelos prontos para comparar.",exact=True).wait_for(timeout=20000)
+                self.assertEqual(dialog.locator('#compare-label-b').inner_text(),'cartography-pencil')
+                self.assertEqual(a.evaluate('window.__modelViewerState.slug'),'sedan')
+                dialog.get_by_role('button',name='Fechar').click()
+                dialog.locator('iframe').first.wait_for(state='detached')
+                self.assertEqual(dialog.locator('iframe').count(),0)
+                self.assertEqual(search.input_value(),'sedan')
+                self.assertTrue(trigger.evaluate('(el)=>document.activeElement===el'))
+                self.assertEqual(errors,[])
+            finally:
+                browser.close()
+
     def test_allowlist_serves_only_manifest_assets_and_local_ui(self):
         import importlib.util
         self.assertIsNotNone(importlib.util.find_spec('light_asset_catalog'),'window-scoped server is missing')

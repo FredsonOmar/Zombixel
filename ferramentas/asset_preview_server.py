@@ -647,7 +647,10 @@ def glb_image(payload: bytes, index: int):
 
 def _interactive_model_card(template: str, slug: str, label: str, model: dict[str, str]) -> str:
     if not template:
-        return (f'<figure class="model-card interactive-model-card" data-search="{html.escape(label + ' ' + slug + ' ' + model.get('source', ''))}"><div class="model-stage">'
+        comparison = json.dumps({"slug":slug,"label":label,"statistics":model.get("statistics",{}),
+                                 "materials":[{"name":m["name"],"metallic":m["metallic"],"roughness":m["roughness"]}
+                                              for m in model.get("materials",[])]},ensure_ascii=False)
+        return (f'<figure data-comparison="{html.escape(comparison)}" class="model-card interactive-model-card" data-search="{html.escape(label + ' ' + slug + ' ' + model.get('source', ''))}"><div class="model-stage">'
                 f'<iframe class="interactive-viewer" title="Prévia 3D: {html.escape(label)}" '
                 f'sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" '
                 f'src="/viewer/{html.escape(slug)}"></iframe></div>'
@@ -671,6 +674,135 @@ def _interactive_model_card(template: str, slug: str, label: str, model: dict[st
         f'<figure class="model-card interactive-model-card" data-search="{html.escape(label + ' ' + slug + ' ' + model.get('source', ''))}"><div class="model-stage">{frame}</div>'
         f'<figcaption>{html.escape(label)}</figcaption></figure>'
     )
+
+
+COMPARISON_MARKUP = """
+<style>
+#model-comparison{width:min(1200px,94vw);max-width:94vw;max-height:94vh;padding:16px;border:1px solid var(--border);border-radius:8px;color:var(--foreground);background:var(--card);overflow:auto}
+#model-comparison::backdrop{background:rgba(0,0,0,.72)}
+.compare-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.compare-grid label{display:block;font-size:.85rem}.compare-grid select{display:block;width:100%;margin:4px 0 8px}
+.compare-stage{height:clamp(180px,40vh,460px);background:#fff;border:1px solid var(--border)}
+.compare-stage iframe{display:block;width:100%;height:100%;border:0}
+.compare-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}
+.compare-button{padding:7px 10px;border:1px solid var(--border);border-radius:5px;background:var(--card);color:var(--foreground);font:inherit;cursor:pointer}
+.compare-button:disabled{opacity:.55;cursor:default}.compare-button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.compare-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.85rem}.compare-table th,.compare-table td{text-align:left;padding:7px 5px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;vertical-align:top}
+.compare-table td{font-variant-numeric:tabular-nums}.compare-table th:first-child{width:32%}
+@media(max-width:540px){#model-comparison{padding:8px}.compare-grid{gap:5px}.compare-stage{height:220px}.compare-grid select{padding:4px;font-size:.8rem}}
+</style>
+<dialog id="model-comparison" aria-labelledby="compare-title">
+<div class="inspector-header"><h2 id="compare-title">Comparar modelos 3D</h2><button type="button" id="compare-close" class="compare-button" autofocus>Fechar</button></div>
+<p class="note">Cada modelo &#233; enquadrado individualmente. Zoom relativo; dimens&#245;es na tabela.</p>
+<div class="compare-grid">
+<div><label for="compare-a">Modelo A</label><select id="compare-a"></select><div class="compare-stage" id="compare-stage-a"></div></div>
+<div><label for="compare-b">Modelo B</label><select id="compare-b"></select><div class="compare-stage" id="compare-stage-b"></div></div>
+</div>
+<div class="compare-tools"><label><input type="checkbox" id="compare-sync" checked> Sincronizar c&#226;meras</label>
+<button type="button" class="compare-button" data-compare-view="three-quarter">Perspectiva</button>
+<button type="button" class="compare-button" data-compare-view="front">Frontal</button>
+<button type="button" class="compare-button" data-compare-view="top">Superior</button>
+<button type="button" class="compare-button" data-compare-view="three-quarter">Reiniciar</button></div>
+<p id="compare-status" role="status" aria-live="polite"></p>
+<table class="compare-table"><thead><tr><th scope="col">Propriedade</th><th scope="col" id="compare-label-a">A</th><th scope="col" id="compare-label-b">B</th></tr></thead><tbody id="compare-metrics"></tbody></table>
+</dialog>
+"""
+
+COMPARISON_SCRIPT = r"""
+const compare=document.getElementById('model-comparison');
+const compareOpen=document.getElementById('compare-open');
+const compareSync=document.getElementById('compare-sync');
+const compareStatus=document.getElementById('compare-status');
+const compareButtons=[...compare.querySelectorAll('[data-compare-view]')];
+const compareModels=new Map([...document.querySelectorAll('[data-comparison]')].map(card=>{
+  const model=JSON.parse(card.dataset.comparison);
+  model.url=card.querySelector('iframe').getAttribute('src');
+  return [model.slug,model];
+}));
+const sides=['a','b'].map(id=>({select:document.getElementById('compare-'+id),stage:document.getElementById('compare-stage-'+id),label:document.getElementById('compare-label-'+id),api:null,frame:null,base:0,error:false}));
+let syncing=false;
+const formatter=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:3});
+function displayValue(value){
+  if(value===null||value===undefined)return '\u2014';
+  if(Array.isArray(value))return value.map(v=>formatter.format(v)).join(' \u00d7 ')+' m';
+  return typeof value==='number'?formatter.format(value):value;
+}
+const metrics=[['Dimens\u00f5es X \u00d7 Y \u00d7 Z','bounds_m'],['Malhas (inst\u00e2ncias)','mesh_instances'],['Primitivas','primitives'],['V\u00e9rtices','vertices'],['Tri\u00e2ngulos','triangles'],['Materiais','materials'],['Texturas','textures'],['GLB (bytes)','bytes']];
+function compareMetrics(){
+  const models=sides.map(side=>compareModels.get(side.select.value));
+  sides.forEach((side,i)=>side.label.textContent=models[i].label);
+  const body=document.getElementById('compare-metrics');body.replaceChildren();
+  function add(label,values){
+    const row=document.createElement('tr'),head=document.createElement('th');head.scope='row';head.textContent=label;row.append(head);
+    for(const value of values){const cell=document.createElement('td');cell.textContent=displayValue(value);row.append(cell);}
+    body.append(row);
+  }
+  for(const [label,key] of metrics)add(label,models.map(model=>model.statistics[key]));
+  add('Materiais (metal / rugosidade)',models.map(model=>model.materials.map(m=>m.name+': '+displayValue(m.metallic)+' / '+displayValue(m.roughness)).join('; ')||'\u2014'));
+}
+function compareReadiness(){
+  const ready=sides.filter(side=>side.api).length;
+  const failed=sides.filter(side=>side.error).map(side=>compareModels.get(side.select.value).label);
+  compareButtons.forEach(button=>button.disabled=ready!==2);
+  compareStatus.textContent=failed.length?'Falha ao carregar: '+failed.join(', '):ready===2?'Modelos prontos para comparar.':ready+' de 2 modelos carregados.';
+}
+function syncCamera(source){
+  if(syncing||!compareSync.checked||!source.api)return;
+  const target=sides.find(side=>side!==source);
+  if(!target.api||!source.base||!target.base)return;
+  syncing=true;
+  try{
+    const offset=source.api.camera.position.clone().sub(source.api.controls.target).multiplyScalar(target.base/source.base);
+    target.api.camera.up.copy(source.api.camera.up);
+    target.api.camera.position.copy(target.api.controls.target).add(offset);
+    target.api.controls.update();
+  }finally{syncing=false;}
+}
+function loadCompareSide(side){
+  side.api=null;side.base=0;side.error=false;
+  const model=compareModels.get(side.select.value);
+  const frame=document.createElement('iframe');
+  const url=new URL(model.url,location.href);url.searchParams.set('compare','1');
+  frame.title=model.label;frame.setAttribute('sandbox','allow-scripts allow-same-origin');frame.referrerPolicy='no-referrer';frame.src=url.href;
+  side.frame=frame;side.stage.replaceChildren(frame);
+  compareReadiness();
+}
+window.addEventListener('message',event=>{
+  if(!compare.open||event.origin!==location.origin||event.data?.type!=='catalog-compare-ready')return;
+  const side=sides.find(item=>item.frame&&item.frame.contentWindow===event.source);
+  if(!side||side.api)return;
+  const api=side.frame.contentWindow.__modelViewerTest;
+  if(!api?.camera||!api?.controls){
+    side.error=true;compareReadiness();return;
+  }
+  side.api=api;api.controls.enableDamping=false;
+  side.base=api.camera.position.distanceTo(api.controls.target);
+  api.controls.addEventListener('change',()=>{if(side.api===api)syncCamera(side);});
+  compareReadiness();
+  if(sides.every(item=>item.api))syncCamera(sides[0]);
+});
+for(const side of sides){
+  for(const model of compareModels.values()){const option=document.createElement('option');option.value=model.slug;option.textContent=model.label;side.select.append(option);}
+  side.select.addEventListener('change',()=>{loadCompareSide(side);compareMetrics();});
+}
+compareOpen.hidden=compareModels.size<2;
+compareOpen.addEventListener('click',()=>{
+  const ids=[...compareModels.keys()];
+  sides[0].select.value=ids[0];sides[1].select.value=ids[1];
+  compareSync.checked=true;compare.showModal();
+  compareMetrics();sides.forEach(loadCompareSide);
+});
+compareSync.addEventListener('change',()=>syncCamera(sides[0]));
+for(const button of compareButtons)button.addEventListener('click',()=>{
+  syncing=true;try{for(const side of sides)side.api?.setView(button.dataset.compareView);}finally{syncing=false;}
+  syncCamera(sides[0]);
+});
+document.getElementById('compare-close').addEventListener('click',()=>compare.close());
+compare.addEventListener('close',()=>{
+  for(const side of sides){side.api=null;side.frame=null;side.stage.replaceChildren();}
+  compareOpen.focus();
+});
+"""
 
 
 def make_page(state: PreviewState, lightweight: bool = True) -> str:
@@ -831,7 +963,7 @@ body{{--foreground:#eaf2ff;--muted-foreground:#aec2d9;--accent:#82c5ff;--border:
 <button type="button" role="tab" id="tab-personagens" aria-controls="panel-personagens" aria-selected="false" data-tab="personagens">Personagens</button>
 {category_tabs}
 </nav>
-<section class="catalog-panel" id="panel-modelos" role="tabpanel" aria-labelledby="tab-modelos" data-tab-panel="modelos"><h2>Modelos 3D</h2>{viewer_error}<p class="note">Edifícios da campanha: malhas procedurais reais, materiais PBR aproximados sem triplanar Godot. Modelos anteriores preservados.{residential_note}</p><div class="model-grid">{model_cards}</div></section>
+<section class="catalog-panel" id="panel-modelos" role="tabpanel" aria-labelledby="tab-modelos" data-tab-panel="modelos"><h2>Modelos 3D</h2>{viewer_error}<button type="button" id="compare-open" class="compare-button" hidden>Comparar modelos 3D</button><p class="note">Edifícios da campanha: malhas procedurais reais, materiais PBR aproximados sem triplanar Godot. Modelos anteriores preservados.{residential_note}</p><div class="model-grid">{model_cards}</div></section>
 <section class="catalog-panel" id="panel-cena" role="tabpanel" aria-labelledby="tab-cena" data-tab-panel="cena" hidden><h2>Cena completa em jogo</h2><div {'data-search="Cena principal runtime scene"' if state.scene_image.is_file() else ''}>{scene}<p class="caption">Captura do runtime da cena principal configurada.</p></div>{campaign_scenes}{residential_scene}</section>
 <section class="catalog-panel" id="panel-personagens" role="tabpanel" aria-labelledby="tab-personagens" data-tab-panel="personagens" hidden><h2>Personagens e animações</h2>{error_html}<p class="note">Animações derivadas dos atlases; prévia em 50% da velocidade indicada nos metadados.</p>{''.join(actors_html)}<h2>Arte e props de personagem</h2><div class="tiles">{actor_props_html}</div></section>
 {category_panels}
@@ -841,6 +973,7 @@ body{{--foreground:#eaf2ff;--muted-foreground:#aec2d9;--accent:#82c5ff;--border:
 <div class="inspector-stage"></div>
 <p>Visualização no navegador; a iluminação do jogo pode ser diferente.</p>
 </dialog>
+{COMPARISON_MARKUP}
 </main><script>
 const clips={animation_json};let previous="";let busy=false;
 const search=document.getElementById('catalog-search');
@@ -906,6 +1039,7 @@ inspector.addEventListener('close',()=>{{
   if(inspectorTrigger)inspectorTrigger.focus();
   inspectorTrigger=null;
 }});
+{COMPARISON_SCRIPT}
 document.querySelectorAll('.actor-block').forEach(block=>{{const select=block.querySelector('.direction');function update(){{block.querySelectorAll('.sprite').forEach(sprite=>{{const m=clips[sprite.dataset.action+'_'+select.value];if(!m)return;sprite.style.setProperty('--y',(-m.row*{frame_h})+'px');sprite.style.setProperty('--end',(-(m.frames*{frame_w}))+'px');sprite.style.setProperty('--steps',m.frames);sprite.style.setProperty('--duration',(1000*m.frames/m.fps*{PREVIEW_SLOWDOWN})+'ms');sprite.style.animation='none';void sprite.offsetWidth;sprite.style.animation='';}})}}select.addEventListener('change',update)}});
 window.addEventListener('message',event=>{{if(event.source!==parent||event.data?.type!=='asset-preview-theme')return;const vars=event.data.variables||{{}};for(const name of ['foreground','muted-foreground','accent','border','card'])document.documentElement.style.setProperty('--'+name,vars[name]||'')}});
 {polling_script}

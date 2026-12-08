@@ -301,6 +301,21 @@ def inspection_template(template):
     return template.replace(original,controls).replace('</style><main>','</style>'+style+'<main>',1)
 
 
+def comparison_template(template):
+    """Signal viewer completion to the same-origin comparison parent."""
+    script="""<script>
+    const compareStatus=document.getElementById('status');
+    const compareObserver=new MutationObserver(()=>{
+      if(compareStatus.hidden||compareStatus.classList.contains('error')){
+        compareObserver.disconnect();
+        parent.postMessage({type:'catalog-compare-ready'},location.origin);
+      }
+    });
+    compareObserver.observe(compareStatus,{attributes:true,attributeFilter:['hidden','class']});
+    </script>"""
+    return template.replace('</html>',script+'</html>',1)
+
+
 def create_server(root,page,manifest):
     """Exact allowlist, per-window capability cookie, no directory serving."""
     from http.cookies import SimpleCookie
@@ -311,6 +326,7 @@ def create_server(root,page,manifest):
         routes['/ui/'+name]=UI/name
     template=(UI/'viewer.html').read_text(encoding='utf-8')
     expanded_template=inspection_template(template)
+    compare_template=comparison_template(template)
     models={m['slug']:m for m in manifest['models']}
     material_images={}
     for slug,model in models.items():
@@ -355,7 +371,9 @@ def create_server(root,page,manifest):
             if path.startswith('/viewer/') and path.removeprefix('/viewer/') in models:
                 slug=path.removeprefix('/viewer/')
                 data=json.dumps({slug:models[slug]},ensure_ascii=False).replace('<','\\u003c')
-                document=expanded_template.replace('</main>',statistics_panel(models[slug])+'</main>',1) if parse_qs(url.query).get('inspect')==['1'] else template
+                query=parse_qs(url.query)
+                document=(expanded_template.replace('</main>',statistics_panel(models[slug])+'</main>',1)
+                          if query.get('inspect')==['1'] else compare_template if query.get('compare')==['1'] else template)
                 self.send(document.replace('__MODEL_JSON__',data).encode(),'text/html; charset=utf-8');return
             if path in material_images:
                 file,index=material_images[path]
