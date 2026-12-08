@@ -62,7 +62,7 @@ static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> voi
 		if movement != Vector3.ZERO:
 			step = minf(step, RESUME_STEP)
 	# An already settled camera needs no transform or metadata writes.
-	if not snap and movement == Vector3.ZERO and prior_movement == Vector3.ZERO:
+	if not snap and not resumed and movement == Vector3.ZERO and prior_movement == Vector3.ZERO:
 		if camera.global_position == target + VIEW_OFFSET and camera.global_basis.is_equal_approx(_view_basis):
 			return
 	camera.set_meta(LAST_MOVEMENT, Vector3.ZERO if snap or resumed else movement)

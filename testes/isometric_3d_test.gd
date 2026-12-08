@@ -277,6 +277,22 @@ func _camera_checks() -> void:
 	controller.follow(resume_camera, actor, 1.0 / 60.0)
 	check(resume_camera.global_position.is_equal_approx(actor.global_position + offset), "camera recovers after tracked actor is freed")
 
+	# A camera aligned externally can be settled while retaining old movement.
+	var aligned_camera: Camera3D = controller.build(rig)
+	var fresh_camera: Camera3D = controller.build(rig)
+	actor.position = Vector3.ZERO
+	controller.follow(aligned_camera, actor, 1.0 / 60.0)
+	actor.position.x += 0.3
+	controller.follow(aligned_camera, actor, 1.0 / 60.0)
+	aligned_camera.global_position = actor.global_position + controller.TARGET_OFFSET + controller.VIEW_OFFSET
+	controller.follow(fresh_camera, actor, 1.0 / 60.0)
+	controller.follow(aligned_camera, actor, 2.0)
+	check(aligned_camera.get_meta(controller.LAST_MOVEMENT) == Vector3.ZERO, "settled resume clears stale motion even on fast path")
+	actor.position.x += 0.3
+	controller.follow(aligned_camera, actor, 1.0 / 60.0)
+	controller.follow(fresh_camera, actor, 1.0 / 60.0)
+	check(aligned_camera.global_position.is_equal_approx(fresh_camera.global_position), "first movement after settled resume matches a fresh sample")
+
 	# Temporary loss of the same actor must reset the tracking history.
 	var focus_camera: Camera3D = controller.build(rig)
 	actor.position = Vector3.ZERO
@@ -297,6 +313,19 @@ func _camera_checks() -> void:
 	rig.add_child(actor)
 	controller.follow(focus_camera, actor, 1.0 / 60.0)
 	check(focus_camera.global_position.is_equal_approx(actor.global_position + offset), "reattached actor reacquires exact framing")
+	# The camera rig itself can also be temporarily removed from the scene.
+	var detached_rig := focus_camera.get_parent()
+	rig.remove_child(detached_rig)
+	actor.position += Vector3(0.4, 0.2, 0.0)
+	controller.follow(focus_camera, actor, 1.0 / 60.0)
+	check(not focus_camera.has_meta(controller.TARGET_ID), "detached camera invalidates its tracked identity")
+	rig.add_child(detached_rig)
+	controller.follow(focus_camera, actor, 1.0 / 60.0)
+	check(focus_camera.global_position.is_equal_approx(actor.global_position + offset), "reattached camera rig reacquires exact framing")
+	actor.position.x += 0.3
+	controller.follow(focus_camera, actor, 1.0 / 60.0)
+	check(focus_camera.global_position.x < actor.global_position.x + offset.x, "reattached camera resumes smooth tracking")
+
 
 	rig.free()
 
