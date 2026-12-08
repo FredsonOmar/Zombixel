@@ -1307,6 +1307,8 @@ func melee_pose_checks() -> void:
 	check(sprite.frame == 1 and str(sprite.animation).begins_with("attack_") and not sprite.is_playing(), "turning during charge retains the preparation frame")
 	game.combat.attack_released()
 	check(sprite.frame == 1 and game.combat.swing_kind == "heavy", "heavy release continues from held pose")
+	game.combat.tick(0.016)
+	check(sprite.frame == 1, "heavy release never rewinds the raised pose on the next tick")
 	game.combat.interrupt()
 	check(sprite.is_playing() and game.player.attack_time == 0.0, "interrupt releases controlled pose")
 	game.combat.reset()
@@ -1315,9 +1317,50 @@ func melee_pose_checks() -> void:
 	game.combat.tick(0.15)
 	game.combat.attack_released()
 	check(sprite.frame == 1 and game.combat.swing_kind == "normal", "early charge release does not rewind anticipation")
+	game.combat.tick(0.016)
+	check(sprite.frame == 1, "early release retains raised pose on subsequent tick")
 	game.combat.reset()
 	check(sprite.is_playing(), "reset restores normal sprite playback")
 	game.authoritative = false
 	game.combat.attack_pressed()
 	check(sprite.is_playing() and game.combat.mode == "idle", "replica does not acquire melee pose")
 	game.authoritative = true
+	aim_stability_checks()
+
+func aim_stability_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.combat.reset()
+	game.player.velocity = Vector3.ZERO
+	game.player.sprinting = false
+	game.combat.tick(0.016)
+	check(is_equal_approx(game.combat.spread, 0.025) and game.combat.prompt().contains("Mira firme"), "stationary accuracy floor and cue apply immediately")
+	game.player.velocity = Vector3.RIGHT * 2.0
+	game.combat.tick(0.016)
+	check(is_equal_approx(game.combat.spread, 0.1425) and game.combat.prompt().contains("Mira instável"), "walking dispersion applies on first tick")
+	game.player.sprinting = true
+	check(game.combat.prompt().contains("Mira muito instável"), "aim cue reflects sprint even before next tick")
+	game.combat.tick(0.016)
+	check(is_equal_approx(game.combat.spread, 0.4275), "sprint dispersion applies on first tick")
+	game.player.sprinting = false
+	game.player.velocity = Vector3.ZERO
+	game.combat.tick(0.1)
+	check(is_equal_approx(game.combat.spread, 0.3975) and game.combat.prompt().contains("Mira muito instável"), "stopping does not instantly erase dispersion")
+	game.paused = true
+	game.combat.tick(1.0)
+	check(is_equal_approx(game.combat.spread, 0.3975), "paused simulation does not recover aim")
+	game.paused = false
+	game.combat.tick(2.0)
+	check(is_equal_approx(game.combat.spread, 0.025) and game.combat.prompt().contains("Mira firme"), "aim recovers to standing floor without overshoot")
+	game.combat.shoot()
+	check(is_equal_approx(game.combat.spread, 0.205) and game.combat.magazine == 3 and game.last_noise_radius == 32, "accepted shot preserves recoil ammunition and noise")
+	game.combat.shoot()
+	check(is_equal_approx(game.combat.spread, 0.205) and game.combat.magazine == 3, "blocked shot adds neither recoil nor ammo cost")
+	game.combat.tick(0.8)
+	check(game.combat.prompt().contains("Mira firme"), "aim cue returns after confirmed shot feedback expires")
+	game.authoritative = false
+	game.player.sprinting = true
+	game.combat.tick(0.1)
+	check(is_equal_approx(game.combat.spread, 0.025) and not game.combat.prompt().contains("Mira"), "replica does not claim unreplicated aim stability")
+	game.authoritative = true
+	game.player.sprinting = false
+	game.combat.reset()

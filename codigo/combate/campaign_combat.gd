@@ -253,7 +253,7 @@ func attack_released() -> void:
 		_start_swing("heavy" if charge_elapsed >= 0.4 else "normal")
 	else:
 		interrupt()
-	charge_elapsed = 0.0
+	# Keep the raised pose until the released swing completes.
 
 func _start_swing(kind: String) -> void:
 	melee_weapon_id = _weapon_id("melee")
@@ -416,7 +416,9 @@ func tick(delta: float) -> void:
 	effort_remaining = maxf(0.0, effort_remaining - delta)
 	shot_cooldown = maxf(0.0, shot_cooldown - delta)
 	var recovery: float = 0.3 * world.session.stability_recovery_scale() if world.session.has_method("stability_recovery_scale") else (0.65 if world.session.has_skill("combat_recover") else 0.3)
-	spread = move_toward(spread, _base_spread(), recovery * delta)
+	var base_spread: float = _base_spread()
+	# Movement worsens accuracy immediately; settling takes time.
+	spread = maxf(base_spread, spread - recovery * delta)
 	if reload_remaining > 0.0:
 		if not _same_weapon("firearm", reload_weapon_id):
 			reload_remaining = 0.0
@@ -648,4 +650,9 @@ func prompt() -> String:
 			return (feedback_text + " • " if feedback_remaining > 0.0 else "") + "[Espaço/E] Finalizar infectado caído"
 	if feedback_remaining > 0.0:
 		return feedback_text
-	return "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"
+	var controls: String = "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"
+	if world.authoritative and world.session.has_weapon("firearm"):
+		var current_spread: float = maxf(spread, _base_spread())
+		var aim_status: String = "Mira firme" if current_spread <= 0.05 else ("Mira instável" if current_spread <= 0.18 else "Mira muito instável")
+		return aim_status + " • " + controls
+	return controls
