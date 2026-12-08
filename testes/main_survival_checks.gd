@@ -1,5 +1,11 @@
 extends SceneTree
 
+class HudProbe extends "res://codigo/mundo/survival_world_3d.gd":
+	var loot_queries := 0
+	func nearest_loot() -> Node3D:
+		loot_queries += 1
+		return super.nearest_loot()
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -14,12 +20,53 @@ func _run() -> void:
 	else:
 		failed.append(text)
 	await _check_fractional_health(passed, failed)
+	await _check_ui_work(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
 func _check(ok: bool, label: String, passed: Array[String], failed: Array[String]) -> void:
 	print(("PASS " if ok else "FAIL ") + label)
 	(passed if ok else failed).append(label)
+
+func _check_ui_work(passed: Array[String], failed: Array[String]) -> void:
+	var world := HudProbe.new()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	await physics_frame
+	world.notice_time = 0.0
+	world.loot_queries = 0
+	for i in range(60):
+		world._update_hud()
+	_check(world.loot_queries == 0, "shelter HUD avoids all 60 unnecessary loot queries", passed, failed)
+	world.start_outing()
+	world.notice_time = 0.0
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.loot_queries = 0
+	world._update_hud()
+	_check(world.loot_queries == 0 and world.hint_label.text.contains("[F]"), "shelter entrance prompt bypasses loot queries", passed, failed)
+	var old_marker: Vector2 = world.map_panel.player_position
+	world.player.position = Vector3(0, 0, 8)
+	world._update_hud()
+	_check(world.map_panel.player_position == old_marker, "closed map avoids updating its marker", passed, failed)
+	world.toggle_map()
+	_check(world.map_panel.player_position == Vector2(0, 8), "opening map immediately displays latest player position", passed, failed)
+	world.player.position = Vector3(1, 0, 8)
+	world._update_hud()
+	_check(world.map_panel.player_position == Vector2(1, 8), "open map still tracks actual player position", passed, failed)
+	world.toggle_map()
+	world.notice_time = 0.0
+	world.loot_queries = 0
+	for i in range(60):
+		world._physics_process(1.0 / 60.0)
+	_check(world.loot_queries <= 12, "stationary exploration uses at most twelve prompt queries per second", passed, failed)
+	world._add_resource("task23_perf_probe", "food", Vector3(1, 0, 8.5))
+	world.interact_nearest()
+	_check(world.session.collected.has("task23_perf_probe"), "actual pickup interaction performs fresh query despite prompt sampling", passed, failed)
+	world.queue_free()
+	await process_frame
 
 func _check_fractional_health(passed: Array[String], failed: Array[String]) -> void:
 	var scene := load("res://cenas/prototipos/survival_prototype.tscn") as PackedScene

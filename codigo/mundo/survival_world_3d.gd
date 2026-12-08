@@ -39,6 +39,10 @@ var skills_panel: Panel
 var map_open := false
 var skills_open := false
 var new_run_armed := false
+# Prompt sampling never caches actual interaction results.
+const LOOT_PROMPT_INTERVAL := 0.1
+var _loot_prompt_remaining := 0.0
+var _district_signs: Array[Label3D] = []
 
 func _ready() -> void:
 	session = load("res://codigo/sistema/campaign_session.gd").new()
@@ -275,6 +279,7 @@ func shoot() -> void:
 
 ## Reset only transient actions; ammunition, stamina and progression stay owned by the session/world.
 func _clear_player_actions() -> void:
+	_loot_prompt_remaining = 0.0
 	reload_remaining = 0.0
 	shot_cooldown = 0.0
 	dodge_remaining = 0.0
@@ -387,6 +392,7 @@ func _physics_process(delta: float) -> void:
 		regenerate_stamina(delta)
 		melee.tick(delta)
 	notice_time = maxf(0, notice_time - delta)
+	_loot_prompt_remaining = maxf(0.0, _loot_prompt_remaining - delta)
 	shot_cooldown = maxf(0, shot_cooldown - delta)
 	tracer_time = maxf(0, tracer_time - delta)
 	if tracer_time <= 0 and is_instance_valid(tracer):
@@ -450,26 +456,33 @@ func _update_hud() -> void:
 		return
 	_sync_environment()
 	hud.refresh()
-	if map_panel != null:
+	if map_panel != null and map_open:
 		map_panel.player_position = Vector2(player.position.x, player.position.z)
 		map_panel.refresh()
 	if skills_panel != null and skills_open:
 		skills_panel.refresh()
-	for sign in get_tree().get_nodes_in_group("poi_signs"):
-		if sign.get_parent() == self:
-			sign.visible = exploration.discovered.has(str(sign.get_meta("poi")))
+	for sign in _district_signs:
+		if is_instance_valid(sign):
+			var discovered: bool = exploration.discovered.has(str(sign.get_meta("poi")))
+			if sign.visible != discovered:
+				sign.visible = discovered
 	aim_marker.visible = not controls_blocked() and not map_open and mouse_aiming
 	if notice_time <= 0 and not finished:
-		var item := nearest_loot()
 		if is_home():
+			_loot_prompt_remaining = 0.0
 			hint_label.text = "Descanso gradual. [1/2/3] Consumir do depósito. [Enter] Sair no residencial."
 		elif player.position.distance_to(BASE) < 2:
+			_loot_prompt_remaining = 0.0
 			hint_label.text = "[F] Entrar no abrigo e depositar tudo — sem quantidade mínima"
-		elif item != null:
-			hint_label.text = "[F] Pegar " + str(item.get_meta("label"))
-		else:
-			hint_label.text = "EXPLORAÇÃO LIVRE • " + district_name() + " • Abrigo a %dm" % player.position.distance_to(BASE)
+		elif _loot_prompt_remaining <= 0.0 and not map_open:
+			_loot_prompt_remaining = LOOT_PROMPT_INTERVAL
+			var item := nearest_loot()
+			if item != null:
+				hint_label.text = "[F] Pegar " + str(item.get_meta("label"))
+			else:
+				hint_label.text = "EXPLORAÇÃO LIVRE • " + district_name() + " • Abrigo a %dm" % player.position.distance_to(BASE)
 	if melee != null and melee.mode != "idle":
+		_loot_prompt_remaining = 0.0
 		hint_label.text = melee.prompt()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -550,6 +563,7 @@ func toggle_map() -> void:
 		_show_notice("Resolva a disputa: aperte [E] repetidamente.")
 		return
 	map_open = not map_open
+	_loot_prompt_remaining = 0.0
 	map_panel.visible = map_open
 	player.attack_pending = false
 	player.attack_time = 0
@@ -728,6 +742,7 @@ func _build_district_signs() -> void:
 		label.add_to_group("poi_signs")
 		label.visible = false
 		add_child(label)
+		_district_signs.append(label)
 
 func _add_new_find() -> void:
 	if generated_finds >= 4096:
