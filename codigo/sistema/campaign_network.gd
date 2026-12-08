@@ -43,7 +43,9 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 7 # Entity property patches with exact typed reconstruction.
+const PROTOCOL := 8 # Fixed numeric property IDs in compact masks.
+# Protocol order is immutable. IDs are never included in this list.
+const MASK_FIELDS := ["position", "health", "active", "knockdown_time", "stun_time", "attack_pending", "attack_time", "alert_state", "aim_direction", "facing", "velocity", "animation", "frame", "frame_progress", "sprite_position", "sprite_rotation", "tint", "status", "status_visible", "kind"]
 const SNAPSHOT_COMPRESS_MIN_BYTES := 1024
 const SNAPSHOT_COMPRESS_MIN_SAVINGS := 64
 const SNAPSHOT_COMPRESS_RATIO := 0.90
@@ -735,7 +737,7 @@ func _delta_value_equal(before: Variant, after: Variant) -> bool:
 
 # Other fields remain top-level replacements. Only explicitly identified entity
 # collections get granular patches, preserving exact order and membership.
-func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true) -> Dictionary:
+func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true) -> Dictionary:
 	_delta_build_stats.builds += 1
 	var changes: Dictionary = {}
 	var removed: Array = []
@@ -749,7 +751,7 @@ func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_pat
 				var encoded := _encode_delta_value(state[key])
 				if _encode_delta_value(baseline[key]) == encoded:
 					continue
-				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches)
+				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields)
 				if not patch.is_empty():
 					_delta_build_stats.reused_sizes += 1
 					if _encode_delta_value(patch).size() < encoded.size():
@@ -796,7 +798,47 @@ func _build_record_fields(before: Dictionary, after: Dictionary, id_field: Strin
 		return {}
 	return patch
 
+# Encode existing known properties only. Generic patches retain additions,
+# removals and unknown keys. Values remain exact Godot Variants.
+func _pack_record_fields(before: Dictionary, partial: Dictionary) -> Array:
+	if partial.is_empty() or not partial.removed.is_empty():
+		return []
+	var mask := 0
+	var values := []
+	for key in partial.changes:
+		if not key is String or not MASK_FIELDS.has(key) or not before.has(key):
+			return []
+	for i in range(MASK_FIELDS.size()):
+		var key: String = MASK_FIELDS[i]
+		if partial.changes.has(key):
+			mask |= 1 << i
+			values.append(partial.changes[key])
+	return [mask, values] if mask != 0 else []
+
+func _apply_mask_fields(before: Dictionary, patch: Array, id_field: String) -> Dictionary:
+	if patch.size() != 2 or not patch[0] is int or not patch[1] is Array:
+		return {}
+	var mask: int = patch[0]
+	var values: Array = patch[1]
+	if mask <= 0 or mask >= (1 << MASK_FIELDS.size()) or values.size() > MASK_FIELDS.size():
+		return {}
+	var result := before.duplicate()
+	var cursor := 0
+	for i in range(MASK_FIELDS.size()):
+		if (mask & (1 << i)) == 0:
+			continue
+		var key: String = MASK_FIELDS[i]
+		if key == id_field or not result.has(key) or cursor >= values.size():
+			return {}
+		result[key] = values[cursor]
+		cursor += 1
+	if cursor != values.size():
+		return {}
+	return result
+
 func _apply_record_fields(before: Dictionary, patch: Variant, id_field: String) -> Dictionary:
+	if patch is Array:
+		return _apply_mask_fields(before, patch, id_field)
 	if not patch is Dictionary or patch.size() != 2 or not patch.get("changes") is Dictionary or not patch.get("removed") is Array:
 		return {}
 	if patch.changes.size() > 4096 or patch.removed.size() > 4096 or (patch.changes.is_empty() and patch.removed.is_empty()):
@@ -812,7 +854,7 @@ func _apply_record_fields(before: Dictionary, patch: Variant, id_field: String) 
 		result[key] = patch.changes[key]
 	return result
 
-func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true) -> Dictionary:
+func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true) -> Dictionary:
 	var old := _entity_index(before, id_field)
 	var current := _entity_index(after, id_field)
 	if old.is_empty() or current.is_empty():
@@ -824,8 +866,18 @@ func _build_entity_patch(before: Variant, after: Variant, id_field: String, prop
 			upserts[id] = current.records[id]
 			if property_patches and old.records.has(id):
 				var partial := _build_record_fields(old.records[id], current.records[id], id_field)
-				if not partial.is_empty() and _encode_delta_value(partial).size() < _encode_delta_value(current.records[id]).size():
-					fields[id] = partial
+				if not partial.is_empty():
+					var selected: Variant = partial
+					var selected_size := _encode_delta_value(partial).size()
+					if compact_fields:
+						var compact := _pack_record_fields(old.records[id], partial)
+						if not compact.is_empty():
+							var compact_size := _encode_delta_value(compact).size()
+							if compact_size < selected_size:
+								selected = compact
+								selected_size = compact_size
+					if selected_size < _encode_delta_value(current.records[id]).size():
+						fields[id] = selected
 	var patch := {"upserts": upserts}
 	# An explicit order is needed only for additions, removals or reordering.
 	if not _delta_value_equal(old.order, current.order):

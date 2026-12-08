@@ -81,6 +81,7 @@ func run() -> void:
 	await entity_delta_checks()
 	await delta_build_optimization_checks()
 	await property_delta_checks()
+	await mask_delta_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -747,6 +748,8 @@ func entity_delta_checks() -> void:
 		check(states.size() == 2 and states.back() == next, "live ENet delivers exact entity delta state")
 		if host.has_method("_build_record_fields"):
 			check(delta.entities.infected.get("fields", {}).size() == 2 and var_to_bytes(client._snapshot_received_state) == var_to_bytes(next), "live property delta reconstructs exact private baseline")
+			if host.has_method("_pack_record_fields"):
+				check(delta.entities.infected.fields[next.infected[11].id] is Array and delta.entities.infected.fields[next.infected[50].id] is Array, "live ENet update uses numeric masks for both changed entities")
 		check(incremental_bytes > 0 and incremental_bytes < legacy_bytes * 0.1 and full_bytes > incremental_bytes, "two changed infected use less than ten percent of V7 update bytes")
 		next.revision = 3
 		next.infected = reordered
@@ -906,6 +909,63 @@ func property_delta_checks() -> void:
 	var exact_after := {"id": id, "health": 1.0, "offset": 0.0}
 	var partial: Dictionary = host._build_record_fields(exact_before, exact_after, "id")
 	check(var_to_bytes(host._apply_record_fields(exact_before, partial, "id")) == var_to_bytes(exact_after), "property changes preserve integer float distinctions and signed zero")
+	host.queue_free()
+	await process_frame
+
+func mask_delta_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_pack_record_fields"):
+		check(false, "numeric property mask API exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"infected": [], "revision": 1}
+	for i in range(180):
+		before.infected.append(_pose_fixture("mask_%03d" % i, float(i), true))
+	var after := before.duplicate(true)
+	after.revision = 2
+	for record in after.infected:
+		record.position.x += 0.15
+		record.frame = 1
+		record.health -= 1
+	var generic: Dictionary = host._build_snapshot_delta(before, after, true, false)
+	var compact: Dictionary = host._build_snapshot_delta(before, after)
+	var fields: Dictionary = compact.entities.infected.fields
+	var numeric_count := 0
+	for id in fields:
+		if fields[id] is Array:
+			numeric_count += 1
+	check(numeric_count == 180, "frequent property changes use numeric masks for all moving infected")
+	var rebuilt: Dictionary = host._apply_entity_patch(before.infected, compact.entities.infected, "id")
+	check(var_to_bytes(rebuilt.get("value")) == var_to_bytes(after.infected), "numeric masks preserve exact entity values and order")
+	var generic_packet := {"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": generic.changes, "removed": generic.removed, "entities": generic.entities}
+	var compact_packet := {"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": compact.changes, "removed": compact.removed, "entities": compact.entities}
+	var old_raw := var_to_bytes(generic_packet)
+	var new_raw := var_to_bytes(compact_packet)
+	var old_wire: PackedByteArray = host._pack_snapshot_bytes(old_raw)
+	var new_wire: PackedByteArray = host._pack_snapshot_bytes(new_raw)
+	check(new_raw.size() < old_raw.size(), "numeric property masks reduce raw serialization bytes")
+	print("MASK_DELTA_BYTES ", JSON.stringify({"entities": 180, "v23_raw": old_raw.size(), "v24_raw": new_raw.size(), "v23_wire": old_wire.size(), "v24_wire": new_wire.size()}))
+	var base: Dictionary = before.infected[0]
+	var changed: Dictionary = base.duplicate(true)
+	changed.position.x += 0.25
+	changed.frame = 2
+	var partial: Dictionary = host._build_record_fields(base, changed, "id")
+	var mask: Array = host._pack_record_fields(base, partial)
+	check(mask[0] == ((1 << host.MASK_FIELDS.find("position")) | (1 << host.MASK_FIELDS.find("frame"))) and mask[1] == [changed.position, changed.frame], "bit positions determine canonical value order")
+	changed["extension"] = [1, 2]
+	check(host._pack_record_fields(base, host._build_record_fields(base, changed, "id")).is_empty(), "unknown property addition retains generic format")
+	changed = base.duplicate(true)
+	changed.erase("status")
+	check(host._pack_record_fields(base, host._build_record_fields(base, changed, "id")).is_empty(), "property removal retains generic format")
+	var absent := {"id": "absent"}
+	var position_bit: int = 1 << int(host.MASK_FIELDS.find("position"))
+	for invalid in [[0, []], [-1, []], [1 << host.MASK_FIELDS.size(), [1]], [position_bit, []], [position_bit, [Vector3.ZERO, 1]], [float(position_bit), [Vector3.ZERO]], [position_bit, "bad"]]:
+		check(host._apply_record_fields(base, invalid, "id").is_empty(), "malformed numeric mask rejected")
+	check(host._apply_record_fields(absent, [position_bit, [Vector3.ZERO]], "id").is_empty(), "numeric mask cannot add absent field")
+	check(host._apply_record_fields(base, [position_bit, [Vector3.ZERO]], "position").is_empty(), "numeric mask cannot modify identity")
+	check(base == before.infected[0] and base.health != after.infected[0].health, "mask reconstruction preserves previous state")
 	host.queue_free()
 	await process_frame
 
