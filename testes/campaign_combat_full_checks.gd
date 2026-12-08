@@ -1068,7 +1068,10 @@ func impact_fx_checks() -> void:
 	check(game.combat.is_processing() and game.combat.melee_pose_owned, "expired burst keeps processing only for held melee pose")
 	game.paused = false
 	game.combat.tick(0.2)
-	check(not game.combat.is_processing() and not game.combat.melee_pose_owned, "completed pose disables idle presentation processing")
+	check(not game.combat.melee_pose_owned, "completed pose releases melee presentation")
+	game.combat.get_node("CombatAudio").stop()
+	game.combat._process(0.01)
+	check(not game.combat.is_processing(), "completed pose and stopped audio disable idle presentation processing")
 	game.combat.reset()
 	game.session.stamina = 100
 	victim.position = Vector3(8, 0, 0)
@@ -1173,7 +1176,10 @@ func impact_fx_checks() -> void:
 	check(is_instance_valid(trail) and not trail.visible, "miss trail expires even during pause")
 	game.paused = false
 	game.combat.tick(0.12)
-	check(not game.combat.is_processing(), "presentation processing stops after trail and recoil expire")
+	check(not is_instance_valid(game.combat.firearm_pose_sprite), "recoil expires independently of shot audio")
+	game.combat.get_node("CombatAudio").stop()
+	game.combat._process(0.01)
+	check(not game.combat.is_processing(), "presentation processing stops after trail recoil and audio expire")
 	game.combat.shoot()
 	check(is_instance_valid(trail) and not trail.visible and game.combat.magazine == 3, "cooldown rejection cannot display another trail")
 	game.combat.tick(0.4)
@@ -1380,7 +1386,51 @@ func sound_checks() -> void:
 	game.combat.shoot()
 	check(not sound_is("firearm_shot") and game.combat.magazine == 4, "replica does not generate authoritative shot audio")
 	game.authoritative = true
+	await audio_lifecycle_checks()
 	await melee_pose_checks()
+
+func audio_lifecycle_checks() -> void:
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.player.aim_at(Vector3.RIGHT)
+	game.combat.push()
+	var voice = game.combat.get_node_or_null("CombatAudio")
+	check(sound_is("melee_miss") and not burst_visible() and game.combat.is_processing(), "audio-only miss activates presentation lifecycle")
+	game.paused = true
+	game.combat._process(2.0)
+	check(sound_is("melee_miss") and voice.playing, "accelerated presentation delta cannot cut actual playback")
+	for i in range(30):
+		OS.delay_msec(30)
+		await process_frame
+		if voice.stream == null:
+			break
+	check(voice.stream == null and not voice.playing and not game.combat.is_processing(), "natural audio completion releases stream and idle processing during pause")
+	game.paused = false
+	game.combat.reset()
+	game.combat.magazine = 0
+	game.session.inventory.ammo = 4
+	game.combat.reload()
+	game.combat.tick(3.0)
+	check(sound_is("reload_click") and voice == game.combat.get_node_or_null("CombatAudio") and game.combat.is_processing(), "audio-only reload completion reuses voice and keeps lifecycle active")
+	game.authoritative = false
+	await frames(3)
+	check(voice.stream == null and not voice.playing and not game.combat.is_processing(), "authority loss clears audio-only completion without manual process")
+	check(game.combat.magazine == 4 and game.session.inventory.ammo == 0, "audio cleanup preserves completed ammo transfer")
+	game.authoritative = true
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.push()
+	game.player.active = false
+	await frames(3)
+	check(voice.stream == null and not voice.playing and not game.combat.is_processing(), "inactive owner stops audio-only miss without simulation tick")
+	game.player.active = true
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.push()
+	check(sound_is("melee_miss") and voice == game.combat.get_node_or_null("CombatAudio"), "cleaned audio voice remains reusable")
+	game.combat.interrupt()
+	check(voice.stream == null and not game.combat.is_processing(), "interrupt immediately clears audio-only processing")
+	game.combat.reset()
 
 func melee_pose_checks() -> void:
 	for actor in game.get_node("Actors").get_children():

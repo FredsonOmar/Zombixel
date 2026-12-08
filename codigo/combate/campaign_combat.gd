@@ -77,6 +77,7 @@ func _play_cue(voice: AudioStreamPlayer3D, node_name: String, stream: AudioStrea
 	voice.stream = stream
 	voice.global_position = point
 	voice.play()
+	set_process(true)
 	return voice
 
 func _play_sound(stream: AudioStream, point: Vector3) -> void:
@@ -86,6 +87,16 @@ func _clear_voice(voice: AudioStreamPlayer3D) -> void:
 	if is_instance_valid(voice):
 		voice.stop()
 		voice.stream = null
+	_refresh_presentation_processing()
+
+func _voice_has_stream(voice: AudioStreamPlayer3D) -> bool:
+	return is_instance_valid(voice) and voice.stream != null
+
+func _prune_finished_audio() -> void:
+	# Use actual playback state, not the paused or accelerated simulation clock.
+	for voice in [combat_audio, contact_audio, handling_audio]:
+		if _voice_has_stream(voice) and not voice.playing:
+			_clear_voice(voice)
 
 func _stop_sound() -> void:
 	_clear_voice(combat_audio)
@@ -132,7 +143,8 @@ func _show_impact(point: Vector3, color: Color, size_value: float, duration: flo
 	set_process(true)
 
 func _refresh_presentation_processing() -> void:
-	set_process(impact_fx_remaining > 0.0 or shot_trail_remaining > 0.0 or is_instance_valid(firearm_pose_sprite) or melee_pose_owned)
+	var audio_pending: bool = _voice_has_stream(combat_audio) or _voice_has_stream(contact_audio) or _voice_has_stream(handling_audio)
+	set_process(impact_fx_remaining > 0.0 or shot_trail_remaining > 0.0 or is_instance_valid(firearm_pose_sprite) or melee_pose_owned or audio_pending)
 
 func _hide_impact() -> void:
 	impact_fx_remaining = 0.0
@@ -220,6 +232,9 @@ func _process(delta: float) -> void:
 	if not is_instance_valid(world.player) or not world.player.active:
 		_release_melee_pose()
 		_release_firearm_pose()
+		_stop_sound()
+	else:
+		_prune_finished_audio()
 	# Presentation expires even if the owner dies or the simulation pauses.
 	impact_fx_remaining = maxf(0.0, impact_fx_remaining - delta)
 	if impact_fx_remaining <= 0.0 or not is_instance_valid(impact_fx):
