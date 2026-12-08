@@ -550,3 +550,39 @@ controlador e jogo humano. A reconexão automática da frente
 paralela não é requisito já aprovado na base; validar opt-in,
 cancelamento, exaustão, identidade e retomada da cena na
 revisão que efetivamente incorpora a mudança.
+
+
+## Roteiro de revisão de acontecimentos (TASK-024)
+
+**Estado: proposto; nenhum evento ou campanha foi executado
+na V14.** Registrar revisão, semente, configuração de eventos,
+origem do sorteio, relógio, identidade do ator e estado anterior.
+Distinguir eventos emergentes em modo normal de fixtures com
+taxa, rolagem ou prazo configurados explicitamente.
+
+| ID | Cenário | Evidência esperada | Contrato de referência |
+|---|---|---|---|
+| EVT-01 | Viajar com configuração padrão e com sorteio controlado | Padrão sem sorteios; elegibilidade somente em viagem | `ally_travel_model_checks.gd`, `ally_travel_solo_checks.gd` |
+| EVT-02 | Criar evento pendente em local livre e bloqueado | Prazo começa após perigo físico válido; sem spawn inválido | `ally_travel_model_checks.gd`, `ally_travel_rescue_checks.gd` |
+| EVT-03 | Receber pista, aproximar e resolver cerco ou sequestro | Pista aproximada, condições de resgate e retorno físico coerentes | `ally_travel_rescue_checks.gd`, `ally_travel_hud_checks.gd` |
+| EVT-04 | Pausar, salvar, recarregar e deixar prazo expirar | ID e estado persistem; prazo respeita pausa; morte não revertida | `ally_travel_model_checks.gd`, `ally_travel_rescue_checks.gd` |
+| EVT-05 | Simular eventos simultâneos e pedidos de outro responsável | Isolar guardas e eventos; rejeitar ação sem autoridade | `ally_travel_coop_checks.gd`; teste adicional da frente de aliados |
+| EVT-06 | Obter cura, consumir e continuar; perder último sobrevivente recuperável | Tratamento não encerra por vitória; fim e reinício explícitos | `campaign_state_checks.gd`, `campaign_authority_lifecycle_checks.gd` |
+| EVT-07 | Comparar campanhas com mesma semente e decisões diferentes | Repetição de layout sem exigir repetição de resultados; preservar saves | `world_layout_checks.gd`, `campaign_checkpoint_checks.gd` |
+| EVT-08 | Registrar objetivos espontâneos em três expedições | Medir variedade, escolhas, interrupções e consequências; sem forçar missão | Ensaio humano novo |
+
+### Registro e aceite de eventos
+
+Registrar tempo elegível de viagem, rolagens quando controladas,
+ID do evento, tipo, posição aproximada disponível ao jogador,
+posição técnica, prazo, guardas, resultado, motivo de recusa e
+consequência persistente. Medir frequência por tempo elegível,
+não por tempo total de sessão. Na configuração zero, não
+interpretar ausência de sorteio como falha.
+
+Para rejogabilidade, registrar objetivos escolhidos pelo jogador,
+rotas, mudanças de plano, perdas, recursos e recuperação.
+Comparar diversidade sem inventar taxa ideal de sucesso. A
+eventual ativação de eventos raros exige avaliação da
+viabilidade do resgate, concorrência, feedback e balanceamento
+na versão integrada, não somente aprovação de fixtures.

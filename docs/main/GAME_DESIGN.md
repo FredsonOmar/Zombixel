@@ -1653,3 +1653,141 @@ Fontes: [rede](../../codigo/sistema/campaign_network.gd),
 [coop jogável](../../testes/campaign_coop_runtime_checks.gd),
 [ciclo de autoridade](../../testes/campaign_authority_lifecycle_checks.gd).
 Ver [roteiro de revisão multiplayer](CHECKLIST.md#roteiro-de-revisão-multiplayer-task-024).
+
+
+## Eventos dinâmicos, objetivos emergentes e rejogabilidade (TASK-024, rodada 14)
+
+Direção proposta: a história de uma campanha deve surgir das decisões,
+do mundo e das consequências persistentes. Eventos especiais podem
+variar a experiência, mas não devem substituir a exploração com uma
+lista obrigatória de tarefas. Referência funcional: revisão
+`5d41b19`. Não há aprovação de um diretor global de eventos nesta rodada.
+
+### Acontecimentos existentes e disponibilidade
+
+| Acontecimento | Origem | Consequência persistente ou funcional |
+|---|---|---|
+| Descoberta de rota ou edifício | Movimento real do sobrevivente | Conhecimento com mapa e progressão física individual |
+| Renovação de recipiente | Relógio, semente, ID e ciclo | Novo saldo pessoal; oportunidade de retorno |
+| Investigação de ruído | Ação e percepção dos infectados | Mudança de comportamento, posição e risco local |
+| Queda e recuperação | Saúde e estado de sobrevivente | Ajuda, perda de carga, retorno ou espera |
+| Infecção e tratamento | Exposição, tempo e consumo de cura | Infecção, imunidade ou morte definitiva |
+| Transferência de abrigo | Decisão da equipe e validações físicas | Novo local ativo; investimento anterior preservado |
+| Perigo de aliado em viagem | Sorteio explicitamente habilitado | Evento persistente de cerco ou sequestro |
+
+Os seis primeiros decorrem de contratos de gameplay descritos nas
+rodadas anteriores, respeitando seus requisitos. O último possui
+modelo e runtime de resgate, porém não é um acontecimento aleatório
+habilitado por padrão. Não contar fixtures de resgate como frequência
+real de eventos da campanha.
+
+### Ciclo de vida do evento de aliado
+
+Na configuração inicial, enabled é falso e rate_per_second é zero.
+Somente aliados em viagem para abrigo ou retorno, sem evento
+pendente, são elegíveis ao sorteio quando configurado. A rotina
+resolve chegadas físicas antes do sorteio. Aliados esperando ou
+seguindo o responsável não recebem esse sorteio.
+
+A probabilidade condicional por passo é
+p = 1 - exp(-rate_per_second × delta), com delta em segundos
+diretos da rotina. Uma segunda rolagem válida divide os tipos
+trapped e kidnapped em duas metades nominais. Para taxa constante
+r e tempo total elegível t, a probabilidade de pelo menos um
+sorteio seria 1 - exp(-r × t), sob amostras independentes e
+ausência de outras mudanças de elegibilidade. A taxa inicial zero
+implica probabilidade zero. Não definir taxa recomendada sem
+avaliar duração real das viagens e viabilidade de resgate.
+
+| Etapa | Contrato existente |
+|---|---|
+| Elegibilidade | Viagem em andamento, configuração ativa e taxa positiva |
+| Pendente | ID único e tipo; ainda não iniciou prazo do resgate |
+| Ativação | Posição real, guardas válidos e pista aproximada dentro do limite |
+| Perigo ativo | Estado, prazo restante e guardas persistentes |
+| Resgate | Responsável autorizado, abrigo ativo, proximidade e verificação física |
+| Expiração | Morte do aliado; não reabrir evento por ordem atrasada |
+
+A configuração de referência usa 120 segundos para cada tipo
+de perigo e raio aproximado máximo de 30 m. O runtime tenta
+posições de guardas livres com suporte físico, linha livre e
+separação; procura até dois guardas, podendo criar apenas um
+se houver posição válida. O limite de quatro guardas no modelo
+é de validação, não meta de dificuldade. Sem posição válida,
+o evento permanece pendente; não iniciar contagem regressiva
+para um perigo que não foi materializado.
+
+Resgate exige aproximação de até 2,5 m e linha livre ao aliado.
+Guardas ativos que detectem o responsável impedem resgate.
+Cerco por infectados exige eliminar os guardas; sequestro admite
+resgate furtivo agachado quando as demais condições forem
+satisfeitas. A conclusão manda o aliado seguir fisicamente ao
+abrigo ativo, não para o grupo por teleporte. O relógio de
+perigo usa segundos da atualização do runtime, não minutos
+do relógio de campanha; não aplicar automaticamente o fator
+de aceleração do sono. O runtime respeita a pausa comum.
+
+### Estrutura candidata para novos acontecimentos
+
+| Classe candidata | Gatilho observável | Escolha do jogador | Requisito antes de implementar |
+|---|---|---|---|
+| Oportunidade de suprimento | Informação pessoal envelhecida ou nova oferta | Retornar ou buscar outra rota | Não criar conhecimento remoto automático |
+| Ameaça local crescente | Movimento e concentração de infectados | Evitar, defender ou mudar plano | População e percepção verificáveis; sem horda inventada |
+| Alteração ambiental | Condição simulada que muda passagem | Esperar, contornar ou abandonar percurso | Água e navegação concordam na revisão integrada |
+| Pedido de ajuda | Estado real de sobrevivente ou aliado | Intervir, adiar ou preservar o grupo | Prazo viável, autoridade e consequência explícita |
+| Descoberta ambiental | Lugar, vestígio ou objeto coerente | Investigar ou prosseguir | Não impor nova história canônica nem prêmio gratuito |
+
+Estas classes não são missões implementadas, nem uma lista
+de eventos aprovada. Preferir acontecimentos que decorram
+de estados reais antes de acrescentar sorteio independente.
+Um evento futuro precisa especificar elegibilidade, frequência,
+local possível, aviso, ações permitidas, resolução, falha,
+concorrência, persistência e limpeza. Não iniciar prazo
+invisível, gerar ameaças em local impossível ou repetir
+recompensa após recarga. Identidade de evento é distinta
+da identidade dos atores e de cada guarda associado.
+
+### Objetivos e encerramento
+
+Encontrar a cura é um objetivo de sobrevivência, não vitória
+automática. O consumo resolve infecção conforme regra médica;
+não encerra o mundo. Sobreviventes escolhem próximos objetivos:
+exploração, abastecimento, abrigo, recuperação de aliados e
+manutenção. Não impor campanha com capítulos, marcador universal
+ou missão diária apenas para prolongar tempo de jogo.
+
+Na avaliação de fim da campanha da base, ausência de sobreviventes
+ativos e ausência de estado caído recuperável encerram a campanha,
+após as tentativas de retorno do ciclo de vida. Um sobrevivente
+aguardando retorno bloqueado não mantém indefinidamente a sessão
+sem alguém ativo. Morte definitiva não é revertida por checkpoint
+anterior durante a campanha em andamento. Nova campanha explícita
+reinicia o ciclo; não tratar um evento perdido como motivo para
+reset automático ou para oferecer recursos de compensação.
+
+### Rejogabilidade e integração
+
+Distinguir variação de semente (geografia e oferta), variação de
+trajetória (decisões e recursos) e variação de eventos configurados
+(risco emergente). Medir diversidade de resultados, não somente
+quantidade de eventos. O mesmo local pode gerar experiências
+distintas por condições, recursos, grupo e escolhas, sem exigir
+mais conteúdo aleatório.
+
+A frente `multi-ia/aliados-npc` foi observada em `752ab58`,
+com isolamento de identidade de guardas em resgates simultâneos.
+A frente `multi-ia/campanha-checkpoints` foi observada em
+`be39ae5`, com nomeação, arquivamento e proteção de gerações
+salvas. Essas alterações são referências paralelas, não
+evidência de integração neste worktree. Rever concorrência
+de eventos, arquivamento e nova campanha na revisão composta.
+
+Fontes: [modelo de aliados](../../codigo/sistema/ally_travel_state.gd),
+[runtime de aliados](../../codigo/sistema/ally_travel_runtime.gd),
+[estado da campanha](../../codigo/sistema/campaign_state.gd),
+[controlador](../../codigo/sistema/expedition_campaign.gd),
+[progressão](../../codigo/sistema/full_session.gd),
+[geração](../../codigo/mundo/world_layout.gd),
+[modelo de eventos](../../testes/ally_travel_model_checks.gd),
+[resgate físico](../../testes/ally_travel_rescue_checks.gd).
+Ver [roteiro de acontecimentos](CHECKLIST.md#roteiro-de-revisão-de-acontecimentos-task-024).
