@@ -41,7 +41,9 @@ var pivot_handoff_index := -1
 var pivot_handoff_world := Vector3.ZERO
 var pivot_handoff_time := 0.0
 const PIVOT_HANDOFF_TIME := 0.12
-const IDLE_TURN_STEP_TIME := 0.20
+# Four 45-degree steps must finish within the 30-tick aiming settle
+# window used by the live campaign's directional movement validation.
+const IDLE_TURN_STEP_TIME := 0.11
 const THIGH_LENGTH := 0.24
 const SHIN_LENGTH := 0.22
 const SOLE_DEPTH := 0.0725
@@ -452,8 +454,9 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 			knee += step_lift*(0.28 if crouched else 0.65)
 		# Keep the authored gait separate from the terrain solution so IK never
 		# feeds its previous correction back into the next animation sample.
-		gait_hips[i] = lerpf(gait_hips[i],hip,blend)
-		gait_knees[i] = lerpf(gait_knees[i],knee,blend)
+		var leg_blend := maxf(blend,1.0-exp(-maxf(delta,0.0)*30.0)) if idle_turn_active else blend
+		gait_hips[i] = lerpf(gait_hips[i],hip,leg_blend)
+		gait_knees[i] = lerpf(gait_knees[i],knee,leg_blend)
 		thighs[i].rotation = Vector3(gait_hips[i],0,0)
 		shins[i].rotation = Vector3(gait_knees[i],0,0)
 		feet[i].rotation = Vector3(-gait_hips[i]-gait_knees[i],0,0)
