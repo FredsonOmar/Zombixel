@@ -106,6 +106,7 @@ func run() -> void:
 	await critical_multi_threat_checks()
 	await critical_interleaved_threat_checks()
 	await critical_shifted_threat_checks()
+	await critical_threat_direction_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -2707,6 +2708,71 @@ func critical_shifted_threat_checks() -> void:
 	print("CRITICAL_SHIFT_RECOVERY ", JSON.stringify({"visits": measured, "edge_visits": edge_visits}))
 	host._teardown()
 	check(host.get_snapshot_critical_stats().threat_shift_probes == 0 and host.get_snapshot_critical_stats().threat_shift_hits == 0, "teardown resets shift telemetry")
+	host.queue_free()
+	await process_frame
+
+func critical_threat_direction_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0})
+	before.infected[500].position = Vector3(5, 0, 0)
+	before.infected[511].position = Vector3(5, 0, 0)
+	var cache := {}
+	host._critical_entities(before, before, cache)
+	var current := before.duplicate(true)
+	current.infected[500].health = 5.0
+	host._snapshot_critical_threat[21] = [{"id": "500", "slot": 500, "at": Time.get_ticks_msec(), "remaining": 3, "score": 2}]
+	var slot := 500
+	var measured := []
+	var scores := []
+	var bounded := true
+	for offset in [1, 1, 1, 1, -1, -1, -1, -1, 0]:
+		var next: int = slot + offset
+		var actor: Dictionary = current.infected[slot]
+		current.infected[slot] = current.infected[next]
+		current.infected[next] = actor
+		slot = next
+		host._snapshot_critical_strategy[21] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+		var job: Dictionary = host._new_critical_job(before, current.duplicate(true))
+		job.peer_id = 21
+		var visits := 0
+		while not job.done:
+			var used: int = host._critical_step(job, cache, 1)
+			bounded = bounded and used <= 1
+			visits += used
+		bounded = bounded and job.critical
+		measured.append(visits)
+		scores.append(host._snapshot_critical_threat[21][0].get("direction", 0))
+	check(bounded, "direction learning preserves one-row slices and combat classification")
+	check(measured == [4, 3, 3, 3, 4, 4, 4, 3, 2], "recurrent direction accelerates local search and reversal adapts")
+	check(scores == [1, 2, 3, 3, 2, 1, 0, -1, -1], "bounded direction survives critical reinforcement and stationary observation")
+	# A different recipient starts with the original search order.
+	host._snapshot_critical_threat[22] = [{"id": "500", "slot": 500, "at": Time.get_ticks_msec(), "remaining": 3, "score": 1}]
+	var shifted := before.duplicate(true)
+	var actor: Dictionary = shifted.infected[500]
+	shifted.infected[500] = shifted.infected[502]
+	shifted.infected[502] = actor
+	actor.health = 5.0
+	host._snapshot_critical_threat[21][0].direction = 3
+	for id in [21, 22]:
+		host._snapshot_critical_strategy[id] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+		var job: Dictionary = host._new_critical_job(before, shifted)
+		job.peer_id = id
+		var visits := 0
+		while not job.done:
+			visits += host._critical_step(job, cache, 1)
+		check(job.critical and visits == (5 if id == 21 else 6), "learned direction prioritizes two-slot displacement independently per recipient")
+	# An expired hint cannot transfer direction into a new history entry.
+	var learning: Dictionary = host._new_critical_job(before, before)
+	learning.peer_id = 21
+	learning.near_first = true
+	host._snapshot_critical_threat[21][0].at = Time.get_ticks_msec() - 3000
+	host._remember_critical_threat(learning, before.infected[500], 500)
+	check(host._snapshot_critical_threat[21][0].get("direction", 0) == 0, "expired direction resets when identity is learned again")
+	print("CRITICAL_THREAT_DIRECTION ", JSON.stringify({"visits": measured, "scores": scores}))
+	host._teardown()
 	host.queue_free()
 	await process_frame
 
