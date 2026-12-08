@@ -9,6 +9,7 @@ const CHECKPOINT_HISTORY_LIMIT := 3
 const AUTOSAVE_INTERVAL := 120.0
 const AUTOSAVE_UNSAFE_RECHECK := 5.0
 const AUTOSAVE_RETRY_INTERVAL := 30.0
+const STARTUP_SKIP_META := "zombixel_skip_resume_once"
 ## Integrated presentation of the host-owned campaign. Legacy scenes stay unchanged.
 var seed_override: int = 0
 var automatic_persistence: bool = true
@@ -59,6 +60,10 @@ var credentials_path: String = "user://private/campaign_client_credentials_v1.js
 var remote_panels: Dictionary = {}
 var taken_weapons: Dictionary = {}
 var load_dialog: FileDialog
+var resume_dialog: ConfirmationDialog
+var resume_directory: String = "user://"
+var _startup_resume_path: String = ""
+var _startup_choice_pending: bool = false
 var _close_checkpoint_saved: bool = false
 var _autosave_remaining: float = AUTOSAVE_INTERVAL
 var _autosave_terminal_saved: bool = false
@@ -152,6 +157,10 @@ func _ready() -> void:
 		_show_notice("Não foi possível ler credenciais privadas: " + error_string(credentials_error))
 	get_tree().auto_accept_quit = false
 	_refresh_world_labels()
+	var skip_resume: bool = get_tree().has_meta(STARTUP_SKIP_META)
+	if skip_resume: get_tree().remove_meta(STARTUP_SKIP_META)
+	if not skip_resume and automatic_persistence and not _developer_mode:
+		_offer_startup_resume()
 
 func local_record() -> Dictionary:
 	return campaign.players[local_identity]
@@ -161,6 +170,7 @@ func is_developer_mode() -> bool:
 
 ## A detached sandbox: test unlocks never mutate or save the normal campaign.
 func set_developer_mode(enabled: bool) -> bool:
+	if _startup_choice_pending: return false
 	if enabled == _developer_mode: return true
 	if not authoritative or network.active:
 		_show_notice("DEV disponível apenas em solo; encerre a conexão primeiro.")
@@ -357,7 +367,7 @@ func _spawn_survivors() -> void:
 
 func simulation_paused() -> bool:
 	# Skill consultation is a host-owned pause. Inventory/map never stop the world.
-	if paused or skills_open or remote_panels.values().has("skills") or not authoritative: return true
+	if _startup_choice_pending or paused or skills_open or remote_panels.values().has("skills") or not authoritative: return true
 	# Initial offline solo is connected too; only an explicitly vacated campaign
 	# sleeps. Actor contexts consult this same gate before physics/combat/AI.
 	for record: Dictionary in campaign.players.values():
@@ -479,7 +489,7 @@ func sync_actor(identity: String) -> void:
 		actor.sprite.rotation.z = PI / 2
 
 func _unhandled_input(event: InputEvent) -> void:
-	if campaign == null:
+	if campaign == null or _startup_choice_pending:
 		return
 	if event is InputEventMouseMotion:
 		var ray_from: Vector3 = camera.project_ray_origin(event.position)
@@ -545,13 +555,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				if campaign.ended and not network.active:
 					if pending_checkpoint == "new":
 						if _prepare_new_campaign():
+							get_tree().set_meta(STARTUP_SKIP_META, true)
 							var error: Error = get_tree().reload_current_scene()
-							if error != OK: _show_notice("Falha ao iniciar campanha: " + error_string(error))
+							if error != OK:
+								get_tree().remove_meta(STARTUP_SKIP_META)
+								_show_notice("Falha ao iniciar campanha: " + error_string(error))
 					else:
 						pending_checkpoint = "new"
 						_show_notice("[N] de novo inicia OUTRA campanha; esta permanece no checkpoint.")
 
 func command(payload: Dictionary) -> void:
+	if _startup_choice_pending: return
 	if authoritative:
 		_apply_command(local_identity, payload)
 	elif network.active:
@@ -1385,6 +1399,7 @@ func _show_notice(text: String) -> void:
 		hud._show_notice(text)
 
 func host_private(port: int, code: String) -> void:
+	if _startup_choice_pending: return
 	if _developer_mode:
 		_show_notice("Volte ao modo normal com F2 antes de hospedar.")
 		return
@@ -1394,6 +1409,7 @@ func host_private(port: int, code: String) -> void:
 	_show_notice("Sessão privada aberta; copie o convite. Máximo 8 no total." if error == OK else "Erro ao hospedar: " + error_string(error))
 
 func join_private(address: String, port: int, code: String) -> void:
+	if _startup_choice_pending: return
 	if _developer_mode:
 		_show_notice("Volte ao modo normal com F2 antes de entrar na rede.")
 		return
@@ -1615,6 +1631,55 @@ func _session_closed(reason: String) -> void:
 	_close_checkpoint_saved = false
 	_show_notice(reason + " • sessão encerrada, sem migração." + (" Falha ao salvar: " + error_string(save_error) if save_error != OK else ""))
 
+## Discover only primary campaign filenames, including legacy timestamp-only
+## saves. Do not parse every large checkpoint or select backup/history files.
+func _latest_campaign_path(directory_path: String) -> String:
+	var directory := DirAccess.open(directory_path)
+	if directory == null: return ""
+	var latest := ""
+	var newest: int = -1
+	for name_: String in directory.get_files():
+		if not name_.begins_with("campaign_") or not name_.ends_with("_v3.json"): continue
+		if _is_checkpoint_recovery(name_): continue
+		var path: String = directory_path.path_join(name_)
+		var modified: int = FileAccess.get_modified_time(path)
+		if modified > newest or (modified == newest and path > latest):
+			latest = path
+			newest = modified
+	return latest
+
+func _offer_startup_resume() -> void:
+	_startup_resume_path = _latest_campaign_path(resume_directory)
+	if _startup_resume_path.is_empty(): return
+	_startup_choice_pending = true
+	resume_dialog = ConfirmationDialog.new()
+	resume_dialog.title = "Continuar campanha"
+	resume_dialog.dialog_text = "Existe uma campanha salva neste dispositivo.\nDeseja retomar o último checkpoint ou iniciar outra campanha?\nOs saves anteriores serão preservados."
+	resume_dialog.ok_button_text = "Continuar"
+	resume_dialog.cancel_button_text = "Nova campanha"
+	resume_dialog.confirmed.connect(_resume_startup_campaign)
+	resume_dialog.canceled.connect(_decline_startup_resume)
+	hud.add_child(resume_dialog)
+	resume_dialog.popup_centered(Vector2i(465, 180))
+
+func _resume_startup_campaign() -> void:
+	if not _startup_choice_pending: return
+	var path: String = _startup_resume_path
+	_startup_choice_pending = false
+	_startup_resume_path = ""
+	var error: Error = _load_selected(path)
+	if error != OK:
+		_startup_resume_path = path
+		_startup_choice_pending = true
+		resume_dialog.dialog_text = "Não foi possível retomar: " + error_string(error) + ".\nTente novamente ou escolha Nova campanha.\nOs arquivos anteriores permanecem disponíveis em F9."
+		resume_dialog.popup_centered.call_deferred(Vector2i(465, 180))
+
+func _decline_startup_resume() -> void:
+	if not _startup_choice_pending: return
+	_startup_choice_pending = false
+	_startup_resume_path = ""
+	_show_notice("Nova campanha iniciada. Saves anteriores disponíveis em F9.")
+
 ## Independent runs must never share a target even if created in the same second.
 func _new_checkpoint_path(identity: String) -> String:
 	return "user://campaign_%s_%s_v3.json" % [Time.get_datetime_string_from_system().replace(":", "-"), identity]
@@ -1644,7 +1709,7 @@ func _autosave_safe() -> bool:
 	return true
 
 func _tick_autosave(delta: float) -> void:
-	if not automatic_persistence or _developer_mode or not authoritative or campaign == null: return
+	if _startup_choice_pending or not automatic_persistence or _developer_mode or not authoritative or campaign == null: return
 	if not is_finite(delta) or delta <= 0.0: return
 	if campaign.ended:
 		if _autosave_terminal_saved: return
@@ -1663,7 +1728,7 @@ func _tick_autosave(delta: float) -> void:
 
 func save_campaign(path: String) -> Error:
 	_checkpoint_history_error = OK
-	if _developer_mode: return ERR_UNAUTHORIZED
+	if _startup_choice_pending or _developer_mode: return ERR_UNAUTHORIZED
 	if not authoritative: return ERR_UNAUTHORIZED
 	var magazines: Dictionary = {}
 	for id: String in campaign.players:
@@ -1849,7 +1914,7 @@ func _validate_private_data(data: Variant, candidate) -> Error:
 	return OK
 
 func load_campaign(path: String) -> Error:
-	if _developer_mode: return ERR_UNAUTHORIZED
+	if _startup_choice_pending or _developer_mode: return ERR_UNAUTHORIZED
 	if network.active or not authoritative: return ERR_UNAUTHORIZED
 	if campaign.ended or session.permadead: return ERR_UNAUTHORIZED
 	var candidate = load("res://codigo/sistema/campaign_state.gd").new()
@@ -1957,7 +2022,7 @@ func load_campaign(path: String) -> Error:
 	_reset_ally_runtime()
 	return OK
 
-func _load_selected(path: String) -> void:
+func _load_selected(path: String) -> Error:
 	var error: Error = load_campaign(path)
 	if error == OK:
 		if _is_checkpoint_history(path):
@@ -1968,9 +2033,13 @@ func _load_selected(path: String) -> void:
 		_show_notice("Checkpoint indisponível. Use F9 e selecione .backup.json ou .history- para recuperar.")
 	else:
 		_show_notice("Não foi possível carregar: " + error_string(error))
+	return error
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if _startup_choice_pending:
+			get_tree().quit()
+			return
 		if authoritative and automatic_persistence:
 			var error: Error = save_campaign(checkpoint_path)
 			if error != OK:

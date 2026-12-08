@@ -61,12 +61,13 @@ func _credentials() -> void:
 	write_json(path, fixture)
 	var original: String = FileAccess.get_file_as_string(path)
 	var game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	game.start_in_developer_mode = true
 	game.credentials_path = path
 	game.seed_override = 812
 	game.automatic_persistence = true
 	root.add_child(game)
 	game.set_physics_process(false)
-	check(game.is_developer_mode() and game.saved_credentials.is_empty() and FileAccess.get_file_as_string(path) == original, "default developer startup never reads or writes even the explicit isolated credential fixture")
+	check(game.is_developer_mode() and game.saved_credentials.is_empty() and FileAccess.get_file_as_string(path) == original, "explicit developer startup never reads or writes even the explicit isolated credential fixture")
 	check(game.set_developer_mode(false) and game.automatic_persistence and game.saved_credentials == fixture.credentials, "returning to normal loads skipped existing reconnect endpoints before permitting persistence")
 	check(game.save_saved_credentials() == OK and JSON.parse_string(FileAccess.get_file_as_string(path)).credentials == fixture.credentials, "subsequent normal credential writes preserve every existing reconnect identity")
 	game.automatic_persistence = false
@@ -77,6 +78,7 @@ func _credentials() -> void:
 	file.store_string(broken)
 	file.close()
 	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	game.start_in_developer_mode = true
 	game.credentials_path = path
 	game.seed_override = 812
 	root.add_child(game)

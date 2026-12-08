@@ -69,6 +69,7 @@ func _run() -> void:
 		stale.store_string("{}"); stale.close()
 		check(game.load_campaign(PATH) == OK, "new envelope never mixes an obsolete separate sidecar into its generation")
 		DirAccess.remove_absolute(PATH + ".host.json")
+	await _startup_resume_lifecycle()
 	_history_lifecycle()
 	_autosave_lifecycle()
 	_observation_xp()
@@ -81,6 +82,60 @@ func _run() -> void:
 	game.free()
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
+
+func _startup_resume_lifecycle() -> void:
+	var directory := "res://output/validation/startup-resume"
+	DirAccess.make_dir_recursive_absolute(directory)
+	var path: String = directory.path_join("campaign_2026-12-07T12-00-00_fixture_v3.json")
+	var other: String = directory.path_join("unrelated.json")
+	var original_ammo: int = game.session.inventory.ammo
+	game.session.inventory.ammo = 3
+	check(game.save_campaign(path) == OK, "startup fixture writes complete primary checkpoint")
+	var original: String = FileAccess.get_file_as_string(path)
+	var identity: String = game.local_identity
+	game._write_checkpoint(other, "{}")
+	check(game._latest_campaign_path(directory) == path, "startup discovery selects primary and ignores mirrors history and unrelated JSON")
+	game.session.inventory.ammo = original_ammo
+	var reopened = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	reopened.resume_directory = directory
+	reopened.credentials_path = directory.path_join("credentials.json")
+	reopened.seed_override = 812
+	root.add_child(reopened)
+	reopened.set_physics_process(false)
+	check(not reopened.is_developer_mode() and reopened._startup_choice_pending and reopened.simulation_paused(), "normal startup offers explicit resume before simulation advances")
+	check(reopened.local_identity != identity and reopened.save_campaign(path) == ERR_UNAUTHORIZED and FileAccess.get_file_as_string(path) == original, "pending choice cannot overwrite existing campaign or silently load it")
+	reopened.resume_dialog.hide()
+	reopened._resume_startup_campaign()
+	check(not reopened._startup_choice_pending and reopened.local_identity == identity and reopened.session.inventory.ammo == 3 and reopened.checkpoint_path == path, "confirming continue restores saved identity inventory and primary path")
+	check(FileAccess.get_file_as_string(path) == original, "resume itself does not rewrite the checkpoint")
+	reopened.automatic_persistence = false
+	reopened.free()
+	await process_frame
+	var fresh = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	fresh.resume_directory = directory
+	fresh.credentials_path = directory.path_join("credentials.json")
+	fresh.seed_override = 812
+	root.add_child(fresh)
+	fresh.set_physics_process(false)
+	var fresh_identity: String = fresh.local_identity
+	fresh.resume_dialog.hide()
+	game._write_checkpoint(path, "{broken")
+	fresh._resume_startup_campaign()
+	check(fresh._startup_choice_pending and fresh.simulation_paused() and fresh.local_identity == fresh_identity, "failed startup resume keeps choice pending and fresh world frozen")
+	game._write_checkpoint(path, original)
+	await process_frame
+	fresh.resume_dialog.hide()
+	fresh._decline_startup_resume()
+	check(not fresh._startup_choice_pending and not fresh.simulation_paused() and fresh.local_identity == fresh_identity and fresh_identity != identity and fresh.checkpoint_path != path, "new campaign choice preserves an independent identity and target")
+	check(FileAccess.get_file_as_string(path) == original, "declining resume preserves previous save bytes")
+	fresh.automatic_persistence = false
+	fresh.free()
+	for archive: String in game._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
+	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX, other]:
+		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
+	check(game._latest_campaign_path(directory).is_empty(), "empty startup directory offers no saved campaign")
+	DirAccess.remove_absolute(directory)
+	await process_frame
 
 func _history_lifecycle() -> void:
 	var path := "res://output/validation/history-lifecycle.json"
