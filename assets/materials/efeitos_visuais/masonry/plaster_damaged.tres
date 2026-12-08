@@ -1,0 +1,23 @@
+[gd_resource type="ShaderMaterial" load_steps=8 format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/efeitos_visuais/weathered_masonry.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://assets/residential_quality/textures/brick_wall_006/brick_wall_006_diff_1k.jpg" id="2"]
+[ext_resource type="Texture2D" path="res://assets/residential_quality/textures/brick_wall_006/brick_wall_006_nor_gl_1k.jpg" id="3"]
+[ext_resource type="Texture2D" path="res://assets/residential_quality/textures/brick_wall_006/brick_wall_006_rough_1k.jpg" id="4"]
+[ext_resource type="Texture2D" path="res://assets/residential_quality/textures/white_plaster_02/white_plaster_02_diff_1k.jpg" id="5"]
+[ext_resource type="Texture2D" path="res://assets/residential_quality/textures/white_plaster_02/white_plaster_02_nor_gl_1k.jpg" id="6"]
+[ext_resource type="Texture2D" path="res://assets/residential_quality/textures/white_plaster_02/white_plaster_02_rough_1k.jpg" id="7"]
+
+[resource]
+resource_name = "plaster_damaged"
+shader = ExtResource("1")
+shader_parameter/base_color = ExtResource("2")
+shader_parameter/base_normal = ExtResource("3")
+shader_parameter/base_rough = ExtResource("4")
+shader_parameter/plaster_color = ExtResource("5")
+shader_parameter/plaster_normal = ExtResource("6")
+shader_parameter/plaster_rough = ExtResource("7")
+shader_parameter/plaster_amount = 1.0
+shader_parameter/plaster_damage = 0.8
+shader_parameter/ageing = 0.6
+shader_parameter/mortar_wear = 0.7
