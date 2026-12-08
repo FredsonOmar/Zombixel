@@ -17,6 +17,9 @@ uniform float wetness : hint_range(0.0, 1.0, 0.01) = 0.0;
 uniform float wet_darkening : hint_range(0.0, 0.7, 0.01) = 0.38;
 uniform float wet_patch_scale : hint_range(0.1, 2.0, 0.05) = 0.45;
 uniform float wet_roughness : hint_range(0.08, 0.5, 0.01) = 0.19;
+// 0 = sealed surface, 1 = highly absorbent soil. Controls film onset.
+uniform float wet_porosity : hint_range(0.0, 1.0, 0.01) = 0.4;
+uniform float wet_film_strength : hint_range(0.0, 1.0, 0.01) = 0.85;
 group_uniforms;
 varying vec3 world_at;
 
@@ -90,13 +93,22 @@ void fragment() {
 			+ filtered_noise(at * scale * 3.1 + vec2(6.2, 43.5), footprint * scale * 3.1) * 0.28;
 		float moisture = clamp(wetness, 0.0, 1.0);
 		// Film forms in retentive areas first and spreads as moisture increases.
-		float film = smoothstep(0.08, 0.55, moisture - (1.0 - retention) * 0.44);
+		float porosity = clamp(wet_porosity, 0.0, 1.0);
+		// Rough scan regions retain a little more moisture than smooth regions.
+		float dry_roughness = ROUGHNESS;
+		retention = mix(retention, dry_roughness, 0.15);
+		float onset = mix(0.02, 0.38, porosity);
+		float film = smoothstep(onset, onset + 0.38, moisture - (1.0 - retention) * 0.38);
+		film *= clamp(wet_film_strength, 0.0, 1.0) * mix(1.0, 0.48, porosity);
 		float soaked = moisture * mix(0.68, 1.0, retention);
-		// Wet porous surfaces absorb more light; the film smooths microrelief.
-		ALBEDO *= 1.0 - clamp(wet_darkening, 0.0, 0.7) * soaked;
-		ROUGHNESS = mix(ROUGHNESS, clamp(wet_roughness, 0.08, 0.5), film);
-		NORMAL_MAP_DEPTH *= mix(1.0, 0.38, film);
-		// Remain dielectric (METALLIC = 0). Native lights/probes supply reflections.
-		SPECULAR = mix(SPECULAR, 0.5, film);
+		// A porous substrate darkens more, but holds a less continuous glossy film.
+		ALBEDO *= 1.0 - clamp(wet_darkening, 0.0, 0.7) * soaked * mix(0.68, 1.0, porosity);
+		// Retain a portion of scanned microstructure even at full saturation.
+		float film_roughness = clamp(wet_roughness + (dry_roughness - 0.65) * 0.18 + porosity * 0.12, 0.08, 0.65);
+		ROUGHNESS = mix(dry_roughness, film_roughness, film);
+		NORMAL_MAP_DEPTH *= mix(1.0, 0.32, film);
+		// Water/air F0 is about 0.02; Godot dielectric specular uses 0.16*s*s.
+		// Use the native dielectric lobe, not metallic or emissive fake reflections.
+		SPECULAR = mix(SPECULAR, 0.35, film);
 	}
 }
