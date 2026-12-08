@@ -89,6 +89,7 @@ func run() -> void:
 	await critical_near_first_checks()
 	await critical_spatial_strategy_checks()
 	await critical_strategy_reuse_checks()
+	await critical_rotation_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1413,6 +1414,71 @@ func critical_strategy_reuse_checks() -> void:
 	print("CRITICAL_REUSE ", JSON.stringify({"v44_samples": 32, "v45_samples": stats.spatial_samples, "reused": stats.strategy_reuses}))
 	host._teardown()
 	check(host._snapshot_critical_strategy.is_empty() and host.get_snapshot_critical_stats().strategy_reuses == 0, "teardown resets spatial strategy")
+	host.queue_free()
+	await process_frame
+
+func critical_rotation_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.get_critical_scan_budget().has("turns"):
+		check(false, "rotating critical scan scheduler exists")
+		host.queue_free()
+		await process_frame
+		return
+	var large := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		large.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+	var small := {"position": Vector3.ZERO, "infected": [{"id": "small", "position": Vector3(5, 0, 0), "health": 10.0}]}
+	host._host_frame_ms = 35.0
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit()
+	for id in range(21, 28):
+		host.peers[id] = str(id)
+		var baseline := small if id == 27 else large
+		host._snapshot_baseline[id] = baseline.duplicate(true)
+		var after := baseline.duplicate(true)
+		after.infected.back().health = 5.0
+		host._queue_snapshot(id, after)
+	check(host._snapshot_critical_deferred.size() == 7, "seven recipients start queued behind exhausted budget")
+	var bounded := true
+	var serviced := []
+	for frame in range(7):
+		await process_frame
+		host._refresh_critical_budget()
+		# One slice per large recipient; the small scan needs exactly
+		# three visits, so its frame cannot also service the next turn.
+		host._critical_rows = host._critical_row_limit() - (3 if frame == 6 else 64)
+		host._drain_critical_scans()
+		var budget: Dictionary = host.get_critical_scan_budget()
+		bounded = bounded and budget.rows <= budget.limit
+		serviced.append(budget.last_turn)
+		if frame == 0:
+			check(host._snapshot_critical_jobs.has(21) and host._snapshot_critical_jobs[21].indexing, "first large recipient pauses during baseline indexing")
+			var ticket: int = host._snapshot_critical_deferred[21]
+			host._queue_snapshot(21, large.duplicate(true))
+			check(host._snapshot_critical_deferred[21] == ticket, "coalescing keeps the waiting scan ticket")
+	check(bounded, "rotating scheduler respects per-frame row limit")
+	check(serviced == [1, 2, 3, 4, 5, 6, 7], "all seven recipients receive a turn before the first repeats")
+	check(host.get_peer_snapshot_schedule(27).critical and not host._snapshot_critical_deferred.has(27), "small critical scan finishes on its first turn")
+	var retained: bool = host._snapshot_critical_deferred.size() == 6 and host._snapshot_critical_jobs.size() == 5 and not host._snapshot_critical_jobs.has(21)
+	for id in range(21, 27):
+		retained = retained and host._snapshot_critical_indexes.has(id) and host._snapshot_critical_indexes[id].infected.cursor > 0 and not host._snapshot_critical_indexes[id].infected.complete
+	check(retained, "large scans retain independent partial indexes even when a coalesced cursor is discarded")
+	var large_rows: int = host._snapshot_critical_indexes[21].infected.cursor
+	await process_frame
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit() - 64
+	host._drain_critical_scans()
+	check(host.get_critical_scan_budget().last_turn == 1 and host._snapshot_critical_indexes[21].infected.cursor > large_rows, "rotation wraps to oldest surviving scan and resumes its index")
+	host._disconnected(23)
+	check(not host._snapshot_critical_jobs.has(23) and not host._snapshot_critical_deferred.has(23), "disconnect removes only departing partial job")
+	for id in [21, 22, 24, 25, 26]:
+		finish_critical_fixture(host, id)
+	check(host._snapshot_critical_deferred.is_empty() and host._snapshot_critical_jobs.is_empty(), "all remaining rotating scans eventually complete")
+	check(not host.get_peer_snapshot_schedule(21).critical and host.get_peer_snapshot_schedule(26).critical, "rotation preserves newest-state classifications")
+	print("CRITICAL_ROTATION ", JSON.stringify({"small_turn": 7, "fifo_minimum_turn": 6 * 17 + 1, "service_order": serviced}))
+	host._teardown()
+	check(host.get_critical_scan_budget().turns == 0 and host.get_critical_scan_budget().last_turn == 0, "teardown resets rotation cursor")
 	host.queue_free()
 	await process_frame
 

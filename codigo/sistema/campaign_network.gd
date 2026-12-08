@@ -88,6 +88,7 @@ const SNAPSHOT_CRITICAL_ROWS_SLOW := 2048
 const SNAPSHOT_CRITICAL_USEC_NORMAL := 1000
 const SNAPSHOT_CRITICAL_USEC_SLOW := 500
 const SNAPSHOT_CRITICAL_SLICE_ROWS := 64
+const SNAPSHOT_CRITICAL_TURN_SLICES := 2
 const SNAPSHOT_CRITICAL_NEAR_SQUARED := 100.0
 const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
 const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
@@ -179,6 +180,8 @@ var _snapshot_critical_strategy: Dictionary = {}
 var _critical_slices := 0
 var _critical_resumes := 0
 var _critical_ticket := 0
+var _critical_last_turn := 0
+var _critical_turns := 0
 var _critical_frame := -1
 var _critical_rows := 0
 var _critical_usec := 0
@@ -696,10 +699,22 @@ func _drain_critical_scans() -> void:
 	var ids := _snapshot_critical_deferred.keys()
 	ids.sort_custom(func(a, b): return int(_snapshot_critical_deferred[a]) < int(_snapshot_critical_deferred[b]))
 	var usec_limit := SNAPSHOT_CRITICAL_USEC_SLOW if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS else SNAPSHOT_CRITICAL_USEC_NORMAL
-	for id in ids:
+	# Rotate after the last served ticket, even across frames and repeated
+	# publication calls. Coalescing keeps its ticket; completed work leaves.
+	var cursor := 0
+	for i in range(ids.size()):
+		if int(_snapshot_critical_deferred[ids[i]]) > _critical_last_turn:
+			cursor = i
+			break
+	while not ids.is_empty():
+		if _critical_rows >= _critical_row_limit() or (_critical_slices > 0 and _critical_usec >= usec_limit):
+			break
+		cursor %= ids.size()
+		var id: int = ids[cursor]
 		if not _snapshot_pending.has(id) or not peers.has(id):
 			_snapshot_critical_deferred.erase(id)
 			_snapshot_critical_jobs.erase(id)
+			ids.remove_at(cursor)
 			continue
 		var before: Dictionary = _snapshot_sent_state.get(id, _snapshot_baseline.get(id, {}))
 		var after: Dictionary = _snapshot_pending[id]
@@ -707,37 +722,41 @@ func _drain_critical_scans() -> void:
 		if not is_same(cache.get("baseline"), before):
 			cache = {"baseline": before}
 			_snapshot_critical_indexes[id] = cache
-		if _critical_rows >= _critical_row_limit() or (_critical_slices > 0 and _critical_usec >= usec_limit):
-			break
 		var job: Dictionary = _snapshot_critical_jobs.get(id, {})
 		if not is_same(job.get("before"), before) or not is_same(job.get("after"), after):
 			job = _new_critical_job(before, after)
 			job.peer_id = id
 			_snapshot_critical_jobs[id] = job
+			var personal_started := Time.get_ticks_usec()
+			if before.is_empty() or _critical_personal(before, after):
+				job.done = true
+				job.critical = not before.is_empty()
+			_critical_usec += Time.get_ticks_usec() - personal_started
 		elif int(job.get("last_frame", -1)) != _critical_frame:
 			_critical_resumes += 1
 		job.last_frame = _critical_frame
-		var started := Time.get_ticks_usec()
-		if before.is_empty() or _critical_personal(before, after):
-			job.done = true
-			job.critical = not before.is_empty()
-		_critical_usec += Time.get_ticks_usec() - started
-		while not job.done and _critical_rows < _critical_row_limit() and (_critical_slices == 0 or _critical_usec < usec_limit):
+		_critical_last_turn = int(_snapshot_critical_deferred[id])
+		_critical_turns += 1
+		var turn_slices := 0
+		while not job.done and turn_slices < SNAPSHOT_CRITICAL_TURN_SLICES and _critical_rows < _critical_row_limit() and (_critical_slices == 0 or _critical_usec < usec_limit):
 			var allowance := mini(SNAPSHOT_CRITICAL_SLICE_ROWS, _critical_row_limit() - _critical_rows)
-			started = Time.get_ticks_usec()
+			var started := Time.get_ticks_usec()
 			_critical_rows += _critical_step(job, cache, allowance)
 			_critical_usec += Time.get_ticks_usec() - started
 			_critical_slices += 1
+			turn_slices += 1
 		if not job.done:
-			break # Preserve the oldest scan's turn across frames.
+			cursor += 1
+			continue
 		_snapshot_queue_critical[id] = job.critical
 		_critical_scans += 1
 		_snapshot_critical_deferred.erase(id)
 		_snapshot_critical_jobs.erase(id)
+		ids.remove_at(cursor)
 
 func get_critical_scan_budget() -> Dictionary:
 	_refresh_critical_budget()
-	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size()}
+	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size(), "turns": _critical_turns, "last_turn": _critical_last_turn}
 
 func _critical_fields(before: Dictionary, after: Dictionary, fields: Array) -> bool:
 	for field in fields:
@@ -2859,6 +2878,8 @@ func _teardown() -> void:
 	_critical_slices = 0
 	_critical_resumes = 0
 	_critical_ticket = 0
+	_critical_last_turn = 0
+	_critical_turns = 0
 	_critical_frame = -1
 	_critical_rows = 0
 	_critical_usec = 0
