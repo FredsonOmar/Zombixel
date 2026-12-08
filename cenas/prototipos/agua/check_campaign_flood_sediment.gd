@@ -66,12 +66,18 @@ func run() -> void:
 	check(not grid.restore_state(bad),"invalid foam fraction rejected")
 	var old: Dictionary=control.export_state()
 	old.version=4
-	for key in ["sediment_enabled","suspended","settled","foam_mass","sediment_input","sediment_out"]: old.erase(key)
+	# V4 predates both sediment (V5) and canopy (V6) fields.
+	for key in ["sediment_enabled","suspended","settled","foam_mass","sediment_input","sediment_out","canopy_enabled","canopy_water"]: old.erase(key)
 	var migrated=GRID.new(layout,at,dims)
 	check(migrated.restore_state(old) and not migrated.sediment_enabled,"v4 migration")
 	var envelope: Dictionary=CODEC.encode(control,true)
 	envelope.payload=Marshalls.raw_to_base64(var_to_bytes(old))
-	check(not CODEC.decode(layout,envelope).is_empty(),"old checkpoint envelope readable")
+	var legacy:=CODEC.decode(layout,envelope)
+	check(not legacy.is_empty() and legacy.grid.export_state()==migrated.export_state(),"old checkpoint envelope readable")
+	var mixed:=old.duplicate(true)
+	mixed.canopy_enabled=false
+	envelope.payload=Marshalls.raw_to_base64(var_to_bytes(mixed))
+	check(CODEC.decode(layout,envelope).is_empty(),"mixed-version envelope rejected")
 	var resumed: RefCounted=restored.grid
 	for i in 30: grid.advance_weather(1.0/60.0)
 	for i in 5: resumed.advance_weather(0.1)

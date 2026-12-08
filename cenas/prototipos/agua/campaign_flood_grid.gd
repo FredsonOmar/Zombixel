@@ -79,6 +79,7 @@ var wall_cells := 0
 var bank_cells := 0
 # Opt-in timing only; not serialized.
 var profile_weather:=false
+var fast_solver:=true
 var last_weather_us:=0
 
 func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
@@ -450,6 +451,10 @@ func surface_bed(i: int) -> float:
 
 func _step(sub: float, weather: bool) -> void:
 	var floor_heights := (natural_bed if natural_weather else weather_bed) if weather_surface else bed
+	var track_flow:=contact_enabled or sediment_enabled
+	var wet_decay:=exp(-sub/150.0)
+	var entrain_rate:=1.0-exp(-sub*0.8)
+	var rain_wet:=clampf(rain_rate/20.0,0.0,1.0)
 	if weather and rain_rate>0.0:
 		var amount := rain_rate*0.001/3600.0*AREA*sub
 		for i in range(water.size()):
@@ -463,7 +468,7 @@ func _step(sub: float, weather: bool) -> void:
 				water[i]+=amount-intercepted
 				rain_total+=amount
 				input_total+=amount
-				wetness[i]=maxf(wetness[i],clampf(rain_rate/20.0,0.0,1.0))
+				wetness[i]=maxf(wetness[i],rain_wet)
 		if natural_weather:
 			var roof_amount := 0.0
 			for target in roof_weights:
@@ -487,6 +492,7 @@ func _step(sub: float, weather: bool) -> void:
 	for face in faces:
 		var a := face.x
 		var b := face.y
+		if fast_solver and water[a]<=0.0 and water[b]<=0.0: continue
 		var h := floor_heights[a]+water[a]/AREA-floor_heights[b]-water[b]/AREA
 		if absf(h)<0.000000001:
 			continue
@@ -505,8 +511,14 @@ func _step(sub: float, weather: bool) -> void:
 			sediment_delta[receiver]+=kg
 			foam_delta[donor]-=bubbles
 			foam_delta[receiver]+=bubbles
-		if contact_enabled or sediment_enabled:
-			var direction: Vector2=(center_at(receiver)-center_at(donor))/DX
+		if track_flow:
+			var direction: Vector2
+			if fast_solver:
+				# Faces are axis neighbours on a half-metre lattice.
+				var axis:=Vector2.RIGHT if b-a==1 and a/size.x==b/size.x else Vector2.DOWN
+				direction=axis if donor==a else -axis
+			else:
+				direction=(center_at(receiver)-center_at(donor))/DX
 			var transport:=direction*amount/sub
 			flow[donor]+=transport
 			flow[receiver]+=transport
@@ -524,7 +536,7 @@ func _step(sub: float, weather: bool) -> void:
 			soil_water[i]-=minf(soil_water[i],SOIL_PERCOLATION_M_S*AREA*sub)
 			seep=minf(water[i],minf(soil_capacity[i]-soil_water[i],INFILTRATION*AREA*sub*lerpf(1.0,0.12,saturation(i))))
 			soil_water[i]+=seep
-		_remove_tracers(i,seep,false)
+		if not fast_solver or (sediment_enabled and seep>0.0): _remove_tracers(i,seep,false)
 		water[i]-=seep
 		infiltrated+=seep
 		if weather and drains.has(i):
@@ -538,10 +550,10 @@ func _step(sub: float, weather: bool) -> void:
 			water[i]-=outlet
 			drained_total+=outlet
 			distributed_out+=outlet
-		wetness[i]=maxf(wetness[i]*exp(-sub/150.0),smoothstep(0.001,0.018,water[i]/AREA))
+		wetness[i]=maxf(wetness[i]*wet_decay,smoothstep(0.001,0.018,water[i]/AREA))
 		if weather and soil_weather:
 			wetness[i]=maxf(wetness[i],saturation(i)*0.8)
-		if contact_enabled or sediment_enabled:
+		if track_flow:
 			flow[i]=(flow[i]/maxf(water[i],0.001)*DX*0.5).limit_length(2.0)
 		if sediment_enabled and solid[i]==0:
 			var speed:=flow[i].length()
@@ -552,7 +564,7 @@ func _step(sub: float, weather: bool) -> void:
 				suspended[i]=0.0
 				foam_mass[i]=0.0
 			else:
-				var entrain:=minf(settled[i],maxf(0.0,0.7*water[i]-suspended[i])*smoothstep(0.08,0.6,speed)*(1.0-exp(-sub*0.8)))
+				var entrain:=minf(settled[i],maxf(0.0,0.7*water[i]-suspended[i])*smoothstep(0.08,0.6,speed)*entrain_rate)
 				settled[i]-=entrain
 				suspended[i]+=entrain
 				var deposit:=suspended[i]*(1.0-exp(-sub*lerpf(0.35,0.025,smoothstep(0.02,0.4,speed))))
