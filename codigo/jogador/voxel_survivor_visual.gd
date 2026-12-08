@@ -554,17 +554,29 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 				arm = -0.68*hurt_load
 				elbow -= 0.52*hurt_load
 		var arm_roll := side*0.12
+		var arm_yaw := 0.0
 		if action.x==1.0:
+			if i==1:
+				arm_yaw = -0.65
 			var insert := smoothstep(0.20,0.48,action.y)*(1.0-smoothstep(0.62,0.88,action.y))
-			arm = -0.78 if i==1 else -0.55-0.38*insert
-			elbow = -0.94 if i==1 else -0.70-0.40*insert
-			arm_roll = -side*(0.34 if i==1 else 0.50*insert+0.12)
+			arm = -0.70 if i==1 else -0.55-0.38*insert
+			# Tuck the held object into the reachable workspace of both hands.
+			elbow = -1.82 if i==1 else -0.70-0.40*insert
+			arm_roll = -side*(0.56 if i==1 else 0.50*insert+0.12)
 		elif action.x==2.0:
 			var drop := smoothstep(0.66,0.94,action.y)
 			arm = lerpf(-2.05,-0.38,drop) if i==1 else -0.58
 			elbow = lerpf(-0.85,-0.16,drop) if i==1 else -0.52
-		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,arm_roll),upper_blend)
+		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,arm_yaw,arm_roll),upper_blend)
 		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,upper_blend)
+		# The contextual arm solve can rotate all three axes. The authored
+		# elbow remains sagittal when no auxiliary hand contact is requested.
+		forearms[i].rotation.y = lerpf(forearms[i].rotation.y,0.0,upper_blend)
+		forearms[i].rotation.z = lerpf(forearms[i].rotation.z,0.0,upper_blend)
+	if action.x==1.0:
+		var grip_weight := smoothstep(0.20,0.45,action.y)*(1.0-smoothstep(0.65,0.88,action.y))
+		if grip_weight>0.0:
+			_solve_reload_support(grip_weight)
 	pelvis.position.y = support_height + (0.008*absf(lift) if running else 0.0)
 	# A small upper-body shift follows the supporting leg; never moves the capsule.
 	var weight_shift := 0.018*upper_swing if moving else 0.0
@@ -573,6 +585,41 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	weight_shift += dodge_local.x*0.024*dodge_load
 	weight_shift -= inertial.z*0.12
 	torso.position.x = lerpf(torso.position.x,weight_shift,blend)
+
+func _solve_reload_support(weight: float) -> void:
+	# Solve in torso space; the weapon hand is the reference, never moved.
+	# The palm center is 34 mm beyond the wrist along the lower arm.
+	var upper_length := 0.18
+	var lower_length := 0.16+0.034
+	var shoulder := shoulders[0]
+	var elbow := forearms[0]
+	var start := shoulder.position
+	var target := torso.to_local(hands[1].to_global(Vector3(-0.04,-0.13,0.06)))
+	var offset := target-start
+	if offset.length_squared()<0.000001:
+		return
+	var axis := offset.normalized()
+	var reach := clampf(offset.length(),absf(upper_length-lower_length)+0.002,upper_length+lower_length-0.002)
+	var pole := Vector3(-1.0,-0.45,-0.15)
+	pole = (pole-axis*pole.dot(axis)).normalized()
+	if pole.length_squared()<0.001:
+		pole = (Vector3.DOWN-axis*Vector3.DOWN.dot(axis)).normalized()
+	if pole.length_squared()<0.001:
+		return
+	var along := (upper_length*upper_length+reach*reach-lower_length*lower_length)/(2.0*reach)
+	var bend := sqrt(maxf(0.0,upper_length*upper_length-along*along))
+	var upper_dir := (axis*along+pole*bend).normalized()
+	var lower_dir := (axis*reach-upper_dir*upper_length).normalized()
+	var normal := lower_dir.cross(upper_dir).normalized()
+	if normal.length_squared()<0.001:
+		return
+	var upper_y := -upper_dir
+	var lower_y := -lower_dir
+	var upper_basis := Basis(normal,upper_y,normal.cross(upper_y)).orthonormalized()
+	var lower_basis := Basis(normal,lower_y,normal.cross(lower_y)).orthonormalized()
+	var local_elbow := upper_basis.transposed()*lower_basis
+	shoulder.quaternion = shoulder.quaternion.slerp(upper_basis.get_rotation_quaternion(),weight)
+	elbow.quaternion = elbow.quaternion.slerp(local_elbow.get_rotation_quaternion(),weight)
 
 func _survivor_melee_pose(kind: String,phase: float) -> Vector4:
 	# x: weapon shoulder, y: elbow, z: trunk pitch, w: trunk yaw.
