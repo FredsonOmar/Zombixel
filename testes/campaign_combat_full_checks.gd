@@ -985,7 +985,7 @@ func feedback_checks() -> void:
 	game.combat.tick(0.2)
 	check(game.combat.prompt().contains("Errou"), "missed swing reports miss rather than hit")
 	game.combat.interrupt()
-	check(not game.combat.prompt().contains("Errou"), "interruption clears previous combat feedback")
+	check(game.combat.prompt().contains("Errou"), "interruption preserves resolved miss feedback until expiry")
 	game.combat.reset()
 	game.session.stamina = 100
 	game.session.skills.combat_heavy = true
@@ -2530,6 +2530,76 @@ func reload_interrupt_checks() -> void:
 	game.combat.tick(0.1)
 	check(game.combat.reload_remaining == 0.0 and game.combat.prompt().contains("Recarga cancelada") and is_equal_approx(game.combat.effort_remaining, 0.6), "blocked controls cancel reload with feedback and recovery")
 	game.map_open = false
+	game.combat.reset()
+	game.player.health = 100
+	game.player.stun_time = 0.0
+	swing_interrupt_checks()
+
+func swing_interrupt_checks() -> void:
+	for old in game.enemies:
+		if is_instance_valid(old):
+			old.position = Vector3(20, 0, 0)
+	game.enemies.clear()
+	game.session = SessionFixture.new()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	var victim = enemy(Vector3.RIGHT, "runner")
+	game.combat.attack_pressed()
+	game.combat.tick(0.1)
+	game.player.take_damage(5)
+	check(game.combat.feedback_text == "Golpe leve • Interrompido" and game.combat.feedback_remaining == 0.75, "damage before contact reports interrupted light swing")
+	check(not game.combat.swing_pending and game.combat.swing_remaining == 0.0 and victim.health == victim.max_health and game.session.weapon_durability("melee") == 100.0 and game.session.stamina == 90.0, "interrupted light swing spends committed stamina without damage or wear")
+	game.combat.tick(0.1)
+	var notice_time: float = game.combat.feedback_remaining
+	game.combat.interrupt()
+	check(is_equal_approx(notice_time, 0.65) and game.combat.feedback_remaining == notice_time and game.combat.feedback_text.contains("Interrompido"), "duplicate swing interruption preserves notice lifetime")
+	game.player.stun_time = 0.0
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	var resolved_health: int = victim.health
+	var resolved_wear: float = game.session.weapon_durability("melee")
+	check(game.combat.swing_remaining > 0.0 and not game.combat.swing_pending and game.combat.feedback_text.contains("Acerto"), "contact resolves before follow-through ends")
+	game.player.take_damage(5)
+	check(game.combat.feedback_text == "Golpe leve • Acerto" and game.combat.feedback_remaining == 0.75 and game.combat.swing_remaining == 0.0, "damage after contact preserves confirmed hit")
+	game.combat.tick(0.4)
+	check(victim.health == resolved_health and game.session.weapon_durability("melee") == resolved_wear and is_equal_approx(game.combat.feedback_remaining, 0.35), "interrupted follow-through cannot repeat damage or wear")
+	game.player.stun_time = 0.0
+	game.combat.reset()
+	victim.position = Vector3(20, 0, 0)
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	game.combat.interrupt()
+	check(game.combat.feedback_text == "Golpe leve • Errou", "resolved miss remains a miss when follow-through is interrupted")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills.combat_heavy = true
+	game.combat.attack_pressed()
+	game.combat.tick(0.5)
+	game.session.weapons.melee.id = "replacement"
+	game.combat.attack_released()
+	check(game.combat.feedback_text == "Golpe em preparação • Arma alterada" and game.combat.mode == "idle" and game.session.stamina == 76.0, "weapon swap during charge reports cancellation without refund")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.tick(0.4)
+	game.combat.attack_released()
+	game.combat.interrupt()
+	check(game.combat.feedback_text == "Golpe pesado • Interrompido" and game.combat.prompt().contains("Recuperando golpe pesado") and game.combat.heavy_recovery, "heavy cancellation preserves committed recovery and reports interruption")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills = {"combat_counter": true}
+	victim.position = Vector3.RIGHT
+	victim.knockdown_time = 0.0
+	game.combat.dodge()
+	game.combat.receive_attack(victim, 12)
+	game.combat.tick(0.31)
+	game.combat.attack_pressed()
+	check(game.combat.swing_kind == "counter" and game.combat.swing_pending, "counter windup committed for interruption scenario")
+	game.combat.interrupt()
+	check(game.combat.feedback_text == "Contra-ataque • Interrompido" and game.combat.counter_remaining == 0.0 and game.combat.swing_target == null, "interrupted counter cannot reuse consumed window")
 	game.combat.reset()
 	game.player.health = 100
 	game.player.stun_time = 0.0

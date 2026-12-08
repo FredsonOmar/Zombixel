@@ -923,12 +923,18 @@ func interrupt() -> void:
 	if mode == "charge":
 		_extend_effort_recovery()
 	var interrupted_reload: bool = reload_remaining > 0.0
+	var interrupted_swing: bool = mode == "charge" or swing_pending
+	var resolved_swing: bool = swing_remaining > 0.0 and not swing_pending
+	var swing_notice: String = ""
+	if interrupted_swing:
+		var label: String = "Golpe em preparação" if mode == "charge" else ("Golpe pesado" if swing_kind == "heavy" else "Contra-ataque" if swing_kind == "counter" else "Golpe leve")
+		swing_notice = label + (" • Interrompido" if _same_weapon("melee", melee_weapon_id) else " • Arma alterada")
 	var had_action: bool = mode != "idle" or interrupted_reload or swing_remaining > 0.0 or dodge_remaining > 0.0 or counter_remaining > 0.0
 	_release_firearm_pose()
 	charge_light_refund = 0.0
 	_release_melee_pose()
-	# Duplicate interruption callbacks must not erase a confirmed outcome.
-	if had_action:
+	# Neither duplicate callbacks nor an interrupted follow-through undo contact.
+	if had_action and not resolved_swing:
 		_clear_feedback()
 	_hide_impact()
 	_hide_shot_trail()
@@ -964,6 +970,8 @@ func interrupt() -> void:
 	swing_remaining = 0.0
 	world.player.attack_pending = false
 	world.player.attack_time = action_remaining if mode == "struggle" else 0.0
+	if interrupted_swing:
+		_feedback(swing_notice)
 
 func prompt() -> String:
 	match mode:
