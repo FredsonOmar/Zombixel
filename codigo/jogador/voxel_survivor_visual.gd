@@ -498,7 +498,7 @@ func _foot_basis(normal: Vector3) -> Basis:
 	var right := normal.cross(forward).normalized()
 	return Basis(right,normal,forward).orthonormalized()
 
-func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = false, phase: float = 0.0) -> void:
+func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = false, phase: float = -1.0) -> void:
 	var moving := state in ["walk","run","crouch_walk"]
 	var blend := 1.0-exp(-maxf(delta,0.0)*22.0)
 	var nominal_pelvis := pelvis.position.y
@@ -506,6 +506,7 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	var target_bases: Array[Basis] = []
 	var offsets_sum := 0.0
 	var supported_weight := 0.0
+	var support_weights := Vector2.ZERO
 	var body_basis := body.global_basis
 	var body_forward := body_basis.z.normalized()
 	var sole_forward := body_basis.z * SOLE_CENTER
@@ -552,7 +553,7 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		# Roll about the supporting edge of the boot, not the ankle origin.
 		var pitch := 0.0
 		if contact_valid[i]:
-			pitch = _survivor_foot_pitch(i,state,phase,support) if survivor_lock else _contact_ankle_pitch(i,support)
+			pitch = _survivor_foot_pitch(i,state,phase,support) if survivor_lock and phase >= 0.0 else _contact_ankle_pitch(i,support)
 		if absf(pitch)>0.0001:
 			var edge := Vector3(0,-SOLE_DEPTH,SOLE_CENTER+signf(pitch)*0.12)
 			var can_roll := true
@@ -571,6 +572,8 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		if contact_valid[i]:
 			offsets_sum += ground_offsets[i]*support
 			supported_weight += support
+			if survivor_lock:
+				support_weights[i] = support
 	if supported_weight <= 0.001 and not contact_valid.has(true):
 		return
 	var desired_pelvis := nominal_pelvis + (offsets_sum/maxf(supported_weight,0.001)/vertical_scale if supported_weight > 0.001 else 0.0)
@@ -582,10 +585,32 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		desired_pelvis = minf(desired_pelvis,targets[i].y+vertical)
 	# Optional presentation-only compression, after targets are captured so
 	# the planted soles do not move with the pelvis.
-	desired_pelvis -= _contact_pelvis_drop()
+	if survivor_lock and phase >= 0.0:
+		var load := _survivor_support_load(state,phase,support_weights)
+		desired_pelvis -= load.x
+		if moving:
+			# Shift the upper body rather than the hips: the sagittal IK cannot
+			# preserve lateral foot anchors if we translate the whole pelvis.
+			torso.position.x = lerpf(torso.position.x,load.y-inertia_angles.z*0.12,blend)
+	else:
+		desired_pelvis -= _contact_pelvis_drop()
 	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
 	for i in range(2):
 		_solve_leg(i,targets[i],target_bases[i])
+
+func _survivor_support_load(state: String,phase: float,weights: Vector2) -> Vector2:
+	if state not in ["walk","run","crouch_walk"]:
+		return Vector2.ZERO
+	var support := weights.clamp(Vector2.ZERO,Vector2.ONE)
+	var total := maxf(1.0,support.x+support.y)
+	var compression := 0.0
+	for i in range(2):
+		var p := fposmod(phase+(0.5 if i==0 else 0.0),1.0)
+		var loading := smoothstep(0.0,0.08,p)*(1.0-smoothstep(0.08,0.24,p))
+		compression += loading*support[i]/total
+	var drop := 0.024 if state=="run" else 0.009 if state=="crouch_walk" else 0.015
+	var sway := 0.030 if state=="run" else 0.012 if state=="crouch_walk" else 0.022
+	return Vector2(compression*drop,(support.y-support.x)/total*sway)
 
 func _survivor_foot_pitch(index: int,state: String,phase: float,support: float) -> float:
 	if state not in ["walk","run","crouch_walk"]:
