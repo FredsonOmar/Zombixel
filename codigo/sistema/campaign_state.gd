@@ -831,6 +831,87 @@ func _shelter_contains(position: Vector3) -> bool:
 	var origin: Vector3 = building.position
 	return Rect2(Vector2(origin.x, origin.z) - building.size * 0.5, building.size).has_point(Vector2(position.x, position.z)) and position.y >= origin.y - 0.25 and position.y <= origin.y + (int(building.floors) - 1) * 3.2 + 1.0
 
+## Reposition an installed bed without dismantling the shared base.
+## A single move is local and on the same floor; it is not a teleport,
+## a pathfinding command or a new construction recipe.
+func bed_move_status(identity: String, building_id: String, destination: Vector3) -> Dictionary:
+	var result := {"reason": "invalid_actor", "can_move": false, "source": null, "destination": destination, "active": false, "sleepers": [], "occupants": []}
+	if layout == null or not _actor_ready(identity):
+		return result
+	var building: Dictionary = _building(building_id)
+	if building.is_empty():
+		result.reason = "invalid_building"
+		return result
+	if not beds.has(building_id):
+		result.reason = "no_bed"
+		return result
+	var source: Vector3 = beds[building_id].position
+	result.source = source
+	result.active = not shelter.is_empty() and shelter.get("building", "") == building_id
+	if not destination.is_finite():
+		result.reason = "invalid_position"
+		return result
+	if source.distance_to(destination) <= 0.01:
+		result.reason = "unchanged"
+		return result
+	if absf(destination.y - source.y) > 0.25:
+		result.reason = "different_floor"
+		return result
+	var actor: Vector3 = players[identity].position
+	if not _near(actor, source) or not _near(actor, destination) or not _near(source, destination):
+		result.reason = "too_far"
+		return result
+	var space: String = _construction_space(destination, building, Vector2(1, 2))
+	if space != "ready":
+		result.reason = space
+		return result
+	# Conservatively validate the swept axis-aligned footprint. An intervening
+	# wall or stair must not be crossed even if both endpoint positions fit.
+	var sweep_size := Vector2(1.0 + absf(destination.x - source.x), 2.0 + absf(destination.z - source.z))
+	var midpoint: Vector3 = (source + destination) * 0.5
+	var local := Vector2(midpoint.x - building.position.x, midpoint.z - building.position.z)
+	var floor_index: int = roundi((midpoint.y - building.position.y) / 3.2)
+	if not _footprint_fits(midpoint, building, sweep_size) or not _floor_supported(Rect2(local - sweep_size * 0.5, sweep_size), building, floor_index):
+		result.reason = "path_obstructed"
+		return result
+	var security: Dictionary = shelter_security(building_id)
+	if security.alert != "clear":
+		result.reason = "security_" + str(security.alert)
+		return result
+	if _threat(source) or _threat(destination):
+		result.reason = "local_threat"
+		return result
+	var ids: Array = players.keys()
+	ids.sort()
+	for who: String in ids:
+		var record: Dictionary = players[who]
+		if record.sleeping and ((result.active and _shelter_contains(record.position)) or _near(record.position, source, 1.5)):
+			result.sleepers.append(who)
+		if who == identity or record.status not in ["active", "downed"]:
+			continue
+		var offset: Vector3 = record.position - destination
+		if absf(offset.y) <= 1.0 and absf(offset.x) <= 0.9 and absf(offset.z) <= 1.4:
+			result.occupants.append(who)
+	if not result.sleepers.is_empty():
+		result.reason = "sleepers_present"
+	elif not result.occupants.is_empty():
+		result.reason = "destination_occupied"
+	else:
+		result.reason = "ready"
+		result.can_move = true
+	return result
+
+func move_bed(identity: String, building_id: String, destination: Vector3) -> bool:
+	var status: Dictionary = bed_move_status(identity, building_id, destination)
+	if not status.can_move:
+		return false
+	beds[building_id].position = destination
+	if status.active:
+		# Keep the same stash dictionary, owner, upgrades and access flags.
+		# Future returns resolve the new position through _return_position.
+		shelter.position = destination
+	return true
+
 func pickup_bed(identity: String, building_id: String) -> bool:
 	if not _actor_ready(identity) or not beds.has(building_id) or (not shelter.is_empty() and shelter.get("building", "") == building_id):
 		return false

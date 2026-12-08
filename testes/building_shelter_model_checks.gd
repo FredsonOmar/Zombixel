@@ -50,6 +50,7 @@ func _run() -> void:
 			_test_recovery_plan(c)
 			_test_site_comparison(c)
 			_test_space_planning(c)
+			_test_bed_move(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1296,6 +1297,80 @@ func _test_space_planning(c) -> void:
 	document.beds[id].position = [old_entry.x, old_entry.y, old_entry.z]
 	check(restored.apply_dict(document) == OK and restored.shelter_space_status("a", id, 0).existing_bed_space == "reserved_passage", "legacy bed remains loadable but spatial plan identifies obstructed circulation")
 	check(c.pickup_bed("a", id) and c.shelter_space_status("a", id, 0).can_place_now, "pickup restores valid placement alternatives")
+
+func _test_bed_move(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	var target: Vector3 = p + Vector3(2.0, 0, 0)
+	var threats := {"inside": false, "attack": false, "local": false}
+	c.building_threat = func(_id: String) -> bool: return threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return threats.attack
+	c.threat_at = func(_p: Vector3) -> bool: return threats.local
+	c.set_position("a", p)
+	check(c.bed_move_status("a", id, target).reason == "no_bed", "bed move requires an installed bed")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.set_position("a", building.entrance)
+	c.set_barricade("a", id, building.entrance)
+	c.set_position("a", p)
+	c.enter_shelter("a")
+	c.set_position("b", p - Vector3(2, 0, 0))
+	c.enter_shelter("b")
+	c.shelter.stash.scrap = 8
+	c.shelter.stash.food = 4
+	a.session.expand_storage()
+	c.tick(0.01)
+	# A full backpack must not prevent shifting an already installed bed.
+	a.session.inventory.ammo = 12
+	var before: Dictionary = c.to_dict()
+	var preview: Dictionary = c.bed_move_status("a", id, target)
+	check(preview.can_move and preview.active and preview.source == p and c.to_dict() == before, "bed move preview is detached and requires no free inventory slot")
+	check(c.bed_move_status("a", id, p).reason == "unchanged" and c.bed_move_status("a", id, p + Vector3(0, 3.2, 0)).reason == "different_floor" and c.bed_move_status("a", id, p + Vector3(5, 0, 0)).reason == "too_far", "bed moves are local same floor and nontrivial")
+	check(c.bed_move_status("a", id, Vector3(NAN, 0, 0)).reason == "invalid_position", "nonfinite bed destination rejected")
+	var middle := Vector2(p.x - building.position.x + 1.0, p.z - building.position.z)
+	building.walls.append({"floor": 0, "rect": Rect2(middle - Vector2(0.1, 0.1), Vector2(0.2, 0.2))})
+	check(c._construction_space(target, building, Vector2(1, 2)) == "ready" and c.bed_move_status("a", id, target).reason == "path_obstructed", "intermediate obstruction blocks move between valid endpoints")
+	building.walls.pop_back()
+	c.set_position("b", target)
+	check(c.bed_move_status("a", id, target).reason == "destination_occupied" and not c.move_bed("a", id, target), "occupied destination blocks physical bed relocation")
+	c.set_position("b", p - Vector3(2, 0, 0))
+	check(c.start_sleep("b") and c.bed_move_status("a", id, target).reason == "sleepers_present", "local sleeping teammate prevents renovation")
+	c.stop_sleep("b")
+	threats.attack = true
+	check(c.bed_move_status("a", id, target).reason == "security_under_attack" and not c.move_bed("a", id, target), "live assault invalidates previously valid move")
+	threats.attack = false
+	threats.local = true
+	check(c.bed_move_status("a", id, target).reason == "local_threat", "nearby threat prevents moving return point")
+	threats.local = false
+	c.building_threat = Callable()
+	check(c.bed_move_status("a", id, target).reason == "security_unknown", "unknown building safety prevents renovation")
+	c.building_threat = func(_id: String) -> bool: return threats.inside
+	check(c.start_sleep("scout") and c.move_bed("a", id, target), "remote camping does not block local renovation")
+	check(c.beds[id].position == target and c.shelter.position == target and c.beds[id].owner == "a", "bed and active base anchor update together preserving ownership")
+	check(a.session.inventory.ammo == 12 and a.session.inventory.bed == 0 and a.position == p and scout.sleeping and a.session.in_shelter and b.session.in_shelter, "renovation spends no items moves no actors and preserves access")
+	check(c.shelter.stash.food == 4 and c.shelter.storage_level == 1 and c.site_storage_levels[id] == 1 and c.barricades[id].health == 100.0, "renovation preserves stored goods paid upgrades and fortification")
+	b.session.stash.food += 1
+	check(c.shelter.stash.food == 5 and a.session.stash.food == 5, "renovated base retains shared inventory alias")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter.position == target and restored.beds[id].position == target and restored.shelter.stash.food == 5, "moved bed and unchanged depot persist in existing checkpoint schema")
+	c.stop_sleep("scout")
+	threats.inside = true
+	c.damage("b", 200.0)
+	c.tick(15.0)
+	check(b.status == "waiting" and not c.respawn("b"), "renovated return point remains subject to invasion guard")
+	threats.inside = false
+	check(c.respawn("b") and b.position == target, "future respawn resolves relocated bed instead of original position")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
