@@ -137,7 +137,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var available_tabs: Array = []
 		for tab in nav_buttons:
 			var button: Button = nav_buttons[tab]
-			if button.is_visible_in_tree() and not button.disabled and (tab != "allies" or _has_ally_api()):
+			if Navigation.can_focus(button) and (tab != "allies" or _has_ally_api()):
 				available_tabs.append(tab)
 		var next_tab := Navigation.shoulder_tab(event, active_tab, available_tabs)
 		if not next_tab.is_empty():
@@ -157,8 +157,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if active_tab == "map" and map_panel != null and map_panel.handle_controller(event):
 		get_viewport().set_input_as_handled()
-	elif modal.visible and event.pressed and get_viewport().gui_get_focus_owner() == null:
-		_focus_modal()
+	elif modal.visible and event.pressed and not Navigation.can_focus(get_viewport().gui_get_focus_owner()):
+		_focus_modal(false)
 		get_viewport().set_input_as_handled()
 
 func _show_notice(text: String) -> void:
@@ -763,9 +763,16 @@ func show_tab(tab: String) -> void:
 	if modal.visible:
 		_focus_modal()
 
-func _focus_modal() -> void:
-	var button: Button = nav_buttons.get(active_tab, close_button)
-	button.grab_focus()
+func _focus_modal(enter_page: bool = true) -> void:
+	# Prefer the active tab. On recovery, never focus a different gameplay action.
+	var target: Control = nav_buttons.get(active_tab)
+	if enter_page and active_tab == "settings":
+		# The settings page has no tab button and only one non-destructive option.
+		target = minimap_orientation
+	if not Navigation.can_focus(target):
+		target = close_button
+	if Navigation.can_focus(target):
+		target.grab_focus()
 
 func close_panels() -> void:
 	_shelter_abandon_confirmation.clear()
@@ -1126,6 +1133,8 @@ func _refresh_help() -> void:
 func refresh() -> void:
 	if not _built or world == null or world.session == null:
 		return
+	var previous_focus := get_viewport().gui_get_focus_owner()
+	var had_modal_focus := modal.visible and previous_focus != null and modal.is_ancestor_of(previous_focus)
 	var s = world.session
 	_refresh_details()
 	ally_open_button.visible = _has_ally_api()
@@ -1215,3 +1224,9 @@ func refresh() -> void:
 	_refresh_help()
 	_refresh_maps()
 	_refresh_compass()
+	# Live resource/permission changes may disable or remove the focused control.
+	# Do not steal focus on ordinary refreshes or when the world/map is active.
+	if had_modal_focus and modal.visible:
+		var current_focus := get_viewport().gui_get_focus_owner()
+		if not Navigation.can_focus(current_focus) or not modal.is_ancestor_of(current_focus):
+			_focus_modal(false)

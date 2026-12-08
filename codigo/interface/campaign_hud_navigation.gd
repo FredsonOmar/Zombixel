@@ -30,6 +30,10 @@ static func shoulder_tab(event: InputEventJoypadButton, active_tab: String, tabs
 		return str(tabs.front() if direction > 0 else tabs.back())
 	return str(tabs[posmod(current + direction, tabs.size())])
 
+## A focused control can become unavailable while the live campaign updates.
+static func can_focus(control: Control) -> bool:
+	return is_instance_valid(control) and control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE and not (control is BaseButton and control.disabled)
+
 static func connect_tab_row(buttons: Array) -> void:
 	for index: int in buttons.size():
 		var button: Button = buttons[index]

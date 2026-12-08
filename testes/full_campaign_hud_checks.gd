@@ -114,6 +114,7 @@ func run() -> void:
 	hud.close_panels()
 	check(not hud.modal.visible and changes.back() == "", "closing panels restores unobscured view and notifies root")
 	await _test_controller_navigation(hud, world)
+	await _test_focus_recovery(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -367,6 +368,38 @@ func _test_controller_navigation(hud, world) -> void:
 	check(hud.active_tab.is_empty() and not hud.map_panel.visible and not world.paused, "controller exits map without assuming root simulation ownership")
 	world.session.inventory.map = 0
 	hud.refresh()
+
+func _test_focus_recovery(hud, world) -> void:
+	var calls_before: Array = world.calls.duplicate()
+	hud.show_tab("inventory")
+	hud.consume_buttons.food.grab_focus()
+	await process_frame
+	hud.refresh()
+	check(root.gui_get_focus_owner() == hud.consume_buttons.food, "ordinary refresh preserves a valid focused action")
+	var food: int = world.session.inventory.food
+	world.session.inventory.food = 0
+	hud.refresh()
+	check(hud.consume_buttons.food.disabled and root.gui_get_focus_owner() == hud.nav_buttons.inventory, "resource depletion returns focus to the current tab instead of a disabled action")
+	await tap_controller(JOY_BUTTON_A)
+	check(world.calls == calls_before and hud.active_tab == "inventory", "confirm after focus recovery cannot execute another resource action")
+	world.session.inventory.food = food
+	hud.refresh()
+	hud.show_tab("settings")
+	await process_frame
+	check(root.gui_get_focus_owner() == hud.minimap_orientation, "minimap settings opens with focus on its actual option, not the close button")
+	hud.show_tab("inventory")
+	hud.nav_buttons.stock.disabled = true
+	await tap_controller(JOY_BUTTON_RIGHT_SHOULDER)
+	check(hud.active_tab == "craft" and root.gui_get_focus_owner() == hud.nav_buttons.craft, "shoulder navigation skips disabled tabs")
+	hud.nav_buttons.stock.disabled = false
+	hud.nav_buttons.stock.hide()
+	hud.show_tab("inventory")
+	await tap_controller(JOY_BUTTON_RIGHT_SHOULDER)
+	check(hud.active_tab == "craft", "shoulder navigation skips hidden tabs")
+	hud.nav_buttons.stock.show()
+	hud.close_panels()
+	hud.refresh()
+	check(root.gui_get_focus_owner() == null and world.calls == calls_before, "focus recovery never steals world input or invokes gameplay")
 
 func _test_input_and_restart(hud, world) -> void:
 	hud.show_tab("stock")
