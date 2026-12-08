@@ -75,7 +75,7 @@ def inspect_exports(root, export_root, inventory):
         meshes=preview.validate_glb(data)
         if meshes!=entry['meshes'] or hashlib.sha256(data).hexdigest()!=entry['sha256']:
             raise ValueError('Export divergente: '+entry['slug'])
-        models.append({**{k:v for k,v in entry.items() if k!='gzip'},'path':path.relative_to(root).as_posix(),'url':'/glb/'+entry['slug']+'.glb','statistics':preview.glb_statistics(data)})
+        models.append({**{k:v for k,v in entry.items() if k!='gzip'},'path':path.relative_to(root).as_posix(),'url':'/glb/'+entry['slug']+'.glb','statistics':preview.glb_statistics(data),'materials':preview.glb_material_inventory(data)})
     categories=preview.classify_images(root)
     images=[]
     for item in categories:
@@ -197,6 +197,54 @@ def prepare_catalog(root=ROOT):
         return {'rebuilt':True,'engine_rebuilt':engine_rebuilt,'path':str(page_path),'manifest':legacy.read_cached_state(state_path)}
 
 
+def materials_panel(model):
+    from urllib.parse import quote
+    materials=model.get("materials",[])
+    if not materials:
+        return '<section class="material-inspection"><h2>Materiais PBR</h2><p>Nenhum material explicitamente definido no GLB.</p></section>'
+    def fmt(value):
+        if isinstance(value,list):
+            return " / ".join(fmt(v) for v in value)
+        if isinstance(value,(int,float)):
+            return f"{value:.3g}".replace(".",",")
+        return str(value)
+    sections=[]
+    names={"base_color":"Albedo / cor base","metallic_roughness":"Metalicidade (B) / rugosidade (G)",
+           "normal":"Normal","occlusion":"Oclus\u00e3o (R)","emissive":"Emiss\u00e3o"}
+    for material in materials:
+        rows=[("RGBA linear",material["base_color"]),("Metalicidade",material["metallic"]),
+              ("Rugosidade",material["roughness"]),("Emiss\u00e3o RGB",material["emissive"]),
+              ("Escala normal",material["normal_scale"]),("For\u00e7a de oclus\u00e3o",material["occlusion_strength"]),
+              ("Modo alfa",material["alpha_mode"]),("Dupla face","Sim" if material["double_sided"] else "N\u00e3o")]
+        if material["alpha_cutoff"] is not None:
+            rows.append(("Corte alfa",material["alpha_cutoff"]))
+        if material["extensions"]:
+            rows.append(("Extens\u00f5es glTF",", ".join(material["extensions"])))
+        props="".join(f'<dt>{html.escape(k)}</dt><dd>{html.escape(fmt(v))}</dd>' for k,v in rows)
+        maps=[]
+        for key,label in names.items():
+            info=material["maps"][key]
+            label=html.escape(label)
+            if info is None:
+                maps.append(f'<li><strong>{label}</strong><small>Sem mapa</small></li>')
+                continue
+            image=""
+            if info["preview"]:
+                url="/material-image/"+quote(model["slug"],safe="")+"/"+str(info["image"])
+                image=f'<img loading="lazy" src="{html.escape(url)}" alt="{label}">'
+            description=f'Textura {info["texture"]} / UV{info["texcoord"]}'
+            if info["name"]:
+                description+=" / "+info["name"]
+            if not info["preview"]:
+                description+=" / sem pr\u00e9via raster"
+            maps.append(f'<li><strong>{label}</strong>{image}<small>{html.escape(description)}</small></li>')
+        sections.append(f'<details class="pbr-material"><summary>{html.escape(material["name"])}</summary>'
+                        '<dl>'+props+'</dl><ul class="pbr-maps">'+''.join(maps)+'</ul></details>')
+    return ('<section class="material-inspection"><h2>Materiais PBR</h2>'
+            '<p>Valores do GLB; mapas brutos, n\u00e3o a apar\u00eancia final iluminada no Godot. '
+            'Fatores padr\u00e3o glTF s\u00e3o exibidos quando omitidos.</p>'+''.join(sections)+'</section>')
+
+
 def statistics_panel(model):
     """Only escaped metadata; no additional asset fetch or renderer."""
     stats=model.get("statistics",{})
@@ -215,7 +263,7 @@ def statistics_panel(model):
     details="".join(f'<dt>{html.escape(label)}</dt><dd>{html.escape(value)}</dd>' for label,value in rows)
     return ('<aside class="technical-panel" aria-label="Dados t\u00e9cnicos"><h2>Dados t\u00e9cnicos</h2>'
             '<dl>'+details+'</dl><p>Caixa envolvente est\u00e1tica conservadora; '
-            'pode superestimar malhas rotacionadas. Contagens da cena GLB, n\u00e3o do runtime Godot.</p></aside>')
+            'pode superestimar malhas rotacionadas. Contagens da cena GLB, n\u00e3o do runtime Godot.</p>'+materials_panel(model)+'</aside>')
 
 
 def inspection_template(template):
@@ -242,6 +290,11 @@ def inspection_template(template):
            '.technical-panel dt{font-size:.8rem;color:#526057;margin-top:9px}'
            '.technical-panel dd{margin:2px 0 0;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}'
            '.technical-panel p{font-size:.76rem;line-height:1.4;color:#526057}'
+           '.material-inspection{margin-top:14px;border-top:1px solid #c2c8c4;padding-top:12px}'
+           '.pbr-material{margin-bottom:8px;padding:8px;background:#fff;border:1px solid #c2c8c4;border-radius:5px}'
+           '.pbr-material summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}'
+           '.pbr-maps{padding:0;list-style:none;margin:8px 0 0}.pbr-maps li{margin-top:8px;border-top:1px solid #ddd;padding-top:6px}'
+           '.pbr-maps strong,.pbr-maps small{display:block;overflow-wrap:anywhere}.pbr-maps img{display:block;width:100%;max-height:130px;object-fit:contain;margin:5px 0;background:#ddd}'
            '@media(max-width:600px){.viewer{right:0;bottom:42%}.technical-panel{top:58%;width:100%;'
            'border-left:0;border-top:1px solid #c2c8c4}.technical-panel dl{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}'
            '.technical-panel dt{margin:0}.technical-panel dd{margin:0}}</style>')
@@ -259,6 +312,12 @@ def create_server(root,page,manifest):
     template=(UI/'viewer.html').read_text(encoding='utf-8')
     expanded_template=inspection_template(template)
     models={m['slug']:m for m in manifest['models']}
+    material_images={}
+    for slug,model in models.items():
+        for material in model.get("materials",[]):
+            for info in material["maps"].values():
+                if info and info["preview"]:
+                    material_images[f"/material-image/{slug}/{info['image']}"]=(routes[model["url"]],info["image"])
     token=secrets.token_urlsafe(32)
     cookie_name='godot2_catalog_session'
 
@@ -298,6 +357,15 @@ def create_server(root,page,manifest):
                 data=json.dumps({slug:models[slug]},ensure_ascii=False).replace('<','\\u003c')
                 document=expanded_template.replace('</main>',statistics_panel(models[slug])+'</main>',1) if parse_qs(url.query).get('inspect')==['1'] else template
                 self.send(document.replace('__MODEL_JSON__',data).encode(),'text/html; charset=utf-8');return
+            if path in material_images:
+                file,index=material_images[path]
+                try:
+                    if not file.is_file() or file.is_symlink() or file.resolve()!=file:
+                        raise ValueError("Invalid image source")
+                    data,mime=preview.glb_image(file.read_bytes(),index)
+                except (OSError,ValueError,KeyError,IndexError):
+                    self.send(b'Not found','text/plain',404);return
+                self.send(data,mime);return
             if path in routes:
                 file=routes[path]
                 # Original allowlist paths were resolved and verified at open.

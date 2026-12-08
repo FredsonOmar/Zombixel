@@ -145,6 +145,15 @@ class LightCatalogTests(unittest.TestCase):
         import threading
         import light_asset_catalog as light
         root,state,manifest=self.exported_fixture()
+        from test_catalog_validation import material_fixture
+        payload,png=material_fixture()
+        model=next(m for m in manifest["models"] if m["slug"]=="sedan")
+        (root/model["path"]).write_bytes(payload)
+        import hashlib
+        model["sha256"]=hashlib.sha256(payload).hexdigest()
+        manifest=light.inspect_exports(root,state.scene_image.parent,manifest)
+        state.inventory=manifest
+        state.viewer_models={m["slug"]:m for m in manifest["models"]}
         page_html=preview.make_light_page(state)
         light.validate_light_page(page_html,manifest)
         server=light.create_server(root,page_html,manifest)
@@ -189,11 +198,30 @@ class LightCatalogTests(unittest.TestCase):
                 technical=frame.locator('.technical-panel')
                 self.assertTrue(technical.is_visible())
                 self.assertEqual(technical.locator('dd').all_text_contents()[:7],
-                                 ['1,000 \u00d7 1,000 \u00d7 0,000 m','1','1','3','1','0','0'])
+                                 ['1,000 \u00d7 1,000 \u00d7 0,000 m','1','1','3','1','1','1'])
                 self.assertEqual(technical.locator('dd').all_text_contents()[7],
-                                 str(manifest['models'][0]['statistics']['bytes'])+' bytes')
+                                 format(len(payload),',').replace(',','.')+' bytes')
                 self.assertEqual(technical.locator('dd').all_text_contents()[8],'sedan')
                 self.assertTrue(frame.locator('#viewer canvas').is_visible())
+                pbr=frame.locator('.pbr-material')
+                self.assertEqual(pbr.locator('summary').inner_text(),'Paint <sample>')
+                pbr.locator('summary').click()
+                self.assertEqual(pbr.locator('dd').all_text_contents()[:3],['0,2 / 0,3 / 0,4 / 0,8','0,7','0,25'])
+                image=pbr.locator('img').first
+                image.scroll_into_view_if_needed()
+                image.wait_for(state='visible')
+                expanded.wait_for_function("document.querySelector('.pbr-maps img').naturalWidth===2")
+                self.assertEqual(pbr.locator('img').count(),5)
+                endpoint=page.url.split('/?')[0]+'/material-image/sedan/0'
+                response=page.request.get(endpoint)
+                self.assertEqual(response.body(),png)
+                self.assertEqual(response.headers['content-type'],'image/png')
+                self.assertEqual(page.request.get(endpoint[:-1]+'99').status,404)
+                unauthorized=api.request.new_context()
+                try:
+                    self.assertEqual(unauthorized.get(endpoint).status,403)
+                finally:
+                    unauthorized.dispose()
                 camera=lambda:expanded.evaluate('window.__modelViewerTest.camera.position.toArray()')
                 start=camera()
                 frame.get_by_role('button',name='Frontal').click()

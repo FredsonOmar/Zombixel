@@ -572,6 +572,79 @@ def glb_statistics(payload: bytes) -> dict:
     return counts
 
 
+def glb_material_inventory(payload: bytes) -> list:
+    """Report authored glTF metallic-roughness values, including spec defaults."""
+    length = struct.unpack_from("<I", payload, 12)[0]
+    doc = json.loads(payload[20:20+length])
+    textures, images = doc.get("textures",[]), doc.get("images",[])
+    def texture_info(info):
+        if info is None:
+            return None
+        index = info["index"]
+        if type(index) is not int or not 0 <= index < len(textures):
+            raise ValueError("Invalid material texture index")
+        texture = textures[index]
+        extensions = texture.get("extensions",{})
+        source = texture.get("source")
+        for ext in ("KHR_texture_basisu","EXT_texture_webp","MSFT_texture_dds"):
+            if ext in extensions:
+                source = extensions[ext].get("source",source)
+                break
+        image = images[source] if type(source) is int and 0 <= source < len(images) else {}
+        transform = info.get("extensions",{}).get("KHR_texture_transform",{})
+        return {"texture":index,"image":source,"name":image.get("name",""),
+                "texcoord":transform.get("texCoord",info.get("texCoord",0)),
+                "mime":image.get("mimeType",""),
+                "preview":bool("bufferView" in image and image.get("mimeType") in
+                               ("image/png","image/jpeg","image/webp"))}
+    result = []
+    for index, material in enumerate(doc.get("materials",[])):
+        pbr = material.get("pbrMetallicRoughness",{})
+        mode = material.get("alphaMode","OPAQUE")
+        result.append({"index":index,"name":material.get("name") or f"Material {index+1}",
+                       "base_color":pbr.get("baseColorFactor",[1,1,1,1]),
+                       "metallic":pbr.get("metallicFactor",1),
+                       "roughness":pbr.get("roughnessFactor",1),
+                       "emissive":material.get("emissiveFactor",[0,0,0]),
+                       "normal_scale":material.get("normalTexture",{}).get("scale",1),
+                       "occlusion_strength":material.get("occlusionTexture",{}).get("strength",1),
+                       "alpha_mode":mode,"alpha_cutoff":material.get("alphaCutoff",.5) if mode=="MASK" else None,
+                       "double_sided":material.get("doubleSided",False),
+                       "extensions":sorted(material.get("extensions",{})),
+                       "maps":{key:texture_info(info) for key,info in
+                               (("base_color",pbr.get("baseColorTexture")),
+                                ("metallic_roughness",pbr.get("metallicRoughnessTexture")),
+                                ("normal",material.get("normalTexture")),
+                                ("occlusion",material.get("occlusionTexture")),
+                                ("emissive",material.get("emissiveTexture")))}})
+    return result
+
+
+def glb_image(payload: bytes, index: int):
+    """Return a bounded embedded raster image, never an external URI."""
+    length = struct.unpack_from("<I",payload,12)[0]
+    doc = json.loads(payload[20:20+length])
+    images = doc.get("images",[])
+    if not 0 <= index < len(images):
+        raise ValueError("Invalid image index")
+    image = images[index]
+    mime = image.get("mimeType")
+    if mime not in ("image/png","image/jpeg","image/webp") or "uri" in image:
+        raise ValueError("Unsupported embedded image")
+    view = doc["bufferViews"][image["bufferView"]]
+    cursor = 20+length
+    while cursor < len(payload):
+        size, kind = struct.unpack_from("<II",payload,cursor)
+        if kind == 0x004e4942:
+            start = view.get("byteOffset",0)
+            end = start+view["byteLength"]
+            if view.get("buffer",0)!=0 or not 0<=start<end<=size:
+                raise ValueError("Invalid embedded image bounds")
+            return payload[cursor+8+start:cursor+8+end],mime
+        cursor += 8+size
+    raise ValueError("GLB binary chunk missing")
+
+
 def _interactive_model_card(template: str, slug: str, label: str, model: dict[str, str]) -> str:
     if not template:
         return (f'<figure class="model-card interactive-model-card" data-search="{html.escape(label + ' ' + slug + ' ' + model.get('source', ''))}"><div class="model-stage">'

@@ -15,11 +15,39 @@ def glb_document():
             'accessors':[{'bufferView':0,'componentType':5126,'count':3,'type':'VEC3'}]}
 
 
-def glb(document):
+def glb(document, binary=None):
     payload=json.dumps(document,separators=(',',':')).encode()
     payload+=b' '*((-len(payload))%4)
-    binary=struct.pack('<9f',0,0,0,1,0,0,0,1,0)
+    if binary is None:
+        binary=struct.pack('<9f',0,0,0,1,0,0,0,1,0)
+    binary+=b'\0'*((-len(binary))%4)
     return struct.pack('<4sII',b'glTF',2,28+len(payload)+len(binary))+struct.pack('<II',len(payload),0x4e4f534a)+payload+struct.pack('<II',len(binary),0x004e4942)+binary
+
+
+def material_fixture():
+    import io
+    from PIL import Image
+    document=glb_document()
+    stream=io.BytesIO()
+    Image.new("RGB",(2,2),(40,120,220)).save(stream,format="PNG")
+    png=stream.getvalue()
+    binary=struct.pack("<15f",0,0,0,1,0,0,0,1,0,0,0,1,0,0,1)+png
+    document["buffers"][0]["byteLength"]=len(binary)
+    document["bufferViews"] += [{"buffer":0,"byteOffset":36,"byteLength":24},
+                                {"buffer":0,"byteOffset":60,"byteLength":len(png)}]
+    document["accessors"] += [{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}]
+    primitive=document["meshes"][0]["primitives"][0]
+    primitive["attributes"]["TEXCOORD_0"]=1
+    primitive["material"]=0
+    document["images"]=[{"bufferView":2,"mimeType":"image/png","name":"Map <original>"}]
+    document["textures"]=[{"source":0}]
+    document["materials"]=[{"name":"Paint <sample>","pbrMetallicRoughness":{
+        "baseColorFactor":[.2,.3,.4,.8],"metallicFactor":.7,"roughnessFactor":.25,
+        "baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":0}},
+        "normalTexture":{"index":0,"scale":.5},"occlusionTexture":{"index":0,"strength":.6},
+        "emissiveTexture":{"index":0},"emissiveFactor":[.1,0,0],
+        "alphaMode":"MASK","alphaCutoff":.3,"doubleSided":True}]
+    return glb(document,binary),png
 
 
 class ModelValidationTests(unittest.TestCase):
@@ -60,6 +88,37 @@ class ModelValidationTests(unittest.TestCase):
         document['nodes']=[{'mesh':0,'matrix':[0,2,0,0,-3,0,0,0,0,0,1,0,10,20,0,1]}]
         payload=glb(document)
         self.assertEqual(preview.glb_statistics(payload)['bounds_m'],[3,2,0])
+
+    def test_material_inventory_actual_factors_and_shared_embedded_map(self):
+        payload,png=material_fixture()
+        preview.validate_glb(payload)
+        material,=preview.glb_material_inventory(payload)
+        self.assertEqual(material["name"],"Paint <sample>")
+        self.assertEqual(material["base_color"],[.2,.3,.4,.8])
+        self.assertEqual((material["metallic"],material["roughness"]),(.7,.25))
+        self.assertEqual((material["normal_scale"],material["occlusion_strength"]),(.5,.6))
+        self.assertEqual((material["alpha_mode"],material["alpha_cutoff"],material["double_sided"]),("MASK",.3,True))
+        self.assertEqual(material["emissive"],[.1,0,0])
+        for info in material["maps"].values():
+            self.assertEqual((info["texture"],info["image"],info["texcoord"],info["preview"]),(0,0,0,True))
+        self.assertEqual(preview.glb_image(payload,0),(png,"image/png"))
+        with self.assertRaises(ValueError):
+            preview.glb_image(payload,1)
+
+    def test_material_defaults_missing_maps_and_unsupported_preview(self):
+        document=glb_document()
+        document["materials"]=[{},{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"texCoord":1}}}}}]
+        document["textures"]=[{"extensions":{"KHR_texture_basisu":{"source":0}}}]
+        document["images"]=[{"bufferView":0,"mimeType":"image/ktx2"}]
+        default,compressed=preview.glb_material_inventory(glb(document))
+        self.assertEqual(default["base_color"],[1,1,1,1])
+        self.assertEqual((default["metallic"],default["roughness"],default["alpha_mode"]),(1,1,"OPAQUE"))
+        self.assertTrue(all(info is None for info in default["maps"].values()))
+        self.assertIsNone(default["alpha_cutoff"])
+        info=compressed["maps"]["base_color"]
+        self.assertEqual((info["texcoord"],info["mime"],info["preview"]),(1,"image/ktx2",False))
+        with self.assertRaises(ValueError):
+            preview.glb_image(glb(document),0)
 
     def test_accessor_cannot_read_beyond_buffer_view(self):
         document=glb_document(); document['accessors'][0]['byteOffset']=24
