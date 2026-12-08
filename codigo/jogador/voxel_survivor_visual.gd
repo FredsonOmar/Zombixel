@@ -406,9 +406,9 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		feet[i].rotation = Vector3(-gait_hips[i]-gait_knees[i],0,0)
 		var reach := THIGH_LENGTH*cos(gait_hips[i]) + SHIN_LENGTH*cos(gait_hips[i]+gait_knees[i]) + SOLE_DEPTH
 		support_height = maxf(support_height,reach)
-		var arm := -upper_swing*side * (0.78 if running else 0.37) - (0.27 if crouched else 0.08)
-		arm -= inertial.x*0.30
-		var elbow := -0.95 if running else -0.65 if crouched else -0.20
+		var arm_pose := _survivor_arm_pose(state,phase,i,alive)
+		var arm := arm_pose.x
+		var elbow := arm_pose.y
 		if state == "attack" and i == 1:
 			arm = lerpf(0.35,-1.45,smoothstep(0.18,0.52,phase))
 			arm = lerpf(arm,-0.08,smoothstep(0.65,1.0,phase))
@@ -422,6 +422,25 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	var weight_shift := 0.018*upper_swing if moving else 0.0
 	weight_shift -= inertial.z*0.12
 	torso.position.x = lerpf(torso.position.x,weight_shift,blend)
+
+func _survivor_arm_pose(state: String,phase: float,index: int,alive: bool) -> Vector2:
+	var running := state == "run"
+	var crouched := state in ["crouch_walk","crouch_idle"]
+	var moving := state in ["walk","run","crouch_walk"] and alive
+	var weight := (locomotion_weight if motion_initialized else 1.0) if moving else 0.0
+	var side := -1.0 if index==0 else 1.0
+	# A small phase delay models the relaxed arm following the trunk.
+	var swing := -sin(phase*TAU-0.12)*side*weight
+	var amplitude := 0.74 if running else 0.19 if crouched else 0.36
+	var arm := swing*amplitude-(0.27 if crouched else 0.08)
+	var elbow := -0.85 if running else -0.65 if crouched else -0.20
+	# The forward-moving arm bends more than the rear arm.
+	var flex := 0.30 if running else 0.08 if crouched else 0.16
+	elbow -= maxf(0.0,-swing)*flex
+	if alive and state not in ["attack","hurt"]:
+		arm -= inertia_angles.x*0.30
+		elbow -= inertia_angles.x*0.40
+	return Vector2(arm,clampf(elbow,-1.35,-0.05))
 
 func reset_secondary_motion() -> void:
 	motion_initialized = false
