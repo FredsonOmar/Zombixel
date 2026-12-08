@@ -82,7 +82,10 @@ def resumir_desempenho(resumo):
 
 def modo_execucao(relatorio):
     paralelo = relatorio.get("paralelismo") or {}
-    return paralelo.get("modo", "sequencial"), paralelo.get("jobs", 1)
+    assinatura = None
+    if paralelo.get("adaptativo"):
+        assinatura = (paralelo.get("config_recursos"), [l["jobs"] for l in paralelo.get("lotes", [])])
+    return paralelo.get("modo", "sequencial"), paralelo.get("jobs", 1), assinatura
 
 
 def comparar_desempenho(base, atual, percentual=20.0, minimo_segundos=1.0):
@@ -532,6 +535,75 @@ def executar_tentativa(comando, copia, resultados, suite, numero, ambiente=None)
     return item
 
 
+MIB = 1024 * 1024
+
+
+def medir_recursos(estado):
+    """Amostra local, sem dependências externas; dados indisponíveis permanecem nulos."""
+    amostra = {"ram_livre": None, "cpu_logicas": os.process_cpu_count() or os.cpu_count(),
+               "cpu_ocupacao": None, "disco_livre": None, "erros": []}
+    try:
+        amostra["disco_livre"] = shutil.disk_usage(estado).free
+    except OSError as erro:
+        amostra["erros"].append(f"disco: {erro}")
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [("length", wintypes.DWORD), ("load", wintypes.DWORD)] + [
+                    (nome, ctypes.c_ulonglong) for nome in
+                    ("total", "available", "page_total", "page_available", "virtual_total",
+                     "virtual_available", "extended_available")]
+
+            memoria = MemoryStatus()
+            memoria.length = ctypes.sizeof(memoria)
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            if kernel.GlobalMemoryStatusEx(ctypes.byref(memoria)):
+                amostra["ram_livre"] = memoria.available
+            else:
+                amostra["erros"].append("GlobalMemoryStatusEx indisponível")
+
+            def cpu():
+                idle, system, user = (wintypes.FILETIME() for _ in range(3))
+                if not kernel.GetSystemTimes(ctypes.byref(idle), ctypes.byref(system), ctypes.byref(user)):
+                    raise OSError("GetSystemTimes indisponível")
+                valores = [(v.dwHighDateTime << 32) | v.dwLowDateTime for v in (idle, system, user)]
+                return valores[0], valores[1] + valores[2]
+        elif Path("/proc/meminfo").is_file():
+            campos = Path("/proc/meminfo").read_text().splitlines()
+            memoria = next((l.split()[1] for l in campos if l.startswith("MemAvailable:")), None)
+            if memoria is not None:
+                amostra["ram_livre"] = int(memoria) * 1024
+
+            def cpu():
+                valores = list(map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:9]))
+                return valores[3] + valores[4], sum(valores)
+        else:
+            raise OSError("Telemetria de memória/CPU não suportada neste sistema")
+        idle1, total1 = cpu()
+        time.sleep(0.2)
+        idle2, total2 = cpu()
+        if total2 > total1 and 0 <= idle2 - idle1 <= total2 - total1:
+            amostra["cpu_ocupacao"] = round(1 - (idle2 - idle1) / (total2 - total1), 4)
+    except (OSError, ValueError, IndexError, AttributeError) as erro:
+        amostra["erros"].append(f"telemetria: {erro}")
+    return amostra
+
+
+def decidir_jobs(amostra, maximo, bytes_copia, config):
+    """Limites heurísticos, não reserva efetiva de recursos do sistema."""
+    ram, disco = amostra.get("ram_livre"), amostra.get("disco_livre")
+    cpus, carga = amostra.get("cpu_logicas"), amostra.get("cpu_ocupacao")
+    limite_ram = max(0, (ram - config["ram_reserva_mib"] * MIB) // (config["ram_por_job_mib"] * MIB)) if type(ram) is int and ram >= 0 else 0
+    limite_disco = max(0, (disco - config["disco_reserva_mib"] * MIB) // max(1, bytes_copia)) if type(disco) is int and disco >= config["disco_reserva_mib"] * MIB else 0
+    limite_cpu = max(1, math.floor(cpus * (1 - carga) / 2)) if type(cpus) is int and cpus > 0 and tempo_valido(carga) and carga <= 1 else 1
+    limites = {"ram": limite_ram, "cpu": limite_cpu, "disco": limite_disco, "solicitado": maximo}
+    jobs = min(limites.values())
+    return {"jobs": jobs, "limites": limites, "limitantes": [k for k, v in limites.items() if v == jobs]}
+
+
 def executar_suite_paralela(raiz, estado, resultados, suite, godot, limite_importacao, repeticoes):
     """Uma suíte headless por cópia fria e perfil privado; nenhum cache compartilhado."""
     pasta = resultados / "paralelo" / suite["nome"]
@@ -610,11 +682,18 @@ def executar_suite_paralela(raiz, estado, resultados, suite, godot, limite_impor
 
 
 def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nomes=None, reexecutar=None, repeticoes=0,
-                      alterados=None, historico_prioridade=None, origem_prioridade=None, jobs=1):
+                      alterados=None, historico_prioridade=None, origem_prioridade=None, jobs=1,
+                      adaptativo=False, ram_reserva_mib=1024, ram_por_job_mib=1536, disco_reserva_mib=1024):
     """Importa cópia isolada e executa as suítes selecionadas, mesmo após falhas."""
     inicio_rodada = time.monotonic()
     if type(jobs) is not int or not 1 <= jobs <= 4:
         raise ValueError("Jobs deve estar entre 1 e 4")
+    if type(adaptativo) is not bool or (adaptativo and jobs < 2):
+        raise ValueError("Modo adaptativo exige --jobs entre 2 e 4")
+    config_recursos = {"ram_reserva_mib": ram_reserva_mib, "ram_por_job_mib": ram_por_job_mib,
+                       "disco_reserva_mib": disco_reserva_mib}
+    if any(type(v) is not int or not 1 <= v <= 1048576 for v in config_recursos.values()):
+        raise ValueError("Orçamentos de recursos devem ser inteiros entre 1 e 1048576 MiB")
     if type(repeticoes) is not int or not 0 <= repeticoes <= 3:
         raise ValueError("Repetições de diagnóstico devem estar entre 0 e 3")
     raiz = Path(raiz).resolve()
@@ -639,7 +718,8 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
               "suites": [], "problemas": [], "verificacoes": 0, "relatorio": str(resultados / "summary.json"),
               "git": {**git_inicio, "estavel": None}, "prioridade": prioridade,
               "paralelismo": {"jobs": jobs_efetivos, "solicitados": jobs, "modo": "copia_por_suite" if jobs > 1 else "sequencial",
-                              "em_andamento": []}}
+                              "em_andamento": [], "adaptativo": adaptativo,
+                              "config_recursos": config_recursos if adaptativo else None, "lotes": []}}
     parcial = resultados / "partial.json"
     resumo.update(completo=False, status="em_andamento", codigo=None,
                   escopo="seletivo" if seletivo else "integral",
@@ -671,7 +751,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
         try:
             plano = estimar_copia(raiz)
             livre = shutil.disk_usage(estado).free
-            necessarios = plano["bytes"] * jobs_efetivos
+            necessarios = plano["bytes"] * (1 if adaptativo else jobs_efetivos)
             resumo["copia"] = {**plano, "bytes_livres": livre, "bytes_minimos": necessarios, "status": "planejada"}
             if necessarios > livre:
                 resumo["copia"].update(status="bloqueado", motivo="Espaço livre inferior ao tamanho lógico das cópias simultâneas")
@@ -688,13 +768,23 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
         ordem = {s["nome"]: i for i, s in enumerate(suites)}
         # Lotes limitam simultaneamente cópias, importações e processos.
         with ThreadPoolExecutor(max_workers=jobs_efetivos) as executor:
-            for inicio in range(0, len(suites), jobs_efetivos):
-                lote = suites[inicio:inicio + jobs_efetivos]
-                if resumo["copia"]["bytes"] * len(lote) > shutil.disk_usage(estado).free:
+            inicio = 0
+            while inicio < len(suites):
+                maximo = min(jobs_efetivos, len(suites) - inicio)
+                if adaptativo:
+                    amostra = medir_recursos(estado)
+                    decisao = decidir_jobs(amostra, maximo, resumo["copia"]["bytes"], config_recursos)
+                    largura = decisao["jobs"]
+                    resumo["paralelismo"]["lotes"].append({"inicio": inicio, **decisao, "amostra": amostra})
+                    checkpoint("recursos")
+                else:
+                    largura = maximo
+                lote = suites[inicio:inicio + largura]
+                if not largura or resumo["copia"]["bytes"] * len(lote) > shutil.disk_usage(estado).free:
                     resumo["problemas"].append({"status": "bloqueado", "fase": "copia",
-                                                "motivo": "Espaço livre insuficiente para o próximo lote"})
+                                                "motivo": "Orçamento de recursos insuficiente para o próximo lote"})
                     resumo["suites"].extend({**s, "status": "bloqueado", "verificacoes": 0,
-                                             "motivo": "Espaço livre insuficiente"} for s in suites[inicio:])
+                                             "motivo": "Orçamento de recursos insuficiente"} for s in suites[inicio:])
                     checkpoint("suites_paralelas")
                     break
                 resumo["paralelismo"]["em_andamento"] = [s["nome"] for s in lote]
@@ -716,6 +806,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
                     resumo["paralelismo"]["em_andamento"].remove(suite["nome"])
                     checkpoint("suites_paralelas")
                     print(f'{suite["nome"]}: {item["status"]}; {item["verificacoes"]} verificações', flush=True)
+                inicio += largura
         copias = [s.get("copia", {}) for s in resumo["suites"]]
         imports = [s.get("importacao", {}) for s in resumo["suites"]]
         resumo["copia"]["status"] = ("aprovado" if all(c.get("status") == "aprovado" for c in copias)
@@ -959,6 +1050,10 @@ if __name__ == "__main__":
     parser.add_argument("--import-timeout", type=int, default=900, help="Limite finito da importação fria em segundos (padrão: 900).")
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=1,
                         help="Paralelismo opcional de suítes Godot headless, uma cópia fria por suíte.")
+    parser.add_argument("--adaptive-jobs", action="store_true", help="Ajusta a concorrência antes de cada lote.")
+    parser.add_argument("--ram-reserve-mib", type=int, default=1024)
+    parser.add_argument("--ram-per-job-mib", type=int, default=1536)
+    parser.add_argument("--disk-reserve-mib", type=int, default=1024)
     parser.add_argument("--diagnose-retries", type=int, choices=range(4), default=0,
                         help="Até 3 repetições diagnósticas de falhas de verificações; nunca altera a reprovação original.")
     selecao = parser.add_mutually_exclusive_group()
@@ -980,6 +1075,8 @@ if __name__ == "__main__":
     argumentos = parser.parse_args()
     if argumentos.import_timeout <= 0:
         parser.error("--import-timeout deve ser positivo")
+    if argumentos.adaptive_jobs and argumentos.jobs < 2:
+        parser.error("--adaptive-jobs exige --jobs entre 2 e 4")
     if argumentos.jobs > 1 and (argumentos.list_suites or argumentos.plan_priority or argumentos.quality_report
                                 or argumentos.compare_revisions or argumentos.compare_performance):
         parser.error("--jobs só se aplica à execução de suítes")
@@ -1054,7 +1151,9 @@ if __name__ == "__main__":
         codigo, _ = executar_regressao(raiz, argumentos.godot, argumentos.blender, argumentos.import_timeout,
                                        nomes=argumentos.suite, reexecutar=argumentos.rerun_failed,
                                        repeticoes=argumentos.diagnose_retries, alterados=alterados,
-                                       historico_prioridade=historico, origem_prioridade=origem, jobs=argumentos.jobs)
+                                       historico_prioridade=historico, origem_prioridade=origem, jobs=argumentos.jobs,
+                                       adaptativo=argumentos.adaptive_jobs, ram_reserva_mib=argumentos.ram_reserve_mib,
+                                       ram_por_job_mib=argumentos.ram_per_job_mib, disco_reserva_mib=argumentos.disk_reserve_mib)
     except (ValueError, OSError) as erro:
         parser.error(str(erro))
     raise SystemExit(codigo)

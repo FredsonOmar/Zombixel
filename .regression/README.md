@@ -103,6 +103,17 @@ O preflight estima o tamanho lógico das cópias simultâneas e reavalia espaço
 
 Os tempos de cópia/importação são somas das durações dos processos, não tempo de parede; `segundos_rodada` mede a duração total. Comparadores rejeitam modos/quantidades de jobs diferentes. O relatório de qualidade inclui ressalva experimental e não declara evidência integral para este modo. Cópias e importações adicionais podem tornar a rodada mais lenta, sobretudo com muitos assets. O contrato central continua sequencial.
 
+## Concorrência adaptativa
+
+```powershell
+python .regression/run.py --suite campaign_state_checks --suite campaign_checkpoint_checks --jobs 4 --adaptive-jobs
+python .regression/run.py --suite campaign_state_checks --suite campaign_checkpoint_checks --jobs 2 --adaptive-jobs --ram-reserve-mib 1024 --ram-per-job-mib 1536 --disk-reserve-mib 1024
+```
+
+A opção exige de 2 a 4 jobs solicitados e mantém a elegibilidade headless da V10. Antes de cada lote, consulta memória física disponível, quantidade de CPUs lógicas, ocupação agregada em amostra de 0,2 s e espaço livre no volume de trabalho. Windows usa APIs nativas; Linux usa /proc. O máximo real é o menor dos limites: jobs solicitados/restantes, (RAM livre - reserva de RAM) / RAM por job, (disco livre - reserva de disco) / bytes lógicos por cópia e CPUs lógicas ociosas / 2 (arredondados para baixo, com limite de CPU mínimo 1). Valores padrão: reserva de RAM 1024 MiB, RAM por job 1536 MiB, reserva de disco 1024 MiB. Sem telemetria de CPU, limita a um job; sem memória ou disco mensurável, bloqueia novos lotes. Se não houver capacidade para um job, as suítes restantes ficam bloqueadas, sem perder os resultados já registrados.
+
+Os relatórios registram configuração, amostras, limites, decisões e fatores limitantes em `paralelismo.lotes`. Comparações entre revisões e desempenho exigem a mesma configuração e sequência de larguras de lote quando adaptativas; continuam sendo observacionais. O orçamento é heurístico, não uma reserva efetiva de recursos: importação, alocação interna dos motores e outros processos podem exceder estimativas. Não altera processos em execução, não suspende outros programas, não espera indefinidamente e não garante aceleração. A modalidade fixa da V10 e o contrato sequencial padrão são preservados.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

@@ -82,6 +82,58 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_adaptativo_limites_de_ram_cpu_disco_e_dados_ausentes(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        mib = 1024 * 1024
+        amostra = {"ram_livre": 8192*mib, "cpu_logicas": 16, "cpu_ocupacao": 0.25,
+                   "disco_livre": 8192*mib}
+        config = {"ram_reserva_mib": 1024, "ram_por_job_mib": 1536, "disco_reserva_mib": 1024}
+        def decidir(**mudancas):
+            return runner.decidir_jobs({**amostra, **mudancas}, 4, 1024*mib, config)
+        self.assertEqual(decidir()["jobs"], 4)
+        self.assertEqual(decidir(ram_livre=4096*mib)["jobs"], 2)
+        self.assertEqual(decidir(cpu_ocupacao=0.95)["jobs"], 1)
+        self.assertEqual(decidir(disco_livre=3072*mib)["jobs"], 2)
+        self.assertEqual(decidir(ram_livre=2048*mib)["jobs"], 0)
+        self.assertEqual(decidir(ram_livre=None)["jobs"], 0)
+        self.assertEqual(decidir(cpu_ocupacao=None)["jobs"], 1)
+        self.assertEqual(decidir(disco_livre=1500*mib)["jobs"], 0)
+
+    def test_adaptativo_reavalia_lotes_e_bloqueia_restante_sem_ocultar_resultados(self):
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            (root / "tests").mkdir()
+            for nome in ("a_checks", "b_checks", "c_checks", "d_checks"):
+                (root / "tests" / (nome + ".gd")).write_text("extends SceneTree", encoding="utf-8")
+            mib = 1024*1024
+            amostra = {"ram_livre": 4096*mib, "cpu_logicas": 16, "cpu_ocupacao": 0.2,
+                       "disco_livre": 8192*mib}
+            amostras = [amostra, {**amostra, "cpu_ocupacao": 0.95}, {**amostra, "ram_livre": 1024*mib}]
+            def execute(command, cwd, limit, log):
+                return {"codigo": 0, "texto": "4.7.2.stable", "timeout": False, "segundos": 0.01}
+            def worker(raiz, estado, resultados, suite, godot, limite, repeticoes):
+                return {**suite, "status": "aprovado", "verificacoes": 1,
+                        "copia": {"status": "aprovado", "segundos": 0.1},
+                        "importacao": {"status": "aprovado", "segundos": 0.2}}, None
+            with patch.object(runner, "executar_processo", side_effect=execute), \
+                 patch.object(runner, "medir_recursos", side_effect=amostras), \
+                 patch.object(runner, "executar_suite_paralela", side_effect=worker) as w:
+                code, report = runner.executar_regressao(root, "fixture-godot.exe", jobs=4, adaptativo=True)
+            self.assertEqual(code, 2, report)
+            self.assertEqual(w.call_count, 3)
+            self.assertEqual([l["jobs"] for l in report["paralelismo"]["lotes"]], [2, 1, 0])
+            self.assertEqual(report["verificacoes"], 3)
+            self.assertEqual([s["status"] for s in report["suites"]], ["aprovado"]*3+["bloqueado"])
+            self.assertEqual(report["importacao"]["status"], "incompleta")
+            self.assertEqual(report["paralelismo"]["em_andamento"], [])
+
     def test_paralelo_isola_copias_perfis_e_preserva_falha(self):
         import tempfile
         import threading
