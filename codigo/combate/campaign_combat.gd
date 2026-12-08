@@ -13,6 +13,7 @@ var swing_remaining: float = 0.0
 var swing_pending: bool = false
 var swing_kind: String = "normal"
 var melee_cooldown: float = 0.0
+var heavy_recovery: bool = false
 var effort_remaining: float = 0.0
 var charge_elapsed: float = 0.0
 var counter_target: CharacterBody3D
@@ -107,6 +108,7 @@ func reset() -> void:
 	swing_remaining = 0.0
 	swing_pending = false
 	melee_cooldown = 0.0
+	heavy_recovery = false
 	effort_remaining = 0.0
 	spread = 0.0
 	charge_elapsed = 0.0
@@ -197,8 +199,9 @@ func _start_swing(kind: String) -> void:
 	swing_pending = true
 	_clear_feedback()
 	var base_recovery: float = world.session.melee_recovery_duration() if world.session.has_method("melee_recovery_duration") else 0.55
-	melee_cooldown = base_recovery + (0.30 if kind == "heavy" else 0.0)
-	if kind == "heavy":
+	heavy_recovery = kind == "heavy"
+	melee_cooldown = base_recovery + (0.30 if heavy_recovery else 0.0)
+	if heavy_recovery:
 		effort_remaining = maxf(effort_remaining, melee_cooldown)
 	world.player.attack_time = swing_remaining
 	world.player.attack_pending = true
@@ -331,6 +334,8 @@ func tick(delta: float) -> void:
 	if feedback_remaining == 0.0:
 		_clear_feedback()
 	melee_cooldown = maxf(0.0, melee_cooldown - delta)
+	if melee_cooldown <= 0.0:
+		heavy_recovery = false
 	counter_remaining = maxf(0.0, counter_remaining - delta)
 	dodge_remaining = maxf(0.0, dodge_remaining - delta)
 	dodge_elapsed += delta
@@ -435,7 +440,7 @@ func _tick_execution(delta: float) -> void:
 	melee_cooldown = 0.5
 
 func shoot() -> void:
-	if not _available() or mode != "idle" or reload_remaining > 0.0 or shot_cooldown > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("firearm"):
+	if not _available() or mode != "idle" or heavy_recovery or reload_remaining > 0.0 or shot_cooldown > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("firearm"):
 		return
 	if magazine <= 0:
 		world._show_notice("Carregador vazio. [R] Recarregar.")
@@ -463,7 +468,7 @@ func shoot() -> void:
 	world.emit_noise(world.player.global_position, 32.0)
 
 func reload() -> void:
-	if not _available() or mode != "idle" or reload_remaining > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or magazine >= 4 or not world.session.has_weapon("firearm") or int(world.session.inventory.get("ammo", 0)) <= 0:
+	if not _available() or mode != "idle" or heavy_recovery or reload_remaining > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or magazine >= 4 or not world.session.has_weapon("firearm") or int(world.session.inventory.get("ammo", 0)) <= 0:
 		return
 	_clear_feedback()
 	reload_weapon_id = _weapon_id("firearm")
@@ -561,6 +566,8 @@ func prompt() -> String:
 		return "[Espaço] Contra-atacar • janela breve"
 	if swing_pending:
 		return "Golpe pesado • preparando impacto" if swing_kind == "heavy" else "Golpe • preparando impacto"
+	if heavy_recovery:
+		return (feedback_text + " • " if feedback_remaining > 0.0 else "") + "Recuperando golpe pesado"
 	if is_instance_valid(world) and is_instance_valid(world.player):
 		var target = _target()
 		if is_instance_valid(target) and target.infected_type != "special" and target.knockdown_time > 0.0:

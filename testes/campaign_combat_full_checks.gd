@@ -1131,3 +1131,65 @@ func impact_fx_checks() -> void:
 	game.combat.shoot()
 	check(not burst_visible(), "replica cannot generate contact visuals")
 	game.authoritative = true
+	await heavy_recovery_checks()
+
+func heavy_recovery_checks() -> void:
+	for actor in game.get_node("Actors").get_children():
+		if actor != game.player:
+			actor.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.session.skills.combat_heavy = true
+	game.session.inventory.ammo = 12
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	game.combat.reset()
+	game.combat.magazine = 3
+	game.combat.attack_pressed()
+	game.combat.tick(0.4)
+	game.combat.attack_released()
+	game.combat.tick(0.40)
+	check(game.combat.swing_remaining == 0.0 and game.combat.melee_cooldown > 0.0, "heavy swing has a distinct post-animation recovery")
+	check(game.combat.prompt().contains("Recuperando") and game.combat.prompt().contains("Errou"), "heavy recovery cue preserves confirmed miss")
+	var wear: float = game.session.weapon_durability("firearm")
+	game.combat.shoot()
+	check(game.combat.magazine == 3 and game.combat.shot_cooldown == 0.0 and is_equal_approx(game.session.weapon_durability("firearm"), wear), "heavy recovery blocks shooting without spending ammo or wear")
+	game.combat.reload()
+	check(game.combat.reload_remaining == 0.0, "heavy recovery blocks starting reload")
+	game.paused = true
+	game.combat.tick(1.0)
+	game.paused = false
+	check(game.combat.melee_cooldown > 0.0, "pause does not consume heavy recovery")
+	game.combat.tick(0.5)
+	check(not game.combat.prompt().contains("Recuperando"), "heavy recovery cue expires at cooldown end")
+	game.combat.shoot()
+	check(game.combat.magazine == 2, "firearm becomes usable after heavy recovery")
+	game.combat.tick(0.5)
+	game.combat.reload()
+	check(game.combat.reload_remaining > 0.0, "reload becomes usable after heavy recovery")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {"combat_heavy": true}
+	game.combat.attack_pressed()
+	game.combat.tick(0.4)
+	game.combat.attack_released()
+	game.combat.interrupt()
+	game.combat.shoot()
+	check(game.combat.magazine == 2, "interrupt cannot bypass committed heavy recovery")
+	game.combat.reset()
+	game.combat.shoot()
+	check(game.combat.magazine == 1, "reset clears heavy recovery")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {}
+	game.combat.attack_pressed()
+	game.combat.tick(0.4)
+	game.combat.shoot()
+	check(game.combat.magazine == 0, "normal swing retains previous firearm transition timing")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.combat.attack_pressed()
+	game.combat.tick(0.4)
+	game.combat.reload()
+	check(game.combat.reload_remaining > 0.0, "normal swing retains previous reload transition timing")
