@@ -303,3 +303,37 @@ comparação. Separar evidência da base, protótipo e composição integrada.
 
 A V6 não autoriza mudanças fisiológicas, clima novo, natação,
 colisão de vegetação adicional ou ativação de inundação na campanha.
+
+
+## Roteiro de revisão de bases (TASK-024)
+
+**Estado: proposto, sem execução de gameplay na V7.** Registrar
+revisão, semente, modo, edifício, piso, custos efetivamente configurados
+e estado de ameaças. Não usar fabricação DEV ou receita injetada como
+prova de disponibilidade na campanha normal.
+
+| ID | Cenário | Resultado esperado | Contrato existente |
+|---|---|---|---|
+| BAS-01 | Inspecionar salas, tentar ativar antes/depois de limpar ameaças | Recusas legíveis; inspeção pessoal e ameaça autoritativa | `building_shelter_model_checks.gd`, `building_shelter_hud_checks.gd` |
+| BAS-02 | Fabricar e colocar cama em interior, parede e escada | Custo correto; recusa sem consumo; piso e área válidos | `building_shelter_model_checks.gd`, `building_shelter_runtime_checks.gd` |
+| BAS-03 | Fechar, reforçar, sofrer dano, reparar e destruir entrada | Estado, ruído, colisão e custo coerentes; sem reparo sob ataque | `building_shelter_runtime_checks.gd`, `building_shelter_model_checks.gd` |
+| BAS-04 | Depositar, expandir e acessar estoque por outro integrante | Capacidade e materiais únicos; sem acesso remoto ou duplicação | `full_session_checks.gd`, `building_shelter_coop_checks.gd` |
+| BAS-05 | Dormir com e sem ameaça, solo e com parceiro acordado | Interrupção e escala de relógio corretas; infecção continua | `campaign_state_checks.gd`, `full_session_checks.gd` |
+| BAS-06 | Abandonar base cheia, com mochila cheia e depois válida | Recusa atômica; cama recuperada; investimento local preservado | `building_shelter_model_checks.gd` |
+| BAS-07 | Recarregar base ativa e antiga; reativar local | Estado, nível e barricadas persistem conforme revisão | `building_shelter_reload_checks.gd`, `campaign_checkpoint_checks.gd` |
+| BAS-08 | Comparar base nova e fortificada em saída e retorno | Medir manutenção, risco, mobilidade e custo; defesa não impede fuga arbitrariamente | Revisão humana e ensaio de balanceamento novo |
+
+### Registro de infraestrutura
+
+Por local, registrar área/piso, inspeções, cama, entrada (aberta,
+fechada, reforçada ou destruída), saúde das barreiras, materiais
+carregados e comuns antes/depois, capacidade e tempo de sono.
+Registrar ameaças elegíveis e duração efetiva de contato; comparar
+dano observado com a fórmula, sem supor contribuição contínua.
+Ao mudar de base, distinguir investimento local, cama portátil,
+estoque retirado e destino dos aliados na revisão integrada.
+
+Só declarar nova infraestrutura aprovada após esclarecer custo,
+efeito, acesso, falha, manutenção, migração e comportamento em
+coop. A cobertura das suítes citadas não substitui execução
+da revisão integrada nem avaliação humana de balanceamento.

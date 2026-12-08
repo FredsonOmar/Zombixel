@@ -715,3 +715,118 @@ Fontes da base: [campanha](../../codigo/sistema/expedition_campaign.gd),
 [streaming](../../codigo/sistema/streamed_environment.gd),
 [perfil de iluminação](../../dados/iluminacao/campanha.tres).
 Ver [roteiro de revisão ambiental integrada](CHECKLIST.md#roteiro-de-revisão-ambiental-integrada-task-024).
+
+
+## Construção, fortificação e infraestrutura de abrigo (TASK-024, rodada 7)
+
+Direção proposta: uma base deve ser uma conquista logística, não uma
+zona de invulnerabilidade. Construir significa adaptar um edifício
+existente, investir recursos e preservar a possibilidade de sair.
+A referência funcional é a revisão `5d41b19`, separada das evoluções
+registradas no GDD Vivo e na frente de construção.
+
+### Ciclo de estabelecimento e mudança
+
+| Etapa | Contrato da base | Critério de experiência |
+|---|---|---|
+| Reconhecer | Inspeção pessoal das salas por visita física | Distinguir sala visitada de ameaça eliminada |
+| Preparar | Fabricar cama com receita configurada e espaço disponível | Exibir custo e motivo de recusa; sem fabricar itens grátis |
+| Instalar | Uma cama por edifício; área válida de 1 × 2 m no piso | Não bloquear parede, escada ou ultrapassar interior |
+| Ativar | Todas as salas inspecionadas pelo ator, cama, proximidade e ameaça autoritativamente descartada | Explicar impedimento; barricada não é requisito |
+| Operar | Uma base ativa compartilhada; acesso ao estoque pelo interior | Distinguir inventário pessoal, estoque comum e capacidade |
+| Defender | Fechar ou reforçar entrada e reparar quando permitido | Indicar proteção efetiva, dano e risco de bloquear saída |
+| Transferir | Esvaziar estoque, recuperar cama e ativar outro local | Não perder materiais silenciosamente nem transferir investimento do edifício |
+
+O modelo rejeita ativação quando já existe outro abrigo ativo.
+Inspeção não depende de possuir mapa; um integrante não usa a inspeção
+pessoal de outro para ativar. A propriedade histórica da cama não
+implica propriedade exclusiva da base. Morte definitiva de seu
+instalador não apaga o abrigo da equipe.
+
+### Economia de construção: distinguir revisões
+
+| Ação | Base desta branch | Padrão posterior relatado no GDD Vivo |
+|---|---|---|
+| Fabricar cama | Receita vazia, indisponível em modo normal | 2 sucatas |
+| Reforçar entrada | 1 sucata | 1 sucata |
+| Reparar barricada | Receita vazia, indisponível em modo normal | 1 sucata |
+| Expandir depósito | 8, 16 e 24 sucatas, sucessivamente | Consultar revisão integrada |
+
+O T14 do [GDD Vivo](../GDD.md), consultado em 2026-12-07, registra
+as receitas padrão posteriores e a preservação das receitas
+personalizadas ao carregar checkpoints. Não importar esses valores
+nesta branch documental nem interpretar custo vazio como gratuito.
+A fabricação de cama e o reforço/ reparo usam materiais carregados;
+a expansão usa sucata do depósito compartilhado.
+
+O depósito tem capacidade inicial 24 e amplia para 40, 64 e 96.
+O investimento acumulado para a capacidade máxima é 48 sucatas,
+excluindo outros gastos. Ao abandonar uma base, o nível de
+armazenamento fica associado ao edifício, assim como as barricadas
+existentes; o jogador recupera a cama se houver espaço. O estoque
+precisa estar vazio antes do abandono; nenhuma transferência
+automática é criada. Abandono de base legada sem cama não inventa
+uma restituição.
+
+### Defesa e manutenção
+
+Porta comum fechada tem 30 HP; reforço tem 100 HP e fica fechado.
+Reforçar emite ruído com raio base de 20 m. Na rotina de dano
+da campanha, um infectado elegível a até 1,5 m causa 12 HP/s
+à entrada fechada (especial: 20 HP/s). Inatividade, cooldown,
+atordoamento e queda impedem a contribuição daquele atacante.
+A zero HP, a entrada destruída deixa de existir no registro.
+
+| Resistência inicial | Um atacante comum | Um especial |
+|---|---:|---:|
+| Porta de 30 HP | 2,5 s | 1,5 s |
+| Reforço de 100 HP | 8,33 s | 5 s |
+
+Os tempos são limites teóricos sob contribuição contínua de um
+único atacante, sem reparo ou mudança de elegibilidade. Não são
+durações medidas nem promessa de proteção. A rotina pode receber
+contribuições de vários atacantes elegíveis. Reparo exige entrada
+reforçada danificada ainda existente, proximidade, receita não
+vazia, materiais e verificação de ausência de ataque; restaura
+100 HP. Não recria barreira destruída.
+
+### Descanso e segurança operacional
+
+Na base, dormir em piso válido não exige ativar abrigo; uma ameaça
+detectada impede início e interrompe sono. A aceleração até 60 vezes
+depende de todos os jogadores ativos conectados dormirem; o alvo do
+sono é 6h do relógio do jogo. Sono em abrigo ativo suspende fome e
+sede e tem recuperação de saúde própria, mas a infecção continua.
+Isso não transforma a base em imunidade a ataques.
+
+A branch independente `multi-ia/abrigo-construcao` foi observada
+em `9c20738`, com avaliação de defesas ativas e interrupção de
+sono inseguro, incluindo testes do modelo. O contrato detalhado de
+segurança deve ser revisto na versão integrada; não assumir que
+essa evolução já está nesta base documental.
+
+### Infraestrutura futura: priorizar decisões, não quantidade de objetos
+
+| Camada candidata | Valor de gameplay | Dependências e limites |
+|---|---|---|
+| Proteção de entradas | Ganhar tempo de reação | Colisão, acesso, dano e fuga verificáveis |
+| Depósito e oficina | Sustentar saídas e manutenção | Estoque único, custos reais, acesso autorizado |
+| Zonas de descanso | Escolher momento e local de recuperação | Exposição, ameaça e relógio compartilhado |
+| Água e energia | Planejar abastecimento e autonomia | Só após contrato de recurso e uso; sem gerar suprimentos grátis |
+| Organização de aliados | Preparar expedição e coordenar retorno | Preservar responsabilidade e movimento físico; tarefas de NPC não aprovadas |
+| Expansão física | Adaptar o local a novas necessidades | Exige validação de geometria, navegação, streaming e persistência |
+
+Não fixar receitas de novos objetos, geradores elétricos, estações
+de tratamento, produção agrícola ou postos de guarda nesta rodada.
+Antes de introduzir qualquer infraestrutura, explicar qual escolha
+ela acrescenta, o que custa, o que acontece na falha e como a base
+permanece migrável. Evitar cadeia obrigatória de fabricação que
+bloqueie a sobrevivência inicial sem alternativa.
+
+Fontes: [estado da campanha](../../codigo/sistema/campaign_state.gd),
+[runtime](../../codigo/sistema/expedition_campaign.gd),
+[modelo de sessão](../../codigo/sistema/full_session.gd),
+[dados de sessão](../../dados/itens/conteudo_sessao.gd),
+[modelo de abrigo](../../testes/building_shelter_model_checks.gd),
+[abrigo no runtime](../../testes/building_shelter_runtime_checks.gd).
+Ver [roteiro de revisão de bases](CHECKLIST.md#roteiro-de-revisão-de-bases-task-024).
