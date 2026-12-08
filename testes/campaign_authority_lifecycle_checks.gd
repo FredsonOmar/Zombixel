@@ -73,6 +73,7 @@ func _run() -> void:
 		DirAccess.remove_absolute(PATH + ".host.json")
 	await _startup_resume_lifecycle()
 	_catalog_organization_lifecycle()
+	_checkpoint_statistics_lifecycle()
 	await _coop_checkpoint_lifecycle()
 	_history_lifecycle()
 	_autosave_lifecycle()
@@ -203,6 +204,33 @@ func _catalog_organization_lifecycle() -> void:
 	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX, path + game.CHECKPOINT_PENDING_SUFFIX, path + game.CHECKPOINT_CATALOG_SUFFIX, protected_path]:
 		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
 	DirAccess.remove_absolute(directory)
+
+func _checkpoint_statistics_lifecycle() -> void:
+	var model = load("res://codigo/sistema/campaign_state.gd").new()
+	model.setup(812)
+	var first: Dictionary = model.add_player("a".repeat(32))
+	var second: Dictionary = model.add_player("b".repeat(32))
+	model.elapsed_minutes = 360.0
+	for record: Dictionary in model.players.values():
+		record.session.elapsed_minutes = model.elapsed_minutes
+	first.session.health = 75.0
+	first.session.infection = 20.0
+	first.session.xp = 17
+	var hospital: Array[String] = ["hospital"]
+	var no_pois: Array[String] = []
+	first.session.award_exploration("1,1", hospital)
+	second.session.award_exploration("1,1", hospital)
+	second.session.award_exploration("2,1", no_pois)
+	var raw: Dictionary = model.to_dict()
+	var before: String = JSON.stringify(raw)
+	var stats: String = game._checkpoint_statistics(raw)
+	check(stats.contains("6.0 h") and stats.contains("0.3 dias de jogo"), "statistics show elapsed game time rather than real playtime")
+	check(stats.contains("Ativos: 2") and stats.contains("2 setores · 1 pontos"), "team exploration deduplicates shared receipts")
+	check(stats.contains("Saúde 75%") and stats.contains("Infecção 20.0%") and stats.contains("XP disponível:"), "individual condition and available progression use saved model")
+	check(stats.contains("SOBREVIVENTE 1") and stats.contains("SOBREVIVENTE 2") and not stats.contains("a".repeat(32)), "statistics distinguish survivors without exposing identities")
+	check(stats.contains("Sem abrigo ativo") and JSON.stringify(raw) == before, "statistics do not mutate saved data")
+	raw.players["a".repeat(32)].session.state.health = -100
+	check(game._checkpoint_statistics(raw).contains("inválido"), "invalid model cannot produce detailed statistics")
 
 func _coop_checkpoint_lifecycle() -> void:
 	var world = load("res://cenas/principal/expedition_campaign.tscn").instantiate()

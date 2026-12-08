@@ -67,6 +67,9 @@ var load_dialog: FileDialog
 var checkpoint_browser: ConfirmationDialog
 var checkpoint_list: ItemList
 var checkpoint_details: Label
+var checkpoint_details_scroll: ScrollContainer
+var checkpoint_stats_button: Button
+var _checkpoint_stats_expanded: bool = false
 var checkpoint_name_edit: LineEdit
 var checkpoint_archive_toggle: Button
 var checkpoint_favorite_button: Button
@@ -1793,7 +1796,7 @@ func _checkpoint_display_name(path: String) -> String:
 		return stamp.substr(0, 10) + " " + stamp.substr(11).replace("-", ":")
 	return primary.trim_suffix("_v3.json")
 
-func _checkpoint_preview(path: String) -> String:
+func _checkpoint_preview(path: String, detailed: bool = false) -> String:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null: return "Arquivo indisponível."
 	if file.get_length() > CHECKPOINT_MAX_BYTES:
@@ -1812,12 +1815,64 @@ func _checkpoint_preview(path: String) -> String:
 	var ended = model.get("ended")
 	if not players is Dictionary or players.size() < 1 or players.size() > 8 or not (elapsed is float or elapsed is int) or not is_finite(float(elapsed)) or elapsed < 0 or not shelter is Dictionary or not ended is bool:
 		return "Resumo inválido; a carga será recusada se o estado não for válido."
+	if detailed: return _checkpoint_statistics(model)
 	var active: int = 0
 	for record in players.values():
 		if record is Dictionary and record.get("status") == "active": active += 1
 	var hours: float = float(elapsed) / 60.0
 	var modified: String = Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(path)).replace("T", " ")
 	return "%s • %s\n%s • Equipe: %d/%d ativos • %.1f h no jogo\n%s • %s\nAlterado: %s UTC\nResumo informativo; validação completa ao carregar." % [_checkpoint_version_label(path), _checkpoint_display_name(path), "Solo" if players.size() == 1 else "Cooperativa", active, players.size(), hours, "Abrigo ativo" if not shelter.is_empty() else "Sem abrigo", "Encerrada" if ended else "Em andamento", modified]
+
+## Reconstruct only the selected saved campaign, never the live world. Model
+## validation and migration keep these statistics meaningful for legacy saves.
+## The private authority and ally envelope are still validated at actual load.
+func _checkpoint_statistics(model: Dictionary) -> String:
+	var candidate = load("res://codigo/sistema/campaign_state.gd").new()
+	if candidate.apply_dict(model) != OK or candidate.players.is_empty():
+		return "Estatísticas indisponíveis: estado da campanha inválido."
+	var lines: Array[String] = []
+	var records: Array = candidate.players.values()
+	records.sort_custom(func(a, b): return int(a.return_index) < int(b.return_index))
+	var counts := {"active": 0, "downed": 0, "waiting": 0, "dead": 0}
+	var cells: Dictionary = {}
+	var pois: Dictionary = {}
+	var conditions := {"active": "Ativo", "downed": "Caído", "waiting": "Aguardando retorno", "dead": "Morto"}
+	for record: Dictionary in records:
+		counts[record.status] += 1
+		for receipt: String in record.session.exploration_rewards:
+			if receipt.begins_with("cell:"): cells[receipt] = true
+			elif receipt.begins_with("poi:"): pois[receipt] = true
+	lines.append("PROGRESSO DA CAMPANHA")
+	lines.append("Tempo no mundo: %.1f h (%.1f dias de jogo)" % [candidate.elapsed_minutes / 60.0, candidate.elapsed_minutes / 1440.0])
+	lines.append("Ativos: %d | Caídos: %d | Aguardando: %d | Mortos: %d" % [counts.active, counts.downed, counts.waiting, counts.dead])
+	lines.append("Exploração da equipe (registros distintos): %d setores · %d pontos de interesse." % [cells.size(), pois.size()])
+	lines.append("ABRIGO E INFRAESTRUTURA")
+	if candidate.shelter.is_empty():
+		lines.append("Sem abrigo ativo.")
+	else:
+		var owner = records[0].session
+		lines.append("Abrigo ativo | Depósito: nível %d · %d/%d itens" % [int(candidate.shelter.storage_level) + 1, owner.stash_count(), owner.stash_capacity()])
+	var reinforced: int = 0
+	for entry: Dictionary in candidate.barricades.values():
+		if entry.get("reinforced", true): reinforced += 1
+	lines.append("No mundo: %d camas colocadas · %d entradas reforçadas" % [candidate.beds.size(), reinforced])
+	for record: Dictionary in records:
+		var survivor = record.session
+		var personal_cells: int = 0
+		var personal_pois: int = 0
+		for receipt: String in survivor.exploration_rewards:
+			if receipt.begins_with("cell:"): personal_cells += 1
+			elif receipt.begins_with("poi:"): personal_pois += 1
+		lines.append("")
+		lines.append("SOBREVIVENTE %d — %s" % [int(record.return_index) + 1, conditions[record.status]])
+		lines.append("Saúde %.0f%% · Saciedade %.0f%% · Hidratação %.0f%%" % [survivor.health, survivor.hunger, survivor.thirst])
+		lines.append("Vigor %.0f%% · Infecção %.1f%%" % [survivor.stamina, survivor.infection])
+		lines.append("XP disponível: %d · Habilidades: %d/%d" % [survivor.xp, survivor.skills.size(), survivor.SKILLS.size()])
+		lines.append("Exploração registrada: %d setores · %d pontos de interesse" % [personal_cells, personal_pois])
+		lines.append("Mochila: %d/%d itens" % [survivor.bag_count(), survivor.capacity])
+	lines.append("")
+	lines.append("Dados desta versão salva. Exploração conta registros existentes, inclusive sem mapa; saves antigos podem ter registros incompletos. A carga ainda valida o documento completo.")
+	return "\n".join(lines)
 
 func _open_checkpoint_browser(from_startup: bool = false) -> void:
 	if _checkpoint_browser_open or not authoritative or network.active or _developer_mode: return
@@ -1836,6 +1891,7 @@ func _open_checkpoint_browser(from_startup: bool = false) -> void:
 		checkpoint_browser.cancel_button_text = "Voltar"
 		checkpoint_browser.dialog_hide_on_ok = false
 		checkpoint_browser.add_button("Arquivos JSON…", true, "files")
+		checkpoint_stats_button = checkpoint_browser.add_button("Estatísticas", true, "stats")
 		checkpoint_browser.custom_action.connect(_checkpoint_browser_action)
 		checkpoint_browser.confirmed.connect(_confirm_checkpoint_browser)
 		checkpoint_browser.canceled.connect(_close_checkpoint_browser)
@@ -1851,10 +1907,15 @@ func _open_checkpoint_browser(from_startup: bool = false) -> void:
 		checkpoint_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		checkpoint_list.item_selected.connect(_checkpoint_browser_selected)
 		content.add_child(checkpoint_list)
+		checkpoint_details_scroll = ScrollContainer.new()
+		checkpoint_details_scroll.custom_minimum_size = Vector2(530, 90)
+		checkpoint_details_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		checkpoint_details_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		content.add_child(checkpoint_details_scroll)
 		checkpoint_details = Label.new()
 		checkpoint_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		checkpoint_details.custom_minimum_size = Vector2(530, 90)
-		content.add_child(checkpoint_details)
+		checkpoint_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		checkpoint_details_scroll.add_child(checkpoint_details)
 		var actions := HBoxContainer.new()
 		content.add_child(actions)
 		checkpoint_name_edit = LineEdit.new()
@@ -1894,6 +1955,9 @@ func _refresh_checkpoint_browser(preferred: String = "") -> void:
 	checkpoint_archive_toggle.disabled = _checkpoint_browser_paths.is_empty()
 	checkpoint_favorite_button.disabled = _checkpoint_browser_paths.is_empty()
 	checkpoint_name_edit.editable = not _checkpoint_browser_paths.is_empty()
+	checkpoint_stats_button.disabled = _checkpoint_browser_paths.is_empty()
+	_checkpoint_stats_expanded = false
+	checkpoint_stats_button.text = "Estatísticas"
 	if not _checkpoint_browser_paths.is_empty():
 		var index: int = maxi(0, _checkpoint_browser_paths.find(preferred))
 		checkpoint_list.select(index)
@@ -1904,6 +1968,9 @@ func _checkpoint_browser_selected(index: int) -> void:
 	var path: String = _checkpoint_browser_paths[index]
 	var primary: String = _campaign_primary_path(path)
 	var metadata: Dictionary = _read_campaign_metadata(primary)
+	_checkpoint_stats_expanded = false
+	checkpoint_stats_button.text = "Estatísticas"
+	checkpoint_details_scroll.scroll_vertical = 0
 	checkpoint_details.text = _checkpoint_preview(path)
 	checkpoint_name_edit.text = metadata.name
 	checkpoint_archive_toggle.text = "Restaurar" if metadata.archived else "Arquivar"
@@ -1944,8 +2011,16 @@ func _close_checkpoint_browser() -> void:
 	_checkpoint_browser_from_startup = false
 
 func _checkpoint_browser_action(action: StringName) -> void:
-	if action != "files": return
 	if not _checkpoint_browser_open: return
+	if action == "stats":
+		var path: String = _selected_checkpoint_path()
+		if path.is_empty(): return
+		_checkpoint_stats_expanded = not _checkpoint_stats_expanded
+		checkpoint_stats_button.text = "Resumo" if _checkpoint_stats_expanded else "Estatísticas"
+		checkpoint_details.text = _checkpoint_preview(path, _checkpoint_stats_expanded)
+		checkpoint_details_scroll.scroll_vertical = 0
+		return
+	if action != "files": return
 	checkpoint_browser.hide()
 	load_dialog.popup_centered.call_deferred(Vector2i(600, 320))
 
