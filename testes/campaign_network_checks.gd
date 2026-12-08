@@ -73,6 +73,7 @@ func run() -> void:
 	await process_frame
 	await reconnect_lifecycle_checks()
 	await snapshot_backpressure_checks()
+	await host_snapshot_schedule_checks()
 	await input_stream_checks()
 	await connection_quality_checks()
 	await automatic_reconnect_checks()
@@ -192,6 +193,108 @@ func snapshot_backpressure_checks() -> void:
 		check(not host.peers.has(slow_id) and not host._snapshot_inflight.has(slow_id) and not host._snapshot_pending.has(slow_id), "disconnect clears all queued private snapshots")
 	for node in [slow, fast, host]:
 		node.queue_free()
+	await process_frame
+
+func host_snapshot_schedule_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	root.add_child(host)
+	if not host.has_method("get_host_snapshot_schedule"):
+		check(false, "host publication scheduler API exists")
+		host.queue_free()
+		await process_frame
+		return
+	var clients: Array = []
+	var port := 41000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "host-schedule", "127.0.0.1") == OK, "scheduler fixture hosts real ENet session")
+	var joined := true
+	for i in range(7):
+		var guest = script.new()
+		root.add_child(guest)
+		clients.append(guest)
+		joined = guest.join("127.0.0.1", port, "host-schedule") == OK and joined
+	check(joined, "seven guests start scheduler fixture connections")
+	var deadline := Time.get_ticks_msec() + 2500
+	while host.peers.size() != 8 and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(host.peers.size() == 8, "all seven guests authenticate")
+	if host.peers.size() == 8:
+		var ids: Array = []
+		var received: Dictionary = {}
+		for guest in clients:
+			var id: int = guest._enet.get_unique_id()
+			ids.append(id)
+			received[id] = []
+			guest.snapshot_received.connect(func(state): received[id].append(state.duplicate(true)))
+		host.set_process(false)
+		host._host_frame_ms = 16.0
+		host._quality.clear()
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		await process_frame
+		await process_frame
+		check(host.get_host_snapshot_schedule().limit == 2, "healthy host allows two builds per frame")
+		host.send_snapshot(ids[0], {"revision": 1, "owner": ids[0]})
+		# Inject a deterministic expensive first build. Elapsed time is
+		# also measured by the actual send path.
+		check(host.get_host_snapshot_schedule().sent == 1 and host.get_host_snapshot_schedule().build_usec >= 0, "first publication is immediate and timed")
+		host._host_snapshot_usec = host.HOST_SNAPSHOT_SOFT_USEC
+		for i in range(1, 7):
+			var state := {"revision": 1, "owner": ids[i], "private": {"loot": [i]}}
+			host.send_snapshot(ids[i], state)
+			state.private.loot[0] = -1
+		check(host.get_host_snapshot_schedule().sent == 1 and host._snapshot_pending.size() == 6, "soft time budget defers remaining publications")
+		var ticket: int = host._snapshot_queue_order[ids[1]]
+		host.send_snapshot(ids[1], {"revision": 2, "owner": ids[1], "private": {"loot": [1]}})
+		check(host._snapshot_queue_order[ids[1]] == ticket and host._snapshot_pending.size() == 6, "coalescing retains oldest waiting ticket")
+		host._host_frame_ms = 40.0
+		var expected_sequence: int = host._snapshot_sequence
+		var ordered := true
+		for i in range(1, 7):
+			await process_frame
+			await process_frame
+			host._flush_snapshots(Time.get_ticks_msec())
+			expected_sequence += 1
+			ordered = ordered and host._snapshot_inflight.get(ids[i], 0) == expected_sequence and host.get_host_snapshot_schedule().sent == 1
+			host._flush_snapshots(Time.get_ticks_msec())
+			ordered = ordered and host._snapshot_sequence == expected_sequence
+		check(ordered and host._snapshot_pending.is_empty(), "slow host drains all waiting peers in ticket order at one build per frame")
+		check(host.get_host_snapshot_schedule().limit == 1 and host.get_host_snapshot_schedule().peak_per_frame == 1, "overloaded host never exceeds adaptive frame budget")
+		host.set_process(true)
+		deadline = Time.get_ticks_msec() + 2000
+		while not host._snapshot_inflight.is_empty() and Time.get_ticks_msec() < deadline:
+			await process_frame
+		var isolated := true
+		for i in range(7):
+			var states: Array = received[ids[i]]
+			isolated = isolated and states.size() == 1 and states[0].owner == ids[i] and states[0].revision == (2 if i == 1 else 1)
+			if i > 0:
+				isolated = isolated and states[0].private.loot == [i]
+		check(isolated and host._snapshot_inflight.is_empty(), "all seven guests receive only their newest private data and ACK")
+		# Hard count limit independent of the soft elapsed-time budget.
+		host.set_process(false)
+		host._host_frame_ms = 16.0
+		await process_frame
+		await process_frame
+		host.send_snapshot(ids[0], {"revision": 3, "owner": ids[0]})
+		host._host_snapshot_usec = 0
+		host.send_snapshot(ids[1], {"revision": 3, "owner": ids[1]})
+		host._host_snapshot_usec = 0
+		host.send_snapshot(ids[2], {"revision": 3, "owner": ids[2]})
+		check(host.get_host_snapshot_schedule().sent == 2 and host._snapshot_pending.has(ids[2]), "healthy frame enforces hard two-build limit")
+		var command_seen: Array = []
+		host.command_received.connect(func(id, data): command_seen.append([id, data]))
+		clients[2].submit({"op": "scheduler_fixture"})
+		host.set_process(true)
+		deadline = Time.get_ticks_msec() + 1500
+		while (command_seen.is_empty() or host._snapshot_pending.has(ids[2])) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(not command_seen.is_empty() and command_seen[0][0] == ids[2] and not host._snapshot_pending.has(ids[2]), "commands remain independent of queued snapshot builds")
+		print("HOST_SNAPSHOT_SCHEDULE ", JSON.stringify({"guests": 7, "constrained_peak": 1, "normal_peak": host.get_host_snapshot_schedule().peak_per_frame}))
+		host._teardown()
+		check(host.get_host_snapshot_schedule().peak_per_frame == 0 and host._snapshot_queue_order.is_empty(), "session teardown clears queue tickets and frame budget")
+	for guest in clients:
+		guest.queue_free()
+	host.queue_free()
 	await process_frame
 
 func input_stream_checks() -> void:

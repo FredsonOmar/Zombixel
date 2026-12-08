@@ -51,6 +51,9 @@ const MAX_SNAPSHOT_PACKET_BYTES := MAX_SNAPSHOT_BYTES + 1024
 const ENTITY_ID_FIELDS := {"infected": "id", "survivors": "identity", "weapon_finds": "id"}
 const MAX_ENTITY_PATCH_RECORDS := 4096
 const FULL_SNAPSHOT_INTERVAL_MS := 5000
+const HOST_SNAPSHOT_FRAME_LIMIT := 2
+const HOST_SNAPSHOT_SOFT_USEC := 2500
+const HOST_SNAPSHOT_SLOW_FRAME_MS := 25.0
 const PRESENTATION_NEAR_RADIUS := 35.0
 const PRESENTATION_FAR_RADIUS := 80.0
 const PRESENTATION_MOVING_MS := 300
@@ -98,6 +101,13 @@ var _rates: Dictionary = {}
 # latest full state waiting. Commands and voice keep their separate channels.
 var _snapshot_inflight: Dictionary = {}
 var _snapshot_pending: Dictionary = {}
+var _snapshot_queue_order: Dictionary = {}
+var _snapshot_queue_serial := 0
+var _host_snapshot_frame := -1
+var _host_snapshot_count := 0
+var _host_snapshot_usec := 0
+var _host_frame_ms := 16.667
+var _host_snapshot_peak := 0
 var _snapshot_sequence := 0
 var _snapshot_received_sequence := 0
 var _snapshot_baseline: Dictionary = {}
@@ -219,8 +229,11 @@ func _process(_delta: float) -> void:
 	if _closing and Time.get_ticks_msec() >= _close_deadline:
 		_teardown()
 		return
-	if active and not is_host and not _closing and is_finite(_delta) and _delta > 0.0:
-		_visual_frame_ms = lerpf(_visual_frame_ms, minf(_delta * 1000.0, 100.0), 0.15)
+	if active and not _closing and is_finite(_delta) and _delta > 0.0:
+		if is_host:
+			_host_frame_ms = lerpf(_host_frame_ms, minf(_delta * 1000.0, 100.0), 0.15)
+		else:
+			_visual_frame_ms = lerpf(_visual_frame_ms, minf(_delta * 1000.0, 100.0), 0.15)
 	var result := polled_api.poll()
 	# Signals emitted during poll may synchronously replace the session.
 	if polled_api != _api:
@@ -404,6 +417,7 @@ func _disconnected(id: int) -> void:
 	_rates.erase(str(id) + ":voice")
 	_snapshot_inflight.erase(id)
 	_snapshot_pending.erase(id)
+	_snapshot_queue_order.erase(id)
 	_snapshot_sent_at.erase(id)
 	_snapshot_baseline.erase(id)
 	_snapshot_baseline_sequence.erase(id)
@@ -511,14 +525,51 @@ func send_snapshot(peer_id: int, state: Dictionary) -> Error:
 	if not _valid(state) or var_to_bytes(state).size() > MAX_SNAPSHOT_BYTES:
 		return _fail(ERR_INVALID_DATA, "Snapshot too large or invalid")
 	var now := Time.get_ticks_msec()
-	if _snapshot_inflight.has(peer_id) or now < int(_snapshot_next_send.get(peer_id, 0)):
-		# The caller may mutate its dictionary after returning.
-		_snapshot_pending[peer_id] = state.duplicate(true)
-		return OK
-	_snapshot_pending.erase(peer_id)
-	return _send_snapshot_now(peer_id, state)
+	# Older eligible work must not lose its turn to a new publication.
+	if not _snapshot_pending.has(peer_id) and not _snapshot_has_eligible_pending(now) and not _snapshot_inflight.has(peer_id) and now >= int(_snapshot_next_send.get(peer_id, 0)) and _host_snapshot_slot_available():
+		return _send_snapshot_now(peer_id, state)
+	_queue_snapshot(peer_id, state.duplicate(true))
+	return OK
+
+func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
+	if not _snapshot_queue_order.has(peer_id):
+		_snapshot_queue_serial += 1
+		_snapshot_queue_order[peer_id] = _snapshot_queue_serial
+	_snapshot_pending[peer_id] = owned_state
+
+func _refresh_host_snapshot_budget() -> void:
+	var frame := Engine.get_process_frames()
+	if frame != _host_snapshot_frame:
+		_host_snapshot_frame = frame
+		_host_snapshot_count = 0
+		_host_snapshot_usec = 0
+
+func _host_snapshot_limit() -> int:
+	return 1 if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS else HOST_SNAPSHOT_FRAME_LIMIT
+
+func _host_snapshot_slot_available() -> bool:
+	_refresh_host_snapshot_budget()
+	return _host_snapshot_count < _host_snapshot_limit() and (_host_snapshot_count == 0 or _host_snapshot_usec < HOST_SNAPSHOT_SOFT_USEC)
+
+func get_host_snapshot_schedule() -> Dictionary:
+	_refresh_host_snapshot_budget()
+	return {"frame": _host_snapshot_frame, "sent": _host_snapshot_count, "limit": _host_snapshot_limit(), "build_usec": _host_snapshot_usec, "pending": _snapshot_pending.size(), "peak_per_frame": _host_snapshot_peak}
+
+func _snapshot_eligible(id: int, now: int) -> bool:
+	return peers.has(id) and _snapshot_pending.has(id) and not _snapshot_inflight.has(id) and now >= int(_snapshot_next_send.get(id, 0))
+
+func _snapshot_has_eligible_pending(now: int) -> bool:
+	for id in _snapshot_pending:
+		if _snapshot_eligible(id, now):
+			return true
+	return false
 
 func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
+	_refresh_host_snapshot_budget()
+	var started := Time.get_ticks_usec()
+	var source := _api
+	_host_snapshot_count += 1
+	_host_snapshot_peak = maxi(_host_snapshot_peak, _host_snapshot_count)
 	_snapshot_sequence += 1
 	var sequence := _snapshot_sequence
 	_snapshot_inflight[peer_id] = sequence
@@ -577,6 +628,8 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 			stats.compressed += 1
 		stats.equivalent_full_bytes += full_bytes
 		_snapshot_wire_stats[peer_id] = stats
+	if source == _api:
+		_host_snapshot_usec += Time.get_ticks_usec() - started
 	return result
 
 # Presentation LOD never delays position, membership, health, AI or combat.
@@ -1013,7 +1066,7 @@ func _resync_snapshot(peer_id: int, sequence: int) -> void:
 	if _snapshot_inflight.get(peer_id) != sequence or not _snapshot_sent_delta.get(peer_id, false):
 		return
 	var latest: Dictionary = _snapshot_pending.get(peer_id, _snapshot_exact_inflight.get(peer_id, _snapshot_sent_state.get(peer_id, {})))
-	_snapshot_pending.erase(peer_id)
+	# Preserve a waiting publication's original ticket through repair.
 	_snapshot_inflight.erase(peer_id)
 	_snapshot_sent_at.erase(peer_id)
 	_snapshot_sent_state.erase(peer_id)
@@ -1023,7 +1076,9 @@ func _resync_snapshot(peer_id: int, sequence: int) -> void:
 	_snapshot_baseline.erase(peer_id)
 	_snapshot_baseline_sequence.erase(peer_id)
 	_snapshot_full_at.erase(peer_id)
-	_send_snapshot_now(peer_id, latest)
+	# Repair respects the same frame budget, but not obsolete link pacing.
+	_snapshot_next_send.erase(peer_id)
+	_queue_snapshot(peer_id, latest)
 
 func _ack_snapshot(peer_id: int, sequence: int) -> void:
 	# Duplicate, stale or fabricated ACKs cannot release another snapshot.
@@ -1042,21 +1097,21 @@ func _ack_snapshot(peer_id: int, sequence: int) -> void:
 		quality["snapshot_ack_ms"] = now - int(_snapshot_sent_at[peer_id])
 		_quality[peer_id] = quality
 	_snapshot_sent_at.erase(peer_id)
-	_flush_snapshot(peer_id, now)
+	# The central scheduler drains after polling, never recursively in ACKs.
 
 func _flush_snapshots(now: int) -> void:
 	var source := _api
-	for id in _snapshot_pending.keys():
-		if source != _api or not active or _closing:
+	var ids := _snapshot_pending.keys()
+	ids.sort_custom(func(a, b): return int(_snapshot_queue_order.get(a, 0)) < int(_snapshot_queue_order.get(b, 0)))
+	for id in ids:
+		if source != _api or not active or not is_host or _closing or not _host_snapshot_slot_available():
 			return
-		_flush_snapshot(id, now)
-
-func _flush_snapshot(id: int, now: int) -> void:
-	if not active or not is_host or _closing or not peers.has(id) or _snapshot_inflight.has(id) or now < int(_snapshot_next_send.get(id, 0)) or not _snapshot_pending.has(id):
-		return
-	var latest: Dictionary = _snapshot_pending[id]
-	_snapshot_pending.erase(id)
-	_send_snapshot_now(id, latest)
+		if not _snapshot_eligible(id, now):
+			continue
+		var latest: Dictionary = _snapshot_pending[id]
+		_snapshot_pending.erase(id)
+		_snapshot_queue_order.erase(id)
+		_send_snapshot_now(id, latest)
 
 # Local telemetry only; the client cannot report a forged quality tier.
 # ENet packet loss refers to reliable packets, not arbitrary UDP loss.
@@ -1378,6 +1433,13 @@ func _teardown() -> void:
 	_rates.clear()
 	_snapshot_inflight.clear()
 	_snapshot_pending.clear()
+	_snapshot_queue_order.clear()
+	_snapshot_queue_serial = 0
+	_host_snapshot_frame = -1
+	_host_snapshot_count = 0
+	_host_snapshot_usec = 0
+	_host_snapshot_peak = 0
+	_host_frame_ms = 16.667
 	_snapshot_sequence = 0
 	_snapshot_received_sequence = 0
 	_snapshot_baseline.clear()
