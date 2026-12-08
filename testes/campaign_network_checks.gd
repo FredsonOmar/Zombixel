@@ -97,6 +97,7 @@ func run() -> void:
 	await critical_ack_prepare_checks()
 	await critical_ack_learning_checks()
 	await critical_ack_efficiency_checks()
+	await critical_ack_backoff_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -2026,6 +2027,81 @@ func critical_ack_efficiency_checks() -> void:
 	check(host.get_critical_ack_efficiency(21).is_empty() and host._critical_ack_work.is_empty(), "disconnect releases feedback")
 	host._teardown()
 	check(host._critical_ack_efficiency.is_empty() and host._critical_ack_work.is_empty(), "teardown clears feedback")
+	host.queue_free()
+	await process_frame
+
+func critical_ack_backoff_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host._critical_ack_efficiency_for(21).has("backoff_level"):
+		check(false, "progressive ACK backoff exists")
+		host.queue_free()
+		await process_frame
+		return
+	host.peers[21] = "21"
+	host.peers[22] = "22"
+	var sequence := 1000
+	var levels := []
+	var intervals := []
+	var once_per_sequence := true
+	var recovery := []
+	# Drive the actual feedback resolver with deterministic work outcomes.
+	# Three initial losses, then one loss after each allowed probe.
+	for i in range(3):
+		host._critical_ack_work[21] = {"rows": 64, "unchanged": false, "completed": false}
+		host._finish_critical_ack_work(21, 0)
+		if i < 2:
+			check(host.get_critical_ack_efficiency(21).skip_remaining == 0, "initial streak does not suspend prematurely")
+	for stage in range(5):
+		var stats: Dictionary = host.get_critical_ack_efficiency(21)
+		levels.append(stats.backoff_level)
+		intervals.append(stats.skip_remaining)
+		var count: int = stats.skip_remaining
+		for i in range(count):
+			sequence += 1
+			host._snapshot_inflight[21] = sequence
+			once_per_sequence = once_per_sequence and not host._critical_ack_probe_allowed(21)
+			var remaining: int = host.get_critical_ack_efficiency(21).skip_remaining
+			once_per_sequence = once_per_sequence and remaining == count - i - 1
+			for repeat in range(3):
+				once_per_sequence = once_per_sequence and not host._critical_ack_probe_allowed(21)
+			once_per_sequence = once_per_sequence and host.get_critical_ack_efficiency(21).skip_remaining == remaining
+		sequence += 1
+		host._snapshot_inflight[21] = sequence
+		check(host._critical_ack_probe_allowed(21), "finite backoff always permits another probe")
+		if stage < 4:
+			host._critical_ack_work[21] = {"rows": 64, "unchanged": false, "completed": false}
+			host._finish_critical_ack_work(21, 31)
+	check(levels == [1, 2, 3, 4, 4] and intervals == [4, 8, 16, 32, 32], "repeated losses double suspension up to bounded maximum")
+	check(once_per_sequence, "progressive suspension counts unique sequences only")
+	check(host.get_critical_ack_efficiency(21).skipped == 92, "all progressive skipped opportunities accounted")
+	host._snapshot_inflight[22] = 1000
+	check(host._critical_ack_probe_allowed(22) and host.get_critical_ack_efficiency(22).is_empty(), "other recipient remains unaffected")
+	for i in range(8):
+		host._critical_ack_work[21] = {"rows": 64, "unchanged": true, "completed": true}
+		host._finish_critical_ack_work(21, 32)
+		var stats: Dictionary = host.get_critical_ack_efficiency(21)
+		recovery.append(stats.backoff_level)
+		check(stats.skip_remaining == 0, "successful probes do not impose suspension")
+	check(recovery == [4, 3, 3, 2, 2, 1, 1, 0], "two useful probes lower backoff one level until fully recovered")
+	for i in range(3):
+		host._critical_ack_work[21] = {"rows": 64, "unchanged": false, "completed": false}
+		host._finish_critical_ack_work(21, 0)
+	check(host.get_critical_ack_efficiency(21).backoff_level == 1 and host.get_critical_ack_efficiency(21).skip_remaining == 4, "fully recovered connection starts again at minimum suspension")
+	# Interrupted recovery must not earn a level reduction.
+	var state: Dictionary = host._critical_ack_efficiency_for(21)
+	state.skip_remaining = 0
+	host._critical_ack_work[21] = {"rows": 64}
+	host._finish_critical_ack_work(21, 64)
+	check(host.get_critical_ack_efficiency(21).recovery_streak == 1, "first useful probe earns one recovery credit")
+	host._critical_ack_work[21] = {"rows": 64}
+	host._finish_critical_ack_work(21, 0)
+	check(host.get_critical_ack_efficiency(21).recovery_streak == 0 and host.get_critical_ack_efficiency(21).backoff_level == 2 and host.get_critical_ack_efficiency(21).skip_remaining == 8, "failed probe resets incomplete recovery")
+	print("CRITICAL_ACK_BACKOFF ", JSON.stringify({"levels": levels, "intervals": intervals, "recovery": recovery, "skipped": host.get_critical_ack_efficiency(21).skipped}))
+	host._disconnected(21)
+	check(host.get_critical_ack_efficiency(21).is_empty(), "disconnect clears progressive backoff")
+	host._teardown()
+	check(host._critical_ack_efficiency.is_empty(), "teardown clears all backoff levels")
 	host.queue_free()
 	await process_frame
 

@@ -99,6 +99,8 @@ const SNAPSHOT_CRITICAL_ACK_ERROR_MAX_MS := 30.0
 const SNAPSHOT_CRITICAL_ACK_HISTORY_WEIGHT := 0.25
 const SNAPSHOT_CRITICAL_ACK_LOW_STREAK := 3
 const SNAPSHOT_CRITICAL_ACK_SKIP_OPPORTUNITIES := 4
+const SNAPSHOT_CRITICAL_ACK_BACKOFF_MAX_LEVEL := 4
+const SNAPSHOT_CRITICAL_ACK_RECOVERY_STREAK := 2
 const SNAPSHOT_CRITICAL_NEAR_SQUARED := 100.0
 const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
 const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
@@ -821,7 +823,7 @@ func get_critical_ack_prediction(id: int) -> Dictionary:
 # validated index rows it actually loads.
 func _critical_ack_efficiency_for(id: int) -> Dictionary:
 	if not _critical_ack_efficiency.has(id):
-		_critical_ack_efficiency[id] = {"resolved": 0, "useful_rows": 0, "discarded_rows": 0, "low_streak": 0, "skip_remaining": 0, "skipped": 0, "skip_sequence": -1}
+		_critical_ack_efficiency[id] = {"resolved": 0, "useful_rows": 0, "discarded_rows": 0, "low_streak": 0, "skip_remaining": 0, "skipped": 0, "skip_sequence": -1, "backoff_level": 0, "recovery_streak": 0}
 	return _critical_ack_efficiency[id]
 
 func get_critical_ack_efficiency(id: int) -> Dictionary:
@@ -844,11 +846,20 @@ func _finish_critical_ack_work(id: int, useful: int) -> void:
 	efficiency.discarded_rows += rows - useful
 	if useful * 2 < rows:
 		efficiency.low_streak += 1
-		if efficiency.low_streak >= SNAPSHOT_CRITICAL_ACK_LOW_STREAK:
-			efficiency.skip_remaining = SNAPSHOT_CRITICAL_ACK_SKIP_OPPORTUNITIES
+		efficiency.recovery_streak = 0
+		# After the first suspension, a failed probe immediately increases
+		# backoff. Count opportunities, not frames or elapsed wall time.
+		if efficiency.backoff_level > 0 or efficiency.low_streak >= SNAPSHOT_CRITICAL_ACK_LOW_STREAK:
+			efficiency.backoff_level = mini(SNAPSHOT_CRITICAL_ACK_BACKOFF_MAX_LEVEL, int(efficiency.backoff_level) + 1)
+			efficiency.skip_remaining = SNAPSHOT_CRITICAL_ACK_SKIP_OPPORTUNITIES << (int(efficiency.backoff_level) - 1)
 			efficiency.low_streak = 0
 	else:
 		efficiency.low_streak = 0
+		if efficiency.backoff_level > 0:
+			efficiency.recovery_streak += 1
+			if efficiency.recovery_streak >= SNAPSHOT_CRITICAL_ACK_RECOVERY_STREAK:
+				efficiency.backoff_level -= 1
+				efficiency.recovery_streak = 0
 
 func _critical_ack_probe_allowed(id: int) -> bool:
 	if not _critical_ack_efficiency.has(id):
