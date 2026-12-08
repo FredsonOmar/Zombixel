@@ -91,6 +91,18 @@ A priorização é opcional e nunca elimina suítes. O modo `--plan-priority` im
 
 Pesos aditivos, uma vez por categoria: 400 para falha anterior de verificação, 300 para script de teste modificado, 200 para referência direta alterada, 100 para referência transitiva alterada, 50 para bloqueio ou outro erro anterior e 25 para mudança de configuração global (runner, contrato ou project.godot no Godot). Empates preservam a ordem original. A análise percorre referências literais `res://` de arquivos textuais conhecidos, com cache e proteção contra ciclos; não resolve dependências dinâmicas, classes implícitas, caminhos de Python nem arquivos ausentes no sparse checkout. Pontuação zero não demonstra ausência de impacto. A ordenação não é prova de causalidade e pode alterar interações entre suítes que compartilham estado na cópia. O contrato central permanece na ordem padrão, sem priorização. Para comparar tempos, prefira execuções com a mesma ordem e condições.
 
+## Paralelismo experimental
+
+```powershell
+python .regression/run.py --suite campaign_state_checks --suite campaign_checkpoint_checks --jobs 2
+```
+
+O padrão continua sequencial (`--jobs 1`). Entre 2 e 4 jobs, a seleção deve conter somente suítes Godot headless com nomes únicos. Suítes gráficas e Blender não são elegíveis neste modo; não são descartadas silenciosamente. Cada suíte recebe cópia fria, importação, perfil de ambiente (APPDATA, LOCALAPPDATA, HOME, XDG e temporários), logs e artefatos próprios; as repetições diagnósticas usam a mesma cópia daquela suíte. O isolamento do `user://` foi validado no Godot Windows instalado. Não constitui sandbox de segurança para scripts com acesso a caminhos absolutos, rede ou outros recursos externos.
+
+O preflight estima o tamanho lógico das cópias simultâneas e reavalia espaço antes de cada lote. Não há garantia de espaço para caches, importação, logs ou de disponibilidade de RAM/CPU. O limite de jobs restringe os processos de suíte e importação, não as threads internas de cada motor. Cada lote termina antes de iniciar o próximo. A ordem do relatório segue o plano, embora a conclusão possa ser diferente. `partial.json` identifica as suítes em andamento; `paralelo/<nome>/progress.json` registra a fase e as tentativas de cada suíte. Uma importação falha bloqueia somente a suíte correspondente e reprova a rodada; as outras continuam. Artefatos são preservados separadamente.
+
+Os tempos de cópia/importação são somas das durações dos processos, não tempo de parede; `segundos_rodada` mede a duração total. Comparadores rejeitam modos/quantidades de jobs diferentes. O relatório de qualidade inclui ressalva experimental e não declara evidência integral para este modo. Cópias e importações adicionais podem tornar a rodada mais lenta, sobretudo com muitos assets. O contrato central continua sequencial.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

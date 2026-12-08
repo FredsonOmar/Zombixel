@@ -8,6 +8,7 @@ import subprocess
 import time
 import shutil
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 
@@ -79,6 +80,11 @@ def resumir_desempenho(resumo):
             "mais_lentas": medidos[:10]}
 
 
+def modo_execucao(relatorio):
+    paralelo = relatorio.get("paralelismo") or {}
+    return paralelo.get("modo", "sequencial"), paralelo.get("jobs", 1)
+
+
 def comparar_desempenho(base, atual, percentual=20.0, minimo_segundos=1.0):
     """Compara primeiras tentativas aprovadas e equivalentes de dois relatórios finais."""
     if not tempo_valido(percentual) or percentual <= 0 or not tempo_valido(minimo_segundos):
@@ -100,6 +106,8 @@ def comparar_desempenho(base, atual, percentual=20.0, minimo_segundos=1.0):
             indice[nome] = item
         return indice
     anteriores, recentes = indexar(base), indexar(atual)
+    if modo_execucao(base) != modo_execucao(atual):
+        raise ValueError("Modos de execução ou concorrência diferentes")
     if Path(base["projeto"]).resolve() != Path(atual["projeto"]).resolve():
         raise ValueError("Relatórios de projetos/worktrees diferentes")
     if base["motor_versao"] != atual["motor_versao"] or not re.match(r"^4\.\d+", base["motor_versao"]):
@@ -197,6 +205,8 @@ def comparar_revisoes(base, atual):
         return indice
 
     anteriores, recentes = indexar(base), indexar(atual)
+    if modo_execucao(base) != modo_execucao(atual):
+        raise ValueError("Modos de execução ou concorrência diferentes")
     if Path(base["projeto"]).resolve() != Path(atual["projeto"]).resolve():
         raise ValueError("Relatórios de worktrees diferentes")
     if (base.get("motor_versao") != atual.get("motor_versao")
@@ -308,6 +318,8 @@ def consolidar_qualidade(atual, base=None, percentual=20.0, minimo_segundos=1.0)
         ressalvas.append("escopo_seletivo")
     if not revisao_confiavel:
         ressalvas.append("revisao_nao_atestada")
+    if modo_execucao(atual)[0] != "sequencial":
+        ressalvas.append("modo_paralelo_experimental")
     if not tipos["gameplay"]["em_suites_aprovadas"]:
         ressalvas.append("sem_gameplay_aprovado")
     comparacoes = {}
@@ -330,6 +342,7 @@ def consolidar_qualidade(atual, base=None, percentual=20.0, minimo_segundos=1.0)
     return {"versao_qualidade": 1, "execucao": atual.get("execucao"), "projeto": atual["projeto"],
             "resultado": resultado, "codigo_original": atual.get("codigo"), "escopo": atual["escopo"],
             "fase": atual.get("fase"), "git": atual.get("git"), "ressalvas": ressalvas,
+            "paralelismo": atual.get("paralelismo"),
             "evidencia_integral": resultado == "aprovado" and not ressalvas,
             "suites": {"descobertas": descobertas, "selecionadas": total, "registradas": len(suites),
                        "aprovadas": len(estados["aprovado"]), "falhas": len(estados["falhou"]),
@@ -489,14 +502,15 @@ def priorizar_suites(raiz, suites, alterados, anterior=None):
     return [i[2] for i in ordem], [i[3] for i in ordem]
 
 
-def executar_tentativa(comando, copia, resultados, suite, numero):
+def executar_tentativa(comando, copia, resultados, suite, numero, ambiente=None):
     comando = list(comando)
     sufixo = "" if numero == 1 else f"-retry-{numero - 1}"
     base = suite["nome"] + sufixo
     if "--log-file" in comando:
         comando[comando.index("--log-file") + 1] = str(resultados / (base + "-engine.log"))
     log = resultados / (base + ".log")
-    execucao = executar_processo(comando, copia, 240, log)
+    execucao = (executar_processo(comando, copia, 240, log) if ambiente is None else
+                executar_processo(comando, copia, 240, log, ambiente=ambiente))
     validacao = validar_saida(execucao["texto"], execucao["codigo"], suite["protocolo"])
     if execucao["timeout"]:
         validacao["status"] = "falhou"
@@ -518,10 +532,89 @@ def executar_tentativa(comando, copia, resultados, suite, numero):
     return item
 
 
+def executar_suite_paralela(raiz, estado, resultados, suite, godot, limite_importacao, repeticoes):
+    """Uma suíte headless por cópia fria e perfil privado; nenhum cache compartilhado."""
+    pasta = resultados / "paralelo" / suite["nome"]
+    pasta.mkdir(parents=True)
+    progresso = pasta / "progress.json"
+    item = {**suite, "status": "bloqueado", "verificacoes": 0, "diagnostico": "infraestrutura"}
+    copia_info = {"status": "planejada", "segundos": None}
+    importacao = {"status": "nao_executada", "segundos": None}
+    problema = None
+    fase = "copia"
+    try:
+        with tempfile.TemporaryDirectory(prefix="suite-", dir=estado) as temporario:
+            local = Path(temporario)
+            perfil = local / "perfil"
+            perfil.mkdir()
+            ambiente = {chave: str(perfil) for chave in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME",
+                         "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "HOME", "TEMP", "TMP", "TMPDIR")}
+            gravar_json_atomico(progresso, {"fase": fase, "suite": suite["nome"]})
+            inicio = time.monotonic()
+            copia = preparar_copia(raiz, local / "projeto")
+            copia_info = {"status": "aprovado", "segundos": round(time.monotonic() - inicio, 3)}
+            fase = "importacao"
+            gravar_json_atomico(progresso, {"fase": fase, "suite": suite["nome"]})
+            log = pasta / "import.log"
+            proc = executar_processo([str(godot), "--headless", "--path", str(copia), "--editor", "--import",
+                                     "--log-file", str(pasta / "import-engine.log")], copia, limite_importacao, log,
+                                     ambiente=ambiente)
+            erros = re.findall(r"(?mi)^\s*(?:SCRIPT ERROR:|ERROR:|Parse Error:).*$", proc["texto"])
+            ok = proc["codigo"] == 0 and not proc["timeout"] and not erros
+            importacao = {"status": "aprovado" if ok else "falhou", "segundos": proc["segundos"],
+                          "codigo_processo": proc["codigo"], "timeout": proc["timeout"], "erros": erros, "log": str(log)}
+            if not ok:
+                item["motivo"] = "Importação Godot da suíte falhou"
+                problema = {"status": "falhou", "fase": fase, "suite": suite["nome"], "motivo": item["motivo"]}
+            else:
+                fase = "suite"
+                comando = [str(godot), "--path", str(copia), "--fixed-fps", "60", "--audio-driver", "Dummy",
+                           "--headless", "--script", "res://" + suite["script"],
+                           "--log-file", str(pasta / (suite["nome"] + "-engine.log"))]
+                if suite["argumentos"]:
+                    comando += ["--", *suite["argumentos"]]
+                gravar_json_atomico(progresso, {"fase": fase, "suite": suite["nome"], "tentativa_atual": 1})
+                primeira = executar_tentativa(comando, copia, pasta, suite, 1, ambiente)
+                tentativas = [primeira]
+                diagnostico = primeira["natureza"]
+                if diagnostico == "verificacao":
+                    diagnostico = "nao_repetido"
+                    for numero in range(2, repeticoes + 2):
+                        gravar_json_atomico(progresso, {"fase": fase, "suite": suite["nome"],
+                                                      "tentativas": tentativas, "tentativa_atual": numero})
+                        tentativa = executar_tentativa(comando, copia, pasta, suite, numero, ambiente)
+                        tentativas.append(tentativa)
+                        if tentativa["natureza"] == "aprovado":
+                            diagnostico = "intermitente"
+                            break
+                        if tentativa["natureza"] != "verificacao":
+                            diagnostico = "inconclusivo"
+                            break
+                        diagnostico = "persistente"
+                item = {**suite, **primeira, "tentativas": tentativas, "diagnostico": diagnostico}
+                fase = "artefatos"
+                artefatos = copia / "output/validation"
+                if any(artefatos.iterdir()):
+                    shutil.copytree(artefatos, pasta / "artefatos")
+    except (OSError, subprocess.SubprocessError) as erro:
+        problema = {"status": "falhou", "fase": fase, "suite": suite["nome"], "motivo": str(erro)}
+        if fase == "copia":
+            copia_info.update(status="falhou", motivo=str(erro))
+        elif fase == "importacao":
+            importacao.update(status="falhou", motivo=str(erro))
+        if item["status"] == "bloqueado":
+            item["motivo"] = str(erro)
+    item.update(copia=copia_info, importacao=importacao)
+    gravar_json_atomico(progresso, {"fase": "finalizado", "suite": suite["nome"], "resultado": item, "problema": problema})
+    return item, problema
+
+
 def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nomes=None, reexecutar=None, repeticoes=0,
-                      alterados=None, historico_prioridade=None, origem_prioridade=None):
+                      alterados=None, historico_prioridade=None, origem_prioridade=None, jobs=1):
     """Importa cópia isolada e executa as suítes selecionadas, mesmo após falhas."""
     inicio_rodada = time.monotonic()
+    if type(jobs) is not int or not 1 <= jobs <= 4:
+        raise ValueError("Jobs deve estar entre 1 e 4")
     if type(repeticoes) is not int or not 0 <= repeticoes <= 3:
         raise ValueError("Repetições de diagnóstico devem estar entre 0 e 3")
     raiz = Path(raiz).resolve()
@@ -532,6 +625,10 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     if alterados is not None or historico_prioridade is not None:
         suites, plano = priorizar_suites(raiz, suites, alterados or [], historico_prioridade)
         prioridade = {"alterados": sorted(set(alterados or [])), "plano": plano, "origem": origem_prioridade}
+    if jobs > 1 and (not suites or any(s["motor"] != "godot" or s["grafico"] for s in suites)
+                     or len({s["nome"] for s in suites}) != len(suites)):
+        raise ValueError("Paralelismo exige suítes Godot headless com nomes únicos; selecione apenas essas suítes")
+    jobs_efetivos = min(jobs, len(suites)) if suites else 1
     seletivo = nomes is not None or reexecutar is not None
     identificador = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     resultados = raiz / ".regression/results" / identificador
@@ -540,7 +637,9 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     estado.mkdir(parents=True, exist_ok=True)
     resumo = {"versao": 1, "execucao": identificador, "projeto": str(raiz), "godot": str(godot),
               "suites": [], "problemas": [], "verificacoes": 0, "relatorio": str(resultados / "summary.json"),
-              "git": {**git_inicio, "estavel": None}, "prioridade": prioridade}
+              "git": {**git_inicio, "estavel": None}, "prioridade": prioridade,
+              "paralelismo": {"jobs": jobs_efetivos, "solicitados": jobs, "modo": "copia_por_suite" if jobs > 1 else "sequencial",
+                              "em_andamento": []}}
     parcial = resultados / "partial.json"
     resumo.update(completo=False, status="em_andamento", codigo=None,
                   escopo="seletivo" if seletivo else "integral",
@@ -572,9 +671,10 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
         try:
             plano = estimar_copia(raiz)
             livre = shutil.disk_usage(estado).free
-            resumo["copia"] = {**plano, "bytes_livres": livre, "status": "planejada"}
-            if plano["bytes"] > livre:
-                resumo["copia"].update(status="bloqueado", motivo="Espaço livre inferior ao tamanho lógico da cópia")
+            necessarios = plano["bytes"] * jobs_efetivos
+            resumo["copia"] = {**plano, "bytes_livres": livre, "bytes_minimos": necessarios, "status": "planejada"}
+            if necessarios > livre:
+                resumo["copia"].update(status="bloqueado", motivo="Espaço livre inferior ao tamanho lógico das cópias simultâneas")
         except OSError as erro:
             resumo["copia"] = {"status": "falhou", "motivo": str(erro)}
     if not disponivel:
@@ -584,6 +684,50 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
         resumo["problemas"].append({**resumo["copia"], "fase": "copia"})
         resumo["suites"] = [{**suite, "status": "bloqueado", "verificacoes": 0,
                              "motivo": resumo["copia"]["motivo"]} for suite in suites]
+    elif jobs > 1:
+        ordem = {s["nome"]: i for i, s in enumerate(suites)}
+        # Lotes limitam simultaneamente cópias, importações e processos.
+        with ThreadPoolExecutor(max_workers=jobs_efetivos) as executor:
+            for inicio in range(0, len(suites), jobs_efetivos):
+                lote = suites[inicio:inicio + jobs_efetivos]
+                if resumo["copia"]["bytes"] * len(lote) > shutil.disk_usage(estado).free:
+                    resumo["problemas"].append({"status": "bloqueado", "fase": "copia",
+                                                "motivo": "Espaço livre insuficiente para o próximo lote"})
+                    resumo["suites"].extend({**s, "status": "bloqueado", "verificacoes": 0,
+                                             "motivo": "Espaço livre insuficiente"} for s in suites[inicio:])
+                    checkpoint("suites_paralelas")
+                    break
+                resumo["paralelismo"]["em_andamento"] = [s["nome"] for s in lote]
+                checkpoint("suites_paralelas")
+                futuros = {executor.submit(executar_suite_paralela, raiz, estado, resultados, s, godot,
+                                            limite_importacao, repeticoes): s for s in lote}
+                for futuro in as_completed(futuros):
+                    suite = futuros[futuro]
+                    try:
+                        item, problema = futuro.result()
+                    except Exception as erro:
+                        item = {**suite, "status": "falhou", "verificacoes": 0, "diagnostico": "infraestrutura"}
+                        problema = {"status": "falhou", "fase": "worker", "suite": suite["nome"],
+                                    "motivo": f"{type(erro).__name__}: {erro}"}
+                    resumo["suites"].append(item)
+                    resumo["suites"].sort(key=lambda s: ordem[s["nome"]])
+                    if problema:
+                        resumo["problemas"].append(problema)
+                    resumo["paralelismo"]["em_andamento"].remove(suite["nome"])
+                    checkpoint("suites_paralelas")
+                    print(f'{suite["nome"]}: {item["status"]}; {item["verificacoes"]} verificações', flush=True)
+        copias = [s.get("copia", {}) for s in resumo["suites"]]
+        imports = [s.get("importacao", {}) for s in resumo["suites"]]
+        resumo["copia"]["status"] = ("aprovado" if all(c.get("status") == "aprovado" for c in copias)
+                                      else "bloqueado" if any(p["status"] == "bloqueado" for p in resumo["problemas"])
+                                      and not any(p["status"] == "falhou" for p in resumo["problemas"]) else "falhou")
+        resumo["segundos_copia"] = round(sum(c["segundos"] for c in copias if tempo_valido(c.get("segundos"))), 3)
+        resumo["importacao"] = {"status": ("falhou" if any(i.get("status") == "falhou" for i in imports)
+                                          else "aprovado" if all(i.get("status") == "aprovado" for i in imports)
+                                          else "incompleta"),
+                               "segundos": round(sum(i["segundos"] for i in imports if tempo_valido(i.get("segundos"))), 3),
+                               "timeout": any(i.get("timeout") for i in imports), "modo": "por_suite",
+                               "importacoes": len([i for i in imports if i.get("status") in ("aprovado", "falhou")])}
     else:
         checkpoint("copia")
         with tempfile.TemporaryDirectory(prefix="copia-", dir=estado) as temporario:
@@ -727,14 +871,14 @@ def preparar_copia(origem, destino):
     return destino
 
 
-def executar_processo(comando, cwd, limite, log):
+def executar_processo(comando, cwd, limite, log, ambiente=None):
     """Captura stdout/stderr juntos; mata somente a árvore filha no timeout."""
     inicio = time.monotonic()
     resultado = {"codigo": 1, "timeout": False, "comando": list(comando)}
     with Path(log).open("w", encoding="utf-8") as arquivo:
         try:
             processo = subprocess.Popen(comando, cwd=cwd, stdout=arquivo, stderr=subprocess.STDOUT,
-                                        env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                                        env={**os.environ, "PYTHONIOENCODING": "utf-8", **(ambiente or {})})
             try:
                 resultado["codigo"] = processo.wait(timeout=limite)
             except subprocess.TimeoutExpired:
@@ -813,6 +957,8 @@ if __name__ == "__main__":
     parser.add_argument("--godot", default=os.environ.get("GODOT_EXE") or os.environ.get("GODOT_BIN") or "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe")
     parser.add_argument("--blender", default=os.environ.get("BLENDER_EXE"))
     parser.add_argument("--import-timeout", type=int, default=900, help="Limite finito da importação fria em segundos (padrão: 900).")
+    parser.add_argument("--jobs", type=int, choices=range(1, 5), default=1,
+                        help="Paralelismo opcional de suítes Godot headless, uma cópia fria por suíte.")
     parser.add_argument("--diagnose-retries", type=int, choices=range(4), default=0,
                         help="Até 3 repetições diagnósticas de falhas de verificações; nunca altera a reprovação original.")
     selecao = parser.add_mutually_exclusive_group()
@@ -834,6 +980,9 @@ if __name__ == "__main__":
     argumentos = parser.parse_args()
     if argumentos.import_timeout <= 0:
         parser.error("--import-timeout deve ser positivo")
+    if argumentos.jobs > 1 and (argumentos.list_suites or argumentos.plan_priority or argumentos.quality_report
+                                or argumentos.compare_revisions or argumentos.compare_performance):
+        parser.error("--jobs só se aplica à execução de suítes")
     raiz = Path(__file__).resolve().parents[1]
     alterados, historico, origem = None, None, None
     if argumentos.prioritize_from or argumentos.priority_history or argumentos.plan_priority:
@@ -905,7 +1054,7 @@ if __name__ == "__main__":
         codigo, _ = executar_regressao(raiz, argumentos.godot, argumentos.blender, argumentos.import_timeout,
                                        nomes=argumentos.suite, reexecutar=argumentos.rerun_failed,
                                        repeticoes=argumentos.diagnose_retries, alterados=alterados,
-                                       historico_prioridade=historico, origem_prioridade=origem)
+                                       historico_prioridade=historico, origem_prioridade=origem, jobs=argumentos.jobs)
     except (ValueError, OSError) as erro:
         parser.error(str(erro))
     raise SystemExit(codigo)

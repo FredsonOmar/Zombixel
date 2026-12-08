@@ -82,6 +82,119 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_paralelo_isola_copias_perfis_e_preserva_falha(self):
+        import tempfile
+        import threading
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            (root / "tests").mkdir()
+            for nome in ("a_checks", "b_checks"):
+                (root / "tests" / (nome + ".gd")).write_text("extends SceneTree", encoding="utf-8")
+            barreira = threading.Barrier(2, timeout=5)
+            copias, perfis = [], []
+            def execute(command, cwd, limit, log, ambiente=None):
+                if "--version" in command:
+                    texto, code = "4.7.2.stable", 0
+                elif "--import" in command:
+                    texto, code = "", 0
+                else:
+                    copias.append(str(cwd))
+                    perfis.append(ambiente["APPDATA"])
+                    barreira.wait()
+                    fail = "res://tests/b_checks.gd" in command
+                    texto, code = ("FAIL um\nCHECKS: 1 | FAILURES: 1", 1) if fail else ("PASS um\nCHECKS: 1 | FAILURES: 0", 0)
+                return {"codigo": code, "texto": texto, "timeout": False, "segundos": 0.01}
+            with patch.object(runner, "executar_processo", side_effect=execute):
+                code, report = runner.executar_regressao(root, "fixture-godot.exe", jobs=2)
+            self.assertEqual(code, 1, report)
+            self.assertEqual(len(set(copias)), 2)
+            self.assertEqual(len(set(perfis)), 2)
+            self.assertEqual(report["paralelismo"]["jobs"], 2)
+            self.assertEqual([s["nome"] for s in report["suites"]], ["a_checks", "b_checks"])
+            self.assertEqual(report["verificacoes"], 2)
+            self.assertEqual(report["suites"][1]["status"], "falhou")
+            self.assertFalse(any(Path(p).exists() for p in copias))
+            self.assertEqual(report["copia"]["bytes_minimos"], 2 * report["copia"]["bytes"])
+            from collections import namedtuple
+            Disk = namedtuple("Disk", "total used free")
+            with patch.object(runner.shutil, "disk_usage", return_value=Disk(100, 75, 25)), \
+                 patch.object(runner, "executar_processo", side_effect=execute), \
+                 patch.object(runner, "executar_suite_paralela") as worker:
+                code, report = runner.executar_regressao(root, "fixture-godot.exe", jobs=2)
+            worker.assert_not_called()
+            self.assertEqual(code, 2)
+            self.assertEqual(report["copia"]["status"], "bloqueado")
+            with self.assertRaises(ValueError):
+                runner.executar_regressao(root, "fixture-godot.exe", jobs=5)
+            (root / "tests/prototype_checks.gd").write_text("extends SceneTree", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                runner.executar_regressao(root, "fixture-godot.exe", jobs=2)
+
+    def test_paralelo_real_godot_isola_user_e_artefatos(self):
+        import tempfile
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            (root / "tests").mkdir()
+            (root / "project.godot").write_text('config_version=5\n[application]\nconfig/name="Fixture parallel"\nconfig/use_custom_user_dir=true\nconfig/custom_user_dir_name="regression-parallel-fixture"\n', encoding="utf-8")
+            for nome in ("a_checks", "b_checks"):
+                (root / "tests" / (nome + ".gd")).write_text(
+                    'extends SceneTree\nfunc _initialize():\n'
+                    '\tvar path = "user://same.txt"\n'
+                    '\tvar empty = not FileAccess.file_exists(path)\n'
+                    '\tvar file = FileAccess.open(path, FileAccess.WRITE)\n'
+                    f'\tfile.store_string("{nome}")\n\tfile.close()\n'
+                    '\tOS.delay_msec(200)\n'
+                    f'\tvar ok = empty and FileAccess.get_file_as_string(path) == "{nome}" and OS.get_user_data_dir().contains("/perfil/")\n'
+                    '\tvar out = FileAccess.open("res://output/validation/same.txt", FileAccess.WRITE)\n'
+                    f'\tout.store_string("{nome}")\n\tout.close()\n'
+                    '\tprint("PASS: fixture" if ok else "FAIL: fixture")\n'
+                    '\tprint("CHECKS: 1 | FAILURES: " + str(0 if ok else 1))\n'
+                    '\tquit(0 if ok else 1)\n', encoding="utf-8")
+            code, report = runner.executar_regressao(root, MOTOR_GODOT, jobs=2)
+            self.assertEqual(code, 0, report)
+            self.assertEqual(report["importacao"]["importacoes"], 2)
+            self.assertEqual(report["verificacoes"], 2)
+            pasta = Path(report["relatorio"]).parent / "paralelo"
+            for nome in ("a_checks", "b_checks"):
+                self.assertEqual((pasta / nome / "artefatos/same.txt").read_text(encoding="utf-8"), nome)
+                self.assertTrue((pasta / nome / "progress.json").is_file())
+            self.assertFalse(runner.consolidar_qualidade(report)["evidencia_integral"])
+            self.assertFalse((root / "output").exists())
+
+    def test_paralelo_importacao_falha_bloqueia_apenas_sua_suite(self):
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            (root / "tests").mkdir()
+            for nome in ("a_checks", "b_checks"):
+                (root / "tests" / (nome + ".gd")).write_text("extends SceneTree", encoding="utf-8")
+            def execute(command, cwd, limit, log, ambiente=None):
+                if "--version" in command:
+                    texto, code = "4.7.2.stable", 0
+                elif "--import" in command:
+                    texto, code = ("ERROR: fixture", 1) if "a_checks" in str(log) else ("", 0)
+                else:
+                    self.assertIn("res://tests/b_checks.gd", command)
+                    texto, code = "PASS um\nCHECKS: 1 | FAILURES: 0", 0
+                return {"codigo": code, "texto": texto, "timeout": False, "segundos": 0.01}
+            with patch.object(runner, "executar_processo", side_effect=execute):
+                code, report = runner.executar_regressao(root, "fixture-godot.exe", jobs=2)
+            self.assertEqual(code, 1)
+            self.assertEqual([s["status"] for s in report["suites"]], ["bloqueado", "aprovado"])
+            self.assertEqual(report["verificacoes"], 1)
+            self.assertEqual(report["importacao"]["status"], "falhou")
+
     def test_prioridade_referencias_transitivas_e_historico_sem_excluir_suites(self):
         import tempfile
         spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
@@ -226,6 +339,10 @@ class TesteValidacao(unittest.TestCase):
         self.assertEqual(q["comparacoes"]["desempenho"]["status"], "disponivel")
         self.assertEqual(q["comparacoes"]["desempenho"]["dados"]["mais_rapidas"], 1)
         self.assertEqual(q["comparacoes"]["revisoes"]["dados"]["contagens"], {"aprovada": 1})
+        paralelo = {**base, "paralelismo": {"modo": "copia_por_suite", "jobs": 2}}
+        q = runner.consolidar_qualidade(atual, paralelo)
+        self.assertEqual(q["comparacoes"]["revisoes"]["status"], "indisponivel")
+        self.assertEqual(q["comparacoes"]["desempenho"]["status"], "indisponivel")
         q = runner.consolidar_qualidade(atual, {**base, "motor_versao": "4.8"})
         self.assertEqual(q["resultado"], "aprovado")
         self.assertEqual(q["comparacoes"]["revisoes"]["status"], "indisponivel")
