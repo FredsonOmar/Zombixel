@@ -80,6 +80,8 @@ func _build_chunk(key: Vector2i) -> void:
 			instance.material_override=wall_mat
 			holder.add_child(instance)
 
+var fast_base_mesh:=true
+
 func _mesh(patch: Rect2,liquid: bool) -> ArrayMesh:
 	var step: float=grid.DX*0.5
 	var nx := roundi(patch.size.x/step)
@@ -89,21 +91,47 @@ func _mesh(patch: Rect2,liquid: bool) -> ArrayMesh:
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
 	var extent: Vector2=Vector2(grid.size)*grid.DX
-	# Ground vertex heights are sampled from the campaign's terrain, not invented.
-	for z in range(nz+1):
-		for x in range(nx+1):
-			var world := patch.position+Vector2(x,z)*step
-			var p: Vector2=world-grid.origin
-			verts.append(Vector3(p.x,0.0 if liquid else grid.layout.height_at(world),p.y))
-			uvs.append(p/extent)
-			colors.append(Color.WHITE if liquid else grid.layout.terrain_color(world))
-	for z in range(nz):
-		for x in range(nx):
-			var a := z*(nx+1)+x
-			var b := a+1
-			var c := a+nx+1
-			var d := c+1
-			indices.append_array(PackedInt32Array([a,b,c,b,d,c]))
+	if liquid and fast_base_mesh:
+		verts.resize((nx+1)*(nz+1))
+		uvs.resize(verts.size())
+		colors.resize(verts.size())
+		colors.fill(Color.WHITE)
+		indices.resize(nx*nz*6)
+		for z in range(nz+1):
+			for x in range(nx+1):
+				var p: Vector2=patch.position+Vector2(x,z)*step-grid.origin
+				var i:=z*(nx+1)+x
+				verts[i]=Vector3(p.x,0.0,p.y)
+				uvs[i]=p/extent
+		for z in nz:
+			for x in nx:
+				var a:=z*(nx+1)+x
+				var b:=a+1
+				var c:=a+nx+1
+				var d:=c+1
+				var i:=(z*nx+x)*6
+				indices[i]=a
+				indices[i+1]=b
+				indices[i+2]=c
+				indices[i+3]=b
+				indices[i+4]=d
+				indices[i+5]=c
+	else:
+		# Ground vertex heights are sampled from the campaign's terrain, not invented.
+		for z in range(nz+1):
+			for x in range(nx+1):
+				var world := patch.position+Vector2(x,z)*step
+				var p: Vector2=world-grid.origin
+				verts.append(Vector3(p.x,0.0 if liquid else grid.layout.height_at(world),p.y))
+				uvs.append(p/extent)
+				colors.append(Color.WHITE if liquid else grid.layout.terrain_color(world))
+		for z in range(nz):
+			for x in range(nx):
+				var a := z*(nx+1)+x
+				var b := a+1
+				var c := a+nx+1
+				var d := c+1
+				indices.append_array(PackedInt32Array([a,b,c,b,d,c]))
 	var normals := PackedVector3Array()
 	normals.resize(verts.size())
 	normals.fill(Vector3.UP)

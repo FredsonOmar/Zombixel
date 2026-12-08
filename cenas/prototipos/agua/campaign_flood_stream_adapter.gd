@@ -53,6 +53,7 @@ var dormant_bytes:=0
 var base_builds:=0
 var base_reuses:=0
 var rain_builds:=0
+var fast_rain_build:=true
 var rain_reuses:=0
 var detail_mesh_us:=0
 var rain_detail_retry:=0
@@ -627,7 +628,7 @@ func _sync_rain() -> void:
 				rain_reuses+=1
 			else:
 				if holder.has_meta("dormant_rain"): holder.remove_meta("dormant_rain")
-				node=RAIN.build(grid,key,rain_material,rain_cells)
+				node=RAIN.build(grid,key,rain_material,rain_cells,fast_rain_build)
 				rain_builds+=1
 			holder.add_child(node)
 		if node!=null:

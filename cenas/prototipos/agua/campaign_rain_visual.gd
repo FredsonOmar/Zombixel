@@ -22,7 +22,7 @@ static func select_cells(grid: RefCounted) -> Dictionary:
 		chosen[candidates[i]]=true
 	return chosen
 
-static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, chosen: Dictionary) -> MultiMeshInstance3D:
+static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, chosen: Dictionary,fast: bool=true) -> MultiMeshInstance3D:
 	var cells: PackedInt32Array=grid.chunk_cells[key]
 	var eaves: Array=grid.roof_weights.keys()
 	eaves.sort()
@@ -42,20 +42,30 @@ static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, cho
 		metadata.append(Color(phase,threshold,0,0))
 		samples.append(Vector4(p.x,h,p.y,0))
 		metadata.append(Color(phase,threshold,0.5,0))
+	# Filter once per patch; preserve original building order for equal-distance ties.
+	var candidates: Array=grid.layout.buildings
+	if fast:
+		candidates=[]
+		var patch:=Rect2(Vector2(key)*grid.layout.CHUNK,Vector2.ONE*grid.layout.CHUNK)
+		for b: Dictionary in grid.layout.buildings:
+			var center:=Vector2(b.position.x,b.position.z)
+			if Rect2(center-b.size*0.5,b.size).grow(2.0).intersects(patch,true):
+				candidates.append(b)
 	for j in range(0,eaves.size(),roof_stride):
 		var i: int=eaves[j]
-		if grid.layout.chunk_key(grid.center_at(i))!=key:
+		var world: Vector2=grid.center_at(i)
+		if grid.layout.chunk_key(world)!=key:
 			continue
-		var p: Vector2=grid.center_at(i)-grid.origin
+		var p: Vector2=world-grid.origin
 		var height: float=grid.layout.FLOOR_HEIGHT
 		# Match the nearest existing building's approximate eave height.
 		var nearest:=INF
-		for b: Dictionary in grid.layout.buildings:
+		for b: Dictionary in candidates:
 			var center:=Vector2(b.position.x,b.position.z)
 			var rect:=Rect2(center-b.size*0.5,b.size)
-			if not rect.grow(2.0).has_point(grid.center_at(i)):
+			if not rect.grow(2.0).has_point(world):
 				continue
-			var d:=center.distance_squared_to(grid.center_at(i))
+			var d:=center.distance_squared_to(world)
 			if d<nearest:
 				nearest=d
 				height=float(b.floors)*grid.layout.FLOOR_HEIGHT
@@ -86,10 +96,29 @@ static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, cho
 	quad.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
 	mm.mesh=quad
 	mm.instance_count=samples.size()
-	for i in samples.size():
-		var p:=samples[i]
-		mm.set_instance_transform(i,Transform3D(Basis.IDENTITY,Vector3(p.x,p.y,p.z)))
-		mm.set_instance_custom_data(i,metadata[i])
+	if fast and not samples.is_empty():
+		var buffer:=PackedFloat32Array()
+		buffer.resize(samples.size()*16)
+		for i in samples.size():
+			var p:=samples[i]
+			var c:=metadata[i]
+			var j:=i*16
+			buffer[j]=1.0
+			buffer[j+3]=p.x
+			buffer[j+5]=1.0
+			buffer[j+7]=p.y
+			buffer[j+10]=1.0
+			buffer[j+11]=p.z
+			buffer[j+12]=c.r
+			buffer[j+13]=c.g
+			buffer[j+14]=c.b
+			buffer[j+15]=c.a
+		mm.buffer=buffer
+	else:
+		for i in samples.size():
+			var p:=samples[i]
+			mm.set_instance_transform(i,Transform3D(Basis.IDENTITY,Vector3(p.x,p.y,p.z)))
+			mm.set_instance_custom_data(i,metadata[i])
 	var node:=MultiMeshInstance3D.new()
 	node.name="RainVisual"
 	node.multimesh=mm
