@@ -43,7 +43,9 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 9 # Baseline-indexed entity property patches.
+const PROTOCOL := 10 # Grouped binary slot headers and flat typed values.
+const SLOT_HEADER_BYTES := 6 # uint16 baseline index + uint32 property mask.
+const SLOT_BATCH_MAX_VALUES := 8192
 # Protocol order is immutable. IDs are never included in this list.
 const MASK_FIELDS := ["position", "health", "active", "knockdown_time", "stun_time", "attack_pending", "attack_time", "alert_state", "aim_direction", "facing", "velocity", "animation", "frame", "frame_progress", "sprite_position", "sprite_rotation", "tint", "status", "status_visible", "kind"]
 const SNAPSHOT_COMPRESS_MIN_BYTES := 1024
@@ -737,7 +739,7 @@ func _delta_value_equal(before: Variant, after: Variant) -> bool:
 
 # Other fields remain top-level replacements. Only explicitly identified entity
 # collections get granular patches, preserving exact order and membership.
-func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true) -> Dictionary:
+func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true) -> Dictionary:
 	_delta_build_stats.builds += 1
 	var changes: Dictionary = {}
 	var removed: Array = []
@@ -751,7 +753,7 @@ func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_pat
 				var encoded := _encode_delta_value(state[key])
 				if _encode_delta_value(baseline[key]) == encoded:
 					continue
-				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields, indexed_fields)
+				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields, indexed_fields, binary_fields)
 				if not patch.is_empty():
 					_delta_build_stats.reused_sizes += 1
 					if _encode_delta_value(patch).size() < encoded.size():
@@ -854,7 +856,7 @@ func _apply_record_fields(before: Dictionary, patch: Variant, id_field: String) 
 		result[key] = patch.changes[key]
 	return result
 
-func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true) -> Dictionary:
+func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true) -> Dictionary:
 	var old := _entity_index(before, id_field)
 	var current := _entity_index(after, id_field)
 	if old.is_empty() or current.is_empty():
@@ -894,6 +896,15 @@ func _build_entity_patch(before: Variant, after: Variant, id_field: String, prop
 			var indexed := _index_field_patch(candidate, old.order)
 			if not indexed.is_empty():
 				var indexed_size := _encode_delta_value(indexed).size()
+				if binary_fields:
+					var grouped := _pack_slot_batch(indexed.slots)
+					if not grouped.is_empty():
+						var packed := indexed.duplicate()
+						packed.slots = grouped
+						var packed_size := _encode_delta_value(packed).size()
+						if packed_size < indexed_size:
+							indexed = packed
+							indexed_size = packed_size
 				if indexed_size < candidate_size:
 					candidate = indexed
 					candidate_size = indexed_size
@@ -922,6 +933,67 @@ func _index_field_patch(patch: Dictionary, order: Array) -> Dictionary:
 	result["slot_base"] = _slot_base_digest(order)
 	return result
 
+# All records in a binary group must have numeric property masks.
+# Unknown fields, additions and removals retain the generic indexed format.
+# Only the headers are packed; values remain exact, validated Variants.
+func _pack_slot_batch(slots: Dictionary) -> Array:
+	if slots.is_empty() or slots.size() > MAX_ENTITY_PATCH_RECORDS:
+		return []
+	var header := PackedByteArray()
+	header.resize(slots.size() * SLOT_HEADER_BYTES)
+	var values := []
+	var cursor := 0
+	var previous_slot := -1
+	for slot in slots:
+		if not slot is int or slot <= previous_slot or slot >= MAX_ENTITY_PATCH_RECORDS:
+			return []
+		var entry: Variant = slots[slot]
+		if not entry is Array or entry.size() != 2 or not entry[0] is int or not entry[1] is Array:
+			return []
+		var mask: int = entry[0]
+		if mask <= 0 or mask >= (1 << MASK_FIELDS.size()) or entry[1].size() != _mask_value_count(mask):
+			return []
+		if values.size() + entry[1].size() > SLOT_BATCH_MAX_VALUES:
+			return []
+		header.encode_u16(cursor, slot)
+		header.encode_u32(cursor + 2, mask)
+		cursor += SLOT_HEADER_BYTES
+		previous_slot = slot
+		values.append_array(entry[1])
+	return [header, values]
+
+func _mask_value_count(mask: int) -> int:
+	var count := 0
+	while mask > 0:
+		mask &= mask - 1
+		count += 1
+	return count
+
+func _unpack_slot_batch(batch: Array, base_count: int) -> Dictionary:
+	if batch.size() != 2 or not batch[0] is PackedByteArray or not batch[1] is Array:
+		return {}
+	var header: PackedByteArray = batch[0]
+	var values: Array = batch[1]
+	if header.is_empty() or header.size() % SLOT_HEADER_BYTES != 0 or header.size() > mini(base_count, MAX_ENTITY_PATCH_RECORDS) * SLOT_HEADER_BYTES or values.size() > SLOT_BATCH_MAX_VALUES:
+		return {}
+	var slots := {}
+	var value_cursor := 0
+	var previous_slot := -1
+	for offset in range(0, header.size(), SLOT_HEADER_BYTES):
+		var slot := header.decode_u16(offset)
+		var mask := header.decode_u32(offset + 2)
+		if slot <= previous_slot or slot >= base_count or mask <= 0 or mask >= (1 << MASK_FIELDS.size()):
+			return {}
+		var count := _mask_value_count(mask)
+		if value_cursor + count > values.size():
+			return {}
+		slots[slot] = [mask, values.slice(value_cursor, value_cursor + count)]
+		value_cursor += count
+		previous_slot = slot
+	if value_cursor != values.size():
+		return {}
+	return slots
+
 # IDs have already been restricted to scalar strings/StringNames/integers.
 # Type-strict equality avoids allocating serialized buffers for every ID.
 func _same_entity_id(a: Variant, b: Variant) -> bool:
@@ -938,13 +1010,18 @@ func _apply_entity_patch(before: Variant, patch: Variant, id_field: String) -> D
 	if patch.size() != 1 + int(patch.has("order")) + int(patch.has("fields")) + (2 if indexed else 0):
 		return {}
 	if indexed:
-		if not patch.slots is Dictionary or patch.slots.is_empty() or patch.slots.size() > MAX_ENTITY_PATCH_RECORDS or not patch.slot_base is PackedByteArray or patch.slot_base.size() != 32 or patch.slot_base != _slot_base_digest(old.order):
+		if not patch.slot_base is PackedByteArray or patch.slot_base.size() != 32 or patch.slot_base != _slot_base_digest(old.order):
+			return {}
+		var slots: Variant = patch.slots
+		if slots is Array:
+			slots = _unpack_slot_batch(slots, old.order.size())
+		if not slots is Dictionary or slots.is_empty() or slots.size() > MAX_ENTITY_PATCH_RECORDS:
 			return {}
 		fields = {}
-		for slot in patch.slots:
+		for slot in slots:
 			if not slot is int or slot < 0 or slot >= old.order.size():
 				return {}
-			fields[old.order[slot]] = patch.slots[slot]
+			fields[old.order[slot]] = slots[slot]
 	if not fields is Dictionary or patch.upserts.size() + fields.size() > MAX_ENTITY_PATCH_RECORDS:
 		return {}
 	var order: Variant = patch.get("order", old.order)

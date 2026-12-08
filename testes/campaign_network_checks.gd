@@ -83,6 +83,7 @@ func run() -> void:
 	await property_delta_checks()
 	await mask_delta_checks()
 	await indexed_delta_checks()
+	await grouped_delta_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -931,7 +932,7 @@ func mask_delta_checks() -> void:
 		record.frame = 1
 		record.health -= 1
 	var generic: Dictionary = host._build_snapshot_delta(before, after, true, false)
-	var compact: Dictionary = host._build_snapshot_delta(before, after)
+	var compact: Dictionary = host._build_snapshot_delta(before, after, true, true, true, false) if host.has_method("_pack_slot_batch") else host._build_snapshot_delta(before, after)
 	var fields: Dictionary = compact.entities.infected.get("slots", compact.entities.infected.get("fields", {}))
 	var numeric_count := 0
 	for id in fields:
@@ -992,7 +993,9 @@ func indexed_delta_checks() -> void:
 		record.frame = 1
 	var legacy: Dictionary = host._build_snapshot_delta(before, after, true, true, false)
 	var delta: Dictionary = host._build_snapshot_delta(before, after)
-	var patch: Dictionary = delta.entities.infected
+	var patch: Dictionary = host._build_snapshot_delta(before, after, true, true, true, false).entities.infected if host.has_method("_pack_slot_batch") else delta.entities.infected
+	if host.has_method("_pack_slot_batch"):
+		delta = host._build_snapshot_delta(before, after, true, true, true, false)
 	check(patch.has("slots") and patch.slots.size() == 180 and not patch.has("fields"), "dense updates reference acknowledged baseline slots")
 	var restored: Dictionary = host._apply_entity_patch(before.infected, patch, "id")
 	check(var_to_bytes(restored.get("value")) == var_to_bytes(after.infected), "indexed fields reconstruct exact entity values and order")
@@ -1066,6 +1069,61 @@ func indexed_delta_checks() -> void:
 		check(states.size() == 3 and states.back() == latest and host.get_snapshot_traffic(id).get("full") == 2 and client._snapshot_received_state == latest, "divergent indexed base triggers full repair without exposing incorrect state")
 	host.queue_free()
 	client.queue_free()
+	await process_frame
+
+func grouped_delta_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_pack_slot_batch"):
+		check(false, "grouped slot codec exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"infected": [], "revision": 1}
+	for i in range(180):
+		before.infected.append(_pose_fixture("persistent_infected_%032x" % i, float(i), true))
+	var after := before.duplicate(true)
+	after.revision = 2
+	for record in after.infected:
+		record.position.x += 0.15
+		record.frame = 1
+	var previous: Dictionary = host._build_snapshot_delta(before, after, true, true, true, false)
+	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	var patch: Dictionary = delta.entities.infected
+	check(patch.slots is Array and patch.slots[0].size() == 180 * 6 and patch.slots[1].size() == 360, "grouped headers and typed values encode 180 records")
+	check(host._unpack_slot_batch(patch.slots, 180) == previous.entities.infected.slots, "grouped decoder reconstructs original slot map")
+	check(var_to_bytes(host._apply_entity_patch(before.infected, patch, "id").get("value")) == var_to_bytes(after.infected), "grouped patch restores exact record bytes")
+	var old_raw := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": previous.changes, "removed": previous.removed, "entities": previous.entities})
+	var new_raw := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": delta.changes, "removed": delta.removed, "entities": delta.entities})
+	var old_wire: PackedByteArray = host._pack_snapshot_bytes(old_raw)
+	var new_wire: PackedByteArray = host._pack_snapshot_bytes(new_raw)
+	check(new_raw.size() < old_raw.size(), "grouped slots reduce serialized bytes")
+	print("GROUPED_DELTA_BYTES ", JSON.stringify({"entities": 180, "v25_raw": old_raw.size(), "v26_raw": new_raw.size(), "v25_wire": old_wire.size(), "v26_wire": new_wire.size()}))
+	var header: PackedByteArray = patch.slots[0]
+	var values: Array = patch.slots[1]
+	check(host._unpack_slot_batch([header.slice(0, header.size() - 1), values], 180).is_empty(), "truncated header rejected")
+	check(host._unpack_slot_batch([header, values.slice(0, values.size() - 1)], 180).is_empty(), "missing value rejected")
+	var extra := values.duplicate()
+	extra.append(0)
+	check(host._unpack_slot_batch([header, extra], 180).is_empty(), "trailing value rejected")
+	for mode in range(4):
+		var corrupted := header.duplicate()
+		match mode:
+			0: corrupted.encode_u16(6, 0)
+			1: corrupted.encode_u16(0, 180)
+			2: corrupted.encode_u32(2, 0)
+			3: corrupted.encode_u32(2, 1 << 20)
+		var invalid := patch.duplicate()
+		invalid.slots = [corrupted, values]
+		check(host._apply_entity_patch(before.infected, invalid, "id").is_empty(), "invalid grouped slot or mask rejected atomically")
+	var extended := after.duplicate(true)
+	extended.infected[0]["extension"] = [1, 2]
+	var generic: Dictionary = host._build_snapshot_delta(before, extended)
+	check(generic.entities.infected.slots is Dictionary and var_to_bytes(host._apply_entity_patch(before.infected, generic.entities.infected, "id").get("value")) == var_to_bytes(extended.infected), "mixed unknown property retains generic indexed encoding")
+	var exact_slots := {0: [3, [Vector3(-0.0, 1.25, -4.5), 2147483648]], 1: [2, [1.0]]}
+	var exact_batch: Array = host._pack_slot_batch(exact_slots)
+	check(var_to_bytes(host._unpack_slot_batch(exact_batch, 2)) == var_to_bytes(exact_slots), "grouped values preserve signed zero vector and numeric types")
+	host.queue_free()
 	await process_frame
 
 func packed_snapshot_checks() -> void:
