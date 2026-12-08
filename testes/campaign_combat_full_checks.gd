@@ -1668,3 +1668,47 @@ func stamina_balance_checks() -> void:
 	game.combat.attack_released()
 	check(is_equal_approx(game.session.stamina, game.session.stamina_limit()), "refund respects reduced stamina limit")
 	game.combat.reset()
+	target_priority_checks()
+
+func target_priority_checks() -> void:
+	for old in game.enemies:
+		if is_instance_valid(old):
+			old.position = Vector3(20, 0, 0)
+	game.enemies.clear()
+	game.session = SessionFixture.new()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	var aimed = enemy(Vector3(1.1, 0, 0))
+	var side = enemy(Vector3(0.4, 0, 0.8))
+	check(game.combat._target() == aimed, "aim alignment outweighs a slightly nearer peripheral target")
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(aimed.health == aimed.max_health - 25 and side.health == side.max_health, "normal impact hits aimed enemy instead of peripheral enemy")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	aimed.position = Vector3(1.1, 0, 0)
+	game.combat.push()
+	check(aimed.knockdown_time > 0.0 and side.knockdown_time == 0.0, "push follows same aimed target priority")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	aimed.position = Vector3(1.1, 0, 0)
+	check(game.combat.prompt().contains("Finalizar"), "context prompt follows aimed downed target")
+	game.combat.contextual()
+	check(game.combat.mode == "finish" and game.combat.action_target == aimed, "contextual finish selects aimed downed enemy")
+	game.combat.reset()
+	aimed.knockdown_time = 0.0
+	aimed.position = Vector3(1.46, 0, 0)
+	check(game.combat._target() == side, "aim priority never extends normal reach")
+	aimed.position = Vector3(0.4, 1.0, 0)
+	check(game.combat._target() == side, "aim priority rejects vertical separation")
+	aimed.position = Vector3(-0.5, 0, 0)
+	check(game.combat._target() == side, "aim priority rejects targets behind player")
+	aimed.position = Vector3(1.1, 0, 0)
+	check(game.combat._target(1.45, false) == side, "distance-only selection retains nearest target")
+	side.position = Vector3(1.1, 0, 0)
+	var tied = game.combat._target()
+	game.enemies.reverse()
+	check(game.combat._target() == tied, "equal target scores are stable when enemy list order changes")
+	game.enemies.erase(tied)
+	check(game.combat._target() != tied and is_instance_valid(game.combat._target()), "removed target cannot be selected")
+	game.combat.reset()

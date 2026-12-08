@@ -304,13 +304,20 @@ func _can_counter(candidate) -> bool:
 	return is_instance_valid(candidate) and candidate in world.enemies and _can_target(candidate)
 
 func _target(max_distance: float = 1.45, facing: bool = true):
-	var nearest: CharacterBody3D = null
-	var best: float = max_distance
+	var selected: CharacterBody3D = null
+	var best_score: float = INF
 	for candidate in world.enemies:
-		if _can_target(candidate, best, facing):
-			nearest = candidate
-			best = candidate.global_position.distance_to(world.player.global_position)
-	return nearest
+		if not _can_target(candidate, max_distance, facing):
+			continue
+		var offset: Vector3 = candidate.global_position - world.player.global_position
+		var flat := Vector3(offset.x, 0.0, offset.z)
+		# Prefer the aimed enemy without extending reach or ignoring obstructions.
+		var alignment: float = clampf(world.player.aim_direction.dot(flat.normalized()), 0.0, 1.0) if flat.length() > 0.1 else 1.0
+		var score: float = offset.length() + (0.65 * (1.0 - alignment) if facing else 0.0)
+		if score < best_score or (score == best_score and is_instance_valid(selected) and candidate.get_instance_id() < selected.get_instance_id()):
+			selected = candidate
+			best_score = score
+	return selected
 
 func _down_at_least(target: CharacterBody3D, duration: float) -> void:
 	if target.knockdown_time < duration:
