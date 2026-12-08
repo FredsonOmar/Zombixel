@@ -43,6 +43,8 @@ var rain_detail_active:=false
 var rain_detail_region:=Rect2i()
 var detail_builds:=0
 var detail_cache_hits:=0
+var canonical_detail_cache:=true
+var detail_mesh_us:=0
 var rain_detail_retry:=0
 # Separate from planar budget: rain geometry may be active without reflection passes.
 var rain_geometry_budget=preload("res://cenas/prototipos/agua/campaign_flood_render_budget.gd").new()
@@ -112,16 +114,25 @@ func update_rain_detail() -> void:
 func detail_mesh(water: MeshInstance3D,patch: Rect2,region: Rect2i) -> ArrayMesh:
 	var base: ArrayMesh=water.get_meta("base_mesh")
 	if not region.has_area(): return base
+	# Only the region within one coarse cell of this patch can change its mesh.
+	var cache_key:=region
+	if canonical_detail_cache:
+		var offset:=Vector2i(((patch.position-grid.origin)/CONTACT_MESH.STEP).round())
+		var dims:=Vector2i((patch.size/CONTACT_MESH.STEP).round())
+		cache_key=region.intersection(Rect2i(offset,dims).grow(1))
+		if not cache_key.has_area(): return base
 	var cache: Dictionary=water.get_meta("detail_cache",{})
-	if cache.has(region):
+	if cache.has(cache_key):
 		detail_cache_hits+=1
-		return cache[region]
+		return cache[cache_key]
+	var start:=Time.get_ticks_usec() if profile_water else 0
 	var mesh:=CONTACT_MESH.build(base,patch,grid.origin,Vector2(grid.size)*grid.DX,region)
+	if profile_water: detail_mesh_us+=Time.get_ticks_usec()-start
 	if mesh!=base:
 		detail_builds+=1
 		# Two variants per resident patch; base is retained separately.
 		if cache.size()>=2: cache.erase(cache.keys()[0])
-		cache[region]=mesh
+		cache[cache_key]=mesh
 		water.set_meta("detail_cache",cache)
 	return mesh
 
@@ -134,7 +145,8 @@ func set_contact_detail(region: Rect2i) -> void:
 	for key in chunks:
 		var water: MeshInstance3D=chunks[key].get_node("FloodSurface")
 		var patch:=patch_rect(key)
-		water.mesh=detail_mesh(water,patch,region)
+		var next:=detail_mesh(water,patch,region)
+		if water.mesh!=next: water.mesh=next
 
 func update_contact_detail() -> void:
 	if not contact_detail_enabled:
