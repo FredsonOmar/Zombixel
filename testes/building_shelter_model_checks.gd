@@ -43,6 +43,7 @@ func _run() -> void:
 			_test_reinspection(c)
 			_test_evacuation(c)
 			_test_provision_forecast(c)
+			_test_expedition_plan(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -855,6 +856,75 @@ func _test_provision_forecast(c) -> void:
 	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_provision_status(600.0) == c.shelter_provision_status(600.0), "provision forecasts derive identically after checkpoint")
 	c.setup(812)
 	check(c.shelter_provision_status(600.0).valid and not c.shelter_provision_status(600.0).covered, "empty campaign does not report vacuous supply coverage")
+
+func _test_expedition_plan(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.food = 1
+	a.session.inventory.water = 1
+	a.session.inventory.ammo = 3
+	a.session.hunger = 60.0
+	a.session.thirst = 60.0
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	check(c.shelter_expedition_status("a", 300.0, 300.0, 600.0).reason == "no_shelter", "expedition requires an active source base")
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.enter_shelter("b")
+	c.shelter.stash.food = 3
+	c.shelter.stash.water = 3
+	c.shelter.stash.scrap = 18
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_expedition_status("a", 300.0, 300.0, 600.0)
+	check(plan.valid and plan.can_depart and plan.total_minutes == 1200.0 and plan.required == {"food": 2, "water": 3}, "round trip includes search time and return provisions")
+	check(plan.load_from_depot == {"food": 1, "water": 2} and plan.departure_free == 4, "departure load accounts for carried items and backpack space")
+	check(plan.consumed_before_pickup == {"food": 0, "water": 1} and plan.pickup_free == 5, "pickup capacity credits only planned consumption before return")
+	check(plan.deposit_free == 3 and plan.deliverable == 3, "return delivery is capped by actual destination depot capacity")
+	check(c.to_dict() == before, "expedition preview makes no reservation and moves no resources")
+	check(not c.shelter_expedition_status("a", -1.0, 300.0, 600.0).valid and not c.shelter_expedition_status("a", NAN, 0.0, 1.0).valid and not c.shelter_expedition_status("a", 10000.0, 80.0, 1.0).valid and not c.shelter_expedition_status("a", 0.0, 0.0, 0.0).valid, "invalid round trip durations cannot produce a departure plan")
+	c.set_connected("a", false)
+	check(c.shelter_expedition_status("a", 300.0, 300.0, 600.0).reason == "invalid_actor", "disconnected survivor cannot start expedition")
+	c.set_connected("a", true)
+	check(c.shelter_expedition_status("a", 300.0, 300.0, 600.0).reason == "access_denied", "departure loading requires current access to depot")
+	c.enter_shelter("a")
+	b.session.withdraw_item("water", 2)
+	plan = c.shelter_expedition_status("a", 300.0, 300.0, 600.0)
+	check(not plan.can_depart and plan.reason == "supplies_required" and plan.missing.water == 1, "teammate withdrawal invalidates previously feasible trip")
+	b.session.confirm_deposit({"water": 2})
+	a.session.inventory.ammo = 8
+	check(c.shelter_expedition_status("a", 300.0, 300.0, 600.0).reason == "bag_full", "adequate depot supplies cannot bypass departure capacity")
+	a.session.inventory.ammo = 3
+	plan = c.shelter_expedition_status("a", 300.0, 300.0, 600.0)
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_expedition_status("a", 300.0, 300.0, 600.0) == plan, "expedition estimate reconstructs from saved supplies and survivor state")
+	var loaded: Dictionary = c.withdraw_shelter_supplies("a", plan.load_from_depot)
+	check(loaded.taken == plan.load_from_depot and a.session.capacity - a.session.bag_count() == plan.departure_free, "actual departure loading agrees with forecast")
+	# Independent session executes the planned timely consumption without changing campaign time.
+	var fixture = load("res://codigo/sistema/full_session.gd").new()
+	fixture.apply_dict(a.session.to_dict())
+	check(fixture.consume("water"), "planned first leg drink is available")
+	fixture.tick(400.0)
+	check(is_equal_approx(fixture.hunger, 20.0) and is_equal_approx(fixture.thirst, 36.0) and fixture.capacity - fixture.bag_count() == plan.pickup_free, "actual first leg confirms reserve and pickup capacity")
+	check(fixture.add_item("scrap", plan.deliverable) == plan.deliverable, "planned cargo fits backpack after first leg")
+	fixture.consume("food")
+	fixture.consume("water")
+	fixture.tick(225.0)
+	fixture.consume("food")
+	fixture.consume("water")
+	fixture.tick(175.0)
+	check(fixture.hunger >= 20.0 and fixture.thirst >= 20.0 and fixture.inventory.scrap == plan.deliverable, "return trip preserves planned reserve and collected cargo")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

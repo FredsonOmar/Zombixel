@@ -755,6 +755,56 @@ func shelter_provision_status(horizon_minutes: float = 1440.0) -> Dictionary:
 	result.covered = not result.survivors.is_empty() and result.shortfall.food == 0 and result.shortfall.water == 0
 	return result
 
+## Plan a single survivor's round trip without assuming loot or resupply en route.
+## The pickup estimate assumes timely manual consumption to preserve the reserve.
+## No route, stock or inventory slot is reserved by this read-only calculation.
+func shelter_expedition_status(identity: String, outbound_minutes: float, search_minutes: float, return_minutes: float) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_duration", "can_depart": false, "total_minutes": 0.0, "required": {}, "load_from_depot": {}, "missing": {}, "consumed_before_pickup": {}, "departure_free": 0, "pickup_free": 0, "deposit_free": 0, "deliverable": 0}
+	var total: float = outbound_minutes + search_minutes + return_minutes
+	if not is_finite(total) or not _number(outbound_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(search_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(return_minutes, 0.0, PROVISION_MAX_HORIZON) or total <= 0.0 or total > PROVISION_MAX_HORIZON:
+		return result
+	result.total_minutes = total
+	if layout == null or not _actor_ready(identity):
+		result.reason = "invalid_actor"
+		return result
+	if shelter.is_empty():
+		result.reason = "no_shelter"
+		return result
+	var record: Dictionary = players[identity]
+	var session = record.session
+	if not session.in_shelter or not _shelter_contains(record.position):
+		result.reason = "access_denied"
+		return result
+	result.valid = true
+	var slots: int = maxi(0, session.capacity - session.bag_count())
+	var load_count := 0
+	var consumed := 0
+	for kind: String in PROVISION_DRAIN:
+		var current: float = session.hunger if kind == "food" else session.thirst
+		var rate: float = float(PROVISION_DRAIN[kind]) * session.needs_drain_scale() / session.GAME_MINUTES_PER_SECOND
+		var gain: float = PROVISION_GAIN[kind]
+		var needed: int = ceili(maxf(0.0, PROVISION_RESERVE + total * rate - current) / gain)
+		var from_depot: int = maxi(0, needed - int(session.inventory[kind]))
+		var before_pickup: int = ceili(maxf(0.0, PROVISION_RESERVE + (outbound_minutes + search_minutes) * rate - current) / gain)
+		result.required[kind] = needed
+		result.load_from_depot[kind] = from_depot
+		result.missing[kind] = maxi(0, from_depot - int(shelter.stash[kind]))
+		result.consumed_before_pickup[kind] = before_pickup
+		load_count += from_depot
+		consumed += before_pickup
+	if result.missing.food > 0 or result.missing.water > 0:
+		result.reason = "supplies_required"
+	elif load_count > slots:
+		result.reason = "bag_full"
+	else:
+		result.reason = "ready"
+		result.can_depart = true
+		result.departure_free = slots - load_count
+		result.pickup_free = mini(session.capacity, int(result.departure_free) + consumed)
+		result.deposit_free = int(shelter_storage_status(identity).free) + load_count
+		result.deliverable = mini(result.pickup_free, result.deposit_free)
+	return result
+
 ## An evacuation snapshot assigns only currently accessible physical capacity.
 ## Reserve one backpack slot for the bed before distributing stored items.
 ## The assignment is advice, not an inventory reservation or a remote command.
