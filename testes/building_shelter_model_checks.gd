@@ -41,6 +41,7 @@ func _run() -> void:
 			_test_structural_wear(c)
 			_test_maintenance_plan(c)
 			_test_reinspection(c)
+			_test_evacuation(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -728,6 +729,68 @@ func _test_reinspection(c) -> void:
 		if room.checked:
 			checked_floors.append(room.floor)
 	check(checked_floors == [1], "inspection report distinguishes identical room types on different floors")
+
+func _test_evacuation(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	_empty(b.session)
+	_empty(scout.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.ammo = 2
+	b.session.inventory.water = 3
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.enter_shelter("b")
+	c.shelter.stash.food = 8
+	c.shelter.stash.scrap = 12
+	if not c.has_method("shelter_evacuation_status"):
+		check(false, "evacuation logistics report exists")
+		return
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_evacuation_status()
+	check(plan.active and plan.stored == 20 and plan.transport_slots == 18 and plan.bed_required and plan.bed_carrier == "a", "evacuation reserves bed slot before calculating available team cargo")
+	check(plan.allocations == {"a": {"food": 8, "scrap": 1}, "b": {"scrap": 9}} and plan.remaining == {"scrap": 2} and not plan.can_empty_in_one_load, "deterministic allocation identifies supplies that need another load")
+	plan.allocations.a.food = 0
+	check(c.to_dict() == before and c.shelter_evacuation_status().allocations.a.food == 8, "evacuation plan never moves or reserves actual supplies")
+	c.set_connected("b", false)
+	check(c.shelter_evacuation_status().transport_slots == 9 and c.withdraw_shelter_supplies("b", {"scrap": 1}).reason == "access_denied", "offline teammates contribute no capacity and cannot execute loads")
+	c.set_connected("b", true)
+	c.enter_shelter("b")
+	c.set_position("scout", p)
+	plan = c.shelter_evacuation_status()
+	check(plan.bed_carrier == "scout" and plan.transport_slots == 19 and plan.remaining_count == 1, "nearby bed carrier without depot access frees a cargo slot")
+	c.enter_shelter("scout")
+	plan = c.shelter_evacuation_status()
+	check(plan.transport_slots == 30 and plan.can_empty_in_one_load and plan.can_abandon_after_load, "additional accessible teammate makes complete evacuation feasible")
+	check(c.shelter_relocation_status("a", c.layout.buildings[1].id).evacuation == plan, "relocation report includes live evacuation capacity")
+	before = c.to_dict()
+	check(c.withdraw_shelter_supplies("a", {"food": 1, "scrap": -1}).reason == "invalid_selection" and c.to_dict() == before, "invalid batch withdrawal is rejected before any mutation")
+	check(c.withdraw_shelter_supplies("a", {"food": 1.5}).reason == "invalid_selection", "fractional resource withdrawal is rejected")
+	var stale: Dictionary = plan.allocations.b.duplicate()
+	var moved: Dictionary = c.withdraw_shelter_supplies("scout", {"scrap": 5})
+	check(moved.taken == {"scrap": 5}, "authorized survivor can withdraw multiple actual units")
+	moved = c.withdraw_shelter_supplies("a", plan.allocations.a)
+	check(moved.taken == plan.allocations.a and a.session.bag_count() == 11, "planned load preserves reserved space for bed")
+	moved = c.withdraw_shelter_supplies("b", stale)
+	check(moved.taken == {"scrap": 6} and moved.excess == {"scrap": 3} and c.shelter.stash.scrap == 0, "stale allocation recalculates available stock without duplication")
+	check(c.shelter_evacuation_status().stored == 0 and c.abandon_shelter("a") and a.session.inventory.bed == 1, "empty depot and reserved backpack slot permit physical recovery of bed")
+	check(a.session.inventory.food + b.session.inventory.food + scout.session.inventory.food == 8 and a.session.inventory.scrap + b.session.inventory.scrap + scout.session.inventory.scrap == 12, "evacuation conserves every transferred resource")
+	check(not c.shelter_evacuation_status().active and c.withdraw_shelter_supplies("a", {"food": 1}).reason == "no_shelter", "deactivated base cannot provide phantom supplies")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.players.a.session.inventory.bed == 1 and restored.players.b.session.inventory.scrap == 6, "evacuated physical inventories survive checkpoint")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

@@ -8,6 +8,7 @@ const CRITICAL_ENTRY_RATIO := 0.3
 const WORN_ENTRY_RATIO := 0.75
 const ENTRY_MIN_INTEGRITY := 0.0000001
 const DEPOT_CAPACITIES: Array[int] = preload("res://dados/itens/conteudo_sessao.gd").STORAGE_CAPACITIES
+const DEPOT_KINDS: Array[String] = preload("res://dados/itens/conteudo_sessao.gd").KINDS
 const MAX_PLAYERS := 8
 const PROXIMITY_VOICE_REACH := 18.0
 const GENERATION_VERSION: int = preload("res://codigo/mundo/world_layout.gd").GENERATION_VERSION
@@ -517,6 +518,7 @@ func shelter_relocation_status(identity: String, destination_id: String) -> Dict
 	return {
 		"source_id": source_id,
 		"source_storage": storage,
+		"evacuation": shelter_evacuation_status(),
 		"destination_id": destination_id,
 		"same_site": candidate.active,
 		"destination_reason": candidate.site_reason,
@@ -708,6 +710,85 @@ func shelter_storage_status(identity: String) -> Dictionary:
 		result.used += int(count)
 	result.free = maxi(0, result.capacity - result.used)
 	result.can_access = _actor_ready(identity) and players[identity].session.in_shelter and _shelter_contains(players[identity].position)
+	return result
+
+## An evacuation snapshot assigns only currently accessible physical capacity.
+## Reserve one backpack slot for the bed before distributing stored items.
+## The assignment is advice, not an inventory reservation or a remote command.
+func shelter_evacuation_status() -> Dictionary:
+	var result := {"active": not shelter.is_empty(), "stored": 0, "transport_slots": 0, "bed_required": false, "bed_carrier": "", "allocations": {}, "remaining": {}, "remaining_count": 0, "can_empty_in_one_load": false, "can_abandon_after_load": false}
+	if shelter.is_empty():
+		return result
+	var ids: Array = players.keys()
+	ids.sort()
+	var free_slots: Dictionary = {}
+	var bed_carrier: String = ""
+	result.bed_required = beds.has(str(shelter.get("building", "")))
+	for identity: String in ids:
+		if not _actor_ready(identity):
+			continue
+		var record: Dictionary = players[identity]
+		var free: int = maxi(0, record.session.capacity - record.session.bag_count())
+		var access: bool = record.session.in_shelter and _shelter_contains(record.position)
+		if access:
+			free_slots[identity] = free
+		if _near(record.position, shelter.position) and (not result.bed_required or (record.session.inventory.has("bed") and free > 0)):
+			# Prefer an actor who does not need their slots for the depot.
+			if bed_carrier.is_empty() or (free_slots.has(bed_carrier) and not access):
+				bed_carrier = identity
+	if result.bed_required and not bed_carrier.is_empty():
+		result.bed_carrier = bed_carrier
+		if free_slots.has(bed_carrier):
+			free_slots[bed_carrier] -= 1
+	var stock: Dictionary = shelter.stash.duplicate(true)
+	for kind: String in stock:
+		result.stored += int(stock[kind])
+	for identity: String in ids:
+		if not free_slots.has(identity):
+			continue
+		var free: int = free_slots[identity]
+		result.transport_slots += free
+		var allocation: Dictionary = {}
+		for kind: String in DEPOT_KINDS:
+			var count: int = mini(free, int(stock.get(kind, 0)))
+			if count > 0:
+				allocation[kind] = count
+				stock[kind] -= count
+				free -= count
+		if not allocation.is_empty():
+			result.allocations[identity] = allocation
+	for kind: String in stock:
+		if stock[kind] > 0:
+			result.remaining[kind] = stock[kind]
+			result.remaining_count += int(stock[kind])
+	result.can_empty_in_one_load = result.remaining_count == 0
+	result.can_abandon_after_load = result.can_empty_in_one_load and not bed_carrier.is_empty()
+	return result
+
+## Revalidate a proposed load at execution; stale plans cannot reserve items.
+## One survivor takes only actual available units, never another player's load.
+func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:
+	var result := {"taken": {}, "excess": {}, "reason": "invalid_selection"}
+	if shelter.is_empty():
+		result.reason = "no_shelter"
+		return result
+	for kind: Variant in selection:
+		if not kind is String or not shelter.stash.has(kind) or not _whole(selection[kind]):
+			return result
+	if not _actor_ready(identity) or not players[identity].session.in_shelter or not _shelter_contains(players[identity].position):
+		result.reason = "access_denied"
+		return result
+	var session = players[identity].session
+	result.reason = "ready"
+	for kind: String in DEPOT_KINDS:
+		var wanted: int = int(selection.get(kind, 0))
+		if wanted <= 0:
+			continue
+		var taken: int = session.withdraw_item(kind, wanted)
+		if taken > 0:
+			result.taken[kind] = taken
+		if taken < wanted:
+			result.excess[kind] = wanted - taken
 	return result
 
 func abandon_shelter(identity: String) -> bool:
