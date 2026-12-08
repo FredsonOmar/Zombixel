@@ -37,6 +37,7 @@ var impact_fx_size: float = 0.0
 var shot_trail: MeshInstance3D
 var shot_trail_remaining: float = 0.0
 const TIMER_EPSILON: float = 0.0000001
+const DURABILITY_EPSILON: float = 0.0000001
 const SHOT_TRAIL_DURATION: float = 0.10
 const SHOT_POSE_DURATION: float = 0.12
 var shot_pose_remaining: float = 0.0
@@ -501,14 +502,18 @@ func _recoil(target: CharacterBody3D, distance: float) -> void:
 func _wear(kind: String, amount: float, action: String = "other") -> void:
 	var scale_value: float = world.session.weapon_wear_scale(action) if world.session.has_method("weapon_wear_scale") else (0.8 if world.session.has_skill("workshop_1") else 1.0) * (0.5 if action == "normal" and world.session.has_skill("combat_wear") else 1.0)
 	var previous: float = world.session.weapon_durability(kind)
-	var broke: bool = world.session.damage_weapon(kind, amount * scale_value)
+	var resolved_wear: float = amount * scale_value
+	# Fractional conservation bonuses must not leave a usable rounding residue.
+	if previous > resolved_wear and previous - resolved_wear <= DURABILITY_EPSILON:
+		resolved_wear = previous
+	var broke: bool = world.session.damage_weapon(kind, resolved_wear)
 	var label: String = "Arma de fogo" if kind == "firearm" else "Arma corpo a corpo"
 	if broke:
 		if kind == "firearm":
 			# Discard loaded rounds immediately, before any replacement can be equipped.
 			magazine = 0
 		world._show_notice(label + " destruída. Substitua-a; não pode ser reparada.")
-	elif previous > 15.0 and world.session.weapon_durability(kind) <= 15.0:
+	elif previous > 15.0 + DURABILITY_EPSILON and world.session.weapon_durability(kind) <= 15.0 + DURABILITY_EPSILON:
 		world._show_notice(label + " perto de quebrar.")
 
 func _impact() -> void:

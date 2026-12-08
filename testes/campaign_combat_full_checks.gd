@@ -2211,3 +2211,54 @@ func timer_partition_checks() -> void:
 	game.combat.tick(0.1)
 	check(is_equal_approx(game.session.weapon_durability("melee"), 92.0), "execution wear cannot repeat on next tick")
 	game.combat.reset()
+	fractional_wear_checks()
+
+func fractional_wear_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.session.skills = {"workshop_1": true, "combat_wear": true}
+	game.combat.reset()
+	game.combat.magazine = 4
+	game.session.weapons.firearm.durability = 16.6
+	game.notice = ""
+	game.combat.shoot()
+	check(is_equal_approx(game.session.weapon_durability("firearm"), 15.0) and game.notice.contains("Arma de fogo perto"), "fractional wear warns at mathematical critical threshold")
+	game.combat.tick(0.4)
+	game.notice = ""
+	game.combat.shoot()
+	check(is_equal_approx(game.session.weapon_durability("firearm"), 13.4) and game.notice.is_empty(), "fractional threshold warning does not repeat")
+	game.combat.reset()
+	game.session.weapons.firearm.durability = 8.0
+	game.combat.magazine = 4
+	game.session.inventory.ammo = 6
+	for i in range(4):
+		game.combat.shoot()
+		game.combat.tick(0.4)
+	check(game.session.has_weapon("firearm") and is_equal_approx(game.session.weapon_durability("firearm"), 1.6), "four conserved shots leave one usable shot")
+	game.combat.reload()
+	game.combat.tick(game.session.reload_duration())
+	game.combat.shoot()
+	check(not game.session.has_weapon("firearm") and game.combat.magazine == 0 and game.session.inventory.ammo == 2, "fifth conserved shot destroys firearm and discards loaded rounds")
+	check(game.notice.contains("Arma de fogo destruída"), "fractional destruction emits correct notice")
+	game.combat.tick(0.4)
+	game.combat.shoot()
+	check(game.combat.magazine == 0 and game.session.inventory.ammo == 2, "rounding residue cannot grant sixth shot")
+	game.session.replace_weapon("firearm")
+	check(game.session.weapon_durability("firearm") == 100.0 and game.combat.magazine == 0, "replacement starts intact without inheriting destroyed magazine")
+	game.combat.reset()
+	game.session.weapons.melee.durability = 8.0
+	for i in range(4):
+		game.session.stamina = 100.0
+		game.combat.attack_pressed()
+		game.combat.tick(0.6)
+	check(game.session.has_weapon("melee") and is_equal_approx(game.session.weapon_durability("melee"), 1.6), "combined conservation skills apply to normal melee")
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.tick(0.6)
+	check(not game.session.has_weapon("melee") and game.notice.contains("Arma corpo a corpo destruída"), "fifth conserved light swing destroys melee weapon without residue")
+	game.session.replace_weapon("melee")
+	game.session.weapons.melee.durability = 1.601
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.tick(0.6)
+	check(game.session.has_weapon("melee") and is_equal_approx(game.session.weapon_durability("melee"), 0.001), "genuine positive durability survives fractional wear")
+	game.combat.reset()
