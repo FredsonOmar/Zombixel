@@ -51,6 +51,10 @@ func _camera_checks() -> void:
 	for i in range(59):
 		controller.follow(camera, actor, 1.0 / 60.0)
 	check(camera.global_position.distance_to(actor.global_position + offset) < 0.002, "camera settles after stopping")
+	check(camera.global_position == actor.global_position + offset, "camera settles exactly without residual drift")
+	var resting := camera.global_position
+	controller.follow(camera, actor, 1.0 / 60.0)
+	check(camera.global_position == resting, "camera remains stationary after settling")
 	var slow: Camera3D = controller.build(rig)
 	var fast: Camera3D = controller.build(rig)
 	controller.follow(slow, actor, 1.0 / 30.0)

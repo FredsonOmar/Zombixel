@@ -4,6 +4,7 @@ const VIEW_OFFSET := Vector3(10.0, 16.0, 10.0)
 const TARGET_OFFSET := Vector3(0.0, 0.0, -0.2)
 const FOLLOW_HALF_LIFE := 0.10
 const MAX_LAG := 1.6
+const REST_EPSILON := 0.005
 const TELEPORT_DISTANCE := 5.0
 const TARGET_ID := &"isometric_follow_target_id"
 const LAST_TARGET := &"isometric_follow_last_target"
@@ -41,6 +42,9 @@ static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> voi
 		var current := camera.global_position - VIEW_OFFSET
 		focus = current.lerp(target, weight)
 		focus = target + (focus - target).limit_length(MAX_LAG)
+		# Stop sub-centimeter drift only when the tracked target is stationary.
+		if previous == target and focus.distance_to(target) <= REST_EPSILON:
+			focus = target
 	camera.global_position = focus + VIEW_OFFSET
 	camera.look_at(focus, Vector3.UP)
 	if snap:
