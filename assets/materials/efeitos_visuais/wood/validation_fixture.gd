@@ -54,7 +54,7 @@ func run() -> void:
 	camera.size = 1.7
 	var mat := (control.material_override as ShaderMaterial).duplicate() as ShaderMaterial
 	control.material_override = mat
-	var phases := ["natural","varnish","worn_varnish","dry","split","rot","no_history","paint","chipped","wet","sealed_wet","combined","reset","near","near_split","board_region","normal_off","v13_combined","near_fibre","near_depth","moss","runoff","zero_history","interior","exterior","exposure_reset","edge_on","edge_off","black_mask"]
+	var phases := ["natural","varnish","worn_varnish","dry","split","rot","no_history","paint","chipped","wet","sealed_wet","combined","reset","near","near_split","board_region","normal_off","v13_combined","near_fibre","near_depth","moss","runoff","zero_history","interior","exterior","exposure_reset","edge_on","edge_off","black_mask","v14","irregular_split","broken_fibre","fungus","fungus_dry","sun","sun_interior","runoff_bent","runoff_off","all_new","new_reset","broken_intact","combined_baseline"]
 	var images: Array[Image] = []
 	var original_mesh := control.mesh
 	var quad := QuadMesh.new()
@@ -77,17 +77,17 @@ func run() -> void:
 	for k in range(phases.size()):
 		control.mesh = marked if k in [26,27] else (protected if k == 28 else original_mesh)
 		var maps := [mat.get_shader_parameter("wood_color"),mat.get_shader_parameter("wood_normal"),mat.get_shader_parameter("wood_roughness")]
-		mat.shader = load("res://v13.gdshader") if k == 17 else load("res://assets/shaders/efeitos_visuais/weathered_wood.gdshader")
+		mat.shader = load("res://v13.gdshader") if k == 17 else (load("res://v14.gdshader") if k == 29 else load("res://assets/shaders/efeitos_visuais/weathered_wood.gdshader"))
 		for j in range(3):
 			mat.set_shader_parameter(["wood_color","wood_normal","wood_roughness"][j],maps[j])
-		camera.size = 0.45 if k in [13,14,18,19] else 1.7
-		camera.position = Vector3(-0.48,0.37,8) if k in [13,14,18,19] else Vector3(0,0,8)
+		camera.size = 0.45 if k in [13,14,18,19,30,31,40] else 1.7
+		camera.position = Vector3(-0.48,0.37,8) if k in [13,14,18,19,30,31,40] else Vector3(0,0,8)
 		mat.set_shader_parameter("varnish", 1.0 if k in [1,2,10] else 0.0)
 		mat.set_shader_parameter("varnish_damage", 1.0 if k == 2 else 0.0)
-		mat.set_shader_parameter("dryness", 0.9 if k in [3,4,11,13,14,17,18,19] else 0.0)
-		mat.set_shader_parameter("splitting", 1.0 if k in [4,11,14,17,19] else 0.0)
+		mat.set_shader_parameter("dryness", 0.9 if k in [3,4,11,13,14,17,18,19,30,31,38,40,41] else 0.0)
+		mat.set_shader_parameter("splitting", 1.0 if k in [4,11,14,17,19,30,31,38,41] else 0.0)
 		mat.set_shader_parameter("rot_amount", 1.0 if k in [5,6,11,17] else 0.0)
-		mat.set_shader_parameter("damp_history", 0.0 if k in [6,22] else 0.9)
+		mat.set_shader_parameter("damp_history", 0.0 if k in [6,22,33] else 0.9)
 		mat.set_shader_parameter("paint_amount", 1.0 if k in [7,8,11,17,26,27,28] else 0.0)
 		mat.set_shader_parameter("paint_damage", 0.85 if k in [8,11,17] else 0.0)
 		mat.set_shader_parameter("wetness", 1.0 if k in [9,10,11,17] else 0.0)
@@ -96,10 +96,16 @@ func run() -> void:
 		if k != 17:
 			mat.set_shader_parameter("fibre_detail",1.0 if k == 18 else 0.0)
 			mat.set_shader_parameter("split_relief",0.006 if k == 19 else 0.0)
-			mat.set_shader_parameter("moss_amount",1.0 if k in [20,22,23,24] else 0.0)
-			mat.set_shader_parameter("runoff_amount",1.0 if k in [21,22,23,24] else 0.0)
-			mat.set_shader_parameter("exterior_exposure",0.0 if k == 23 else (1.0 if k == 24 else 0.5))
+			mat.set_shader_parameter("moss_amount",1.0 if k in [20,22,23,24,29,38,41] else 0.0)
+			mat.set_shader_parameter("runoff_amount",1.0 if k in [21,22,23,24,29,36,38,41] else 0.0)
+			mat.set_shader_parameter("exterior_exposure",0.0 if k in [23,35] else (1.0 if k in [24,29,34,38,41] else 0.5))
 			mat.set_shader_parameter("edge_damage",0.9 if k in [26,28] else 0.0)
+		if k not in [17,29]:
+			mat.set_shader_parameter("split_irregularity",1.0 if k in [30,31,38] else 0.0)
+			mat.set_shader_parameter("broken_fibres",1.0 if k in [31,38,40] else 0.0)
+			mat.set_shader_parameter("fungus_amount",1.0 if k in [32,33,38] else 0.0)
+			mat.set_shader_parameter("solar_bleaching",1.0 if k in [34,35,38] else 0.0)
+			mat.set_shader_parameter("runoff_irregularity",1.0 if k in [36,37,38] else 0.0)
 		images.append(await capture(phases[k]))
 	var checks := [
 		["varnish",0,1,0.001,1.0],
@@ -126,7 +132,19 @@ func run() -> void:
 		["interior exterior",23,24,0.001,1.0],
 		["exposure reset",0,25,0.0,0.0001],
 		["edge damage",26,27,0.001,1.0],
-		["protected mask",27,28,0.0,0.0001]
+		["protected mask",27,28,0.0,0.0001],
+		["V14 exterior identity",24,29,0.0,0.0001],
+		["irregular split",14,30,0.00001,1.0],
+		["broken fibre",30,31,0.000001,1.0],
+		["fungus",0,32,0.001,1.0],
+		["fungus no history",0,33,0.0,0.0001],
+		["solar bleaching",0,34,0.001,1.0],
+		["solar interior isolation",0,35,0.0,0.0001],
+		["bent runoff",21,36,0.00001,1.0],
+		["runoff disabled",0,37,0.0,0.0001],
+		["combined new",41,38,0.001,1.0],
+		["new reset",0,39,0.0,0.0001],
+		["broken fibre intact",13,40,0.0,0.0001]
 	]
 	var passed := 0
 	var upper := region_distance(images[26],images[27],100,230)

@@ -30,6 +30,12 @@ uniform float edge_damage : hint_range(0.0, 1.0, 0.01) = 0.0;
 uniform float moss_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
 uniform float runoff_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
 uniform float exterior_exposure : hint_range(0.0, 1.0, 0.01) = 0.5;
+group_uniforms FineWeathering;
+uniform float split_irregularity : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float broken_fibres : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float fungus_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float runoff_irregularity : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float solar_bleaching : hint_range(0.0, 1.0, 0.01) = 0.0;
 group_uniforms;
 varying vec3 local_at;
 
@@ -78,6 +84,20 @@ void fragment() {
 	float split = (1.0-smoothstep(width,width+aa,line))
 		*smoothstep(0.48,0.76,broad)*clamp(splitting,0.0,1.0)
 		*(1.0-smoothstep(0.32,0.95,gfp));
+	if (split_irregularity > 0.0 && splitting > 0.0) {
+		// Bend along grain and interrupt the contours with independent length gates.
+		vec2 q = p*grain_scale;
+		float bend = noise2(p*vec2(8.0,18.0)+vec2(17.0,92.0),fp*18.0);
+		q.y += (bend-0.5)*1.65;
+		float warped = noise2(q+vec2(13.0,42.0),gfp);
+		float taper = noise2(p*vec2(13.0,36.0)+vec2(52.0,4.0),fp*36.0);
+		float gap = noise2(p*vec2(17.0,48.0)+vec2(4.0,62.0),fp*48.0);
+		float w = width*mix(0.35,0.95,taper);
+		float irregular = (1.0-smoothstep(w,w+aa,abs(warped-0.5)))
+			*smoothstep(0.43,0.72,broad)*smoothstep(0.28,0.63,gap)
+			*clamp(splitting,0.0,1.0)*(1.0-smoothstep(0.32,0.95,gfp));
+		split = mix(split,irregular,clamp(split_irregularity,0.0,1.0));
+	}
 	float gray = dot(base,vec3(0.2126,0.7152,0.0722));
 	base = mix(base,vec3(gray)*1.12,age*0.66);
 	base *= (1.0+age*(grain-0.5)*0.12)*(1.0-split*0.68);
@@ -121,6 +141,34 @@ void fragment() {
 		rough = mix(rough,0.96,splinter);
 		extra_height -= splinter*0.0022;
 	}
+	if (broken_fibres > 0.0) {
+		vec2 fibre_uv = p*vec2(22.0,125.0);
+		float ffp = max(length(dx*vec2(22.0,125.0)),length(dy*vec2(22.0,125.0)));
+		float filament = noise2(fibre_uv+vec2(42.0,19.0),ffp);
+		float damage_zone = max(split*0.9,clamp(edge_damage,0.0,1.0)*clamp(COLOR.r,0.0,1.0));
+		float broken = smoothstep(0.53,0.81,filament)*damage_zone
+			*clamp(broken_fibres,0.0,1.0)*(1.0-smoothstep(0.35,1.0,ffp));
+		base = mix(base,raw*1.18,broken*0.85);
+		rough = mix(rough,0.97,broken);
+		extra_height += broken*0.002;
+	}
+	if (solar_bleaching > 0.0) {
+		float sun = clamp(solar_bleaching,0.0,1.0)*exposure*mix(0.65,1.0,broad);
+		float luma = dot(base,vec3(0.2126,0.7152,0.0722));
+		base = mix(base,vec3(luma)*1.18+vec3(0.018),sun*0.68);
+		rough = mix(rough,0.86,sun*0.45);
+	}
+	if (fungus_amount > 0.0) {
+		// Dark speckles and diffuse colonies, separate from green moss.
+		float spores = noise2(p*63.0+vec2(71.0,37.0),fp*63.0);
+		float colony = noise2(p*9.0+vec2(84.0,22.0),fp*9.0);
+		float habitat = smoothstep(0.39,0.70,broad*0.65+colony*0.35+rot*0.12);
+		float fungus = clamp(fungus_amount,0.0,1.0)*history*habitat
+			*mix(0.30,1.0,smoothstep(0.42,0.74,spores))*mix(0.55,1.0,unsealed);
+		base = mix(base,base*vec3(0.27,0.29,0.31),fungus*0.9);
+		rough = mix(rough,0.92,fungus);
+		extra_height += fungus*(spores-0.5)*0.0007;
+	}
 	if (moss_amount > 0.0) {
 		float habitat = smoothstep(0.43,0.76,broad*0.72+fleck*0.28+rot*0.12);
 		float moss = clamp(moss_amount,0.0,1.0)*history*habitat
@@ -134,10 +182,18 @@ void fragment() {
 		// Local Y points up: elongated stains are static, not flowing water.
 		vec2 flow_uv = vec2(local_at.x+local_at.z*0.71,local_at.y)*vec2(27.0,2.4);
 		float flow_fp = max(length(dFdx(flow_uv)),length(dFdy(flow_uv)));
+		if (runoff_irregularity > 0.0) {
+			float twist = noise2(flow_uv*vec2(0.19,1.4)+vec2(9.0,63.0),flow_fp*1.4);
+			flow_uv.x += (twist-0.5)*2.2*clamp(runoff_irregularity,0.0,1.0);
+		}
 		float streak = noise2(flow_uv+vec2(45.0,21.0),flow_fp);
 		float source = noise2(flow_uv+vec2(45.0,21.8),flow_fp);
 		float stain = clamp(runoff_amount,0.0,1.0)*history*exposure
 			*smoothstep(0.46,0.78,streak)*smoothstep(0.28,0.68,source);
+		if (runoff_irregularity > 0.0) {
+			float interruption = noise2(flow_uv*vec2(0.32,2.1)+vec2(62.0,7.0),flow_fp*2.1);
+			stain *= mix(1.0,smoothstep(0.19,0.69,interruption),clamp(runoff_irregularity,0.0,1.0));
+		}
 		base *= mix(vec3(1.0),vec3(0.47,0.49,0.40),stain*0.75);
 		rough = mix(rough,0.89,stain);
 	}
