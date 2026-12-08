@@ -77,6 +77,9 @@ var infiltrated := 0.0
 var seam_transfer := 0.0
 var wall_cells := 0
 var bank_cells := 0
+# Opt-in timing only; not serialized.
+var profile_weather:=false
+var last_weather_us:=0
 
 func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 	assert(dimensions.x>0 and dimensions.y>0 and dimensions.x*dimensions.y<=16384)
@@ -385,6 +388,7 @@ func set_drain(cell: int, capacity_m3_s: float) -> bool:
 func advance_weather(dt: float) -> int:
 	if not is_finite(dt) or dt<0.0 or dt>1.0:
 		return -1
+	var profile_start:=Time.get_ticks_usec() if profile_weather else 0
 	weather_remainder+=dt
 	var steps := floori((weather_remainder+0.000000001)/STEP)
 	weather_remainder=maxf(0.0,weather_remainder-steps*STEP)
@@ -400,6 +404,7 @@ func advance_weather(dt: float) -> int:
 				storm_enabled=false
 				rain_rate=0.0
 		_step(STEP,true)
+	if profile_weather: last_weather_us=Time.get_ticks_usec()-profile_start
 	return steps
 
 func enable_sediments() -> void:

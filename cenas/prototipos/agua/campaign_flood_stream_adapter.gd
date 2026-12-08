@@ -3,6 +3,12 @@ extends "res://cenas/prototipos/agua/campaign_flood_renderer.gd"
 const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay_v53.gdshader")
 const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v100.gdshader")
 var overlays: Dictionary = {}
+var profile_water:=false
+var bulk_fields:=true
+var field_us:=0
+var field_calls:=0
+var contact_us:=0
+var contact_calls:=0
 var wet_mat: ShaderMaterial
 var exposure_texture: ImageTexture
 const RAIN := preload("res://cenas/prototipos/agua/campaign_rain_visual.gd")
@@ -420,19 +426,23 @@ func _build_chunk(key: Vector2i) -> void:
 	holder.add_child(water)
 
 func refresh_field() -> void:
-	super.refresh_field()
+	var profile_start:=Time.get_ticks_usec() if profile_water else 0
+	if profile_water: field_calls+=1
+	var highest := 0.0
+	if bulk_fields: highest=pack_fields()
+	else: super.refresh_field()
 	water_mat.set_shader_parameter("rain_mm_h",grid.rain_rate if grid.weather_surface else 0.0)
 	water_mat.set_shader_parameter("wave_wind_m_s",grid.wind)
 	water_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
 	if flow_texture!=null:
 		water_mat.set_shader_parameter("flow_enabled",grid.contact_enabled or grid.sediment_enabled)
-		if grid.contact_enabled or grid.sediment_enabled:
+		if not bulk_fields and (grid.contact_enabled or grid.sediment_enabled):
 			for i in grid.water.size():
 				flow_image.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.flow[i].x,grid.flow[i].y,0))
 			flow_texture.update(flow_image)
 	if tracer_texture!=null:
 		water_mat.set_shader_parameter("tracer_enabled",grid.sediment_enabled)
-		if grid.sediment_enabled:
+		if not bulk_fields and grid.sediment_enabled:
 			for i in grid.water.size():
 				tracer_image.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.sediment_concentration(i),grid.foam_fraction(i),grid.settled[i]/grid.AREA,0))
 			tracer_texture.update(tracer_image)
@@ -441,7 +451,7 @@ func refresh_field() -> void:
 		wet_mat.set_shader_parameter("soil_enabled",grid.soil_weather)
 		wet_mat.set_shader_parameter("tracer_enabled",grid.sediment_enabled)
 		water_mat.set_shader_parameter("soil_enabled",grid.soil_weather)
-		if grid.soil_weather:
+		if not bulk_fields and grid.soil_weather:
 			for i in grid.water.size():
 				soil_image.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.saturation(i),0,0))
 			soil_texture.update(soil_image)
@@ -451,15 +461,76 @@ func refresh_field() -> void:
 	canopy_wetness.update(grid)
 	# A deep injected volume must not be clipped by the original dry mesh AABB.
 	if chunks.is_empty():
+		if profile_water: field_us=Time.get_ticks_usec()-profile_start
 		return
-	var highest := 0.0
-	for i in grid.water.size():
-		highest = maxf(highest, grid.surface_bed(i) + grid.water[i] / grid.AREA)
+	if not bulk_fields:
+		for i in grid.water.size():
+			highest = maxf(highest, grid.surface_bed(i) + grid.water[i] / grid.AREA)
 	for holder in chunks.values():
 		var water := holder.get_node("FloodSurface") as MeshInstance3D
 		var bounds := water.custom_aabb
-		bounds.size.y = maxf(bounds.size.y, highest - bounds.position.y + 0.1)
-		water.custom_aabb = bounds
+		var needed:=maxf(bounds.size.y, highest - bounds.position.y + 0.1)
+		if needed>bounds.size.y:
+			bounds.size.y=needed
+			water.custom_aabb=bounds
+	if profile_water: field_us=Time.get_ticks_usec()-profile_start
+
+# Pack the identical float32 channels without per-pixel Image calls or
+# repeated dynamically typed model property lookups. No change in cadence.
+func pack_fields() -> float:
+	var water: PackedFloat64Array=grid.water
+	var wetness: PackedFloat32Array=grid.wetness
+	var bed: PackedFloat64Array=(grid.natural_bed if grid.natural_weather else grid.weather_bed) if grid.weather_surface else grid.bed
+	var solid: PackedByteArray=grid.solid
+	var dims: Vector2i=grid.size
+	var area: float=grid.AREA
+	var n:=water.size()
+	var state:=PackedFloat32Array()
+	state.resize(n*4)
+	var highest:=0.0
+	for i in n:
+		var k:=i*4
+		var depth:=water[i]/area
+		state[k]=depth
+		state[k+1]=wetness[i]
+		state[k+2]=bed[i]
+		state[k+3]=float(solid[i])
+		highest=maxf(highest,bed[i]+depth)
+	field.set_data(dims.x,dims.y,false,Image.FORMAT_RGBAF,state.to_byte_array())
+	texture.update(field)
+	if flow_texture!=null and (grid.contact_enabled or grid.sediment_enabled):
+		var flow: PackedVector2Array=grid.flow
+		var values:=PackedFloat32Array()
+		values.resize(n*2)
+		for i in n:
+			values[i*2]=flow[i].x
+			values[i*2+1]=flow[i].y
+		flow_image.set_data(dims.x,dims.y,false,Image.FORMAT_RGF,values.to_byte_array())
+		flow_texture.update(flow_image)
+	if tracer_texture!=null and grid.sediment_enabled:
+		var suspended: PackedFloat64Array=grid.suspended
+		var foam: PackedFloat64Array=grid.foam_mass
+		var settled: PackedFloat64Array=grid.settled
+		var values:=PackedFloat32Array()
+		values.resize(n*4)
+		for i in n:
+			var k:=i*4
+			var denom:=maxf(water[i],0.000001)
+			values[k]=suspended[i]/denom
+			values[k+1]=clampf(foam[i]/denom,0.0,1.0)
+			values[k+2]=settled[i]/area
+		tracer_image.set_data(dims.x,dims.y,false,Image.FORMAT_RGBAF,values.to_byte_array())
+		tracer_texture.update(tracer_image)
+	if soil_texture!=null and grid.soil_weather:
+		var stored: PackedFloat64Array=grid.soil_water
+		var capacity: PackedFloat64Array=grid.soil_capacity
+		var values:=PackedFloat32Array()
+		values.resize(n)
+		for i in n:
+			values[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
+		soil_image.set_data(dims.x,dims.y,false,Image.FORMAT_RF,values.to_byte_array())
+		soil_texture.update(soil_image)
+	return highest
 
 func _sync_rain() -> void:
 	var active: bool=rain_visual_enabled and grid.weather_surface and grid.natural_weather and grid.rain_rate>0.0
@@ -522,10 +593,13 @@ func _process(dt: float) -> void:
 		if drip_material!=null: drip_material.set_shader_parameter("clock",clock)
 
 func advance_contacts(dt: float,samples: Array[Dictionary]) -> void:
+	var profile_start:=Time.get_ticks_usec() if profile_water else 0
+	if profile_water: contact_calls+=1
 	if grid.contact_enabled:
 		contact_fx.advance(dt,samples)
 		contact_fx.sync_waves(water_mat)
 		update_contact_detail()
+	if profile_water: contact_us=Time.get_ticks_usec()-profile_start
 
 func rain_instance_count() -> int:
 	var count:=0
