@@ -355,6 +355,37 @@ func _building(id: String) -> Dictionary:
 func _room_key(id: String, room: Dictionary) -> String:
 	return "%s:%d:%s" % [id, int(room.floor), str(room.id)]
 
+## Visits are personal evidence of exploration, not live enemy positions.
+func shelter_room_status(identity: String, building_id: String) -> Dictionary:
+	var result := {"valid": false, "rooms": [], "checked": 0, "total": 0, "complete": false}
+	if layout == null or not players.has(identity):
+		return result
+	var building: Dictionary = _building(building_id)
+	if building.is_empty():
+		return result
+	result.valid = true
+	var record: Dictionary = players[identity]
+	for room: Dictionary in building.rooms:
+		var key := _room_key(building_id, room)
+		var visited: bool = record.inspected_rooms.has(key)
+		result.rooms.append({"id": str(room.id), "floor": int(room.floor), "checked": visited})
+		if visited:
+			result.checked += 1
+	result.total = result.rooms.size()
+	result.complete = result.total > 0 and result.checked == result.total
+	return result
+
+## A breached entrance makes previous room checks obsolete, even for absent
+## teammates. Do not erase personal map exploration or checks at other sites.
+func _invalidate_building_inspections(building_id: String) -> void:
+	var building: Dictionary = _building(building_id)
+	if building.is_empty():
+		return
+	for room: Dictionary in building.rooms:
+		var key := _room_key(building_id, room)
+		for record: Dictionary in players.values():
+			record.inspected_rooms.erase(key)
+
 func _entry_max_integrity(entry: Dictionary) -> float:
 	if entry.is_empty():
 		return 0.0
@@ -437,9 +468,8 @@ func shelter_status(identity: String, building_id: String) -> Dictionary:
 		result.reason = "invalid_actor"
 		result.site_reason = "invalid_actor"
 		return result
-	for room: Dictionary in building.rooms:
-		if players[identity].inspected_rooms.has(_room_key(building_id, room)):
-			result.checked += 1
+	var inspection: Dictionary = shelter_room_status(identity, building_id)
+	result.checked = inspection.checked
 	result.security = shelter_security(building_id)
 	result.infected = result.security.infected
 	# Site preparation is independent of the currently active base and distance.
@@ -454,6 +484,8 @@ func shelter_status(identity: String, building_id: String) -> Dictionary:
 		result.site_reason = "threat_unknown"
 	elif result.infected:
 		result.site_reason = "infected"
+	elif result.security.under_attack:
+		result.site_reason = "under_attack"
 	else:
 		result.site_reason = "ready"
 	if not _actor_ready(identity):
@@ -953,6 +985,7 @@ func damage_barricade(id: String, amount: float) -> void:
 		# Do not leave a residual obstruction below the checkpoint's minimum.
 		if barricades[id].health < ENTRY_MIN_INTEGRITY:
 			barricades.erase(id)
+			_invalidate_building_inspections(id)
 			if shelter.get("building", "") == id:
 				for identity: String in players:
 					if players[identity].sleeping and _shelter_contains(players[identity].position):

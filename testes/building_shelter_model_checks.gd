@@ -40,6 +40,7 @@ func _run() -> void:
 			_test_relocation_plan(c)
 			_test_structural_wear(c)
 			_test_maintenance_plan(c)
+			_test_reinspection(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -662,6 +663,71 @@ func _test_maintenance_plan(c) -> void:
 	check(restored.apply_dict(c.to_dict()) == OK and restored.barricade_maintenance_status("a", id).reason == "full_integrity", "checkpoint reconstructs maintenance diagnosis without stale forecasts")
 	c.damage_barricade(id, 100.0)
 	check(c.barricade_maintenance_status("a", id).reason == "no_barricade", "destroyed defense requires rebuilding rather than maintenance")
+
+func _test_reinspection(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 2
+	var building: Dictionary = c.layout.buildings[0]
+	var other: Dictionary = c.layout.buildings[1]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	var threats := {"attack": false}
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return threats.attack
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", other)
+	_inspect(c, "a", building)
+	_inspect(c, "b", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	if not c.has_method("shelter_room_status"):
+		check(false, "per-room inspection report exists")
+		return
+	var status: Dictionary = c.shelter_room_status("a", id)
+	check(status.valid and status.complete and status.rooms.size() == building.rooms.size() and status.rooms[0].id == building.rooms[0].id and status.rooms[0].floor == int(building.rooms[0].floor), "inspection report lists actual room identifiers and floors")
+	status.rooms[0].checked = false
+	check(c.shelter_room_status("a", id).rooms[0].checked and not c.shelter_room_status("missing", id).valid, "room report is detached and rejects unknown actors")
+	c.set_position("a", building.entrance)
+	c.set_barricade("a", id, building.entrance)
+	c.set_position("a", p)
+	threats.attack = true
+	check(c.shelter_status("a", id).reason == "under_attack" and not c.activate_shelter("a", id), "confirmed assault prevents initial activation despite full inspections")
+	threats.attack = false
+	check(c.activate_shelter("a", id), "cleared entry allows prepared base activation")
+	c.enter_shelter("a")
+	c.shelter.stash.food = 2
+	c.set_connected("b", false)
+	c.damage_barricade(id, 50.0)
+	check(c.shelter_room_status("a", id).complete and c.shelter_room_status("b", id).complete, "nonfatal defense damage preserves room checks")
+	c.damage_barricade(id, 50.0)
+	check(c.shelter_room_status("a", id).checked == 0 and c.shelter_room_status("b", id).checked == 0, "breach invalidates every teammate inspection including offline survivors")
+	check(c.shelter_room_status("a", other.id).complete and c.shelter.stash.food == 2 and c.beds.has(id), "breach leaves unrelated inspections and physical resources untouched")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_room_status("a", id).checked == 0 and restored.shelter_room_status("a", other.id).complete, "invalidated inspections persist without new save fields")
+	c.set_position("a", p)
+	check(c.shelter_room_status("a", id).checked == 1 and c.shelter_room_status("b", id).checked == 0, "physical revisit restores only the actual visitor's room check")
+	a.session.withdraw_item("food", 2)
+	check(c.abandon_shelter("a") and c.place_bed("a", p) and c.shelter_status("a", id).reason == "rooms_unchecked", "breached site cannot be reactivated using obsolete inspections")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	check(c.shelter_room_status("a", id).complete and c.activate_shelter("a", id), "complete fresh inspection and clearance enable reactivation")
+	var hospital: Dictionary = c.layout.hospital
+	var upper: Dictionary = {}
+	for room: Dictionary in hospital.rooms:
+		if room.floor == 1:
+			upper = room
+			break
+	c.set_position("a", c.layout.room_position(hospital, upper))
+	status = c.shelter_room_status("a", hospital.id)
+	var checked_floors: Array = []
+	for room: Dictionary in status.rooms:
+		if room.checked:
+			checked_floors.append(room.floor)
+	check(checked_floors == [1], "inspection report distinguishes identical room types on different floors")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
