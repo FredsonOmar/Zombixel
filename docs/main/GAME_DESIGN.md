@@ -1791,3 +1791,144 @@ Fontes: [modelo de aliados](../../codigo/sistema/ally_travel_state.gd),
 [modelo de eventos](../../testes/ally_travel_model_checks.gd),
 [resgate físico](../../testes/ally_travel_rescue_checks.gd).
 Ver [roteiro de acontecimentos](CHECKLIST.md#roteiro-de-revisão-de-acontecimentos-task-024).
+
+
+## Direção artística, identidade visual e qualidade gráfica (TASK-024, rodada 15)
+
+Direção proposta: preservar a identidade isométrica de sobrevivência
+do Zombixel, com materiais e iluminação verossímeis, silhuetas
+claras e detalhes compatíveis com a distância normal da câmera.
+Realismo de superfície não exige abandonar a estilização. Referência
+funcional: revisão `5d41b19`; não aprova uma mudança de estilo
+nem substitui a aprovação humana dos assets.
+
+### Linguagem visual da base
+
+| Camada | Referência existente | Critério artístico proposto |
+|---|---|---|
+| Câmera | Ortográfica, tamanho 18,5; offset (10, 16, 10) | Composição estável, leitura de rotas e atores |
+| Mundo | Geometria 3D em metros, lotes e interiores procedurais | Proporções coerentes, referências reconhecíveis |
+| Personagens | AnimatedSprite3D com atlas, billboard em Y e filtro nearest | Silhueta legível, contato com piso, movimento reconhecível |
+| Materiais | Texturas e tintas locais, variantes de condição | Desgaste coerente com material, uso e ambiente |
+| Iluminação | Perfil solar/lunar e ambiente parametrizado | Luz e sombra coerentes sem ocultar ameaças legíveis |
+| Interface | Tela lógica 640 × 360, HUD compacto | Hierarquia discreta conforme V11 |
+
+A campanha amplia o plano distante da câmera para 300 m; o
+construtor genérico usa 80 m. Esses valores são parâmetros de
+renderização, não alcance visual de gameplay. O recorte de
+telhado facilita leitura interior sem eliminar colisão de
+paredes. Não usar a apresentação para conceder conhecimento
+que a cartografia ou a percepção não autorizam.
+
+### Escala, personagens e animação
+
+Na cadeia campaign_actor -> survival_actor_3d -> isometric_actor_3d,
+a base utiliza atlas com quadros de 40 × 48 pixels, pixel_size
+0,043, filtragem nearest, sprite sem iluminação direta e sombra
+de contato separada. A dimensão nominal do quadro antes de
+escalas é 1,72 × 2,064 m, incluindo áreas transparentes;
+não é altura anatômica do personagem. A cápsula do construtor
+tem raio 0,24 m e altura 0,8 m; não alterar colisão para
+igualar automaticamente o tamanho visual do quadro.
+
+O especial tem escala vertical de sprite 1,45 e silhueta
+adicional; corredor usa modulação de cor, rastejante é
+comprimido verticalmente. As diferenças devem ser reconhecíveis
+também por postura, movimento e forma, sem depender só de cor.
+A representação voxel 3D em desenvolvimento é separada da
+base de sprites. Qualquer substituição deve preservar identidade,
+estado, alcance de interação, temporização e leitura dos ataques.
+
+| Movimento | Critério de revisão visual |
+|---|---|
+| Idle e giro | Postura estável; direção consistente com intenção |
+| Caminhada e corrida | Contato alternado dos pés, velocidade visual compatível com avanço |
+| Agachamento e escada | Centro de massa e altura plausíveis; sem atravessar piso |
+| Golpe, recarga e esquiva | Preparação, impacto, recuperação e cancelamento reconhecíveis |
+| Dano, queda e retorno | Estado legível; sem reiniciar clipe incorreto a cada atualização |
+| Movimento replicado | Identidade visual estável; apresentação não cria dano nem movimento autoritativo |
+
+Medir deslizamento do pé em relação ao chão durante apoio,
+descontinuidade de pose, alinhamento de arma e mão, clipping
+de membros e transição de estados. Não escolher FPS final
+ou tolerâncias universais antes de medir os clipes reais.
+Um teste de animação do protótipo 2D não aprova caminhada 3D.
+
+### Materiais e iluminação
+
+O gerador de materiais da base usa rugosidade nominal 0,96
+e, quando há textura, filtragem linear com mipmaps,
+triplanar em coordenadas de mundo e escala UV 0,2 nos três eixos.
+Concreto, tijolo, asfalto e outros recebem tintas locais;
+variantes abandoned e overgrown multiplicam a cor de base.
+Não confundir essas aproximações com um conjunto PBR completo.
+
+O perfil da campanha habilita SSAO (raio 0,65; intensidade
+1,25), SSIL (raio 2,5; intensidade 0,65) e neblina de densidade
+0,0015. Luz solar tem energia baixa/alta 1,35/2,0; a lua,
+0,75. Exposição nominal dia/noite 1,0/3,1. Esses números
+pertencem ao perfil, não são medições fotométricas nem garantia
+de que o renderer oferece os mesmos efeitos em todo hardware.
+
+Propor desgaste por causa: umidade nas zonas expostas,
+sujeira em contato e reentrâncias, erosão em superfícies
+utilizadas, vegetação em áreas compatíveis. Evitar aplicar
+a mesma sujeira, relevo ou brilho a todos os materiais.
+Testar textura em distância normal e próxima, comparando
+repetição, cintilação, sombras de contato, normais, costuras
+e leitura durante movimento. Não usar iluminação de estúdio
+como única evidência de qualidade na campanha.
+
+### Assets e aprovação
+
+A integração é regida por [ASSET_INTEGRATION.md](ASSET_INTEGRATION.md)
+e pelo manifesto autoral vinculado a SHA-256. Sidecars com
+aprovação pendente não substituem evidência humana. A biblioteca
+de estudos não equivale ao catálogo integrado. Na referência
+inspecionada existem três entradas no manifesto:
+
+| Marco | Dimensões declaradas em m (comprimento/largura/altura, Z-up) | Triângulos declarados | Geração |
+|---|---|---:|---|
+| Torre de água | 6,05 × 6,05 × 12,72 | 5.068 | v4 |
+| Mercearia | 13,23 × 8,92 × 5,045 | 79.792 | v5 |
+| Passarela | 9,4 × 2,45 × 1,885 | 1.164 | v6 |
+
+Dimensões e complexidade são metadados do manifesto, não
+novas medições de malha nesta rodada. O eixo vertical é Z
+no dado de autoria e Y no Godot. As três gerações preservam
+a colocação dos marcos anteriores conforme testes de integração.
+O caso da passarela exige travessia física e canal compatível.
+
+Separar quatro decisões: adequação estética, integridade
+do arquivo, adequação ao local e aprovação funcional
+na campanha. Uma aprovação visual não autoriza alteração
+de colisão, inventário ou geração por si só. Preservar fonte,
+licença quando aplicável, versão, hash, unidade e evidência
+de aprovação. Não importar em massa, substituir manifesto
+ou gerar artefatos na biblioteca curada nesta tarefa.
+
+### Frentes de apresentação consultadas
+
+| Frente independente | Revisão observada | Escopo observado |
+|---|---|---|
+| Assets da vila | b8207eb | Normais conectadas de bacias e campo no shader |
+| Personagem/animação | ea7a18a | Balanço de braços e flexão de cotovelos no visual voxel |
+| Iluminação | 4b6fa93 | Revisão ancestral da base; não comprova alterações posteriores |
+| Materiais | 72338af | Presets de madeira natural, pintada, degradada e molhada |
+| Vegetação | 8cbf5d9 | Gradiente e translucidez da grama |
+
+Revisões consultadas em 2026-12-07. Não foram combinadas
+nem renderizadas nesta rodada. Evidência de protótipo não
+é aprovação na campanha. O próximo refinamento deve comparar
+cenas equivalentes sob a mesma câmera, hora, resolução
+e renderer antes de adotar uma nova linguagem visual.
+
+Fontes: [câmera](../../codigo/apresentacao/camera_isometrica.gd),
+[ator](../../codigo/jogador/isometric_actor_3d.gd),
+[ator de sobrevivência](../../codigo/jogador/survival_actor_3d.gd),
+[materiais](../../codigo/mundo/streamed_materials.gd),
+[perfil de luz](../../dados/iluminacao/campanha.tres),
+[manifesto](../../dados/mundo/landmark_manifest.json),
+[streaming](../../codigo/sistema/streamed_environment.gd),
+[integração de assets](../../testes/asset_integration_checks.gd).
+Ver [roteiro de revisão artística](CHECKLIST.md#roteiro-de-revisão-artística-task-024).

@@ -586,3 +586,38 @@ Comparar diversidade sem inventar taxa ideal de sucesso. A
 eventual ativação de eventos raros exige avaliação da
 viabilidade do resgate, concorrência, feedback e balanceamento
 na versão integrada, não somente aprovação de fixtures.
+
+
+## Roteiro de revisão artística (TASK-024)
+
+**Estado: proposto; nenhuma captura ou renderização foi realizada
+na V15.** Fixar revisão, renderer, hardware, resolução, câmera,
+semente, local e hora de jogo. Comparar referência e candidato
+sem mudar simultaneamente iluminação, exposição e materiais
+sem documentar as diferenças.
+
+| ID | Cenário | Evidência esperada | Contrato de referência |
+|---|---|---|---|
+| ART-01 | Comparar silhuetas de sobrevivente e quatro infectados na câmera normal | Tipos, postura e ameaça legíveis; escala física preservada | `campaign_playable_combat_checks.gd` (parcial) |
+| ART-02 | Caminhar, correr, agachar, subir escada, golpear e cair | Sequência legível, apoio e transições coerentes; sem dano visual duplicado | `campaign_combat_full_checks.gd`; clipes 3D exigem avaliação própria |
+| ART-03 | Comparar exterior, interior e recorte de telhado | Acesso e colisão mantidos; boa leitura sem revelar informação indevida | `world_layout_checks.gd`, `building_architecture_checks.gd` |
+| ART-04 | Comparar concreto, tijolo, metal, madeira e terreno em movimento | Desgaste específico, escala, normais e texturas coerentes | `streamed_materials_checks.gd` (parcial) |
+| ART-05 | Renderizar mesmo local ao amanhecer, meio-dia, entardecer e noite | Luz, sombra, contraste e silhueta coerentes com perfil real | `lighting_profile_checks.gd`, `lighting_runtime_checks.gd` |
+| ART-06 | Verificar manifesto, hash, escala e colocar marco em geração compatível | Aprovação rastreável e asset correto; travessia e colisão preservadas | `asset_integration_checks.gd` |
+| ART-07 | Aproximar vegetação, sair e retornar a chunk | Composição estável, reação localizada, sem clipping persistente | `campaign_grass_contact_checks.gd`, `campaign_shrub_contact_checks.gd` |
+| ART-08 | Comparar composição integrada e desempenho com baseline | Aceite humano de identidade visual; medir frame p50/p95, memória e contagem de recursos | Ensaio novo, não inferido de protótipos |
+
+### Evidências e porta de aprovação
+
+Guardar imagens comparáveis da câmera normal, de aproximação e
+dos ângulos relevantes; para animação, registrar sequência e
+tempo de apoio/impacto. Identificar arquivo e hash, geração,
+configuração gráfica e condições ambientais. Medir malha e
+materiais quando necessário; não tratar quantidade de triângulos
+como medida única de custo ou qualidade.
+
+Registrar separadamente integridade, validação funcional,
+desempenho e aprovação estética humana. Não declarar asset
+aprovado por ausência de erro headless, nem transformar
+captura de protótipo em aceite da campanha integrada. Não
+modificar assets, manifesto ou regras de autoria na TASK-024.
