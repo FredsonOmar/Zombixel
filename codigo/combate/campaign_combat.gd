@@ -701,7 +701,7 @@ func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	target.stun_time = maxf(target.stun_time, action_remaining)
 
 func _execution_target_valid() -> bool:
-	return is_instance_valid(action_target) and action_target.active and action_target in world.enemies and _can_target(action_target, 1.7, false)
+	return is_instance_valid(action_target) and action_target.active and action_target.infected_type != "special" and action_target in world.enemies and _can_target(action_target, 1.7, false)
 
 func _end_execution() -> void:
 	if mode in ["finish", "stealth", "struggle"]:
@@ -727,9 +727,19 @@ func _tick_execution(delta: float) -> void:
 	if mode != "struggle" and world.controls_blocked():
 		interrupt()
 		return
+	# Another survivor's hit can alert the victim before the stealth kill resolves.
+	if mode == "stealth" and action_target.alert_state in ["chase", "confirm"]:
+		interrupt()
+		return
 	action_remaining = _timer_after(action_remaining, delta)
 	world.player.attack_time = action_remaining
 	if action_remaining > 0.0:
+		if mode != "struggle":
+			# External hits can overwrite stun_time with a shorter stun.
+			# Preserve only the remaining committed execution, not a fresh duration.
+			action_target.stun_time = maxf(action_target.stun_time, action_remaining)
+			action_target.attack_pending = false
+			action_target.attack_time = 0.0
 		return
 	if mode == "struggle":
 		_end_execution()

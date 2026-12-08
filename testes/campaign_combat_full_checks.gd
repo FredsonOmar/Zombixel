@@ -2320,3 +2320,63 @@ func crowd_context_checks() -> void:
 	check(game.combat.mode == "idle" and not game.combat.prompt().contains("[E] Executar furtivamente"), "no stealth action when every nearby target is ineligible")
 	game.player.network_input = {}
 	game.combat.reset()
+	execution_state_checks()
+
+func execution_state_checks() -> void:
+	for old in game.enemies:
+		if is_instance_valid(old):
+			old.position = Vector3(20, 0, 0)
+	game.enemies.clear()
+	game.session = SessionFixture.new()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.controlled_locally = false
+	game.player.network_input = {"crouch": true}
+	var victim = enemy(Vector3.RIGHT)
+	victim.aim_direction = Vector3.RIGHT
+	game.combat.contextual()
+	game.combat.tick(0.2)
+	game.damage_enemy(victim, 5)
+	check(victim.active and victim.alert_state == "chase" and is_equal_approx(victim.stun_time, 0.22), "external damage really alerts victim and overwrites execution stun")
+	game.combat.tick(0.9)
+	check(game.combat.mode == "struggle" and game.combat.action_target == victim and game.combat.action_remaining == 3.0, "alerted stealth victim starts full struggle even at kill boundary")
+	check(victim.active and victim.health == victim.max_health - 5 and game.session.weapon_durability("melee") == 100.0 and not sound_is("execution_finish"), "alert interruption cannot award quiet kill or wear")
+	check(game.last_noise_radius == 12.0 and game.player.attack_time == 3.0, "alert interruption uses existing struggle noise and pose")
+	game.combat.tick(0.4)
+	check(game.combat.mode == "struggle" and is_equal_approx(game.combat.action_remaining, 2.6), "alerted struggle timer is not restarted on next tick")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	victim.alert_state = "idle"
+	game.combat.contextual()
+	victim.alert_state = "confirm"
+	game.combat.tick(0.1)
+	check(game.combat.mode == "struggle" and game.combat.action_remaining == 3.0, "confirmation state also interrupts stealth")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.player.network_input = {"crouch": false}
+	victim.knockdown_time = 0.1
+	game.combat.contextual()
+	game.combat.tick(0.2)
+	game.damage_enemy(victim, 5)
+	victim.knockdown_time = 0.0
+	victim.attack_pending = true
+	victim.attack_time = 0.3
+	game.combat.tick(0.1)
+	check(game.combat.mode == "finish" and is_equal_approx(game.combat.action_remaining, 0.7) and is_equal_approx(victim.stun_time, 0.7), "committed finish retains remaining stun after external damage and natural knockdown expiry")
+	check(not victim.attack_pending and victim.attack_time == 0.0, "pending finish prevents victim attack windup")
+	victim.stun_time = 2.0
+	game.combat.tick(0.1)
+	check(victim.stun_time == 2.0, "execution never shortens longer external stun")
+	game.combat.tick(0.6)
+	check(not victim.active and game.combat.mode == "idle" and game.session.weapon_durability("melee") == 92.0 and game.last_noise_radius == 1.8, "committed finish completes once with existing wear and noise")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	victim = enemy(Vector3.RIGHT)
+	victim.aim_direction = Vector3.RIGHT
+	game.player.network_input = {"crouch": true}
+	game.combat.contextual()
+	victim.infected_type = "special"
+	game.combat.tick(0.1)
+	check(game.combat.mode == "idle" and game.combat.action_target == null and victim.active and game.session.weapon_durability("melee") == 92.0, "ineligible special state cancels pending execution without struggle or wear")
+	game.player.network_input = {}
+	game.combat.reset()
