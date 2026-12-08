@@ -2180,6 +2180,69 @@ func start_contingency_post_sleep(identity: String, watcher: String, building_id
 	players[identity].contingency_watch_post = post_index
 	return true
 
+## Preview a continuous handoff of all the outgoing watcher's sleepers
+## at this refuge. Both watchers must be ready simultaneously; a lost watch
+## cannot be retroactively repaired. Bound sleepers keep their selected post.
+## No new sleep, time extension, movement, reservation or automatic consent.
+func shelter_contingency_handoff_status(outgoing: String, incoming: String, building_id: String) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_watchers", "id": building_id, "outgoing": outgoing, "incoming": incoming, "dependents": [], "blocked": {}, "can_handoff": false}
+	if layout == null or outgoing == incoming or not players.has(outgoing) or not players.has(incoming):
+		return result
+	if ended or shelter.is_empty() or shelter.get("legacy", false) or shelter.get("building", "") == building_id or _building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	result.valid = true
+	var ids: Array = players.keys()
+	ids.sort()
+	for who: String in ids:
+		var record: Dictionary = players[who]
+		if not record.sleeping or record.get("contingency_sleep", "") != building_id or record.get("contingency_watcher", "") != outgoing:
+			continue
+		var index: int = int(record.get("contingency_watch_post", -1))
+		result.dependents.append({"identity": who, "post_index": index, "sleep_target": record.sleep_target, "remaining_minutes": maxf(0.0, float(record.sleep_target) - elapsed_minutes)})
+	if result.dependents.is_empty():
+		result.reason = "no_dependents"
+		return result
+	if not _actor_ready(outgoing) or _contingency_rest_reason(outgoing, building_id) != "ready":
+		result.reason = "outgoing_unavailable"
+		return result
+	if not _actor_ready(incoming) or _contingency_rest_reason(incoming, building_id) != "ready":
+		result.reason = "incoming_unavailable"
+		return result
+	var incoming_rest: Dictionary = shelter_contingency_rest_status(incoming, building_id)
+	if not incoming_rest.safe_to_rest:
+		result.reason = "incoming_" + str(incoming_rest.reason)
+		return result
+	var surveyed: Dictionary = {}
+	for dependent: Dictionary in result.dependents:
+		var who: String = dependent.identity
+		var reason: String = _contingency_rest_reason(who, building_id)
+		if dependent.remaining_minutes <= 0.0000001:
+			reason = "shift_expired"
+		elif reason == "ready":
+			var index: int = dependent.post_index
+			if index >= 0:
+				if not surveyed.has(index):
+					var old_reason: String = _contingency_watch_post_reason(outgoing, building_id, index, true)
+					var new_reason: String = _contingency_watch_post_reason(incoming, building_id, index, true) if old_reason == "ready" else "not_assessed"
+					surveyed[index] = "outgoing_" + old_reason if old_reason != "ready" else "incoming_" + new_reason if new_reason != "ready" else "ready"
+				reason = surveyed[index]
+		if reason != "ready":
+			result.blocked[who] = reason
+	result.can_handoff = result.blocked.is_empty()
+	result.reason = "ready" if result.can_handoff else "dependent_blocked"
+	return result
+
+## Host command: revalidate the whole group before writing anything.
+## Preserve every deadline and post, including different remaining durations.
+func handoff_contingency_watch(outgoing: String, incoming: String, building_id: String) -> bool:
+	var status: Dictionary = shelter_contingency_handoff_status(outgoing, incoming, building_id)
+	if not status.can_handoff:
+		return false
+	for dependent: Dictionary in status.dependents:
+		players[dependent.identity].contingency_watcher = incoming
+	return true
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:

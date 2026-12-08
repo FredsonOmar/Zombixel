@@ -75,6 +75,7 @@ func _run_late_checks(c) -> void:
 	_test_contingency_watch(c)
 	_test_contingency_watch_posts(c)
 	_test_contingency_post_sleep(c)
+	_test_contingency_watch_handoff(c)
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -2303,6 +2304,87 @@ func _test_contingency_post_sleep(c) -> void:
 	c.set_connected("a", false)
 	c.tick(0.1)
 	check(not b.sleeping and not b.has("contingency_watch_post"), "post sleep wakes when bound watcher disconnects")
+
+func _test_contingency_watch_handoff(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var relief: Dictionary = c.add_player("relief")
+	var scout: Dictionary = c.add_player("scout")
+	var other: Dictionary = c.add_player("other")
+	var camper: Dictionary = c.add_player("camper")
+	for record: Dictionary in [a, b, relief, scout, other, camper]:
+		_empty(record.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternate: Dictionary = c.layout.buildings[1]
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternate, alternate.rooms[0])
+	var threats := {"refuge": false}
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.refuge
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_point: Vector3) -> bool: return false
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", primary.id)
+	for who: String in ["a", "b", "relief", "scout", "other", "camper"]:
+		_inspect(c, who, alternate)
+		c.set_position(who, q)
+	var posts: Dictionary = c.shelter_contingency_watch_posts("a", aid)
+	check(posts.recommended_index >= 0, "watch handoff fixture finds surveyed post")
+	if posts.recommended_index < 0:
+		return
+	var index: int = posts.recommended_index
+	var point: Vector3 = posts.point
+	c.set_position("a", point)
+	c.set_position("relief", point)
+	check(c.shelter_contingency_handoff_status("a", "relief", aid).reason == "no_dependents", "watch handoff requires active dependents")
+	check(not c.shelter_contingency_handoff_status("a", "a", aid).valid and not c.shelter_contingency_handoff_status("a", "missing", aid).valid and not c.shelter_contingency_handoff_status("a", "relief", primary.id).valid, "watch handoff rejects invalid watchers and refuge")
+	check(c.start_contingency_post_sleep("b", "a", aid, 60.0, index) and c.start_contingency_watch_sleep("scout", "a", aid, 90.0) and c.start_contingency_watch_sleep("camper", "other", aid, 120.0), "watch handoff fixture starts mixed dependent shifts")
+	c.tick(1.0)
+	var before: Dictionary = c.to_dict()
+	var status: Dictionary = c.shelter_contingency_handoff_status("a", "relief", aid)
+	check(status.valid and status.can_handoff and status.dependents.size() == 2 and status.dependents[0].identity == "b" and status.dependents[1].identity == "scout", "watch handoff selects only outgoing watcher dependents")
+	check(status.dependents[0].post_index == index and status.dependents[1].post_index == -1 and is_equal_approx(status.dependents[0].remaining_minutes, 58.5) and is_equal_approx(status.dependents[1].remaining_minutes, 88.5), "watch handoff reports original posts and remaining durations")
+	check(c.to_dict() == before and b.contingency_watcher == "a" and scout.contingency_watcher == "a", "watch handoff preview is read-only")
+	c.set_position("relief", point + Vector3(0, 0, -1.0))
+	var off_post: Dictionary = c.shelter_contingency_handoff_status("a", "relief", aid)
+	check(not off_post.can_handoff and off_post.blocked.get("b") == "incoming_watcher_off_post", "watch handoff rejects substitute outside bound post")
+	check(not c.handoff_contingency_watch("a", "relief", aid) and b.contingency_watcher == "a" and scout.contingency_watcher == "a", "watch handoff failure leaves entire group unchanged")
+	c.set_position("relief", point)
+	var sample_z: float = alternate.entrance.z - alternate.position.z - 0.5
+	alternate.walls.append({"floor": 0, "rect": Rect2(-1.1, sample_z - 0.1, 0.2, 0.2)})
+	check(not c.handoff_contingency_watch("a", "relief", aid) and b.contingency_watcher == "a", "watch handoff revalidates sight coverage before transfer")
+	alternate.walls.pop_back()
+	c.set_connected("relief", false)
+	check(c.shelter_contingency_handoff_status("a", "relief", aid).reason == "incoming_unavailable", "watch handoff rejects disconnected substitute")
+	c.set_connected("relief", true)
+	check(not c.handoff_contingency_watch("a", "b", aid), "watch handoff cannot assign sleeping dependent as watcher")
+	threats.refuge = true
+	check(not c.handoff_contingency_watch("a", "relief", aid) and b.contingency_watcher == "a", "watch handoff rejects live refuge invasion")
+	threats.refuge = false
+	c.set_position("a", point + Vector3(0, 0, -1.0))
+	check(c.shelter_contingency_handoff_status("a", "relief", aid).blocked.get("b") == "outgoing_watcher_off_post", "watch handoff cannot retrospectively repair lost coverage")
+	c.set_position("a", point)
+	var b_target: float = b.sleep_target
+	var scout_target: float = scout.sleep_target
+	var camper_target: float = camper.sleep_target
+	var at: float = c.elapsed_minutes
+	check(c.handoff_contingency_watch("a", "relief", aid), "watch handoff applies complete validated group")
+	check(b.sleeping and scout.sleeping and b.contingency_watcher == "relief" and scout.contingency_watcher == "relief" and b.contingency_watch_post == index and not scout.has("contingency_watch_post"), "watch handoff preserves post binding and ordinary watch mode")
+	check(b.sleep_target == b_target and scout.sleep_target == scout_target and c.elapsed_minutes == at and camper.contingency_watcher == "other" and camper.sleep_target == camper_target, "watch handoff preserves deadlines time and unrelated dependents")
+	check(c.shelter_contingency_handoff_status("a", "relief", aid).reason == "no_dependents" and not c.handoff_contingency_watch("a", "relief", aid), "watch handoff cannot replay completed transfer")
+	c.set_position("a", p)
+	c.tick(0.1)
+	check(b.sleeping and scout.sleeping and camper.sleeping, "watch handoff permits outgoing watcher to depart without waking team")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.players.b.sleeping and not restored.players.scout.sleeping and not restored.players.b.has("contingency_watcher"), "watch handoff keeps existing transient checkpoint contract")
+	c.set_connected("relief", false)
+	c.tick(0.1)
+	check(not b.sleeping and not scout.sleeping and camper.sleeping, "watch handoff transfers live wake responsibility to replacement only")
+	c.stop_sleep("camper")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
