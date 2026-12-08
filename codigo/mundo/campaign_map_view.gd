@@ -13,6 +13,8 @@ const GOLD: Color = Color("e8bd77")
 const CONFIRM_RADIUS: float = 8.0
 const CURSOR_STEP := 6.0
 const PAPER_SYMBOL_RADIUS := 3.5
+const PAPER_MIN_SYMBOL_SCALE := 0.38
+const PAPER_STREET_INK := Color("77654e")
 const PAPER_LEGEND := [
 	["house", "Casa"], ["shop", "Comércio"], ["workshop", "Oficina"], ["clinic", "Saúde"], ["", "Outro"]]
 
@@ -346,9 +348,17 @@ func _draw_cartography() -> void:
 	_canvas.draw_set_transform(-map_content_rect.position)
 	if model.has_method("get_recorded_streets"):
 		for stroke: Variant in model.get_recorded_streets():
-			_draw_world_stroke(stroke, Color("bdcbbd") if minimap else INK)
+			_draw_world_stroke(stroke, Color("bdcbbd") if minimap else PAPER_STREET_INK)
 	var edge_marker: Dictionary = get_minimap_destination_marker()
-	for id: String in get_visible_poi_ids():
+	var visible_ids: Array[String] = get_visible_poi_ids()
+	var symbol_scales: Dictionary = get_paper_symbol_scales()
+	if not minimap:
+		# Keep normal ink on top when two real positions are inseparable at this scale.
+		visible_ids.sort_custom(func(a: String, b: String) -> bool:
+			if _display.pois[a].looted != _display.pois[b].looted:
+				return _display.pois[a].looted
+			return a < b)
+	for id: String in visible_ids:
 		var poi: Dictionary = _display.pois[id]
 		var at: Vector2 = world_to_map(Vector2(poi.position.x, poi.position.z))
 		var color: Color = _poi_ink(poi)
@@ -356,7 +366,7 @@ func _draw_cartography() -> void:
 			var footprint: Rect2 = poi.footprint
 			if not minimap and maxf(footprint.size.x, footprint.size.y) * _scale() < 4.0:
 				# A point symbol, not a magnified building outline.
-				_draw_paper_symbol(_canvas, at, str(poi.get("type", "")), color, bool(poi.looted))
+				_draw_paper_symbol(_canvas, at, str(poi.get("type", "")), color, bool(poi.looted), float(symbol_scales.get(id, 1.0)))
 			else:
 				if not minimap:
 					_world_rect(footprint, Color(color, 0.09), true)
@@ -414,6 +424,41 @@ func get_visible_poi_ids() -> Array[String]:
 			ids.append(id)
 	return ids
 
+## Keep point glyphs at their exact coordinates. Shrink only crowded symbols,
+## never shift a building or invent a cluster location. Spatial bins bound the
+## neighbour search to the immediate screen area.
+func get_paper_symbol_scales() -> Dictionary:
+	var scales: Dictionary = {}
+	if minimap:
+		return scales
+	var positions: Dictionary = {}
+	var bins: Dictionary = {}
+	var spacing: float = PAPER_SYMBOL_RADIUS * 2.0 + 1.0
+	for id: String in get_visible_poi_ids():
+		var poi: Dictionary = _display.pois[id]
+		if not poi.get("footprint") is Rect2:
+			continue
+		var footprint: Rect2 = poi.footprint
+		if maxf(footprint.size.x, footprint.size.y) * _scale() >= 4.0:
+			continue
+		var at: Vector2 = world_to_map(Vector2(poi.position.x, poi.position.z))
+		positions[id] = at
+		var cell := Vector2i((at / spacing).floor())
+		if not bins.has(cell):
+			bins[cell] = []
+		bins[cell].append(id)
+	for id: String in positions:
+		var at: Vector2 = positions[id]
+		var cell := Vector2i((at / spacing).floor())
+		var nearest: float = spacing
+		for x: int in range(-1, 2):
+			for y: int in range(-1, 2):
+				for other: String in bins.get(cell + Vector2i(x, y), []):
+					if other != id:
+						nearest = minf(nearest, at.distance_to(positions[other]))
+		scales[id] = clampf(nearest / spacing, PAPER_MIN_SYMBOL_SCALE, 1.0)
+	return scales
+
 ## Closed point glyphs: fill denotes normal ink; outline denotes faded loot.
 ## The shapes encode known building type, never an inferred footprint.
 func paper_symbol_shape(kind: String) -> PackedVector2Array:
@@ -432,13 +477,13 @@ func paper_symbol_shape(kind: String) -> PackedVector2Array:
 				points.append(Vector2.from_angle(TAU * i / 12.0) * 2.8)
 			return points
 
-func _draw_paper_symbol(canvas: CanvasItem, at: Vector2, kind: String, color: Color, looted: bool) -> void:
+func _draw_paper_symbol(canvas: CanvasItem, at: Vector2, kind: String, color: Color, looted: bool, symbol_scale: float = 1.0) -> void:
 	var points: PackedVector2Array = paper_symbol_shape(kind)
 	for i: int in range(points.size()):
-		points[i] += at
+		points[i] = at + points[i] * symbol_scale
 	if looted:
 		points.append(points[0])
-		canvas.draw_polyline(points, color, 1.0, true)
+		canvas.draw_polyline(points, color, maxf(0.65, symbol_scale), true)
 	else:
 		canvas.draw_colored_polygon(points, color)
 
@@ -460,9 +505,9 @@ func get_minimap_interior_records(id: String) -> Array:
 	return model.get_recorded_interiors(id, floor_index) if floor_index >= 0 else []
 
 ## Screen-space bounds of the symbol, including rotated building outlines.
-func _poi_symbol_rect(poi: Dictionary) -> Rect2:
+func _poi_symbol_rect(poi: Dictionary, symbol_scale: float = 1.0) -> Rect2:
 	var at: Vector2 = world_to_map(Vector2(poi.position.x, poi.position.z))
-	var radius: float = 2.0 if minimap else PAPER_SYMBOL_RADIUS
+	var radius: float = 2.0 if minimap else PAPER_SYMBOL_RADIUS * symbol_scale
 	var symbol := Rect2(at - Vector2.ONE * radius, Vector2.ONE * radius * 2.0)
 	if not poi.get("footprint") is Rect2:
 		return symbol
@@ -494,10 +539,11 @@ func get_poi_label_layout() -> Array[Dictionary]:
 	if _controller_active and not replacement_pending:
 		occupied.append(Rect2(_controller_cursor - Vector2.ONE * 10.0, Vector2.ONE * 20.0))
 	var inset: Rect2 = map_content_rect.grow(-3.0)
+	var symbol_scales: Dictionary = get_paper_symbol_scales()
 	var ids: Array[String] = []
 	for id: String in get_visible_poi_ids():
 		var poi: Dictionary = _display.pois[id]
-		var symbol: Rect2 = _poi_symbol_rect(poi)
+		var symbol: Rect2 = _poi_symbol_rect(poi, float(symbol_scales.get(id, 1.0)))
 		if symbol.intersects(map_content_rect):
 			occupied.append(symbol)
 		if inset.has_point(world_to_map(Vector2(poi.position.x, poi.position.z))):
@@ -521,7 +567,7 @@ func get_poi_label_layout() -> Array[Dictionary]:
 		var extent := Vector2(ceilf(width), 12.0)
 		if extent.x <= 0.0 or extent.x > inset.size.x:
 			continue
-		var symbol: Rect2 = _poi_symbol_rect(poi)
+		var symbol: Rect2 = _poi_symbol_rect(poi, float(symbol_scales.get(id, 1.0)))
 		var candidates: Array[Vector2] = [
 			Vector2(symbol.end.x + 5, at.y - 6),
 			Vector2(symbol.position.x - 5 - extent.x, at.y - 6),
@@ -617,10 +663,9 @@ func _draw_world_stroke(stroke: Variant, color: Color) -> void:
 			bounds = bounds.expand(point)
 		if not bounds.grow(2.0).intersects(map_content_rect):
 			return
-	_canvas.draw_polyline(points, color, 1.2 if minimap else 1.0, true)
-	if not minimap:
-		for i: int in range(points.size()): points[i] += Vector2(sin(i * 3.7) * 0.25, cos(i * 2.1) * 0.20)
-		_canvas.draw_polyline(points, Color(color, 0.18), 0.8, true)
+	# One fine stroke on paper keeps close parallel curbs and crossings legible.
+	# Never join, erase or extrapolate recorded curb segments.
+	_canvas.draw_polyline(points, color, 1.2 if minimap else 0.8, true)
 
 func _draw_interior(records: Array, color: Color) -> void:
 	# Paint only recorded patches; walls are above all patches, not dimmed by

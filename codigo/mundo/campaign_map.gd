@@ -33,6 +33,8 @@ var _regions: Dictionary = {}
 var _building_containers: Dictionary = {}
 var _roads: Array = []
 var _street_cells: Dictionary = {}
+var _street_geometry: Array = []
+var _street_geometry_dirty: bool = true
 var _interior_cells: Dictionary = {}
 var _faded_buildings: Dictionary = {}
 
@@ -53,6 +55,8 @@ func configure(world_layout: RefCounted) -> void:
 	_building_containers = {}
 	_roads = []
 	_street_cells = {}
+	_street_geometry.clear()
+	_street_geometry_dirty = true
 	_interior_cells = {}
 	_faded_buildings = {}
 	if layout == null:
@@ -165,11 +169,16 @@ func _record_street(position: Vector3) -> void:
 		var key: String = str(index)
 		if not _street_cells.has(key):
 			_street_cells[key] = {}
-		_street_cells[key][str(mini(floori(distance / TRACE_SIZE), ceili(length / TRACE_SIZE) - 1))] = true
+		var cell: String = str(mini(floori(distance / TRACE_SIZE), ceili(length / TRACE_SIZE) - 1))
+		if not _street_cells[key].has(cell):
+			_street_cells[key][cell] = true
+			_street_geometry_dirty = true
 
 ## World-space curb polylines, clipped to individually occupied 2m sections.
 ## Never interpolate gaps between samples (teleports, carry loss or snapshots).
 func get_recorded_streets() -> Array:
+	if not _street_geometry_dirty:
+		return _street_geometry.duplicate(true)
 	var result: Array = []
 	for key: String in _street_cells:
 		var road: Dictionary = _roads[int(key)]
@@ -193,7 +202,9 @@ func get_recorded_streets() -> Array:
 			var b: Vector2 = road.a + along * minf((last + 1) * TRACE_SIZE, length)
 			result.append(PackedVector2Array([a + side, b + side]))
 			result.append(PackedVector2Array([a - side, b - side]))
-	return result
+	_street_geometry = result
+	_street_geometry_dirty = false
+	return _street_geometry.duplicate(true)
 
 func get_discovered_pois() -> Dictionary:
 	var result: Dictionary = {}
@@ -406,7 +417,10 @@ func apply_dict(data: Dictionary) -> Error:
 	observations = state.observations.duplicate(true)
 	waypoints = targets
 	active_destination = int(state.get("active_destination", -1))
-	_street_cells = state.get("street_cells", {}).duplicate(true)
+	var restored_streets: Dictionary = state.get("street_cells", {})
+	if _street_cells != restored_streets:
+		_street_cells = restored_streets.duplicate(true)
+		_street_geometry_dirty = true
 	_interior_cells = state.get("interior_cells", {}).duplicate(true)
 	_minimap_rotates = state.get("minimap_rotates", false)
 	_faded_buildings = state.get("faded_buildings", {}).duplicate(true)

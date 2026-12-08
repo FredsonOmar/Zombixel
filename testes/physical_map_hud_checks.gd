@@ -108,6 +108,7 @@ func run() -> void:
 	_test_cartographic_labels(world.campaign.layout)
 	_test_cartographic_floor_and_leaders()
 	_test_paper_symbols_and_culling(world.campaign.layout)
+	_test_dense_cartography(world.campaign.layout)
 	await _test_compass(hud, world)
 	hud.queue_free()
 	world.queue_free()
@@ -315,6 +316,70 @@ func _test_paper_symbols_and_culling(layout: RefCounted) -> void:
 	check(view.get_visible_poi_ids().is_empty(), "visible symbol query cannot bypass physical map gate")
 	check(model.discovered.is_empty() and model.visited.is_empty() and model.rooms.is_empty(), "glyph and visibility queries never mutate map knowledge")
 	view.free()
+
+func _test_dense_cartography(layout: RefCounted) -> void:
+	var model = load("res://codigo/mundo/campaign_map.gd").new()
+	model.configure(layout)
+	var view = load("res://codigo/mundo/campaign_map_view.gd").new()
+	view.model = model
+	root.add_child(view)
+	var center: Vector2 = view.map_content_rect.get_center()
+	var pois: Dictionary = {}
+	for entry: Array in [["a", Vector2(0, 0)], ["b", Vector2(4, 0)], ["c", Vector2(25, 0)], ["d", Vector2(0, 0)]]:
+		var point: Vector2 = view.map_to_world(center + entry[1])
+		pois[entry[0]] = {"position": Vector3(point.x, 0, point.y), "footprint": Rect2(point - Vector2.ONE * 5, Vector2.ONE * 10), "looted": false, "title": "Casa", "type": "house"}
+	view._display.pois = pois
+	var scales: Dictionary = view.get_paper_symbol_scales()
+	check(scales.size() == 4 and is_equal_approx(scales.b, 0.5) and scales.c == 1.0, "crowded paper shrinks nearby glyphs while isolated symbols retain full size")
+	check(scales.a == view.PAPER_MIN_SYMBOL_SCALE and scales.d == scales.a, "coincident symbols keep a bounded minimum scale")
+	var a: Rect2 = view._poi_symbol_rect(pois.a, scales.a)
+	var b: Rect2 = view._poi_symbol_rect(pois.b, scales.b)
+	check(not a.intersects(b) and a.get_center().is_equal_approx(center) and b.get_center().is_equal_approx(center + Vector2(4, 0)), "adaptive symbols reduce overlap without moving real positions")
+	check(scales == view.get_paper_symbol_scales() and view.get_display_data().pois == pois, "symbol sizing is deterministic and does not mutate known geometry")
+	view.minimap = true
+	check(view.get_paper_symbol_scales().is_empty(), "minimap keeps actual footprint scale")
+	view.minimap = false
+	view.has_physical_map = false
+	check(view.get_paper_symbol_scales().is_empty(), "adaptive glyphs require a carried map")
+	view.free()
+	var fixture = load("res://testes/physical_cartography_checks.gd").FixtureLayout.new()
+	fixture.road_segments.append({"a": Vector2(0, -100), "b": Vector2(0, 100), "width": 10.0})
+	model.configure(fixture)
+	var empty: Dictionary = model.to_dict()
+	model.get_recorded_streets()
+	check(not model._street_geometry_dirty, "empty street cache becomes clean")
+	model.visit(Vector3(-80, 0, 0))
+	check(model._street_geometry_dirty, "new occupied street cell invalidates cache")
+	var first: Array = model.get_recorded_streets()
+	var first_state: Dictionary = model.to_dict()
+	model.visit(Vector3(-80, 0, 0))
+	check(not model._street_geometry_dirty and model.get_recorded_streets() == first, "repeated street sample reuses clean cached geometry")
+	var copy: Array = model.get_recorded_streets()
+	var line: PackedVector2Array = copy[0]
+	line[0] = Vector2(999, 999)
+	copy[0] = line
+	copy.clear()
+	check(model.get_recorded_streets() == first, "cached geometry remains detached from caller edits")
+	model.visit(Vector3(0, 0, -80))
+	var separate: Array = model.get_recorded_streets()
+	var local: bool = separate.size() == 4
+	for stroke: PackedVector2Array in separate:
+		local = local and stroke[0].distance_to(stroke[1]) <= 2.01 and stroke[0].length() > 70.0
+	check(local, "unvisited crossing stays blank between separately recorded road arms")
+	model.visit(Vector3.ZERO)
+	var crossed: Array = model.get_recorded_streets()
+	local = crossed.size() == 8
+	for stroke: PackedVector2Array in crossed:
+		local = local and stroke[0].distance_to(stroke[1]) <= 2.01
+	check(local, "visited crossing records only occupied curb cells without bridging gaps")
+	var state: Dictionary = model.to_dict()
+	check(model.apply_dict(state) == OK and not model._street_geometry_dirty and model.get_recorded_streets() == crossed, "identical authority snapshot retains clean street cache")
+	check(model.apply_dict(first_state) == OK and model._street_geometry_dirty and model.get_recorded_streets() == first, "changed authority snapshot rebuilds cached geometry")
+	check(model.apply_dict(empty) == OK and model.get_recorded_streets().is_empty(), "restoring empty map removes cached streets")
+	model.visit(Vector3(-80, 0, 0))
+	model.get_recorded_streets()
+	model.configure(fixture)
+	check(model.get_recorded_streets().is_empty(), "new character clears cached streets")
 
 func _test_compass(hud, world) -> void:
 	check(hud.get("compass") is Control, "HUD exposes a real directional compass Control")
