@@ -45,6 +45,7 @@ func _run() -> void:
 			_test_provision_forecast(c)
 			_test_expedition_plan(c)
 			_test_team_expedition(c)
+			_test_expedition_reserves(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -992,6 +993,60 @@ func _test_team_expedition(c) -> void:
 	b.session.consume("water")
 	check(a.session.add_item("scrap", plan.delivery_allocations.a) == 5 and b.session.add_item("scrap", plan.delivery_allocations.b) == 1, "assigned return cargo fits each physical backpack")
 	check(a.session.confirm_deposit({"scrap": 5}).accepted == {"scrap": 5} and b.session.confirm_deposit({"scrap": 1}).accepted == {"scrap": 1} and a.session.stash_count() == 24, "planned collective delivery fills depot without overflow")
+
+func _test_expedition_reserves(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	var offline: Dictionary = c.add_player("offline")
+	for record: Dictionary in [a, b, scout, offline]:
+		_empty(record.session)
+		record.session.hunger = 60.0
+		record.session.thirst = 60.0
+		record.session.inventory.food = 1
+		record.session.inventory.water = 1
+	a.session.inventory.bed = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.set_position("offline", p)
+	c.set_connected("offline", false)
+	c.shelter.stash.food = 2
+	c.shelter.stash.water = 3
+	var before: Dictionary = c.to_dict()
+	var report: Dictionary = c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0)
+	check(report.valid and report.expedition.can_depart and not report.can_depart and report.reason == "base_reserve_required", "feasible expedition cannot be recommended if resident reserve is insufficient")
+	check(report.residents.keys() == ["b"] and report.excluded == ["offline", "scout"], "reserve covers present connected residents without counting expedition or remote members")
+	check(report.reserve_required == {"food": 1, "water": 2} and report.available_for_expedition == {"food": 1, "water": 1}, "resident carried provisions reduce required shared reserve")
+	check(report.base_shortfall_after_departure == {"food": 0, "water": 1} and report.total_shortfall == {"food": 0, "water": 1}, "forecast identifies water shortage caused by departure")
+	check(c.to_dict() == before, "reserve review changes no inventory or depot stock")
+	c.shelter.stash.water += 1
+	report = c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0)
+	check(report.can_depart and report.reason == "ready" and report.total_shortfall == {"food": 0, "water": 0}, "one extra water covers both resident and expedition")
+	var delayed: Dictionary = c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0, 600.0)
+	check(delayed.horizon_minutes == 1800.0 and delayed.reserve_required == {"food": 2, "water": 3} and delayed.total_shortfall == {"food": 1, "water": 1}, "optional delay increases resident provision budget")
+	check(not c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0, -1.0).valid and not c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0, NAN).valid and not c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0, 10080.0).valid, "invalid delay horizons are rejected")
+	c.enter_shelter("b")
+	c.start_sleep("b")
+	check(c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0).reserve_required == report.reserve_required, "sleeping resident retains conservative awake-time reserve")
+	c.stop_sleep("b")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0) == report, "strategic reserve is derived from checkpoint without new saved state")
+	var loaded: Dictionary = c.withdraw_shelter_supplies("a", report.expedition.members.a.load_from_depot)
+	check(loaded.taken == {"food": 1, "water": 2} and c.shelter.stash.food == 1 and c.shelter.stash.water == 2, "actual expedition loading leaves exactly the resident reserve")
+	check(c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0).can_depart, "loaded provisions are not charged against reserve a second time")
+	c.set_position("b", p + Vector3(100.0, 0.0, 0.0))
+	check(c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0).reserve_required == {"food": 0, "water": 0}, "resident departure removes them from physical base reserve")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
