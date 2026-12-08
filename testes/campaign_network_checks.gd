@@ -96,6 +96,7 @@ func run() -> void:
 	await critical_ack_pause_checks()
 	await critical_ack_prepare_checks()
 	await critical_ack_learning_checks()
+	await critical_ack_efficiency_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1871,6 +1872,9 @@ func critical_ack_prepare_checks() -> void:
 	finish_critical_fixture(host, prepared_id)
 	check(host.get_peer_snapshot_schedule(prepared_id).critical and host._snapshot_pending[prepared_id].infected.back().health == 3.0, "post-ACK classification resumes with latest state")
 	check(host.get_snapshot_critical_stats().index_builds == 3, "prepared immutable index is not rebuilt after ACK")
+	if host.has_method("get_critical_ack_efficiency"):
+		var efficiency: Dictionary = host.get_critical_ack_efficiency(prepared_id)
+		check(efficiency.resolved == 1 and efficiency.useful_rows == cursor and efficiency.discarded_rows == 64 - cursor, "replacement receives credit only for retained index rows")
 	host._disconnected(other)
 	check(not host._critical_ack_prepared.has(other), "disconnect clears speculative marker")
 	print("CRITICAL_ACK_PREPARE ", JSON.stringify({"prepared_slices": stats.ack_prepare_slices, "prepared_rows": stats.ack_prepare_rows, "partial_index_rows": cursor, "total_prepared": host.get_critical_scan_budget().ack_prepare_slices}))
@@ -1943,6 +1947,85 @@ func critical_ack_learning_checks() -> void:
 	print("CRITICAL_ACK_LEARNING ", JSON.stringify({"stable_error": stable.error, "moderate_error": 10.0, "unstable_error": unstable.error, "recovered_error": recovered.error}))
 	host._teardown()
 	check(host.get_critical_ack_prediction(21).is_empty(), "teardown releases predictor")
+	host.queue_free()
+	await process_frame
+
+func critical_ack_efficiency_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("get_critical_ack_efficiency"):
+		check(false, "ACK preparation efficiency feedback exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "magazine": 4, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+	var after := before.duplicate(true)
+	after.infected[511].health = 5.0
+	host._host_frame_ms = 16.0
+	host.peers[21] = "21"
+	var now := Time.get_ticks_msec()
+	for sequence in range(101, 104):
+		await process_frame
+		host._snapshot_sent_state[21] = before.duplicate(true)
+		host._snapshot_inflight[21] = sequence
+		now = Time.get_ticks_msec()
+		seed_critical_ack_fixture(host, 21, now - 100, 100)
+		host._snapshot_sent_at[21] = now - 90
+		host._critical_frame = -1
+		host._queue_snapshot(21, after.duplicate(true))
+		check(host._critical_ack_work.has(21) and host._critical_ack_work[21].rows == 64, "speculative work is tracked before outcome")
+		var personal := after.duplicate(true)
+		personal.magazine = 3
+		host._queue_snapshot(21, personal)
+		check(not host._critical_ack_work.has(21) and host.get_peer_snapshot_schedule(21).critical, "personal replacement resolves unused speculation")
+		host._ack_snapshot(21, sequence)
+		host._record_snapshot_dispatch(21, Time.get_ticks_msec())
+		host._snapshot_pending.erase(21)
+	var low: Dictionary = host.get_critical_ack_efficiency(21)
+	check(low.resolved == 3 and low.discarded_rows == 192 and low.useful_rows == 0 and low.skip_remaining == 4, "three low-value outcomes suspend four opportunities")
+	for sequence in range(104, 108):
+		await process_frame
+		host._snapshot_sent_state[21] = before.duplicate(true)
+		host._snapshot_inflight[21] = sequence
+		now = Time.get_ticks_msec()
+		seed_critical_ack_fixture(host, 21, now - 100, 100)
+		host._snapshot_sent_at[21] = now - 90
+		host._critical_frame = -1
+		host._queue_snapshot(21, after.duplicate(true))
+		host._critical_frame = -1
+		host._drain_critical_scans()
+		check(not host._critical_ack_work.has(21) and host.get_critical_ack_efficiency(21).skip_remaining == 107 - sequence, "skip counts once per eligible sequence")
+		host._ack_snapshot(21, sequence)
+		host._record_snapshot_dispatch(21, Time.get_ticks_msec())
+		host._snapshot_pending.erase(21)
+	check(host.get_critical_ack_efficiency(21).skipped == 4, "four distinct opportunities are skipped")
+	await process_frame
+	host._snapshot_sent_state[21] = before.duplicate(true)
+	host._snapshot_inflight[21] = 108
+	now = Time.get_ticks_msec()
+	seed_critical_ack_fixture(host, 21, now - 100, 100)
+	host._snapshot_sent_at[21] = now - 90
+	host._critical_frame = -1
+	host._queue_snapshot(21, after.duplicate(true))
+	check(host._critical_ack_work.has(21), "bounded cooldown allows a new probe")
+	host._ack_snapshot(21, 108)
+	finish_critical_fixture(host, 21)
+	var recovered: Dictionary = host.get_critical_ack_efficiency(21)
+	check(recovered.resolved == 4 and recovered.useful_rows == 64 and recovered.discarded_rows == 192 and recovered.low_streak == 0, "unchanged resumed scan credits full prepared slice")
+	check(host.get_peer_snapshot_schedule(21).critical, "probe recovery preserves combat classification")
+	check(host.get_critical_ack_efficiency(22).is_empty(), "feedback is isolated per recipient")
+	recovered.useful_rows = -1
+	check(host.get_critical_ack_efficiency(21).useful_rows == 64, "efficiency telemetry is detached")
+	host._record_snapshot_dispatch(21, Time.get_ticks_msec())
+	host._snapshot_pending.erase(21)
+	check(host.get_critical_ack_efficiency(21).resolved == 4, "dispatch cannot double-count resolved work")
+	print("CRITICAL_ACK_EFFICIENCY ", JSON.stringify(host.get_critical_ack_efficiency(21)))
+	host._disconnected(21)
+	check(host.get_critical_ack_efficiency(21).is_empty() and host._critical_ack_work.is_empty(), "disconnect releases feedback")
+	host._teardown()
+	check(host._critical_ack_efficiency.is_empty() and host._critical_ack_work.is_empty(), "teardown clears feedback")
 	host.queue_free()
 	await process_frame
 

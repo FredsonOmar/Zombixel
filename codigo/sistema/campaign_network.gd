@@ -97,6 +97,8 @@ const SNAPSHOT_CRITICAL_ACK_PREPARE_MAX_MS := 300
 const SNAPSHOT_CRITICAL_ACK_HISTORY_MIN := 3
 const SNAPSHOT_CRITICAL_ACK_ERROR_MAX_MS := 30.0
 const SNAPSHOT_CRITICAL_ACK_HISTORY_WEIGHT := 0.25
+const SNAPSHOT_CRITICAL_ACK_LOW_STREAK := 3
+const SNAPSHOT_CRITICAL_ACK_SKIP_OPPORTUNITIES := 4
 const SNAPSHOT_CRITICAL_NEAR_SQUARED := 100.0
 const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
 const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
@@ -197,6 +199,8 @@ var _critical_direct_dispatches := 0
 var _critical_ack_pauses := 0
 var _critical_ack_prepared: Dictionary = {}
 var _critical_ack_history: Dictionary = {}
+var _critical_ack_work: Dictionary = {}
+var _critical_ack_efficiency: Dictionary = {}
 var _critical_ack_prepare_frame := -1
 var _critical_ack_prepare_slices := 0
 var _critical_ack_prepare_rows := 0
@@ -547,6 +551,8 @@ func _disconnected(id: int) -> void:
 	_snapshot_critical_strategy.erase(id)
 	_critical_ack_prepared.erase(id)
 	_critical_ack_history.erase(id)
+	_critical_ack_work.erase(id)
+	_critical_ack_efficiency.erase(id)
 	_snapshot_build_cost.erase(id)
 	_snapshot_sent_at.erase(id)
 	_snapshot_baseline.erase(id)
@@ -672,6 +678,8 @@ func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
 		_snapshot_queue_since[peer_id] = Time.get_ticks_msec()
 		_snapshot_queue_bypasses[peer_id] = 0
 	_snapshot_pending[peer_id] = owned_state
+	if _critical_ack_work.has(peer_id):
+		_critical_ack_work[peer_id].unchanged = false
 	var actors: Variant = owned_state.get("infected", [])
 	if not actors is Array or actors.size() < SNAPSHOT_CRITICAL_NEAR_FIRST_MIN or actors.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT or not owned_state.get("position") is Vector3:
 		_snapshot_critical_strategy.erase(peer_id)
@@ -683,6 +691,7 @@ func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
 	var previous: Dictionary = _snapshot_sent_state.get(peer_id, _snapshot_baseline.get(peer_id, {}))
 	var cache: Dictionary = _snapshot_critical_indexes.get(peer_id, {})
 	if not is_same(cache.get("baseline"), previous):
+		_finish_critical_ack_work(peer_id, 0)
 		cache = {"baseline": previous}
 	if previous.is_empty():
 		_snapshot_critical_indexes.erase(peer_id)
@@ -691,6 +700,7 @@ func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
 	# Personal changes never wait for the optional entity scan budget.
 	_snapshot_queue_critical[peer_id] = _critical_personal(previous, owned_state)
 	if previous.is_empty() or _snapshot_queue_critical[peer_id] or not owned_state.get("position") is Vector3:
+		_finish_critical_ack_work(peer_id, 0)
 		_snapshot_critical_deferred.erase(peer_id)
 		return
 	# Keep an existing ticket when replacing the queued state. Scan only the
@@ -806,6 +816,54 @@ func _record_critical_ack_history(id: int, elapsed: int, now: int) -> void:
 func get_critical_ack_prediction(id: int) -> Dictionary:
 	return _critical_ack_history.get(id, {}).duplicate()
 
+# Track actual record visits, not estimated CPU savings. An unchanged
+# completed job retains all its work; a replacement can retain only
+# validated index rows it actually loads.
+func _critical_ack_efficiency_for(id: int) -> Dictionary:
+	if not _critical_ack_efficiency.has(id):
+		_critical_ack_efficiency[id] = {"resolved": 0, "useful_rows": 0, "discarded_rows": 0, "low_streak": 0, "skip_remaining": 0, "skipped": 0, "skip_sequence": -1}
+	return _critical_ack_efficiency[id]
+
+func get_critical_ack_efficiency(id: int) -> Dictionary:
+	return _critical_ack_efficiency.get(id, {}).duplicate()
+
+func _finish_critical_ack_work(id: int, useful: int) -> void:
+	if not _critical_ack_work.has(id):
+		return
+	var work: Dictionary = _critical_ack_work[id]
+	_critical_ack_work.erase(id)
+	var cache: Dictionary = _snapshot_critical_indexes.get(id, {})
+	for collection in ["survivors", "infected"]:
+		if cache.has(collection):
+			cache[collection].erase("prepared_rows")
+	var rows: int = work.rows
+	useful = clampi(useful, 0, rows)
+	var efficiency := _critical_ack_efficiency_for(id)
+	efficiency.resolved += 1
+	efficiency.useful_rows += useful
+	efficiency.discarded_rows += rows - useful
+	if useful * 2 < rows:
+		efficiency.low_streak += 1
+		if efficiency.low_streak >= SNAPSHOT_CRITICAL_ACK_LOW_STREAK:
+			efficiency.skip_remaining = SNAPSHOT_CRITICAL_ACK_SKIP_OPPORTUNITIES
+			efficiency.low_streak = 0
+	else:
+		efficiency.low_streak = 0
+
+func _critical_ack_probe_allowed(id: int) -> bool:
+	if not _critical_ack_efficiency.has(id):
+		return true
+	var efficiency: Dictionary = _critical_ack_efficiency[id]
+	var sequence: int = _snapshot_inflight[id]
+	if efficiency.skip_sequence == sequence:
+		return false
+	if efficiency.skip_remaining > 0:
+		efficiency.skip_remaining -= 1
+		efficiency.skipped += 1
+		efficiency.skip_sequence = sequence
+		return false
+	return true
+
 # A recent measured ACK is only an estimate, never permission to send.
 # Speculate once per in-flight sequence, and only on healthy idle scan
 # capacity in a narrow window around the last measured completion time.
@@ -844,13 +902,14 @@ func _drain_critical_scans() -> void:
 	for id in _snapshot_critical_deferred:
 		if _snapshot_inflight.has(id) and peers.has(id) and _snapshot_pending.has(id):
 			_critical_ack_pauses += 1
-			if _critical_ack_prepare_candidate(id, now):
-				candidates.append(id)
+			candidates.append(id)
 			continue
 		ids.append(id)
 	var preparing := ids.is_empty()
 	if preparing:
-		ids = candidates
+		for id in candidates:
+			if _critical_ack_prepare_candidate(id, now) and _critical_ack_probe_allowed(id):
+				ids.append(id)
 	if ids.is_empty():
 		return
 	ids.sort_custom(func(a, b): return int(_snapshot_critical_deferred[a]) < int(_snapshot_critical_deferred[b]))
@@ -867,6 +926,7 @@ func _drain_critical_scans() -> void:
 		cursor %= ids.size()
 		var id: int = ids[cursor]
 		if not _snapshot_pending.has(id) or not peers.has(id):
+			_finish_critical_ack_work(id, 0)
 			_snapshot_critical_deferred.erase(id)
 			_snapshot_critical_jobs.erase(id)
 			ids.remove_at(cursor)
@@ -875,6 +935,7 @@ func _drain_critical_scans() -> void:
 		var after: Dictionary = _snapshot_pending[id]
 		var cache: Dictionary = _snapshot_critical_indexes.get(id, {})
 		if not is_same(cache.get("baseline"), before):
+			_finish_critical_ack_work(id, 0)
 			cache = {"baseline": before}
 			_snapshot_critical_indexes[id] = cache
 		var job: Dictionary = _snapshot_critical_jobs.get(id, {})
@@ -897,7 +958,11 @@ func _drain_critical_scans() -> void:
 		_critical_turn_modes[mode] += 1
 		var turn_limit := 1 if preparing else _critical_turn_limit(mode)
 		var rows_before := _critical_rows
+		var index_sizes: Dictionary
 		if preparing:
+			index_sizes = {}
+			for collection in ["survivors", "infected"]:
+				index_sizes[collection] = cache.get(collection, {}).get("records", {}).size()
 			_critical_ack_prepared[id] = _snapshot_inflight[id]
 			_critical_ack_prepare_frame = _critical_frame
 		while not job.done and turn_slices < turn_limit and _critical_rows < row_limit and (_critical_slices == 0 or _critical_usec < usec_limit):
@@ -910,8 +975,20 @@ func _drain_critical_scans() -> void:
 		if job.has("turn_remaining"):
 			job.turn_remaining = maxi(0, int(job.turn_remaining) - (_critical_rows - rows_before))
 		if preparing:
+			var prepared_rows := _critical_rows - rows_before
 			_critical_ack_prepare_slices += turn_slices
-			_critical_ack_prepare_rows += _critical_rows - rows_before
+			_critical_ack_prepare_rows += prepared_rows
+			if prepared_rows > 0:
+				_finish_critical_ack_work(id, 0)
+				_critical_ack_work[id] = {"rows": prepared_rows, "unchanged": true, "completed": job.done}
+				for collection in ["survivors", "infected"]:
+					if cache.has(collection):
+						var added := maxi(0, cache[collection].records.size() - int(index_sizes[collection]))
+						if added > 0:
+							cache[collection].prepared_rows = added
+		elif job.done and _critical_ack_work.has(id):
+			var work: Dictionary = _critical_ack_work[id]
+			_finish_critical_ack_work(id, int(work.rows) if work.unchanged else int(job.get("prepared_index_rows", 0)))
 		if not job.done:
 			if preparing:
 				break
@@ -1088,6 +1165,8 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 				job.loaded = true
 				if indexed.is_empty():
 					_critical_next_collection(job)
+				else:
+					job.prepared_index_rows = int(job.get("prepared_index_rows", 0)) + int(entry.get("prepared_rows", 0))
 			continue
 		var cursor: int = job.cursor
 		var loaded: bool = job.loaded
@@ -1132,6 +1211,8 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 					break # Resume this actor once its baseline is validated.
 				loaded = true
 				records = cache[collection].records
+				if not records.is_empty():
+					job.prepared_index_rows = int(job.get("prepared_index_rows", 0)) + int(cache[collection].get("prepared_rows", 0))
 				_snapshot_critical_stats.index_hits += 1
 			if records.is_empty():
 				invalid_index = true
@@ -2408,6 +2489,7 @@ func _resync_snapshot(peer_id: int, sequence: int) -> void:
 	_snapshot_exact_inflight.erase(peer_id)
 	_snapshot_pose_refresh.erase(peer_id)
 	_snapshot_baseline.erase(peer_id)
+	_finish_critical_ack_work(peer_id, 0)
 	_snapshot_critical_indexes.erase(peer_id)
 	_snapshot_critical_strategy.erase(peer_id)
 	_critical_ack_prepared.erase(peer_id)
@@ -2487,6 +2569,9 @@ func _choose_queued_snapshot(now: int) -> int:
 	return 0
 
 func _record_snapshot_dispatch(id: int, now: int) -> void:
+	if _critical_ack_work.has(id):
+		var work: Dictionary = _critical_ack_work[id]
+		_finish_critical_ack_work(id, int(work.rows) if work.unchanged and work.completed else 0)
 	for other in _snapshot_pending:
 		if other != id and _snapshot_eligible(other, now):
 			_snapshot_queue_bypasses[other] = mini(SNAPSHOT_MAX_BYPASSES, int(_snapshot_queue_bypasses.get(other, 0)) + 1)
@@ -3076,6 +3161,8 @@ func _teardown() -> void:
 	_critical_ack_pauses = 0
 	_critical_ack_prepared.clear()
 	_critical_ack_history.clear()
+	_critical_ack_work.clear()
+	_critical_ack_efficiency.clear()
 	_critical_ack_prepare_frame = -1
 	_critical_ack_prepare_slices = 0
 	_critical_ack_prepare_rows = 0
