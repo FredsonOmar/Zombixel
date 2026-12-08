@@ -5,6 +5,7 @@ const BARRICADE_REPAIR_POINTS := 35.0
 const DOOR_MAX_INTEGRITY := 30.0
 const BARRICADE_MAX_INTEGRITY := 100.0
 const CRITICAL_ENTRY_RATIO := 0.3
+const WORN_ENTRY_RATIO := 0.75
 const ENTRY_MIN_INTEGRITY := 0.0000001
 const DEPOT_CAPACITIES: Array[int] = preload("res://dados/itens/conteudo_sessao.gd").STORAGE_CAPACITIES
 const MAX_PLAYERS := 8
@@ -359,6 +360,32 @@ func _entry_max_integrity(entry: Dictionary) -> float:
 		return 0.0
 	return BARRICADE_MAX_INTEGRITY if entry.get("reinforced", false) else DOOR_MAX_INTEGRITY
 
+func _entry_integrity_ratio(entry: Dictionary) -> float:
+	var maximum := _entry_max_integrity(entry)
+	return clampf(float(entry.get("health", 0.0)) / maximum, 0.0, 1.0) if maximum > 0.0 else 0.0
+
+## Condition describes the material, separately from whether the door is open.
+func _entry_condition(entry: Dictionary) -> String:
+	if entry.is_empty():
+		return "absent"
+	var ratio := _entry_integrity_ratio(entry)
+	if ratio >= 1.0:
+		return "intact"
+	if ratio >= WORN_ENTRY_RATIO:
+		return "worn"
+	if ratio > CRITICAL_ENTRY_RATIO:
+		return "damaged"
+	return "critical"
+
+## An increasingly damaged obstruction leaks concealment continuously.
+## Preserve the established intact/critical endpoints for both entry types.
+func _entry_sleep_exposure(entry: Dictionary) -> float:
+	if not entry.get("closed", false):
+		return 0.35
+	var protection := clampf(inverse_lerp(CRITICAL_ENTRY_RATIO, 1.0, _entry_integrity_ratio(entry)), 0.0, 1.0)
+	var intact := 0.15 if entry.get("reinforced", false) else 0.25
+	return lerpf(0.35, intact, protection)
+
 func _entry_defense(building_id: String) -> String:
 	var entry: Dictionary = barricades.get(building_id, {})
 	if not entry.get("closed", false):
@@ -370,15 +397,16 @@ func _entry_defense(building_id: String) -> String:
 ## Live report, derived from the host's current building and entry observations.
 ## Never serialized: an old checkpoint is not proof of current safety.
 func shelter_security(building_id: String) -> Dictionary:
-	var result := {"entry_state": "unknown", "integrity": 0.0, "max_integrity": 0.0, "integrity_ratio": 0.0, "alert": "unknown", "infected": true, "threat_known": false, "attack_known": false, "under_attack": false}
+	var result := {"entry_state": "unknown", "integrity": 0.0, "max_integrity": 0.0, "integrity_ratio": 0.0, "condition": "unknown", "sleep_exposure": 0.35, "alert": "unknown", "infected": true, "threat_known": false, "attack_known": false, "under_attack": false}
 	if layout == null or _building(building_id).is_empty():
 		return result
 	result.entry_state = _entry_defense(building_id)
 	var entry: Dictionary = barricades.get(building_id, {})
 	result.integrity = float(entry.get("health", 0.0))
 	result.max_integrity = _entry_max_integrity(entry)
-	if result.max_integrity > 0.0:
-		result.integrity_ratio = clampf(result.integrity / result.max_integrity, 0.0, 1.0)
+	result.integrity_ratio = _entry_integrity_ratio(entry)
+	result.condition = _entry_condition(entry)
+	result.sleep_exposure = _entry_sleep_exposure(entry)
 	if building_threat.is_valid():
 		var threat: Variant = building_threat.call(building_id)
 		result.threat_known = threat is bool
@@ -744,12 +772,7 @@ func sleep_exposure(identity: String) -> float:
 	if players[identity].session.in_shelter:
 		if shelter.get("legacy", false):
 			return 0.15
-		var defense: String = _entry_defense(str(shelter.get("building", "")))
-		if defense == "reinforced":
-			return 0.15
-		if defense == "door":
-			return 0.25
-		return 0.35
+		return _entry_sleep_exposure(barricades.get(str(shelter.get("building", "")), {}))
 	return 0.35 if _inside(players[identity].position) else 1.0
 
 func _threat(position: Vector3) -> bool:

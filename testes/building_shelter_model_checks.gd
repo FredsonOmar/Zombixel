@@ -38,6 +38,7 @@ func _run() -> void:
 			_test_shared_storage(c)
 			_test_shelter_invasion(c)
 			_test_relocation_plan(c)
+			_test_structural_wear(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -552,6 +553,60 @@ func _test_relocation_plan(c) -> void:
 	check(c.shelter.building == target_id and c.shelter.storage_level == 0 and c.site_storage_levels[source_id] == 1 and a.session.inventory.food == 1 and a.session.inventory.bed == 1, "new site inherits neither old capacity nor stock while old investment survives")
 	var restored = c.get_script().new()
 	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter.building == target_id and restored.site_storage_levels[source_id] == 1 and restored.players.scout.sleeping, "relocation and independent camping persist in checkpoint")
+
+func _test_structural_wear(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 3
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	c.construction_rules.repair = {"scrap": 1}
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.set_position("a", building.entrance)
+	check(c.shelter_security(id).get("condition", "") == "absent", "unbuilt obstruction has absent condition")
+	c.set_entry_closed("a", id, building.entrance, true)
+	var state: Dictionary = c.shelter_security(id)
+	check(state.get("condition", "") == "intact" and is_equal_approx(float(state.get("sleep_exposure", -1)), 0.25), "intact ordinary door retains established exposure")
+	c.damage_barricade(id, 6.0)
+	state = c.shelter_security(id)
+	check(state.get("condition", "") == "worn" and state.get("sleep_exposure", -1) > 0.25 and state.get("sleep_exposure", -1) < 0.35, "ordinary door wear progressively reduces concealment")
+	c.set_entry_closed("a", id, building.entrance, false)
+	state = c.shelter_security(id)
+	check(state.get("condition", "") == "worn" and is_equal_approx(float(state.get("sleep_exposure", -1)), 0.35), "open door retains wear but grants no concealment")
+	c.set_barricade("a", id, building.entrance)
+	c.set_position("b", p)
+	c.enter_shelter("b")
+	c.start_sleep("b")
+	var previous: float = c.sleep_exposure("b")
+	check(is_equal_approx(previous, 0.35 - 0.2 * (0.94 - 0.3) / 0.7), "reinforcement retains previous door wear in actual AI exposure")
+	c.damage_barricade(id, 19.0)
+	state = c.shelter_security(id)
+	check(state.get("condition", "") == "worn" and is_equal_approx(float(state.integrity_ratio), 0.75) and c.sleep_exposure("b") > previous, "75 percent boundary remains worn with smoothly increasing exposure")
+	previous = c.sleep_exposure("b")
+	c.damage_barricade(id, 25.0)
+	state = c.shelter_security(id)
+	check(state.get("condition", "") == "damaged" and c.sleep_exposure("b") > previous and is_equal_approx(c.sleep_exposure("b"), float(state.sleep_exposure)), "half integrity weakens actual concealment and matches status report")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_security(id).get("condition", "") == "damaged" and is_equal_approx(restored.sleep_exposure("b"), c.sleep_exposure("b")), "condition and concealment derive identically after checkpoint")
+	c.damage_barricade(id, 20.0)
+	check(c.shelter_security(id).get("condition", "") == "critical" and is_equal_approx(c.sleep_exposure("b"), 0.35), "30 percent boundary reaches critical concealment limit")
+	check(c.repair_barricade("a", id) and c.shelter_security(id).get("condition", "") == "damaged" and c.sleep_exposure("b") < 0.35, "paid repair progressively restores concealment")
+	check(c.repair_barricade("a", id) and c.shelter_security(id).get("condition", "") == "intact" and is_equal_approx(c.sleep_exposure("b"), 0.15), "full repair restores intact protection")
+	c.stop_sleep("b")
+	c.tick(0.1)
+	check(c.barricades[id].health == 100.0, "quiet passage of time does not invent damage")
+	c.damage_barricade(id, 100.0)
+	check(c.shelter_security(id).get("condition", "") == "absent" and is_equal_approx(float(c.shelter_security(id).sleep_exposure), 0.35), "destroyed defense loses material and concealment")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
