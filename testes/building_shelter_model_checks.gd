@@ -52,6 +52,7 @@ func _run() -> void:
 			_test_space_planning(c)
 			_test_bed_move(c)
 			_test_team_maintenance(c)
+			_test_resilience(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1450,6 +1451,67 @@ func _test_team_maintenance(c) -> void:
 	check(not c.repair_barricade("a", id) and c.barricade_team_maintenance_status(["a", "b"], id).steps.is_empty(), "completed repair cannot consume another batch")
 	c.damage_barricade(id, 100.0)
 	check(c.barricade_team_maintenance_status(["a", "b"], id).reason == "reinforcement_required", "destroyed defense requires reconstruction instead of stale repair plan")
+
+func _test_resilience(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.set_position("a", building.entrance - Vector3(0, 0, 1.0))
+	c.enter_shelter("a")
+	var report: Dictionary = c.barricade_resilience_status("a", id, 1, 0, 3.0)
+	check(report.valid and not report.survives and report.time_to_breach_seconds == 0.0 and report.preparation.action == "reinforce" and report.preparation.target_attainable, "exposed entry has no resistance but reinforcement can prepare it")
+	c.set_entry_closed("a", id, building.entrance, true)
+	report = c.barricade_resilience_status("a", id, 1, 0, 2.0)
+	check(report.max_integrity == 30.0 and report.projected_integrity == 6.0 and report.survives and is_equal_approx(report.time_to_breach_seconds, 2.5), "ordinary door forecast uses actual 30 point strength")
+	c.set_entry_closed("a", id, building.entrance, false)
+	report = c.barricade_resilience_status("a", id, 1, 1, 3.0)
+	check(not report.survives and report.projected_integrity == 30.0 and report.time_to_breach_seconds == 0.0, "open door preserves material but provides no resistance")
+	c.set_barricade("a", id, building.entrance)
+	c.damage_barricade(id, 45.0)
+	c.construction_rules.repair = {"scrap": 2, "paper": 1}
+	a.session.inventory.scrap = 1
+	a.session.inventory.paper = 1
+	c.shelter.stash.scrap = 2
+	c.shelter.stash.paper = 1
+	var before: Dictionary = c.to_dict()
+	report = c.barricade_resilience_status("a", id, 1, 1, 1.0)
+	check(report.damage_per_second == 32.0 and report.damage == 32.0 and report.projected_integrity == 23.0, "mixed sustained attack adds existing ordinary and special rates")
+	check(is_equal_approx(report.time_to_critical_seconds, 25.0 / 32.0) and is_equal_approx(report.time_to_breach_seconds, 55.0 / 32.0), "resilience estimates time to critical threshold and breach")
+	check(report.preparation.batches == 1 and report.preparation.target_integrity == 62.0 and report.preparation.projected_integrity == 90.0 and report.preparation.after_attack == 58.0, "preventive repair rounds up to actual repair batches")
+	check(report.preparation.materials.required == {"scrap": 2, "paper": 1} and report.preparation.materials.missing.is_empty(), "preventive budget includes carried and local stored materials")
+	check(report.recovery.batches == 3 and report.recovery.materials.missing == {"scrap": 3, "paper": 1}, "postattack recovery reserve is independent of preventive plan")
+	check(c.to_dict() == before, "resilience estimate changes no inventory or defense")
+	var severe: Dictionary = c.barricade_resilience_status("a", id, 1, 1, 4.0)
+	check(not severe.intact_survives and not severe.preparation.target_attainable and severe.recovery.action == "reinforce", "overwhelming attack exceeds even fully repaired defense")
+	var idle: Dictionary = c.barricade_resilience_status("a", id, 0, 0, 100.0)
+	check(idle.time_to_breach_seconds == null and idle.time_to_critical_seconds == null and idle.projected_integrity == 55.0, "zero attackers do not imply finite breach or passive wear")
+	check(not c.barricade_resilience_status("a", id, -1, 0, 1.0).valid and not c.barricade_resilience_status("a", id, 0.5, 0, 1.0).valid and not c.barricade_resilience_status("a", id, true, 0, 1.0).valid and not c.barricade_resilience_status("a", id, 1, 0, NAN).valid, "malformed scenario parameters are rejected")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.barricade_resilience_status("a", id, 1, 1, 1.0) == report, "resilience scenario derives from checkpoint without live enemy claims")
+	c.damage_barricade(id, 12.0)
+	c.damage_barricade(id, 20.0)
+	check(c.barricades[id].health == report.projected_integrity and c._entry_defense(id) == "critical", "actual combined damage agrees with hypothetical forecast")
+	report = c.barricade_resilience_status("a", id, 1, 0, 23.0 / 12.0)
+	c.damage_barricade(id, 23.0)
+	check(not report.survives and report.projected_integrity == 0.0 and not c.barricades.has(id) and report.recovery.materials.required == {"scrap": 1}, "exact breach predicts reconstruction rather than repair")
+	c.construction_rules.repair = {}
+	c.set_entry_closed("a", id, building.entrance, true)
+	c.set_barricade("a", id, building.entrance)
+	c.damage_barricade(id, 80.0)
+	report = c.barricade_resilience_status("a", id, 1, 0, 1.0)
+	check(not report.preparation.materials.recipe_known and report.preparation.materials.required.is_empty(), "unknown repair recipe is not invented or treated as free")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

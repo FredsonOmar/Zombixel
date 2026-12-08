@@ -2,6 +2,9 @@ extends RefCounted
 ## Shared host authority. Presentation/physics/network belong to the parent world.
 const RATE := 1.5
 const BARRICADE_REPAIR_POINTS := 35.0
+# Scenario rates mirror expedition_campaign._damage_closed_entries.
+const ENTRY_NORMAL_DAMAGE_PER_SECOND := 12.0
+const ENTRY_SPECIAL_DAMAGE_PER_SECOND := 20.0
 const DOOR_MAX_INTEGRITY := 30.0
 const BARRICADE_MAX_INTEGRITY := 100.0
 const CRITICAL_ENTRY_RATIO := 0.3
@@ -1650,6 +1653,98 @@ func barricade_maintenance_status(identity: String, id: String) -> Dictionary:
 		else:
 			result.reason = "ready"
 			result.can_repair = true
+	return result
+
+## Hypothetical sustained attack in simulation seconds, not a live enemy count.
+## No repairs, cooldowns or interruptions are assumed during the scenario.
+func barricade_resilience_status(identity: String, id: String, normal_attackers: Variant, special_attackers: Variant, duration_seconds: float) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_scenario", "entry_state": "unknown", "damage_per_second": 0.0, "duration_seconds": duration_seconds, "damage": 0.0, "integrity": 0.0, "max_integrity": 0.0, "projected_integrity": 0.0, "time_to_critical_seconds": null, "time_to_breach_seconds": null, "survives": false, "intact_survives": false, "preparation": {}, "recovery": {}}
+	if not _whole(normal_attackers, 0.0, 256.0) or not _whole(special_attackers, 0.0, 256.0) or not _number(duration_seconds, 0.0, 3600.0):
+		return result
+	if layout == null or _building(id).is_empty():
+		result.reason = "invalid_building"
+		return result
+	if not players.has(identity) or ended:
+		result.reason = "invalid_actor"
+		return result
+	result.valid = true
+	result.reason = "ready"
+	var entry: Dictionary = barricades.get(id, {})
+	var closed: bool = entry.get("closed", false)
+	var reinforced: bool = entry.get("reinforced", false)
+	var maximum: float = _entry_max_integrity(entry)
+	var health: float = float(entry.get("health", 0.0))
+	var rate: float = float(normal_attackers) * ENTRY_NORMAL_DAMAGE_PER_SECOND + float(special_attackers) * ENTRY_SPECIAL_DAMAGE_PER_SECOND
+	var damage: float = rate * duration_seconds
+	var critical: float = maximum * CRITICAL_ENTRY_RATIO
+	result.entry_state = _entry_defense(id)
+	result.damage_per_second = rate
+	result.damage = damage
+	result.integrity = health
+	result.max_integrity = maximum
+	if closed:
+		result.projected_integrity = maxf(0.0, health - damage)
+		if result.projected_integrity < ENTRY_MIN_INTEGRITY:
+			result.projected_integrity = 0.0
+		result.survives = result.projected_integrity > 0.0
+		result.intact_survives = maximum - damage >= ENTRY_MIN_INTEGRITY
+		if health <= critical:
+			result.time_to_critical_seconds = 0.0
+		elif rate > 0.0:
+			result.time_to_critical_seconds = (health - critical) / rate
+		if rate > 0.0:
+			result.time_to_breach_seconds = health / rate
+	else:
+		# An open entrance offers no obstruction, but its physical door is
+		# not damaged by the runtime's closed-entry attack loop.
+		result.projected_integrity = health
+		result.time_to_critical_seconds = 0.0
+		result.time_to_breach_seconds = 0.0
+	# Aim to retain at least 30% integrity after the hypothetical attack.
+	# The target is capped at 100; unattainable targets remain explicit.
+	if closed and reinforced:
+		var desired: float = damage + BARRICADE_MAX_INTEGRITY * CRITICAL_ENTRY_RATIO
+		var target: float = minf(BARRICADE_MAX_INTEGRITY, desired)
+		var batches: int = ceili(maxf(0.0, target - health) / BARRICADE_REPAIR_POINTS)
+		var prepared: float = minf(BARRICADE_MAX_INTEGRITY, health + batches * BARRICADE_REPAIR_POINTS)
+		result.preparation = {"action": "repair" if batches > 0 else "none", "target_attainable": desired <= BARRICADE_MAX_INTEGRITY, "target_integrity": target, "batches": batches, "projected_integrity": prepared, "after_attack": maxf(0.0, prepared - damage), "materials": _maintenance_reserve(identity, id, "repair", batches)}
+	else:
+		var quote: Dictionary = barricade_construction_status(identity, id, _entry_position(id))
+		var desired: float = damage + BARRICADE_MAX_INTEGRITY * CRITICAL_ENTRY_RATIO
+		var target: float = minf(BARRICADE_MAX_INTEGRITY, desired)
+		var initial: float = float(quote.projected_integrity)
+		var batches: int = ceili(maxf(0.0, target - initial) / BARRICADE_REPAIR_POINTS)
+		var prepared: float = minf(BARRICADE_MAX_INTEGRITY, initial + batches * BARRICADE_REPAIR_POINTS)
+		result.preparation = {"action": "reinforce", "target_attainable": desired <= BARRICADE_MAX_INTEGRITY, "construction": quote, "target_integrity": target, "batches": batches, "projected_integrity": prepared, "after_attack": maxf(0.0, prepared - damage), "materials": _maintenance_reserve(identity, id, "repair", batches)}
+	# Recovery reserve is an independent alternative, based on the current
+	# defense taking the attack without preventive repairs.
+	if not closed or not result.survives or not reinforced:
+		result.recovery = {"action": "reinforce", "batches": 1, "materials": _maintenance_reserve(identity, id, "barricade", 1)}
+	else:
+		var batches: int = ceili((BARRICADE_MAX_INTEGRITY - float(result.projected_integrity)) / BARRICADE_REPAIR_POINTS)
+		result.recovery = {"action": "repair" if batches > 0 else "none", "batches": batches, "materials": _maintenance_reserve(identity, id, "repair", batches)}
+	return result
+
+## Stock totals are advisory, not proof that all materials fit one backpack
+## or that the survivor can perform the action during a live attack.
+func _maintenance_reserve(identity: String, id: String, action: String, batches: int) -> Dictionary:
+	var result := {"recipe_known": true, "required": {}, "carried": {}, "stored": {}, "missing": {}}
+	if batches == 0:
+		return result
+	var recipe: Variant = construction_rules.get(action)
+	result.recipe_known = _cost_valid(recipe, false)
+	if not result.recipe_known:
+		return result
+	var local_depot: bool = not shelter.is_empty() and shelter.get("building", "") == id
+	for kind: String in recipe:
+		var required: int = int(recipe[kind]) * batches
+		var carried: int = int(players[identity].session.inventory.get(kind, 0))
+		var stored: int = int(shelter.stash.get(kind, 0)) if local_depot else 0
+		result.required[kind] = required
+		result.carried[kind] = carried
+		result.stored[kind] = stored
+		if carried + stored < required:
+			result.missing[kind] = required - carried - stored
 	return result
 
 ## Stage cooperative repairs: use complete carried recipes first, then
