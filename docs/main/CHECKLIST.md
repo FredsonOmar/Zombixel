@@ -443,3 +443,38 @@ mudança de plano. Registrar separadamente mapa do avaliador
 técnico e informação disponível ao jogador. Validar prefetch,
 persistência e orçamento de streaming na revisão integrada,
 sem atribuir resultados de branches isoladas à campanha.
+
+
+## Roteiro de revisão de interface (TASK-024)
+
+**Estado: proposto; sem execução visual ou de gameplay na V11.**
+Registrar revisão integrada, modo normal/DEV, idioma, resolução,
+escala, dispositivo de entrada e estado inicial. Comparar a
+tela lógica 640 × 360 e a saída em resoluções 1280 × 720 e
+1920 × 1080 como amostras de avaliação; não presumir suporte
+a outras proporções sem verificar.
+
+| ID | Cenário | Evidência esperada | Contrato de referência |
+|---|---|---|---|
+| UX-01 | Alternar HUD compacto/detalhado e provocar estado crítico | Barras, valores e alerta presentes; sem sobreposição | `clean_hud_checks.gd` |
+| UX-02 | Abrir, percorrer, rolar e fechar páginas com mouse, teclado e controle | Foco visível, ação acessível, sem armadilha de navegação | `full_campaign_hud_checks.gd` (cobertura parcial) |
+| UX-03 | Abrir mapa sem item, fabricar e consultar; editar destino | Requisito claro, marcação pessoal e tempo ativo | `physical_map_hud_checks.gd`, `physical_map_runtime_checks.gd` |
+| UX-04 | Comparar mochila, mapa, habilidades e pausa no solo/coop | Relógio e ameaça de acordo com estado real, sem pausa implícita | `campaign_combat_full_checks.gd`, `campaign_coop_runtime_checks.gd` |
+| UX-05 | Exibir receita, custo, falta de material e confirmação de abandono | Ação recusada explicada; nenhum débito indevido | `building_shelter_hud_checks.gd` |
+| UX-06 | Receber SOS, expirar aviso, mudar permissão ou remover aliado | Estado persistente disponível; foco e ações coerentes | `ally_travel_hud_checks.gd` |
+| UX-07 | Avaliar contraste, texto, escala e alternativas a sinais por cor | Medições por condição e registro de barreiras; sem certificação automática | Ensaio de acessibilidade novo |
+| UX-08 | Jogar com áudio normal, reduzido e sem áudio; interromper ação | Risco e consequência legíveis por sinais disponíveis | Revisão sensorial nova; `campaign_playable_combat_checks.gd` (parcial) |
+
+### Registro de experiência e aceite
+
+Capturar a tela completa, estado autoritativo associado e dispositivo.
+Para cada tarefa, anotar objetivo, caminho de entrada, tempo até
+concluir, recusa, erro de navegação, foco perdido e compreensão
+do estado do mundo. Medir contraste nos fundos reais e registrar
+elementos que dependem exclusivamente de cor, som ou animação.
+Não tratar captura isolada como validação de todos os estados.
+
+Separar aprovação funcional, avaliação visual e acessibilidade
+humana. Avaliar as mudanças posteriores de foco e áudio na
+revisão efetivamente integrada. Não chamar uma opção de
+acessível ou aprovada antes de demonstrar seu funcionamento.

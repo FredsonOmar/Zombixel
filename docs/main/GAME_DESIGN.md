@@ -1237,3 +1237,129 @@ Fontes: [gerador](../../codigo/mundo/world_layout.gd),
 [refinamento procedural](../../testes/procedural_refinement_checks.gd),
 [progressão física](../../testes/physical_map_progression_checks.gd).
 Ver [roteiro de exploração](CHECKLIST.md#roteiro-de-revisão-da-exploração-task-024).
+
+
+## Interface, acessibilidade e experiência do usuário (TASK-024, rodada 11)
+
+Direção proposta: reduzir ruído visual sem esconder informações
+necessárias para decidir. A interface deve apresentar o estado real
+da campanha, não uma simulação independente. Referência funcional:
+revisão `5d41b19`; interfaces de protótipos e alterações paralelas
+não constituem evidência de uma versão integrada.
+
+### Hierarquia do HUD existente
+
+O HUD usa uma tela lógica de 640 × 360. O modo compacto ocupa
+32 px no topo (8,89% da altura lógica), com quatro barras de
+sobrevivência e valores identificados. F1 ou o botão de detalhes
+expande o topo para 64 px (17,78%), mostrando condições, XP,
+relógio, semente e instruções. A área de ajuda tem 40 px de altura
+quando exibida. Esses valores são dimensões lógicas, não tamanhos
+físicos garantidos de fonte em qualquer monitor.
+
+| Informação | Regra de apresentação |
+|---|---|
+| Saúde, fome, sede, vigor | Valores legíveis no modo compacto |
+| Munição carregada | Contagem mínima quando há arma de fogo, sem duplicar o modo detalhado |
+| Minimap e direção | Dependem do mapa físico e destino marcado; não são radar universal |
+| Estado crítico | Queda, espera de retorno, morte, pausa e encerramento permanecem explícitos |
+| Arma perto de quebrar | Aviso não depende de ativar detalhes |
+| Mensagem de ação | Aviso transitório nominal de 4.000 ms de relógio real, não tempo da campanha |
+| Informações extensas | Acessíveis por detalhes ou páginas próprias |
+
+Aviso transitório não deve apagar um problema persistente:
+um SOS de aliado continua disponível no registro de aliados,
+mesmo após desaparecer a notificação breve. O jogador deve
+distinguir uma atualização de estado de um novo acontecimento.
+
+### Navegação e relógio
+
+Na base, há seis abas principais: Mochila, Depósito, Criação,
+Oficina, Equipe e Habilidades. Mapa, configurações, abrigo e
+aliados são páginas adicionais. O GDD Vivo registra reorganização
+posterior com abas próprias de Abrigo e Aliados (T25); avaliar
+a composição efetivamente integrada antes de alterar textos.
+
+| Contexto | Tempo da campanha | Interação esperada |
+|---|---|---|
+| Gameplay normal | Ativo | Controles permitidos conforme estado do ator |
+| Mochila, criação, depósito, oficina, equipe | Ativo | Consultas e comandos permitidos conforme contexto |
+| Mapa | Ativo | Consulta e marcações; movimento e combate bloqueados |
+| Abrigo e aliados | Ativo | Comandos validados; não assumir proteção pela abertura do menu |
+| Habilidades | Pausado pelo anfitrião, inclusive consulta remota | Consulta e aquisição autorizada |
+| Pausa explícita | Pausado | Retorno pelo comando previsto |
+
+A abertura de página zera velocidade local e interrompe
+ações de combate pelo controlador. A regra central de pausa
+considera consulta de habilidades de qualquer participante,
+pausa explícita e presença de jogadores conectados. O cliente
+não executa a simulação autoritativa; isso não significa que
+o mundo do anfitrião esteja pausado. Testar cada combinação
+de página, modo e condição, não inferir invulnerabilidade
+porque uma interface modal cobre a cena.
+
+### Dispositivos de entrada
+
+A base possui foco de controles Godot, navegação circular
+horizontal nas seis abas e atalhos de controle: Start abre
+mochila ou fecha página, Y alterna mapa, B fecha a página
+aberta. Mapa aceita seleção, confirmação e remoção de marca
+por mouse ou controle. Acesso sem mapa físico é recusado
+com explicação da receita. F1 alterna detalhes; I, M, K, H
+e J são referências de navegação da campanha, não substitutos
+da inspeção do mapeamento real de entrada.
+
+Direção proposta: toda ação necessária deve ter um caminho
+descobrível e operável no dispositivo suportado. Ao recusar
+uma ação, explicar o requisito faltante (material, proximidade,
+ameaça, permissão, espaço, estado). Ao trocar ou reconstruir
+página, manter foco em controle válido e nunca permitir que
+uma linha removida herde permissão de outra. O foco visual
+e o estado habilitado precisam ser distinguíveis.
+
+### Acessibilidade e comunicação de risco
+
+| Dimensão proposta | Critério verificável |
+|---|---|
+| Legibilidade | Texto, números e símbolos não cortados, sobrepostos ou ilegíveis na escala testada |
+| Contraste | Medir texto e elementos essenciais contra fundos reais; não depender apenas de cor |
+| Alternativas sensoriais | Ações críticas e alertas sonoros têm informação visual ou textual correspondente, quando coerente com conhecimento do jogador |
+| Entrada | Navegação completa por teclado/mouse e controle nos fluxos suportados, com foco visível e saída possível |
+| Movimento visual | Avaliar tremor, flashes, transições e animações; considerar redução opcional sem ocultar informação de combate |
+| Carga cognitiva | Priorizar estado crítico, custo, consequência e próximo passo; detalhes disponíveis sob demanda |
+| Idioma | Texto consistente, unidades e atalhos corretos; prever expansão sem cortar rótulos |
+
+Metas propostas para avaliação de contraste: 4,5:1 para texto
+comum e 3:1 para elementos gráficos essenciais; não são
+certificação de conformidade nem medições já realizadas.
+Não assumir que remapeamento completo, legendas, ajuste de
+tamanho de texto, modo para daltonismo ou redução de movimento
+já existem. São candidatos a revisão, não funcionalidades
+implementadas por esta rodada.
+
+### Feedback sensorial e imersão
+
+Uma ação deve comunicar intenção (preparação), andamento
+(quando houver duração), conclusão ou recusa e consequência.
+O feedback deve refletir o estado do anfitrião em coop.
+Áudio, animação, cor e texto podem se complementar, mas
+não criar um segundo resultado de gameplay. Evitar informar
+ameaças invisíveis por um alerta que ultrapasse a percepção
+permitida. Áudio de ambiente não deve mascarar sinais de
+risco indispensáveis.
+
+A frente `multi-ia/ui-menus` foi observada em `04760f2`,
+com recuperação de foco após mudanças de estado e testes.
+A frente `multi-ia/audio` foi observada em `c5903a0`,
+com integração de ambiência local na expedição e probe próprio.
+O [GDD Vivo](../GDD.md) também relata o redesign T25.
+Não combinar essas revisões nem afirmar aceite visual aqui.
+
+Fontes: [HUD](../../codigo/interface/full_campaign_hud.gd),
+[layout](../../codigo/interface/campaign_hud_layout.gd),
+[navegação](../../codigo/interface/campaign_hud_navigation.gd),
+[textos](../../dados/interface/textos_hud_campanha.gd),
+[controlador](../../codigo/sistema/expedition_campaign.gd),
+[HUD compacto](../../testes/clean_hud_checks.gd),
+[HUD funcional](../../testes/full_campaign_hud_checks.gd).
+Ver [roteiro de revisão de interface](CHECKLIST.md#roteiro-de-revisão-de-interface-task-024).
