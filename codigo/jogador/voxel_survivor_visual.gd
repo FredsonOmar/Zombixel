@@ -68,6 +68,8 @@ var anchored: Array[bool] = [false,false]
 var stance_released: Array[bool] = [false,false]
 var contact_valid: Array[bool] = [false,false]
 var contact_targets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
+var finish_foot_offsets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
+const FINISH_FOOT_RETURN_SPEED := 2.4
 const JACKET := Color("#466873")
 const JACKET_LIGHT := Color("#65828a")
 const JACKET_DARK := Color("#344c52")
@@ -792,6 +794,7 @@ func reset_terrain_contact() -> void:
 		anchored[i] = false
 		stance_released[i] = false
 		contact_valid[i] = false
+		finish_foot_offsets[i] = Vector3.ZERO
 
 func _ground_probe(at: Vector3) -> Dictionary:
 	# Only physical world geometry (layer 1), not the actor or other characters.
@@ -879,10 +882,21 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 				pivot_handoff_index = -1
 				pivot_handoff_time = 0.0
 				pivot_index = -1
-		if not finish_bounds.is_empty():
-			var safe_at := _finish_safe_ankle(i,at,finish_bounds)
-			finish_adjusted[i] = not safe_at.is_equal_approx(at)
-			at = safe_at
+		if survivor_lock:
+			var shift := finish_foot_offsets[i]
+			if not finish_bounds.is_empty():
+				var safe_at := _finish_safe_ankle(i,at,finish_bounds)
+				var desired := body_basis.inverse()*(safe_at-at)
+				var next := shift.move_toward(desired,FINISH_FOOT_RETURN_SPEED*maxf(delta,0.0))
+				# Safety wins over smoothing if the previous stance already intersects.
+				if _finish_boot_overlap(i,at+body_basis*next,finish_bounds)>0.0:
+					next = desired
+				shift = next
+			else:
+				shift = shift.move_toward(Vector3.ZERO,FINISH_FOOT_RETURN_SPEED*maxf(delta,0.0))
+			finish_foot_offsets[i] = shift
+			finish_adjusted[i] = shift.length_squared()>0.000001
+			at += body_basis*shift
 		var sole_at := at + sole_forward
 		var hit := _ground_probe(sole_at)
 		if survivor_lock and hit.is_empty():
@@ -897,6 +911,8 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 				stance_released[i] = true
 			if not at.is_equal_approx(nominal_at):
 				at = nominal_at
+				finish_foot_offsets[i] = Vector3.ZERO
+				finish_adjusted[i] = false
 				hit = _ground_probe(at+sole_forward)
 		contact_valid[i] = not hit.is_empty()
 		var offset := 0.0
