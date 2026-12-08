@@ -573,6 +573,7 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		# elbow remains sagittal when no auxiliary hand contact is requested.
 		forearms[i].rotation.y = lerpf(forearms[i].rotation.y,0.0,upper_blend)
 		forearms[i].rotation.z = lerpf(forearms[i].rotation.z,0.0,upper_blend)
+		hands[i].quaternion = hands[i].quaternion.slerp(Quaternion.IDENTITY,upper_blend)
 	if action.x==1.0:
 		var grip_weight := smoothstep(0.20,0.45,action.y)*(1.0-smoothstep(0.65,0.88,action.y))
 		if grip_weight>0.0:
@@ -588,13 +589,21 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 
 func _solve_reload_support(weight: float) -> void:
 	# Solve in torso space; the weapon hand is the reference, never moved.
-	# The palm center is 34 mm beyond the wrist along the lower arm.
+	# Keep the auxiliary glove outside the held object's box bounds.
+	# Solve for the actual wrist, allowing its palm to align with the surface.
 	var upper_length := 0.18
-	var lower_length := 0.16+0.034
+	var lower_length := 0.16
 	var shoulder := shoulders[0]
 	var elbow := forearms[0]
 	var start := shoulder.position
-	var target := torso.to_local(hands[1].to_global(Vector3(-0.04,-0.13,0.06)))
+	var palm := torso.to_local(hands[1].to_global(Vector3(-0.088,-0.15,0.06)))
+	var hand_x := (torso.global_basis.inverse()*hands[1].global_basis.x).normalized()
+	var hand_y := start-palm
+	hand_y = (hand_y-hand_x*hand_y.dot(hand_x)).normalized()
+	if hand_y.length_squared()<0.001:
+		return
+	var desired_hand := Basis(hand_x,hand_y,hand_x.cross(hand_y)).orthonormalized()
+	var target := palm+desired_hand.y*0.034
 	var offset := target-start
 	if offset.length_squared()<0.000001:
 		return
@@ -620,6 +629,8 @@ func _solve_reload_support(weight: float) -> void:
 	var local_elbow := upper_basis.transposed()*lower_basis
 	shoulder.quaternion = shoulder.quaternion.slerp(upper_basis.get_rotation_quaternion(),weight)
 	elbow.quaternion = elbow.quaternion.slerp(local_elbow.get_rotation_quaternion(),weight)
+	var wrist_basis := lower_basis.transposed()*desired_hand
+	hands[0].quaternion = hands[0].quaternion.slerp(wrist_basis.get_rotation_quaternion(),weight)
 
 func _survivor_melee_pose(kind: String,phase: float) -> Vector4:
 	# x: weapon shoulder, y: elbow, z: trunk pitch, w: trunk yaw.
