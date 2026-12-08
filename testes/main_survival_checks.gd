@@ -64,5 +64,65 @@ func _check_fractional_health(passed: Array[String], failed: Array[String]) -> v
 	world.player.health = 42
 	world.consume("water")
 	_check(world.session.health == 42.0, "external integer damage remains authoritative on mismatch", passed, failed)
+	_check_action_transitions(world, passed, failed)
 	world.queue_free()
 	await process_frame
+
+func _check_action_transitions(world, passed: Array[String], failed: Array[String]) -> void:
+	var session = world.session
+	var initial_expedition: int = session.expedition
+	world.toggle_skills()
+	world.start_outing()
+	_check(world.is_home() and session.expedition == initial_expedition, "skills overlay blocks departure", passed, failed)
+	world.toggle_skills()
+	# Restore a known shelter state even when testing the pre-fix implementation.
+	if not world.is_home():
+		session.return_home()
+	world.start_outing()
+	world.magazine = 0
+	world.stamina = 100.0
+	world.request_dodge()
+	world.begin_reload()
+	_check(world.dodge_remaining > 0 and world.reload_remaining == 0, "dodge excludes a simultaneous reload", passed, failed)
+	world.dodge_remaining = 0.0
+	world.reload_remaining = 0.0
+	world.begin_reload()
+	var carried: int = session.inventory.ammo
+	world.request_dodge()
+	_check(world.reload_remaining == 0 and world.dodge_remaining > 0 and session.inventory.ammo == carried and world.magazine == 0, "dodge interrupts reload without consuming reserve ammo", passed, failed)
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.player.velocity = Vector3.RIGHT
+	world.player.attack_pending = true
+	world.player.attack_time = 0.3
+	world.player.stun_time = 0.2
+	world.player.sprinting = true
+	world.shot_cooldown = 0.3
+	world.interact_nearest()
+	_check(world.is_home() and world.dodge_remaining == 0 and world.dodge_direction == Vector3.ZERO and world.player.velocity == Vector3.ZERO and not world.player.attack_pending and world.player.attack_time == 0 and world.player.stun_time == 0 and not world.player.sprinting and world.shot_cooldown == 0, "shelter transition clears transient movement and combat", passed, failed)
+	world.start_outing()
+	var departure_position: Vector3 = world.player.position
+	world.recover_at_home()
+	_check(not world.is_home() and world.player.position == departure_position, "recovery cannot teleport a living survivor during an outing", passed, failed)
+	world.player.immunity = 0.0
+	world.player.health = 60
+	world.session.health = 60.0
+	world.magazine = 1
+	world.player.stun_time = 0.0
+	world.shot_cooldown = 0.0
+	world.shoot()
+	world.player.velocity = Vector3.RIGHT
+	world.player.take_damage(1000)
+	_check(world.finished and not world.player.active and world.player.health == 0 and world.player.velocity == Vector3.ZERO and world.shot_cooldown == 0 and not is_instance_valid(world.tracer), "death clears movement cooldown and shot tracer", passed, failed)
+	var rescued_health: float = session.health
+	session.health = rescued_health - 1.0
+	world.player_died()
+	_check(session.health == rescued_health - 1.0, "duplicate death event cannot reset rescue health", passed, failed)
+	world.recover_at_home()
+	_check(world.is_home() and not world.finished and world.player.active and world.player.health == int(session.health) and world.player.immunity == 0 and world.player.stun_time == 0 and not world.ending_panel.visible, "recovery restores shelter with clean combat state", passed, failed)
+	session.permadead = true
+	session.health = 0.0
+	world.player.attack_pending = true
+	world.player.velocity = Vector3.RIGHT
+	world.permanent_end()
+	world.recover_at_home()
+	_check(world.finished and not world.player.active and world.player.health == 0 and not world.player.attack_pending and world.player.velocity == Vector3.ZERO and world.ending_panel.visible, "permanent death clears pending actions and cannot recover", passed, failed)

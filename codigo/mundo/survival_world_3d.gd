@@ -98,16 +98,15 @@ func simulation_paused() -> bool:
 	return paused or skills_open
 
 func start_outing(_district := "residential") -> void:
-	if not is_home() or finished or paused:
+	if not is_home() or finished or simulation_paused():
 		return
+	_clear_player_actions()
 	session.begin_outing()
 	while session.stash.ammo > 0 and session.inventory.ammo < 4 and session.bag_count() < session.capacity:
 		session.stash.ammo -= 1
 		session.inventory.ammo += 1
 	player.position = BASE + Vector3(2, 0, 1.8)
 	player.immunity = 0.5
-	player.attack_pending = false
-	player.attack_time = 0
 	_show_notice("Saída pela porta • mundo contínuo. %s. Volte quando quiser." % conditions_text())
 	_maybe_spawn_special()
 	_update_hud()
@@ -209,7 +208,7 @@ func damage_flash() -> void:
 	_show_notice("Ferido! Afaste-se antes do próximo golpe.")
 
 func begin_reload() -> void:
-	if player_action_locked() or reload_remaining > 0 or magazine >= 4:
+	if player_action_locked() or reload_remaining > 0 or magazine >= 4 or dodge_remaining > 0:
 		return
 	if ammo_count() <= 0 or session.firearm_durability <= 0:
 		_show_notice("Sem munição de reserva")
@@ -254,12 +253,40 @@ func shoot() -> void:
 	add_child(tracer)
 	tracer_time = 0.09
 
+## Reset only transient actions; ammunition, stamina and progression stay owned by the session/world.
+func _clear_player_actions() -> void:
+	reload_remaining = 0.0
+	shot_cooldown = 0.0
+	dodge_remaining = 0.0
+	dodge_direction = Vector3.ZERO
+	player.velocity = Vector3.ZERO
+	player.attack_pending = false
+	player.attack_time = 0.0
+	player.cooldown = 0.0
+	player.stun_time = 0.0
+	player.immunity = 0.0
+	player.sprinting = false
+	player.sprint_exhausted = false
+	player.sprint_noise = 0.0
+	if melee != null:
+		melee.reset()
+	tracer_time = 0.0
+	if is_instance_valid(tracer):
+		tracer.hide()
+		tracer.queue_free()
+	tracer = null
+
 func player_died() -> void:
+	if finished:
+		return
 	finished = true
-	reload_remaining = 0
+	player.active = false
+	player.health = 0
 	session.die()
-	melee.reset()
-	dodge_remaining = 0
+	_clear_player_actions()
+	if session.permadead:
+		permanent_end()
+		return
 	map_open = false
 	skills_open = false
 	map_panel.visible = false
@@ -270,21 +297,17 @@ func player_died() -> void:
 	_show_notice("Itens carregados perdidos. XP, habilidades e infecção preservados.")
 
 func recover_at_home() -> void:
-	if session.permadead:
+	if session.permadead or not is_home():
 		return
+	_clear_player_actions()
 	finished = false
 	ending_panel.visible = false
 	player.active = true
 	player.health = int(session.health)
 	player.position = BASE + Vector3(1.5, 0, 1)
-	player.attack_pending = false
-	player.attack_time = 0
-	player.stun_time = 0
-	player.sprinting = false
-	player.sprint_exhausted = false
-	dodge_remaining = 0
-	if melee != null:
-		melee.reset()
+	damage_time = 0.0
+	damage_overlay.color.a = 0.0
+	_update_hud()
 
 func _sync_health_from_actor() -> void:
 	# The actor displays whole HP; matching values must not erase model precision.
@@ -297,9 +320,10 @@ func interact_nearest() -> void:
 	if player.global_position.distance_to(BASE) < 2:
 		_sync_health_from_actor()
 		session.return_home()
-		reload_remaining = 0
-		player.attack_pending = false
-		player.attack_time = 0
+		_clear_player_actions()
+		damage_time = 0.0
+		damage_overlay.color.a = 0.0
+		_update_hud()
 		_show_notice("Carga depositada. Abrigo seguro: descanse, repare ou saia novamente.")
 		return
 	var item := nearest_loot()
@@ -514,9 +538,7 @@ func permanent_end() -> void:
 	finished = true
 	player.active = false
 	player.health = 0
-	reload_remaining = 0
-	dodge_remaining = 0
-	melee.reset()
+	_clear_player_actions()
 	map_open = false
 	skills_open = false
 	map_panel.visible = false
