@@ -342,15 +342,19 @@ func recover_at_home() -> void:
 	finished = false
 	ending_panel.visible = false
 	player.active = true
-	player.health = int(session.health)
+	player.health = _display_health()
 	player.position = BASE + Vector3(1.5, 0, 1)
 	damage_time = 0.0
 	damage_overlay.color.a = 0.0
 	_update_hud()
 
+func _display_health() -> int:
+	# Keep the existing whole-HP display, but zero must mean actual death.
+	return maxi(1, int(session.health)) if session.health > 0.0 else 0
+
 func _sync_health_from_actor() -> void:
 	# The actor displays whole HP; matching values must not erase model precision.
-	if player.health != int(session.health):
+	if player.health != _display_health():
 		session.health = player.health
 
 func interact_nearest() -> void:
@@ -406,10 +410,10 @@ func _physics_process(delta: float) -> void:
 	if not finished:
 		_sync_health_from_actor()
 		session.tick(delta)
-		player.health = int(session.health)
+		player.health = _display_health()
 		if session.permadead:
 			permanent_end()
-		elif player.health <= 0:
+		elif session.health <= 0.0:
 			player.active = false
 			player_died()
 		if not is_home() and not finished:
@@ -783,7 +787,7 @@ func consume(kind: String) -> void:
 		return
 	_sync_health_from_actor()
 	if session.consume(kind):
-		player.health = int(session.health)
+		player.health = _display_health()
 		_show_notice("Consumido manualmente. Saúde e necessidades atualizadas.")
 	else:
 		_show_notice("Sem esse item no " + ("depósito." if is_home() else "inventário."))

@@ -22,12 +22,81 @@ func _run() -> void:
 	await _check_fractional_health(passed, failed)
 	await _check_ui_work(passed, failed)
 	await _check_isometric_compatibility(passed, failed)
+	await _check_long_run(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
 func _check(ok: bool, label: String, passed: Array[String], failed: Array[String]) -> void:
 	print(("PASS " if ok else "FAIL ") + label)
 	(passed if ok else failed).append(label)
+
+func _check_long_run(passed: Array[String], failed: Array[String]) -> void:
+	var packed := load("res://cenas/prototipos/survival_prototype.tscn") as PackedScene
+	var world = packed.instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 23012
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	await physics_frame
+	var path := "res://output/validation/task23-long-run-fixture.json"
+	if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".tmp"):
+		_check(false, "long-run test refuses existing fixture", passed, failed)
+		world.queue_free()
+		return
+	world.session.minute = 1430.0
+	world.session.stash.food = 24
+	world.session.stash.water = 24
+	var cycles_ok := true
+	var conditions: Dictionary = {}
+	var previous_elapsed := 0.0
+	for i in range(12):
+		world.start_outing()
+		for enemy in world.enemies:
+			enemy.set_physics_process(false)
+		conditions[world.session.condition_index] = true
+		world.player.position = Vector3(float(i) - 5, 0, 8)
+		world._physics_process(20.0)
+		world.player.position = world.BASE + Vector3(0, 0, 0.6)
+		world.interact_nearest()
+		world.consume("food")
+		world.consume("water")
+		world.toggle_rest()
+		world._physics_process(5.0)
+		world.toggle_rest()
+		var snapshot: Dictionary = world.session.to_dict()
+		var map_snapshot: Dictionary = world.exploration.to_dict()
+		var saved: bool = world.save_game(path) == OK
+		var loaded: bool = saved and world.load_game(path) == OK
+		cycles_ok = cycles_ok and loaded and world.session.to_dict() == snapshot and world.exploration.to_dict() == map_snapshot and world.session.expedition == i + 1 and world.is_home() and not world.finished and world.session.elapsed_minutes > previous_elapsed
+		previous_elapsed = world.session.elapsed_minutes
+		for enemy in world.enemies:
+			enemy.set_physics_process(false)
+		await process_frame
+	_check(cycles_ok, "twelve outing rest save restore cycles preserve progression and map", passed, failed)
+	_check(conditions.size() == 3 and world.session.minute < 1430.0 and previous_elapsed >= 450.0, "long run crosses midnight and all three expedition conditions", passed, failed)
+	world.session.health = 0.75
+	world.player.health = 1
+	world.session.hunger = 0.0
+	world._physics_process(0.25)
+	_check(not world.finished and world.player.active and world.player.health == 1 and is_equal_approx(world.session.health, 0.55), "positive fractional health survives starvation tick without premature death", passed, failed)
+	world.session.health = 0.75
+	world.player.health = 1
+	world.session.hunger = 0.0
+	world._physics_process(1.0)
+	_check(world.finished and not world.player.active and world.player.health == 0, "actual zero health triggers ordinary rescue state", passed, failed)
+	world.recover_at_home()
+	_check(not world.finished and world.player.active and world.player.health == 30 and world.is_home(), "ordinary rescue restores clean shelter state after starvation", passed, failed)
+	world.session.health = 0.6
+	world.player.health = 1
+	var saved: bool = world.save_game(path) == OK
+	var loaded: bool = saved and world.load_game(path) == OK
+	_check(loaded and is_equal_approx(world.session.health, 0.6) and world.player.health == 1 and world.player.active, "checkpoint preserves living fractional health below one HP", passed, failed)
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	world.queue_free()
+	await process_frame
 
 func _check_isometric_compatibility(passed: Array[String], failed: Array[String]) -> void:
 	var packed := load("res://cenas/prototipos/isometric_3d.tscn") as PackedScene
