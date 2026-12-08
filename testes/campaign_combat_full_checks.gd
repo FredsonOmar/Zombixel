@@ -2482,3 +2482,54 @@ func dodge_aim_checks() -> void:
 	check(is_equal_approx(game.combat.spread, 0.01375), "stationary crouch retains existing stationary skill floor")
 	game.player.network_input = {}
 	game.combat.reset()
+	reload_interrupt_checks()
+
+func reload_interrupt_checks() -> void:
+	game.session = SessionFixture.new()
+	game.combat.reset()
+	game.combat.magazine = 1
+	game.player.health = 100
+	game.player.stun_time = 0.0
+	game.player.velocity = Vector3.ZERO
+	game.player.sprinting = false
+	game.combat.reload()
+	game.combat.tick(2.1)
+	var damage_count: int = game.damages
+	game.player.take_damage(5)
+	check(game.damages == damage_count + 1 and game.session.health == 95.0 and game.player.stun_time > 0.0, "actual damage callback interrupts reload once")
+	check(game.combat.reload_remaining == 0.0 and game.combat.reload_weapon_id.is_empty() and game.combat.magazine == 1 and game.session.inventory.ammo == 12, "near complete reload cancellation preserves all rounds")
+	check(game.combat.prompt().contains("Recarga cancelada") and game.combat.feedback_remaining == 0.75, "duplicate damage interruption preserves cancellation notice")
+	check(not sound_is("reload_open", "ReloadHandlingAudio") and not sound_is("reload_click") and not is_instance_valid(game.combat.firearm_pose_sprite), "cancellation releases reload audio and pose without completion cue")
+	check(is_equal_approx(game.combat.effort_remaining, 0.6) and game.combat.provisions_blocked(), "interrupted reload starts effort recovery")
+	game.combat.tick(0.1)
+	var recovery: float = game.combat.effort_remaining
+	var feedback: float = game.combat.feedback_remaining
+	game.combat.interrupt()
+	check(is_equal_approx(recovery, 0.5) and is_equal_approx(game.combat.effort_remaining, recovery) and is_equal_approx(game.combat.feedback_remaining, feedback) and game.combat.prompt().contains("Recarga cancelada"), "repeated interruption neither restarts recovery nor clears notice")
+	game.combat.reload()
+	game.combat.shoot()
+	check(game.combat.reload_remaining == 0.0 and game.combat.magazine == 1, "damage stun still blocks firearm inputs")
+	game.player.stun_time = 0.0
+	game.combat.tick(0.5)
+	check(not game.combat.provisions_blocked() and game.combat.effort_remaining == 0.0, "cancelled reload recovery expires normally")
+	game.combat.reload()
+	check(game.combat.reload_remaining == 2.2 and game.combat.feedback_text.is_empty(), "retry begins fresh reload and clears cancellation")
+	game.combat.tick(2.2)
+	check(game.combat.magazine == 4 and game.session.inventory.ammo == 9 and sound_is("reload_click"), "retry completes only once with actual rounds")
+	game.combat.reset()
+	game.combat.magazine = 1
+	game.combat.reload()
+	game.combat.effort_remaining = 1.5
+	game.session.weapons.firearm.id = "replacement"
+	game.combat.tick(0.1)
+	check(game.combat.reload_remaining == 0.0 and game.combat.magazine == 1 and game.session.inventory.ammo == 9 and game.combat.prompt().contains("arma alterada"), "weapon replacement uses shared cancellation without transfer")
+	check(is_equal_approx(game.combat.effort_remaining, 1.4), "cancellation never shortens longer recovery")
+	game.combat.reset()
+	game.combat.reload()
+	game.map_open = true
+	game.combat.tick(0.1)
+	check(game.combat.reload_remaining == 0.0 and game.combat.prompt().contains("Recarga cancelada") and is_equal_approx(game.combat.effort_remaining, 0.6), "blocked controls cancel reload with feedback and recovery")
+	game.map_open = false
+	game.combat.reset()
+	game.player.health = 100
+	game.player.stun_time = 0.0

@@ -622,10 +622,7 @@ func tick(delta: float) -> void:
 	spread = maxf(base_spread, spread - recovery * (delta - dodge_delta))
 	if reload_remaining > 0.0:
 		if not _same_weapon("firearm", reload_weapon_id):
-			reload_remaining = 0.0
-			reload_weapon_id = ""
-			_clear_voice(handling_audio)
-			_feedback("Recarga cancelada • arma alterada")
+			_cancel_reload("Recarga cancelada • arma alterada")
 		else:
 			reload_remaining = _timer_after(reload_remaining, delta)
 			if reload_remaining == 0.0:
@@ -806,6 +803,14 @@ func shoot() -> void:
 	_wear("firearm", 2.0)
 	world.emit_noise(world.player.global_position, 32.0)
 
+func _cancel_reload(message: String) -> void:
+	reload_remaining = 0.0
+	reload_weapon_id = ""
+	_release_firearm_pose()
+	_clear_voice(handling_audio)
+	_extend_effort_recovery()
+	_feedback(message)
+
 func reload() -> void:
 	if not _available() or mode != "idle" or heavy_recovery or reload_remaining > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0:
 		return
@@ -917,10 +922,14 @@ func interrupt() -> void:
 	# A held charge still requires recovery if interrupted after the initial cost timer.
 	if mode == "charge":
 		_extend_effort_recovery()
+	var interrupted_reload: bool = reload_remaining > 0.0
+	var had_action: bool = mode != "idle" or interrupted_reload or swing_remaining > 0.0 or dodge_remaining > 0.0 or counter_remaining > 0.0
 	_release_firearm_pose()
 	charge_light_refund = 0.0
 	_release_melee_pose()
-	_clear_feedback()
+	# Duplicate interruption callbacks must not erase a confirmed outcome.
+	if had_action:
+		_clear_feedback()
 	_hide_impact()
 	_hide_shot_trail()
 	_stop_sound()
@@ -945,8 +954,11 @@ func interrupt() -> void:
 	dodge_remaining = 0.0
 	dodge_direction = Vector3.ZERO
 	dodge_elapsed = 0.0
-	reload_remaining = 0.0
-	reload_weapon_id = ""
+	if interrupted_reload:
+		_cancel_reload("Recarga cancelada • ação interrompida")
+	else:
+		reload_remaining = 0.0
+		reload_weapon_id = ""
 	melee_weapon_id = ""
 	swing_pending = false
 	swing_remaining = 0.0
