@@ -57,8 +57,20 @@ func run() -> void:
 			obj.material_override = mat
 			world.add_child(obj)
 			objects.append(obj)
+	for name_key in ["steel_galvanized","steel_polished","steel_oily"]:
+		var preset := load("res://assets/materials/efeitos_visuais/metal/" + name_key + ".tres") as ShaderMaterial
+		assert(preset != null and preset.shader != null)
 	var board := await capture("presets")
 	assert(board != null)
+	var extra_presets := ["steel_galvanized","steel_polished","steel_oily"]
+	for i in range(3):
+		var extra := load("res://assets/materials/efeitos_visuais/metal/" + extra_presets[i] + ".tres") as ShaderMaterial
+		for j in range(3):
+			objects[i * 3 + j].material_override = extra
+	for j in range(3):
+		objects[9+j].visible = false
+	var extra_board := await capture("extra_presets")
+	assert(extra_board != null)
 	for obj in objects:
 		obj.visible = false
 	var control := objects[0]
@@ -67,7 +79,7 @@ func run() -> void:
 	camera.size = 1.7
 	var material := materials[1].duplicate() as ShaderMaterial
 	control.material_override = material
-	var phases := ["paint","paint_corrosion","damaged","damaged_rust","bare","bare_rust","no_relief","reset","v10","legacy","no_scratch","brushed","unbrushed","edge_mask","edge_off","near_rust","near_no_relief","near_scratch","black_mask"]
+	var phases := ["paint","paint_corrosion","damaged","damaged_rust","bare","bare_rust","no_relief","reset","v10","legacy","no_scratch","brushed","unbrushed","edge_mask","edge_off","near_rust","near_no_relief","near_scratch","black_mask","v11","wet","oil","dirt","runoff","combined","exposure_reset","intact_runoff","no_corrosion_runoff","zinc","zinc_off","paint_zinc"]
 	var images: Array[Image] = []
 	var original_mesh := control.mesh
 	var arrays := original_mesh.surface_get_arrays(0)
@@ -86,16 +98,22 @@ func run() -> void:
 	for k in range(phases.size()):
 		control.mesh = masked_mesh if k in [13,14] else (black_mesh if k == 18 else original_mesh)
 		camera.size = 0.65 if k in [10,11,12,15,16,17] else 1.7
-		material.shader = load("res://legacy.gdshader") if k == 8 else load("res://assets/shaders/efeitos_visuais/weathered_steel.gdshader")
-		material.set_shader_parameter("paint_coverage", 0.0 if k in [4,5,11,12] else 1.0)
-		material.set_shader_parameter("paint_damage", 0.88 if k in [2,3,6,8,9,10,15,16,17] else 0.0)
-		material.set_shader_parameter("corrosion", 0.9 if k in [1,3,5,6,8,9,10,15,16,17] else 0.0)
+		material.shader = load("res://legacy.gdshader") if k == 8 else (load("res://v11.gdshader") if k == 19 else load("res://assets/shaders/efeitos_visuais/weathered_steel.gdshader"))
+		material.set_shader_parameter("paint_coverage", 0.0 if k in [4,5,11,12,28,29] else 1.0)
+		material.set_shader_parameter("paint_damage", 0.88 if k in [2,3,6,8,9,10,15,16,17,19,20,21,22,23,24,25,27] else 0.0)
+		material.set_shader_parameter("corrosion", 0.9 if k in [1,3,5,6,8,9,10,15,16,17,19,20,21,22,23,24,25,26] else 0.0)
 		material.set_shader_parameter("relief", 0.0 if k in [6,16] else 0.002)
 		if k != 8:
 			material.set_shader_parameter("finish_detail", 0.0 if k == 9 else 0.85)
 			material.set_shader_parameter("scratch_amount", 0.0 if k in [9,10] else 0.30)
 			material.set_shader_parameter("brushed_amount", 1.0 if k == 11 else 0.0)
 			material.set_shader_parameter("edge_wear", 0.7 if k in [13,18] else 0.0)
+		if k not in [8,19]:
+			material.set_shader_parameter("metal_wetness", 0.85 if k in [20,24] else 0.0)
+			material.set_shader_parameter("oil_amount", 0.85 if k in [21,24] else 0.0)
+			material.set_shader_parameter("dirt_amount", 0.85 if k in [22,24] else 0.0)
+			material.set_shader_parameter("rust_runoff", 1.0 if k in [23,24,26,27] else 0.0)
+			material.set_shader_parameter("zinc_finish", 0.95 if k in [28,30] else 0.0)
 		images.append(await capture(phases[k]))
 	var checks := [
 		["intact paint shields steel",0,1,0.0,0.0001],
@@ -111,7 +129,18 @@ func run() -> void:
 		["authored wear toggle",13,14,0.001,1.0],
 		["close relief",15,16,0.000001,1.0],
 		["scratch toggle",10,17,0.000001,1.0],
-		["black wear mask",14,18,0.0,0.0001]
+		["black wear mask",14,18,0.0,0.0001],
+		["V11 identity",19,3,0.0,0.0001],
+		["wet metal",3,20,0.001,1.0],
+		["oil",3,21,0.001,1.0],
+		["dirt",3,22,0.001,1.0],
+		["rust runoff",3,23,0.00001,1.0],
+		["combined",3,24,0.001,1.0],
+		["exposure reset",3,25,0.0,0.0001],
+		["intact runoff isolation",1,26,0.0,0.0001],
+		["no corrosion runoff",2,27,0.0,0.0001],
+		["zinc finish",28,29,0.001,1.0],
+		["paint shields zinc",0,30,0.0,0.0001]
 	]
 	var passed := 0
 	var upper := region_distance(images[13], images[14], 135, 250)

@@ -23,6 +23,15 @@ uniform float corrosion : hint_range(0.0, 1.0, 0.01) = 0.0;
 uniform vec4 oxide_dark : source_color = vec4(0.25, 0.12, 0.065, 1.0);
 uniform vec4 oxide_light : source_color = vec4(0.59, 0.30, 0.12, 1.0);
 uniform float relief : hint_range(0.0, 0.006, 0.0005) = 0.002;
+group_uniforms Exposure;
+// Caller-controlled visual states, not an environmental simulation.
+uniform float metal_wetness : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float oil_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float dirt_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float rust_runoff : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float zinc_finish : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform vec4 oil_color : source_color = vec4(0.12, 0.085, 0.045, 1.0);
+uniform vec4 dirt_color : source_color = vec4(0.35, 0.29, 0.21, 1.0);
 group_uniforms;
 varying vec3 local_at;
 
@@ -107,10 +116,61 @@ void fragment() {
 	METALLIC = bare;
 	ROUGHNESS = clamp(steel_roughness * bare + paint_roughness * paint + mix(0.77,0.96,grain) * oxide + (grain - 0.5) * 0.08 * detail + brush * bare * 0.16 + scratch * (bare + paint) * 0.15 + pits * oxide * 0.08, 0.08, 1.0);
 	SPECULAR = 0.5;
+	// Galvanized appearance: varied metallic patches, only on exposed metal.
+	// This is a zinc-like finish, not a simulation of sacrificial protection.
+	if (zinc_finish > 0.0) {
+		float zinc = clamp(zinc_finish, 0.0, 1.0) * bare;
+		float spangle = noise3(p * 22.0 + vec3(4.0, 53.0, 19.0), fp * 22.0);
+		float flecks = smoothstep(0.30, 0.70, spangle);
+		ALBEDO = mix(ALBEDO, steel_color.rgb * mix(0.72, 1.18, flecks), zinc * 0.72);
+		ROUGHNESS = mix(ROUGHNESS, mix(0.31, 0.56, flecks), zinc * 0.75);
+	}
+	if (rust_runoff > 0.0 && rust_level > 0.0) {
+		// Local +Y is up. Sample an elevated potential rust source and
+		// elongated flow paths. Stains are dielectric deposits, not exposed rust.
+		vec3 flow_scale = vec3(28.0, 2.8, 28.0);
+		float flow_fp = max(length(dFdx(p * flow_scale)), length(dFdy(p * flow_scale)));
+		float flow = noise3(p * flow_scale + vec3(11.0, 7.0, 44.0), flow_fp);
+		vec3 above = p + vec3(0.0, 0.18, 0.0);
+		float source = noise3(above * 5.0 + vec3(31.0, 9.0, 8.0), fp * 5.0);
+		float source_islands = noise3(above * 11.0 + vec3(7.0,31.0,5.0), fp * 11.0);
+		float source_patch = noise3(above * 2.4 + vec3(13.0,6.0,2.0), fp * 2.4) * 0.62 + source_islands * 0.38;
+		float exposed_source = 1.0 - coverage * (1.0 - damage * smoothstep(0.40, 0.69, source_patch + damage * 0.45 - 0.23));
+		float stain = clamp(rust_runoff, 0.0, 1.0) * rust_level * exposed_source
+			* smoothstep(0.36, 0.72, source) * smoothstep(0.48, 0.82, flow) * 0.85;
+		ALBEDO = mix(ALBEDO, mix(oxide_dark.rgb, oxide_light.rgb, flow), stain);
+		METALLIC *= 1.0 - stain;
+		ROUGHNESS = mix(ROUGHNESS, 0.83, stain);
+	}
+	if (dirt_amount > 0.0) {
+		float dirt = clamp(dirt_amount, 0.0, 1.0)
+			* smoothstep(0.35, 0.74, broad * 0.70 + islands * 0.30)
+			* mix(0.35, 1.0, max(oxide, removed));
+		ALBEDO = mix(ALBEDO, dirt_color.rgb * mix(0.72, 1.14, grain), dirt * 0.75);
+		METALLIC *= 1.0 - dirt * 0.75;
+		ROUGHNESS = mix(ROUGHNESS, 0.94, dirt);
+	}
+	if (oil_amount > 0.0) {
+		float spill = noise3(p * 6.5 + vec3(42.0, 16.0, 71.0), fp * 6.5);
+		float oil = clamp(oil_amount, 0.0, 1.0)
+			* smoothstep(0.42, 0.69, spill * 0.75 + broad * 0.25);
+		ALBEDO = mix(ALBEDO, ALBEDO * 0.55 + oil_color.rgb * 0.20, oil * 0.85);
+		ROUGHNESS = mix(ROUGHNESS, 0.15, oil * 0.85);
+		// Thin coating approximated by reducing the exposed metallic response.
+		METALLIC *= 1.0 - oil * 0.42;
+	}
+	float wet = clamp(metal_wetness, 0.0, 1.0);
+	if (wet > 0.0) {
+		float film = wet * mix(0.58, 1.0, smoothstep(0.23, 0.72, broad));
+		ALBEDO *= 1.0 - film * mix(0.05, 0.35, oxide);
+		ROUGHNESS = mix(ROUGHNESS, 0.12 + oxide * 0.20, film * 0.75);
+		// Water is a dielectric film over the substrate; this is a single-lobe approximation.
+		METALLIC *= 1.0 - film * 0.18;
+	}
 	// Apparent raised oxide and paint edges. No geometric displacement.
 	float h = (paint * 0.18 + oxide * (0.35 + grain * 0.65 + finish * (pit_field - 0.5) * 0.75 - pits * 0.42)
 		- scratch * (bare + paint) * 0.23 + brush * bare * 0.14) * clamp(relief,0.0,0.006) * detail;
-	h *= 1.0 - smoothstep(0.018,0.065,fp);
+	h *= (1.0 - smoothstep(0.018,0.065,fp)) * (1.0 - wet * 0.38);
 	vec3 dx = dFdx(VERTEX);
 	vec3 dy = dFdy(VERTEX);
 	vec3 n = normalize(NORMAL);
