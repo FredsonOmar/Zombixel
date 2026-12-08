@@ -83,6 +83,10 @@ const SNAPSHOT_PRIORITY_COST_MS := 60
 const SNAPSHOT_CRITICAL_RADIUS_SQUARED := 1225.0
 const SNAPSHOT_CRITICAL_SCAN_LIMIT := 512
 const SNAPSHOT_CRITICAL_BOOST_MS := 1000
+const SNAPSHOT_CRITICAL_ROWS_NORMAL := 4096
+const SNAPSHOT_CRITICAL_ROWS_SLOW := 2048
+const SNAPSHOT_CRITICAL_USEC_NORMAL := 1000
+const SNAPSHOT_CRITICAL_USEC_SLOW := 500
 const SNAPSHOT_COMPARE_MAX_BYTES := 65536
 const SNAPSHOT_COMPARE_MIN_WIRE := 512
 const SNAPSHOT_COMPARE_SOFT_USEC := 1500
@@ -161,6 +165,13 @@ var _snapshot_queue_critical: Dictionary = {}
 var _snapshot_critical_boost_at: Dictionary = {}
 # Only immutable, host-owned sent/acknowledged states may be cached.
 var _snapshot_critical_indexes: Dictionary = {}
+var _snapshot_critical_deferred: Dictionary = {}
+var _critical_ticket := 0
+var _critical_frame := -1
+var _critical_rows := 0
+var _critical_usec := 0
+var _critical_scans := 0
+var _critical_deferred_count := 0
 var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0}
 var _snapshot_build_cost: Dictionary = {}
 var _snapshot_queue_serial := 0
@@ -498,6 +509,7 @@ func _disconnected(id: int) -> void:
 	_snapshot_queue_critical.erase(id)
 	_snapshot_critical_boost_at.erase(id)
 	_snapshot_critical_indexes.erase(id)
+	_snapshot_critical_deferred.erase(id)
 	_snapshot_build_cost.erase(id)
 	_snapshot_sent_at.erase(id)
 	_snapshot_baseline.erase(id)
@@ -633,7 +645,71 @@ func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
 		_snapshot_critical_indexes.erase(peer_id)
 	else:
 		_snapshot_critical_indexes[peer_id] = cache
-	_snapshot_queue_critical[peer_id] = _critical_snapshot(previous, owned_state, cache)
+	# Personal changes never wait for the optional entity scan budget.
+	_snapshot_queue_critical[peer_id] = _critical_personal(previous, owned_state)
+	if previous.is_empty() or _snapshot_queue_critical[peer_id] or not owned_state.get("position") is Vector3:
+		_snapshot_critical_deferred.erase(peer_id)
+		return
+	# Keep an existing ticket when replacing the queued state. Scan only the
+	# newest owned state, never an obsolete queued snapshot.
+	if not _snapshot_critical_deferred.has(peer_id):
+		_critical_ticket += 1
+		_snapshot_critical_deferred[peer_id] = _critical_ticket
+	_drain_critical_scans()
+	if _snapshot_critical_deferred.has(peer_id):
+		_critical_deferred_count += 1
+
+func _refresh_critical_budget() -> void:
+	var frame := Engine.get_process_frames()
+	if frame != _critical_frame:
+		_critical_frame = frame
+		_critical_rows = 0
+		_critical_usec = 0
+		_critical_scans = 0
+
+func _critical_row_limit() -> int:
+	return SNAPSHOT_CRITICAL_ROWS_SLOW if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS else SNAPSHOT_CRITICAL_ROWS_NORMAL
+
+func _critical_scan_cost(before: Dictionary, after: Dictionary, cache: Dictionary) -> int:
+	var rows := 0
+	for collection in ["survivors", "infected"]:
+		var old: Variant = before.get(collection, [])
+		var current: Variant = after.get(collection, [])
+		if not old is Array or not current is Array or old.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT or current.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT:
+			continue
+		rows += current.size()
+		if not cache.has(collection) or not is_same(cache[collection].source, old):
+			rows += old.size()
+	return rows
+
+func _drain_critical_scans() -> void:
+	_refresh_critical_budget()
+	var ids := _snapshot_critical_deferred.keys()
+	ids.sort_custom(func(a, b): return int(_snapshot_critical_deferred[a]) < int(_snapshot_critical_deferred[b]))
+	var usec_limit := SNAPSHOT_CRITICAL_USEC_SLOW if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS else SNAPSHOT_CRITICAL_USEC_NORMAL
+	for id in ids:
+		if not _snapshot_pending.has(id) or not peers.has(id):
+			_snapshot_critical_deferred.erase(id)
+			continue
+		var before: Dictionary = _snapshot_sent_state.get(id, _snapshot_baseline.get(id, {}))
+		var after: Dictionary = _snapshot_pending[id]
+		var cache: Dictionary = _snapshot_critical_indexes.get(id, {})
+		if not is_same(cache.get("baseline"), before):
+			cache = {"baseline": before}
+			_snapshot_critical_indexes[id] = cache
+		var cost := _critical_scan_cost(before, after, cache)
+		if _critical_rows + cost > _critical_row_limit() or (_critical_scans > 0 and _critical_usec >= usec_limit):
+			break
+		var started := Time.get_ticks_usec()
+		_snapshot_queue_critical[id] = _critical_personal(before, after) or (not before.is_empty() and _critical_entities(before, after, cache))
+		_critical_usec += Time.get_ticks_usec() - started
+		_critical_rows += cost
+		_critical_scans += 1
+		_snapshot_critical_deferred.erase(id)
+
+func get_critical_scan_budget() -> Dictionary:
+	_refresh_critical_budget()
+	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count}
 
 func _critical_fields(before: Dictionary, after: Dictionary, fields: Array) -> bool:
 	for field in fields:
@@ -668,6 +744,9 @@ func _critical_index(old: Array, id_field: String) -> Dictionary:
 	return records
 
 func _critical_snapshot(before: Dictionary, after: Dictionary, cache: Dictionary = {}) -> bool:
+	return _critical_personal(before, after) or (not before.is_empty() and _critical_entities(before, after, cache))
+
+func _critical_personal(before: Dictionary, after: Dictionary) -> bool:
 	if before.is_empty():
 		return false
 	if _critical_fields(before, after, ["ended", "status", "sleeping", "magazine"]):
@@ -687,6 +766,9 @@ func _critical_snapshot(before: Dictionary, after: Dictionary, cache: Dictionary
 		var new_campaign: Variant = new_session.get("campaign", {})
 		if old_campaign is Dictionary and new_campaign is Dictionary and _critical_fields(old_campaign, new_campaign, ["permadead", "inventory", "stash", "skills"]):
 			return true
+	return false
+
+func _critical_entities(before: Dictionary, after: Dictionary, cache: Dictionary) -> bool:
 	var observer: Variant = after.get("position")
 	if not observer is Vector3:
 		return false
@@ -2037,6 +2119,7 @@ func _record_snapshot_dispatch(id: int, now: int) -> void:
 	_snapshot_queue_since.erase(id)
 	_snapshot_queue_bypasses.erase(id)
 	_snapshot_queue_critical.erase(id)
+	_snapshot_critical_deferred.erase(id)
 	_snapshot_repairs.erase(id)
 
 func get_peer_snapshot_schedule(id: int) -> Dictionary:
@@ -2046,6 +2129,7 @@ func get_peer_snapshot_schedule(id: int) -> Dictionary:
 	return {"estimated_build_usec": float(_snapshot_build_cost.get(id, 0.0)), "pending": _snapshot_pending.has(id), "eligible": _snapshot_eligible(id, now), "wait_ms": _snapshot_wait_ms(id, now) if _snapshot_pending.has(id) else 0, "bypasses": int(_snapshot_queue_bypasses.get(id, 0)), "critical": bool(_snapshot_queue_critical.get(id, false))}
 
 func _flush_snapshots(now: int) -> void:
+	_drain_critical_scans()
 	var source := _api
 	while source == _api and active and is_host and not _closing and _host_snapshot_slot_available():
 		var id := _choose_queued_snapshot(now)
@@ -2591,6 +2675,13 @@ func _teardown() -> void:
 	_snapshot_queue_critical.clear()
 	_snapshot_critical_boost_at.clear()
 	_snapshot_critical_indexes.clear()
+	_snapshot_critical_deferred.clear()
+	_critical_ticket = 0
+	_critical_frame = -1
+	_critical_rows = 0
+	_critical_usec = 0
+	_critical_scans = 0
+	_critical_deferred_count = 0
 	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0}
 	_snapshot_build_cost.clear()
 	_snapshot_queue_serial = 0

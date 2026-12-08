@@ -84,6 +84,7 @@ func run() -> void:
 	await demand_bandwidth_checks()
 	await critical_snapshot_checks()
 	await critical_index_checks()
+	await critical_budget_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1002,32 +1003,47 @@ func critical_index_checks() -> void:
 	check(distant.index_builds == 0 and distant.indexed_rows == 0 and not host.get_peer_snapshot_schedule(21).critical, "distant horde requires no baseline index")
 	current.infected[0].position = Vector3(5, 0, 0)
 	for i in range(10):
+		# Isolate cache reuse from the separate per-frame admission policy.
+		if host.has_method("get_critical_scan_budget"):
+			host._critical_frame = -1
 		host._queue_snapshot(21, current.duplicate(true))
 	var repeated: Dictionary = host.get_snapshot_critical_stats()
 	check(repeated.index_builds == 1 and repeated.indexed_rows == 512 and repeated.index_hits == 9, "ten coalesced large snapshots reuse one baseline lookup")
 	check(not host.get_peer_snapshot_schedule(21).critical, "moving into range is not itself a critical event")
 	current.infected[0].health = 5.0
+	if host.has_method("get_critical_scan_budget"):
+		host._critical_frame = -1
 	host._queue_snapshot(21, current.duplicate(true))
 	check(host.get_peer_snapshot_schedule(21).critical, "cached lookup detects new nearby damage")
 	host._snapshot_baseline[22] = before.duplicate(true)
 	host._snapshot_baseline[22].infected[0].health = 5.0
+	if host.has_method("get_critical_scan_budget"):
+		host._critical_frame = -1
 	host._queue_snapshot(22, current.duplicate(true))
 	check(not host.get_peer_snapshot_schedule(22).critical and host.get_peer_snapshot_schedule(21).critical, "recipient lookup caches remain isolated")
 	host._snapshot_sent_state[21] = current.duplicate(true)
 	host._snapshot_inflight[21] = 123
+	if host.has_method("get_critical_scan_budget"):
+		host._critical_frame = -1
 	host._queue_snapshot(21, current.duplicate(true))
 	check(not host.get_peer_snapshot_schedule(21).critical, "new in-flight reference invalidates cached baseline")
 	var sent_stats: Dictionary = host.get_snapshot_critical_stats()
 	host._ack_snapshot(21, 123)
+	if host.has_method("get_critical_scan_budget"):
+		host._critical_frame = -1
 	host._queue_snapshot(21, current.duplicate(true))
 	var ack_stats: Dictionary = host.get_snapshot_critical_stats()
 	check(ack_stats.index_builds == sent_stats.index_builds and ack_stats.index_hits == sent_stats.index_hits + 1, "ACK retains lookup for same immutable baseline")
 	var malformed := before.duplicate(true)
 	malformed.infected[1].id = malformed.infected[0].id
 	host._snapshot_baseline[21] = malformed
+	if host.has_method("get_critical_scan_budget"):
+		host._critical_frame = -1
 	host._queue_snapshot(21, current.duplicate(true))
 	check(not host.get_peer_snapshot_schedule(21).critical, "duplicate baseline IDs remain rejected")
 	var bad_stats: Dictionary = host.get_snapshot_critical_stats()
+	if host.has_method("get_critical_scan_budget"):
+		host._critical_frame = -1
 	host._queue_snapshot(21, current.duplicate(true))
 	check(host.get_snapshot_critical_stats().index_builds == bad_stats.index_builds, "invalid index is cached without repeated validation")
 	var oversized := before.duplicate(true)
@@ -1043,6 +1059,68 @@ func critical_index_checks() -> void:
 	print("CRITICAL_INDEX ", JSON.stringify({"old_rows": 512 * 10, "new_rows": repeated.indexed_rows, "hits": repeated.index_hits, "distant_rows": distant.indexed_rows}))
 	host._teardown()
 	check(host._snapshot_critical_indexes.is_empty() and host.get_snapshot_critical_stats().index_builds == 0, "teardown releases cached states and resets counters")
+	host.queue_free()
+	await process_frame
+
+func critical_budget_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("get_critical_scan_budget"):
+		check(false, "adaptive critical scan budget exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "magazine": 4, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+	host._host_frame_ms = 35.0
+	for id in range(21, 28):
+		host.peers[id] = str(id)
+		host._snapshot_baseline[id] = before.duplicate(true)
+		host._queue_snapshot(id, before.duplicate(true))
+	var initial: Dictionary = host.get_critical_scan_budget()
+	check(initial.limit == 2048 and initial.rows <= 2048 and initial.scans >= 1 and initial.scans <= 2 and initial.deferred >= 5, "slow frame bounds seven large recipient scans")
+	var latest := before.duplicate(true)
+	latest.infected[511].health = 5.0
+	var deferred_ticket: int = host._snapshot_critical_deferred[27]
+	host._queue_snapshot(27, latest)
+	check(host._snapshot_critical_deferred.get(27) == deferred_ticket, "coalesced deferred recipient keeps newest state and scan ticket")
+	host._queue_snapshot(21, before.duplicate(true))
+	check(int(host._snapshot_critical_deferred.get(21, 0)) > deferred_ticket, "previously scanned recipient rejoins behind waiting scans")
+	var personal := before.duplicate(true)
+	personal.magazine = 3
+	host._queue_snapshot(26, personal)
+	check(host.get_peer_snapshot_schedule(26).critical and not host._snapshot_critical_deferred.has(26), "personal critical change bypasses exhausted entity budget")
+	var last_ticket: int = host._snapshot_queue_order[27]
+	check(last_ticket > int(host._snapshot_queue_order[23]), "deferred coalescing preserves original publication ticket")
+	var frames := 0
+	var bounded := true
+	while not host._snapshot_critical_deferred.is_empty() and frames < 7:
+		await process_frame
+		host._drain_critical_scans()
+		var budget: Dictionary = host.get_critical_scan_budget()
+		bounded = bounded and budget.rows <= budget.limit
+		frames += 1
+	check(bounded, "deferred classification respects row limit on every next frame")
+	check(host._snapshot_critical_deferred.is_empty() and host.get_peer_snapshot_schedule(27).critical, "deferred latest nearby damage is detected without starvation")
+	host._host_frame_ms = 16.0
+	check(host.get_critical_scan_budget().limit == 4096, "healthy host restores larger classification budget")
+	host._critical_frame = -1
+	host._refresh_critical_budget()
+	host._critical_rows = 4096
+	host._queue_snapshot(21, latest.duplicate(true))
+	check(host._snapshot_critical_deferred.has(21) and not host.get_peer_snapshot_schedule(21).critical, "unclassified replacement does not inherit obsolete priority")
+	host._snapshot_next_send[21] = 0
+	check(host._snapshot_eligible(21, Time.get_ticks_msec()), "ordinary dispatch never waits for optional classification")
+	host._record_snapshot_dispatch(21, Time.get_ticks_msec())
+	host._snapshot_pending.erase(21)
+	check(not host._snapshot_critical_deferred.has(21), "dispatch clears obsolete deferred classification")
+	host._queue_snapshot(22, latest.duplicate(true))
+	host._disconnected(22)
+	check(not host._snapshot_critical_deferred.has(22), "disconnect clears deferred classification")
+	print("CRITICAL_BUDGET ", JSON.stringify({"first_rows": initial.rows, "first_scans": initial.scans, "first_deferred": initial.deferred, "drain_frames": frames}))
+	host._teardown()
+	check(host.get_critical_scan_budget().deferred == 0 and host.get_critical_scan_budget().deferred_publications == 0, "teardown resets classification budget")
 	host.queue_free()
 	await process_frame
 
