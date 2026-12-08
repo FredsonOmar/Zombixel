@@ -604,6 +604,10 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 				var rolled := ankle_basis*Basis(Vector3.RIGHT,pitch)
 				at += body_basis*(ankle_basis*edge-rolled*edge)
 				ankle_basis = rolled
+		if survivor_lock and contact_valid[i]:
+			# The central probe cannot see a curb underneath the toe, nor
+			# the uphill corners while the ground normal is still blending.
+			at.y += _survivor_sole_clearance(at,body_basis*ankle_basis)
 		targets.append(body.to_local(at))
 		target_bases.append(ankle_basis)
 		contact_targets[i] = at
@@ -635,6 +639,18 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
 	for i in range(2):
 		_solve_leg(i,targets[i],target_bases[i])
+
+func _survivor_sole_clearance(at: Vector3,ankle_world: Basis) -> float:
+	# Match the actual boot sole bounds. Ignore unsupported corners rather
+	# than creating a virtual floor across a gap. Never pull a foot down.
+	var lift := 0.0
+	for x: float in [-0.075,0.075]:
+		for z: float in [-0.12,0.12]:
+			var corner := at+ankle_world*Vector3(x,-SOLE_DEPTH,SOLE_CENTER+z)
+			var hit := _ground_probe(corner)
+			if not hit.is_empty():
+				lift = maxf(lift,float(hit.position.y)-corner.y)
+	return clampf(lift,0.0,CONTACT_RANGE)
 
 func _survivor_support_load(state: String,phase: float,weights: Vector2) -> Vector2:
 	if state not in ["walk","run","crouch_walk"]:
