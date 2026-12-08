@@ -218,8 +218,78 @@ static func export_residential_house(output_dir: String) -> Dictionary:
 	return {"ok": true, "models": [{"slug": "residential-house", "label": "Casa residencial detalhada", "file": "residential-house.glb", "meshes": count, "description": "Casa montada da fábrica real; materiais PBR aproximados sem mapas triplanar Godot. O navegador não reproduz a iluminação do jogo; consulte a captura real na aba Cena.", "source": "codigo/mundo/residencial/residential_house_detail.gd::build / codigo/mundo/residencial/residential_materials.gd::create", "provenance": "assets/residential_quality/PROVENANCE.json", "kind": "residential-house"}]}
 
 
+static func _residential_color_views(data: Dictionary) -> Dictionary:
+	# Only standalone COLOR_0 accessors: never reinterpret a shared position,
+	# normal, tangent, UV, index, animation, skin or morph-target buffer.
+	if not data.get("animations", []).is_empty() or not data.get("skins", []).is_empty():
+		return {}
+	var colors := {}
+	var other := {}
+	for mesh: Dictionary in data.get("meshes", []):
+		for primitive: Dictionary in mesh.get("primitives", []):
+			if not primitive.get("extensions", {}).is_empty():
+				return {}
+			for attribute: String in primitive.get("attributes", {}):
+				var index: int = int(primitive.attributes[attribute])
+				if attribute == "COLOR_0": colors[index] = true
+				else: other[index] = true
+			if primitive.has("indices"): other[int(primitive.indices)] = true
+			for target: Dictionary in primitive.get("targets", []):
+				for index in target.values(): other[int(index)] = true
+	var accessors: Array = data.get("accessors", [])
+	var views: Array = data.get("bufferViews", [])
+	var users := {}
+	for accessor: Dictionary in accessors:
+		if accessor.has("sparse"): return {}
+		var view_index: int = int(accessor.get("bufferView", -1))
+		users[view_index] = int(users.get(view_index, 0)) + 1
+	var image_views := {}
+	for image: Dictionary in data.get("images", []):
+		image_views[int(image.get("bufferView", -1))] = true
+	var result := {}
+	for index: int in colors:
+		if other.has(index) or index < 0 or index >= accessors.size(): continue
+		var accessor: Dictionary = accessors[index]
+		var view_index: int = int(accessor.get("bufferView", -1))
+		if view_index < 0 or view_index >= views.size() or users[view_index] != 1 or image_views.has(view_index): continue
+		var view: Dictionary = views[view_index]
+		if accessor.get("componentType") != 5126 or accessor.get("type") != "VEC4" or accessor.get("normalized", false): continue
+		if int(accessor.get("byteOffset", 0)) != 0 or int(view.get("byteStride", 16)) != 16: continue
+		if int(accessor.get("count", 0)) <= 0 or int(view.get("byteLength", 0)) != int(accessor.count) * 16: continue
+		if not view.get("extensions", {}).is_empty(): continue
+		result[view_index] = index
+	return result
+
+
+static func _pack_exact_vertex_colors(bytes: PackedByteArray, accessor: Dictionary, view: Dictionary) -> PackedByteArray:
+	# glTF permits normalized UNSIGNED_BYTE VEC4 colors. Round-trip to float32
+	# before accepting each channel; not even a one-bit color change is allowed.
+	var packed := PackedByteArray()
+	packed.resize(int(accessor.count) * 4)
+	var roundtrip := PackedByteArray()
+	roundtrip.resize(4)
+	var low: Array[int] = [255, 255, 255, 255]
+	var high: Array[int] = [0, 0, 0, 0]
+	for i in packed.size():
+		var value: float = bytes.decode_float(i * 4)
+		if not is_finite(value) or value < 0.0 or value > 1.0: return PackedByteArray()
+		var channel := roundi(value * 255.0)
+		roundtrip.encode_float(0, float(channel) / 255.0)
+		if roundtrip.decode_u32(0) != bytes.decode_u32(i * 4): return PackedByteArray()
+		packed[i] = channel
+		low[i % 4] = mini(low[i % 4], channel)
+		high[i % 4] = maxi(high[i % 4], channel)
+	# glTF min/max describe the stored integer values, before normalization.
+	accessor.componentType = 5121
+	accessor.normalized = true
+	if accessor.has("min"): accessor.min = low
+	if accessor.has("max"): accessor.max = high
+	view.byteStride = 4
+	return packed
+
+
 static func _compact_residential_glb(payload: PackedByteArray, source_json: Dictionary, albedo: Texture2D) -> PackedByteArray:
-	# Keep every geometry/accessor/material index. Godot emits identical normal
+	# Keep every geometry/accessor/material index and exact vertex colors. Godot emits identical normal
 	# and roughness PNGs per roof tint: alias those exact bytes rather than
 	# recompressing maps or simplifying the canonical model to meet its budget.
 	if payload.size() < 28 or payload.decode_u32(0) != 0x46546c67 or payload.decode_u32(4) != 2 or payload.decode_u32(8) != payload.size() or payload.decode_u32(16) != 0x4e4f534a:
@@ -252,6 +322,7 @@ static func _compact_residential_glb(payload: PackedByteArray, source_json: Dict
 			return PackedByteArray()
 	var binary := PackedByteArray()
 	var shared_images := {}
+	var color_views := _residential_color_views(data)
 	for index in data.get("bufferViews", []).size():
 		var view: Dictionary = data.bufferViews[index]
 		var start: int = binary_start + int(view.get("byteOffset", 0))
@@ -260,6 +331,9 @@ static func _compact_residential_glb(payload: PackedByteArray, source_json: Dict
 			push_error("Residential GLB compaction: invalid buffer view")
 			return PackedByteArray()
 		var bytes := payload.slice(start, start + length)
+		if color_views.has(index):
+			var packed_colors := _pack_exact_vertex_colors(bytes, data.accessors[color_views[index]], view)
+			if not packed_colors.is_empty(): bytes = packed_colors
 		var image: Dictionary = images_by_view.get(index, {})
 		if not original.is_empty() and image.get("name", "") == original_name:
 			# Reuse the exact original JPEG, not a new lossy encoding. Other

@@ -61,6 +61,40 @@ class ResidentialCatalogTests(unittest.TestCase):
         self.assertNotRegex(output, r'(?:SCRIPT ERROR:|ERROR:)')
         return output
 
+    def test_vertex_color_compaction_rejects_nonexact_and_shared_geometry(self):
+        import shutil
+        with tempfile.TemporaryDirectory(prefix='color-pack-',dir=SCRATCH) as tmp:
+            root=Path(tmp)
+            (root/'project.godot').write_text('config_version=5\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
+            shutil.copy2(ROOT/'ferramentas/asset_preview_campaign.gd',root/'exporter.gd')
+            (root/'check.gd').write_text('''extends SceneTree
+func _initialize() -> void:
+    var exporter = load("res://exporter.gd")
+    var accessor := {"bufferView": 0, "componentType": 5126, "type": "VEC4", "count": 1, "min": [0,0,0,0], "max": [1,1,1,1]}
+    var view := {"buffer": 0, "byteLength": 16, "byteStride": 16}
+    var data := {"accessors": [accessor], "bufferViews": [view], "meshes": [{"primitives": [{"attributes": {"COLOR_0": 0}}]}]}
+    var original := PackedByteArray()
+    original.resize(16)
+    for i in 4: original.encode_float(i*4, float(i*85)/255.0)
+    var changed: Dictionary = accessor.duplicate(true)
+    var changed_view: Dictionary = view.duplicate(true)
+    var packed: PackedByteArray = exporter._pack_exact_vertex_colors(original, changed, changed_view)
+    var ok: bool = packed == PackedByteArray([0,85,170,255]) and changed.componentType == 5121 and changed.normalized and changed_view.byteStride == 4
+    original.encode_float(4, 0.5)
+    var rejected: PackedByteArray = exporter._pack_exact_vertex_colors(original, accessor, view)
+    ok = ok and rejected.is_empty() and accessor.componentType == 5126 and not accessor.has("normalized") and view.byteStride == 16
+    ok = ok and exporter._residential_color_views(data).has(0)
+    data.meshes[0].primitives[0].attributes["POSITION"] = 0
+    ok = ok and exporter._residential_color_views(data).is_empty()
+    data.meshes[0].primitives[0].attributes.erase("POSITION")
+    data.accessors.append(accessor.duplicate(true))
+    ok = ok and exporter._residential_color_views(data).is_empty()
+    print("COLOR_PACK_EXACT_AND_FALLBACK=", ok)
+    quit(0 if ok else 1)
+''',encoding='utf-8')
+            output=self.engine_run(root,'color-pack',['--headless','--script','res://check.gd'])
+            self.assertIn('COLOR_PACK_EXACT_AND_FALLBACK=true',output)
+
     def test_actual_house_export_preserves_geometry_and_sources_only_copy_loses_colliders(self):
         root = self.engine_snapshot()
         (root / 'ferramentas/check.gd').write_text('''extends SceneTree
@@ -154,8 +188,8 @@ func check() -> void:
         raw_payload = (root / 'exports/residential-house-raw.glb').read_bytes()
         raw_document = json.loads(raw_payload[20:20 + int.from_bytes(raw_payload[12:16], 'little')])
         # Repacking must not simplify/reindex geometry or change transforms,
-        # UVs, colours, materials, image IDs or texture-channel assignments.
-        for key in ('accessors', 'meshes', 'nodes', 'materials', 'textures', 'samplers'):
+        # UVs, decoded colours, materials, image IDs or texture-channel assignments.
+        for key in ('meshes', 'nodes', 'materials', 'textures', 'samplers'):
             self.assertEqual(document.get(key), raw_document.get(key), key)
         def view_bytes(binary, doc, index):
             start = 28 + int.from_bytes(binary[12:16], 'little')
@@ -163,8 +197,31 @@ func check() -> void:
             start += view.get('byteOffset', 0)
             return binary[start:start + view['byteLength']]
         image_views = {image['bufferView'] for image in document.get('images', [])}
+        import struct
+        color_ids = {p['attributes']['COLOR_0'] for mesh in raw_document['meshes'] for p in mesh['primitives']
+                     if 'COLOR_0' in p['attributes']}
+        self.assertEqual(len(document['accessors']), len(raw_document['accessors']))
+        packed_views=set()
+        for index,(after,before) in enumerate(zip(document['accessors'],raw_document['accessors'],strict=True)):
+            if after==before:
+                continue
+            self.assertIn(index,color_ids)
+            self.assertEqual((before['componentType'],before['type'],after['componentType'],after['type'],after['normalized']),
+                             (5126,'VEC4',5121,'VEC4',True))
+            unchanged=lambda a:{k:v for k,v in a.items() if k not in ('componentType','normalized','min','max')}
+            self.assertEqual(unchanged(after),unchanged(before))
+            view=after['bufferView']
+            packed_views.add(view)
+            encoded=view_bytes(payload,document,view)
+            original=view_bytes(raw_payload,raw_document,view)
+            self.assertEqual(len(encoded),before['count']*4)
+            self.assertEqual(struct.pack('<'+'f'*len(encoded),*(v/255 for v in encoded)),original)
+            self.assertEqual(document['bufferViews'][view]['byteStride'],4)
+            for key,fn in (('min',min),('max',max)):
+                if key in before:self.assertEqual(after[key],[fn(encoded[c::4]) for c in range(4)])
+        self.assertTrue(packed_views,'expected lossless vertex color compaction')
         for index, view in enumerate(document['bufferViews']):
-            if index not in image_views:
+            if index not in image_views and index not in packed_views:
                 self.assertEqual(view_bytes(payload, document, index), view_bytes(raw_payload, raw_document, index), index)
         from PIL import Image
         from io import BytesIO
