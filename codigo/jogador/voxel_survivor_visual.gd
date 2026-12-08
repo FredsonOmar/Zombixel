@@ -480,8 +480,14 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		var hip := gait * amplitude - (0.85 if crouched else 0.0)
 		var knee := maxf(0.0,-gait) * (0.95 if running else 0.60) + (1.55 if crouched else 0.05)
 		if dodge_load>0.0:
-			hip -= dodge_load*0.50
-			knee += dodge_load*1.04
+			# Split the stance into a leading and trailing leg. For side steps,
+			# select the leg on the direction of travel; for sagittal steps,
+			# retain a small, readable fore-aft stagger.
+			var lead_side := signf(dodge_local.x) if absf(dodge_local.x)>0.2 else signf(dodge_local.z)
+			var lead := side*lead_side
+			var stagger := 0.12*lead*dodge_load
+			hip -= dodge_load*0.58+stagger
+			knee += dodge_load*1.20+stagger*2.0
 		if idle_turn_active and i==idle_turn_foot:
 			var step_lift := sin(PI*clampf(idle_turn_elapsed/IDLE_TURN_STEP_TIME,0.0,1.0))
 			hip -= step_lift*(0.08 if crouched else 0.18)
@@ -527,6 +533,7 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	var weight_shift := 0.018*upper_swing if moving else 0.0
 	if idle_turn_active:
 		weight_shift += (0.018 if idle_turn_foot==0 else -0.018)*sin(PI*clampf(idle_turn_elapsed/IDLE_TURN_STEP_TIME,0.0,1.0))
+	weight_shift += dodge_local.x*0.024*dodge_load
 	weight_shift -= inertial.z*0.12
 	torso.position.x = lerpf(torso.position.x,weight_shift,blend)
 
