@@ -55,6 +55,13 @@ func _camera_checks() -> void:
 	var resting := camera.global_position
 	controller.follow(camera, actor, 1.0 / 60.0)
 	check(camera.global_position == resting, "camera remains stationary after settling")
+	camera.rotate_y(0.2)
+	controller.follow(camera, actor, 1.0 / 60.0)
+	check(camera.global_basis.is_equal_approx(basis), "settled camera restores externally changed orientation")
+	camera.global_position += Vector3.RIGHT
+	for i in range(90):
+		controller.follow(camera, actor, 1.0 / 60.0)
+	check(camera.global_position == resting, "settled camera recovers from external position changes")
 	var slow: Camera3D = controller.build(rig)
 	var fast: Camera3D = controller.build(rig)
 	controller.follow(slow, actor, 1.0 / 30.0)
@@ -232,7 +239,37 @@ func _camera_checks() -> void:
 
 	rig.free()
 
+func _camera_benchmark() -> void:
+	var controller = load("res://codigo/apresentacao/camera_isometrica.gd")
+	var rig := Node3D.new()
+	root.add_child(rig)
+	var actor := Node3D.new()
+	rig.add_child(actor)
+	var camera: Camera3D = controller.build(rig)
+	for mode: String in ["idle", "60hz", "125ms"]:
+		var samples: Array[float] = []
+		var step := 0.125 if mode == "125ms" else 1.0 / 60.0
+		for trial in range(4):
+			actor.position = Vector3.ZERO
+			controller.follow(camera, actor, step)
+			var started := Time.get_ticks_usec()
+			for i in range(30000):
+				if mode != "idle":
+					var phase := float(i % 120)
+					var distance := (phase if phase <= 60.0 else 120.0 - phase) * step
+					actor.position = Vector3(4.0, 2.0, 2.0) * distance
+				controller.follow(camera, actor, step)
+			var elapsed := float(Time.get_ticks_usec() - started) / 30000.0
+			if trial > 0:
+				samples.append(elapsed)
+		samples.sort()
+		print("CAMERA BENCH ", mode, " median_us_per_update=", samples[1], " trials=", samples)
+	rig.free()
+
+
 func _run() -> void:
+	if "--camera-benchmark" in OS.get_cmdline_user_args():
+		_camera_benchmark()
 	_camera_checks()
 	if "--camera-only" in OS.get_cmdline_user_args():
 		print("RESULT ", JSON.stringify({"passed":passed,"failed":failed}))

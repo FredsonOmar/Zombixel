@@ -3,6 +3,7 @@ extends RefCounted
 const VIEW_OFFSET := Vector3(10.0, 16.0, 10.0)
 const TARGET_OFFSET := Vector3(0.0, 0.0, -0.2)
 const FOLLOW_HALF_LIFE := 0.10
+const FOLLOW_DECAY := 0.6931471805599453 / FOLLOW_HALF_LIFE
 const MAX_LAG := 1.6
 const REST_EPSILON := 0.005
 const MOVING_DEAD_ZONE := 0.04
@@ -13,6 +14,7 @@ const TELEPORT_DISTANCE := 5.0
 const TARGET_ID := &"isometric_follow_target_id"
 const LAST_TARGET := &"isometric_follow_last_target"
 const LAST_MOVEMENT := &"isometric_follow_last_movement"
+static var _view_basis := Basis.looking_at(-VIEW_OFFSET, Vector3.UP)
 
 static func build(parent: Node3D) -> Camera3D:
 	var rig := Node3D.new()
@@ -44,21 +46,39 @@ static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> voi
 		return
 	var movement := target - previous
 	var prior_movement: Vector3 = camera.get_meta(LAST_MOVEMENT, Vector3.ZERO)
+	# An already settled camera needs no transform or metadata writes.
+	if not snap and movement == Vector3.ZERO and prior_movement == Vector3.ZERO:
+		if camera.global_position == target + VIEW_OFFSET and camera.global_basis.is_equal_approx(_view_basis):
+			return
 	camera.set_meta(LAST_MOVEMENT, Vector3.ZERO if snap else movement)
 	camera.set_meta(TARGET_ID, player_id)
 	camera.set_meta(LAST_TARGET, target)
 	var focus := target
 	if not snap:
 		focus = camera.global_position - VIEW_OFFSET
-		# Sample a sustained trajectory in bounded steps so irregular ticks
-		# do not skip across the soft dead-zone transitions.
-		var substeps := 1
-		if movement.dot(prior_movement) > 0.00000001:
-			substeps = clampi(ceili(step / MAX_INTEGRATION_STEP), 1, MAX_INTEGRATION_STEPS)
-		var segment := movement / float(substeps)
-		for i in range(substeps):
-			var sample := target if i == substeps - 1 else previous + segment * float(i + 1)
-			focus = _advance_focus(focus, sample, segment, prior_movement, step / float(substeps))
+		if movement == Vector3.ZERO:
+			# The stationary case needs neither direction nor substeps.
+			var weight := 1.0 - exp(-FOLLOW_DECAY * step)
+			focus += (target - focus) * weight
+			focus = target + (focus - target).limit_length(MAX_LAG)
+		else:
+			# Sample a sustained trajectory in bounded steps so irregular ticks
+			# do not skip across the soft dead-zone transitions.
+			var substeps := 1
+			if movement.dot(prior_movement) > 0.00000001:
+				substeps = clampi(ceili(step / MAX_INTEGRATION_STEP), 1, MAX_INTEGRATION_STEPS)
+			var segment := movement / float(substeps)
+			var decay := FOLLOW_DECAY * step / float(substeps)
+			var weight := 1.0 - exp(-decay)
+			var correction := 1.0 - weight / decay if decay > 0.0001 else 0.0
+			var planar_movement := Vector3(segment.x, 0.0, segment.z)
+			var prior_planar := Vector3(prior_movement.x, 0.0, prior_movement.z)
+			var planar_correction := planar_movement * correction if planar_movement.dot(prior_planar) > 0.00000001 else Vector3.ZERO
+			var height_correction := segment.y * correction if segment.y * prior_movement.y > 0.00000001 else 0.0
+			var direction := planar_movement.normalized() if planar_movement.length_squared() > 0.00000001 else Vector3.ZERO
+			for i in range(substeps):
+				var sample := target if i == substeps - 1 else previous + segment * float(i + 1)
+				focus = _advance_focus(focus, sample, weight, direction, segment.y, planar_correction, height_correction)
 		# Stop sub-centimeter drift only when the tracked target is stationary.
 		if previous == target and focus.distance_to(target) <= REST_EPSILON:
 			focus = target
@@ -67,37 +87,27 @@ static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> voi
 	if snap:
 		camera.reset_physics_interpolation()
 
-static func _advance_focus(current: Vector3, target: Vector3, movement: Vector3, prior_movement: Vector3, step: float) -> Vector3:
-	var decay := log(2.0) * step / FOLLOW_HALF_LIFE
-	var weight := 1.0 - exp(-decay)
+static func _advance_focus(current: Vector3, target: Vector3, weight: float, direction: Vector3, height_movement: float, planar_correction: Vector3, height_correction: float) -> Vector3:
 	# Keep height corrections independent from the horizontal follow.
 	var error := target - current
 	var planar_error := Vector3(error.x, 0.0, error.z)
 	var height_error := error.y
-	if movement != Vector3.ZERO:
-		planar_error *= smoothstep(MOVING_DEAD_ZONE, MOVING_DEAD_ZONE * 2.0, planar_error.length())
-		height_error *= smoothstep(HEIGHT_DEAD_ZONE, HEIGHT_DEAD_ZONE * 2.0, absf(height_error))
+	var planar_length := planar_error.length()
+	planar_error *= smoothstep(MOVING_DEAD_ZONE, MOVING_DEAD_ZONE * 2.0, planar_length)
+	height_error *= smoothstep(HEIGHT_DEAD_ZONE, HEIGHT_DEAD_ZONE * 2.0, absf(height_error))
 	var planar_step := planar_error * weight
 	var height_step := height_error * weight
+	# The integration coefficients and direction are invariant within a tick.
+	if planar_length >= MOVING_DEAD_ZONE * 2.0:
+		planar_step -= planar_correction
+	if absf(error.y) >= HEIGHT_DEAD_ZONE * 2.0:
+		height_step -= height_correction
 	# Do not pan against new movement on either independent axis.
-	var planar_movement := Vector3(movement.x, 0.0, movement.z)
-	# Integrate a linearly moving target over the tick, rather than
-	# treating each sampled position as an instantaneous step.
-	# First movement samples and small dead-zone corrections retain the
-	# existing response; only sustained movement uses the correction.
-	if decay > 0.0001:
-		var correction := 1.0 - weight / decay
-		var prior_planar := Vector3(prior_movement.x, 0.0, prior_movement.z)
-		if planar_movement.dot(prior_planar) > 0.00000001 and Vector3(error.x, 0.0, error.z).length() >= MOVING_DEAD_ZONE * 2.0:
-			planar_step -= planar_movement * correction
-		if movement.y * prior_movement.y > 0.00000001 and absf(error.y) >= HEIGHT_DEAD_ZONE * 2.0:
-			height_step -= movement.y * correction
-	if planar_movement.length_squared() > 0.00000001:
-		var direction := planar_movement.normalized()
+	if direction != Vector3.ZERO:
 		var opposing := planar_step.dot(direction)
 		if opposing < 0.0:
 			planar_step -= direction * opposing
-	if absf(movement.y) > 0.0001 and height_step * movement.y < 0.0:
+	if absf(height_movement) > 0.0001 and height_step * height_movement < 0.0:
 		height_step = 0.0
 	var focus := current + planar_step + Vector3.UP * height_step
 	return target + (focus - target).limit_length(MAX_LAG)
