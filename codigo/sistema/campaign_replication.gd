@@ -6,17 +6,19 @@ const Identity = preload("res://codigo/sistema/campaign_identity.gd")
 const AllyState = preload("res://codigo/sistema/ally_travel_state.gd")
 const ACTOR_RADIUS := 160.0
 const PROPERTY_RADIUS := 180.0
+const ACTOR_RADIUS_SQUARED := ACTOR_RADIUS * ACTOR_RADIUS
+const PROPERTY_RADIUS_SQUARED := PROPERTY_RADIUS * PROPERTY_RADIUS
 const MAX_PLAYERS := 8
 
 static func build_for(campaign: RefCounted, identity: String, magazine: int) -> Dictionary:
 	var record: Dictionary = campaign.players[identity]
 	var personal_containers: Dictionary = {}
 	for id: String in campaign.layout.containers:
-		if campaign.layout.containers[id].position.distance_to(record.position) <= PROPERTY_RADIUS:
+		if campaign.layout.containers[id].position.distance_squared_to(record.position) <= PROPERTY_RADIUS_SQUARED:
 			personal_containers[id] = record.loot[id].duplicate(true)
 	var beds: Dictionary = {}
 	for id: String in campaign.beds:
-		if campaign.beds[id].position.distance_to(record.position) <= PROPERTY_RADIUS:
+		if campaign.beds[id].position.distance_squared_to(record.position) <= PROPERTY_RADIUS_SQUARED:
 			beds[id] = campaign.beds[id].duplicate(true)
 	return {
 		"personal_containers": personal_containers, "weapon_finds": [],
@@ -31,16 +33,61 @@ static func build_for(campaign: RefCounted, identity: String, magazine: int) -> 
 static func add_entities(state: Dictionary, players: Dictionary, survivors: Dictionary, enemies: Array[CharacterBody3D], weapon_nodes: Dictionary, taken_weapons: Dictionary) -> void:
 	for identity: String in survivors:
 		var record: Dictionary = players[identity]
-		if record.position.distance_to(state.position) < ACTOR_RADIUS:
+		if record.position.distance_squared_to(state.position) < ACTOR_RADIUS_SQUARED:
 			var actor: CharacterBody3D = survivors[identity]
 			state.survivors.append({"identity": identity, "position": actor.position, "health": actor.health, "status": record.status})
 	for enemy: CharacterBody3D in enemies:
-		if enemy.position.distance_to(state.position) < ACTOR_RADIUS:
+		if enemy.position.distance_squared_to(state.position) < ACTOR_RADIUS_SQUARED:
 			state.infected.append(Codec.enemy_snapshot(enemy))
 	for id: String in weapon_nodes:
 		var find: Node3D = weapon_nodes[id]
-		if not taken_weapons.has(id) and find.position.distance_to(state.position) < ACTOR_RADIUS:
+		if not taken_weapons.has(id) and find.position.distance_squared_to(state.position) < ACTOR_RADIUS_SQUARED:
 			state.weapon_finds.append({"id": id, "kind": find.get_meta("kind"), "position": find.position})
+
+# Explicit synchronous publication batch. Capture only public entities visible
+# to at least one requested observer, once, then project independently.
+# Never cache across frames: a new publication must capture fresh authority.
+static func _visible_to_any(point: Vector3, observers: Array[Vector3]) -> bool:
+	for observer in observers:
+		if point.distance_squared_to(observer) < ACTOR_RADIUS_SQUARED:
+			return true
+	return false
+
+static func prepare_entity_batch(observers: Array[Vector3], players: Dictionary, survivors: Dictionary, enemies: Array[CharacterBody3D], weapon_nodes: Dictionary, taken_weapons: Dictionary) -> Dictionary:
+	var batch := {"survivors": [], "infected": [], "weapon_finds": [], "observers": observers.duplicate()}
+	if observers.is_empty() or observers.size() > MAX_PLAYERS - 1:
+		return {}
+	for observer in observers:
+		if not observer.is_finite():
+			return {}
+	for identity: String in survivors:
+		var record: Dictionary = players[identity]
+		if _visible_to_any(record.position, observers):
+			var actor: CharacterBody3D = survivors[identity]
+			# Visibility uses the campaign position, as in add_entities.
+			batch.survivors.append({"visibility_position": record.position, "record": {"identity": identity, "position": actor.position, "health": actor.health, "status": record.status}})
+	for enemy: CharacterBody3D in enemies:
+		if _visible_to_any(enemy.position, observers):
+			batch.infected.append({"visibility_position": enemy.position, "record": Codec.enemy_snapshot(enemy)})
+	for id: String in weapon_nodes:
+		var find: Node3D = weapon_nodes[id]
+		if not taken_weapons.has(id) and _visible_to_any(find.position, observers):
+			batch.weapon_finds.append({"visibility_position": find.position, "record": {"id": id, "kind": find.get_meta("kind"), "position": find.position}})
+	return batch
+
+static func add_prepared_entities(state: Dictionary, batch: Dictionary) -> bool:
+	# Prevent accidental use for an observer outside the captured union.
+	if batch.is_empty() or not state.get("position") is Vector3 or not batch.observers.has(state.position):
+		return false
+	for key in ["survivors", "infected", "weapon_finds"]:
+		if not state.get(key) is Array:
+			return false
+	for key in ["survivors", "infected", "weapon_finds"]:
+		for item in batch[key]:
+			if item.visibility_position.distance_squared_to(state.position) < ACTOR_RADIUS_SQUARED:
+				# No shared mutable dictionaries escape into recipient states.
+				state[key].append(item.record.duplicate(true))
+	return true
 
 static func read_header(state: Dictionary, identity: String, max_generation: int) -> Dictionary:
 	if str(state.get("identity", "")) != identity:

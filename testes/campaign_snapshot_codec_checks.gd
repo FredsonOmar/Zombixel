@@ -102,6 +102,7 @@ func _run() -> void:
 	check(not Codec.credential_data_valid({"127.0.0.1:07777": record}), "non-canonical credential ports are rejected")
 	check(not Codec.credential_data_valid({"127.0.0.1:7777": {"identity": "ab", "token": record.token}}), "short credential identities are rejected")
 	_check_recipient_projection()
+	_check_entity_batch()
 	_check_remote_blend(restored, snapshot)
 	_check_adaptive_blend(restored, snapshot)
 	var floor := _test_world_box(Vector3(4, -0.25, -7), Vector3(20, 0.5, 20))
@@ -508,6 +509,75 @@ func _check_redundant_snapshots(replica: Enemy, initial: Dictionary) -> void:
 	codec.apply_enemy_snapshot(replica, state, 65600)
 	check(replica.position == state.position and replica.health == state.health and replica.attack_pending and replica.sprite.position == state.sprite_position and replica.status.text == "attack", "changed combat and pose fields apply immediately after identical snapshots")
 	claw.free()
+
+func _batch_enemy(id: String, point: Vector3) -> Enemy:
+	var actor := Enemy.new()
+	actor.set_meta("id", id)
+	actor.position = point
+	actor.sprite = AnimatedSprite3D.new()
+	actor.sprite.sprite_frames = SpriteFrames.new()
+	actor.status = Label3D.new()
+	actor.add_child(actor.sprite)
+	actor.add_child(actor.status)
+	return actor
+
+func _check_entity_batch() -> void:
+	var replication = load("res://codigo/sistema/campaign_replication.gd")
+	if not replication.has_method("prepare_entity_batch"):
+		check(false, "shared entity capture API exists")
+		return
+	var enemies: Array[CharacterBody3D] = []
+	for i in range(80):
+		enemies.append(_batch_enemy("batch_%03d" % i, Vector3(i, 0, 0)))
+	var distant := _batch_enemy("distant", Vector3(400, 0, 0))
+	var boundary := _batch_enemy("boundary", Vector3(160, 0, 0))
+	var invisible := _batch_enemy("invisible", Vector3(1000, 0, 0))
+	enemies.append_array([distant, boundary, invisible])
+	var survivors := {"alice": enemies[0], "bob": distant}
+	# Visibility must follow campaign record positions, not render positions.
+	var players := {"alice": {"position": Vector3.ZERO, "status": "alive"}, "bob": {"position": Vector3(400, 0, 0), "status": "alive"}}
+	var weapons := {}
+	for id in ["near", "far", "taken"]:
+		var find := Node3D.new()
+		find.set_meta("kind", "axe")
+		find.position = Vector3(400, 0, 0) if id == "far" else Vector3(10, 0, 0)
+		weapons[id] = find
+	var taken := {"taken": true}
+	var observers: Array[Vector3] = [Vector3.ZERO, Vector3(2, 0, 0), Vector3(4, 0, 0), Vector3(6, 0, 0), Vector3(8, 0, 0), Vector3(10, 0, 0), Vector3(400, 0, 0)]
+	var batch: Dictionary = replication.prepare_entity_batch(observers, players, survivors, enemies, weapons, taken)
+	check(batch.infected.size() == 82 and batch.survivors.size() == 2 and batch.weapon_finds.size() == 2, "capture includes only union of visible entities and untaken weapons")
+	var projections: Array = []
+	var legacy_captures := 0
+	var equal := true
+	for i in range(observers.size()):
+		var expected := {"position": observers[i], "identity": str(i), "private": {"inventory": [i]}, "survivors": [], "infected": [], "weapon_finds": []}
+		var actual := expected.duplicate(true)
+		Replication.add_entities(expected, players, survivors, enemies, weapons, taken)
+		legacy_captures += expected.infected.size()
+		equal = equal and replication.add_prepared_entities(actual, batch) and var_to_bytes(actual) == var_to_bytes(expected)
+		projections.append(actual)
+	check(equal, "all seven prepared projections match individual capture byte for byte")
+	check(legacy_captures > batch.infected.size() * 5, "overlapping observers reduce infected record captures by more than fivefold")
+	print("ENTITY_BATCH_CAPTURE ", JSON.stringify({"observers": observers.size(), "individual": legacy_captures, "shared": batch.infected.size()}))
+	var first: Dictionary = projections[0]
+	var last: Dictionary = projections.back()
+	check(first.infected.size() == 80 and last.infected.size() == 1 and last.infected[0].id == "distant", "distant and exact radius boundary entities stay excluded")
+	check(first.weapon_finds.size() == 1 and first.weapon_finds[0].id == "near" and last.weapon_finds.size() == 1 and last.weapon_finds[0].id == "far", "weapon visibility stays recipient specific")
+	first.infected[0].tint[0] = 0.125
+	first.survivors[0].health = -1
+	check(projections[1].infected[0].tint[0] != 0.125 and batch.infected[0].record.tint[0] != 0.125 and projections[1].survivors[0].health == 50, "recipient mutation cannot alter batch or other projections")
+	check(first.private.inventory == [0] and last.private.inventory == [6] and not batch.has("private"), "batch does not contain or replace recipient private fields")
+	enemies[0].health = 17
+	var newer: Dictionary = replication.prepare_entity_batch(observers, players, survivors, enemies, weapons, taken)
+	check(batch.infected[0].record.health == 50 and newer.infected[0].record.health == 17, "fresh batch observes changes without mutating earlier capture")
+	var unknown := {"position": Vector3(500, 0, 0), "survivors": [], "infected": [], "weapon_finds": []}
+	check(not replication.add_prepared_entities(unknown, batch) and unknown.infected.is_empty(), "unregistered observer cannot use an incomplete batch")
+	var none: Array[Vector3] = []
+	check(replication.prepare_entity_batch(none, players, survivors, enemies, weapons, taken).is_empty(), "empty observation batch rejected")
+	for actor in enemies:
+		actor.free()
+	for find in weapons.values():
+		find.free()
 
 func _check_recipient_projection() -> void:
 	var campaign = load("res://codigo/sistema/campaign_state.gd").new()
