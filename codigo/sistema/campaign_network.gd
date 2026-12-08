@@ -107,6 +107,8 @@ const SNAPSHOT_CRITICAL_NEAR_SQUARED := 100.0
 const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
 const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
 const SNAPSHOT_CRITICAL_STRATEGY_REUSES := 3
+const SNAPSHOT_CRITICAL_THREAT_REUSES := 3
+const SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS := 2000
 const SNAPSHOT_CRITICAL_STRATEGY_MOVE_SQUARED := 4.0
 const SNAPSHOT_CRITICAL_TIMERS := ["knockdown_time", "stun_time", "attack_time"]
 const SNAPSHOT_COMPARE_MAX_BYTES := 65536
@@ -191,6 +193,7 @@ var _snapshot_critical_deferred: Dictionary = {}
 var _snapshot_critical_jobs: Dictionary = {}
 # Ordering hints only; never cache a critical/noncritical result.
 var _snapshot_critical_strategy: Dictionary = {}
+var _snapshot_critical_threat: Dictionary = {}
 var _critical_slices := 0
 var _critical_resumes := 0
 var _critical_ticket := 0
@@ -213,7 +216,7 @@ var _critical_rows := 0
 var _critical_usec := 0
 var _critical_scans := 0
 var _critical_deferred_count := 0
-var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0}
+var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0, "threat_probes": 0, "threat_hits": 0}
 var _snapshot_build_cost: Dictionary = {}
 var _snapshot_queue_serial := 0
 var _host_snapshot_frame := -1
@@ -553,6 +556,7 @@ func _disconnected(id: int) -> void:
 	_snapshot_critical_deferred.erase(id)
 	_snapshot_critical_jobs.erase(id)
 	_snapshot_critical_strategy.erase(id)
+	_snapshot_critical_threat.erase(id)
 	_critical_ack_prepared.erase(id)
 	_critical_ack_history.erase(id)
 	_critical_ack_work.erase(id)
@@ -687,6 +691,7 @@ func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
 	var actors: Variant = owned_state.get("infected", [])
 	if not actors is Array or actors.size() < SNAPSHOT_CRITICAL_NEAR_FIRST_MIN or actors.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT or not owned_state.get("position") is Vector3:
 		_snapshot_critical_strategy.erase(peer_id)
+		_snapshot_critical_threat.erase(peer_id)
 	# Discard only the superseded current cursor. A partial immutable
 	# baseline index can still be completed by the replacement.
 	_snapshot_critical_jobs.erase(peer_id)
@@ -760,6 +765,8 @@ func _critical_remaining_rows(job: Dictionary, cache: Dictionary) -> int:
 		else:
 			rows += maxi(0, current.size() - (int(job.cursor) if same_phase else 0))
 			if collection == "infected" and current.size() >= SNAPSHOT_CRITICAL_NEAR_FIRST_MIN:
+				if _snapshot_critical_threat.has(job.get("peer_id", 0)) and (not same_phase or not job.get("threat_checked", false)):
+					rows += 1
 				if not same_phase or not job.strategy_ready:
 					rows += SNAPSHOT_CRITICAL_SPATIAL_SAMPLES - (int(job.sample_cursor) if same_phase else 0)
 				if not same_phase or not job.strategy_ready or job.near_first:
@@ -1095,6 +1102,7 @@ func _critical_next_collection(job: Dictionary) -> void:
 	job.near_first = false
 	job.strategy_ready = false
 	job.erase("restore_order")
+	job.erase("threat_checked")
 	job.done = job.collection >= 2
 
 # Reuse is bounded and independent of the acknowledged state; it can
@@ -1118,6 +1126,42 @@ func _remember_critical_strategy(job: Dictionary, count: int) -> void:
 	var id: int = job.get("peer_id", 0)
 	if id != 0:
 		_snapshot_critical_strategy[id] = {"count": count, "observer": job.after.position, "near_first": job.near_first, "remaining": SNAPSHOT_CRITICAL_STRATEGY_REUSES}
+
+# One bounded hint per recipient. A slot is only an ordering suggestion;
+# current identity and proximity must match, and combat is reclassified.
+func _remember_critical_threat(job: Dictionary, actor: Dictionary, slot: int) -> void:
+	var peer_id: int = job.get("peer_id", 0)
+	if peer_id == 0 or not job.near_first:
+		return
+	var identity: Variant = actor.get("id")
+	var point: Variant = actor.get("position")
+	if not (identity is String or identity is StringName or identity is int) or not point is Vector3 or point.distance_squared_to(job.after.position) > SNAPSHOT_CRITICAL_NEAR_SQUARED:
+		return
+	_snapshot_critical_threat[peer_id] = {"id": identity, "slot": slot, "at": Time.get_ticks_msec(), "remaining": SNAPSHOT_CRITICAL_THREAT_REUSES}
+
+func _probe_critical_threat(job: Dictionary, current: Array) -> int:
+	job.threat_checked = true
+	var peer_id: int = job.get("peer_id", 0)
+	if not _snapshot_critical_threat.has(peer_id):
+		return 0
+	var hint: Dictionary = _snapshot_critical_threat[peer_id]
+	var slot: int = hint.slot
+	var age := Time.get_ticks_msec() - int(hint.at)
+	if age < 0 or age > SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS or hint.remaining <= 0 or slot >= current.size() or slot < int(job.cursor):
+		_snapshot_critical_threat.erase(peer_id)
+		return 0
+	hint.remaining -= 1
+	if job.sample_priority.has(slot):
+		return 0 # Already covered by current spatial samples.
+	_snapshot_critical_stats.threat_probes += 1
+	var actor: Variant = current[slot]
+	if actor is Dictionary and actor.get("id") == hint.id and actor.get("position") is Vector3 and actor.position.distance_squared_to(job.after.position) <= SNAPSHOT_CRITICAL_NEAR_SQUARED:
+		job.sample_priority.append(slot)
+		job.sample_priority.sort()
+		_snapshot_critical_stats.threat_hits += 1
+	else:
+		_snapshot_critical_threat.erase(peer_id)
+	return 1
 
 # Each step consumes at most the supplied number of actual record visits.
 # Partial indexes are validated completely before any match can be used.
@@ -1216,6 +1260,10 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 				else:
 					job.prepared_index_rows = int(job.get("prepared_index_rows", 0)) + int(entry.get("prepared_rows", 0))
 			continue
+		if collection == "infected" and current.size() >= SNAPSHOT_CRITICAL_NEAR_FIRST_MIN and not index_first and not job.medium_phase and not job.get("threat_checked", false) and int(job.sample_priority_cursor) == 0:
+			visits += _probe_critical_threat(job, current)
+			if visits >= allowance:
+				break
 		# Sampled close actors have already passed the spatial check.
 		# In mixed hordes, compare them first, but only against a completely
 		# validated immutable index. Each comparison charges one row visit.
@@ -1245,6 +1293,7 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 				if sampled_previous is Dictionary:
 					_snapshot_critical_stats.actor_comparisons += 1
 					if _critical_actor_changed(sampled_previous, sampled_actor, collection):
+						_remember_critical_threat(job, sampled_actor, int(priority[int(job.sample_priority_cursor) - 1]))
 						job.done = true
 						job.critical = true
 						break
@@ -1314,6 +1363,8 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 			if previous is Dictionary:
 				comparisons += 1
 				if _critical_actor_changed(previous, actor, collection):
+					if collection == "infected" and not medium_phase:
+						_remember_critical_threat(job, actor, cursor - 1)
 					job.done = true
 					job.critical = true
 					break
@@ -2584,6 +2635,7 @@ func _resync_snapshot(peer_id: int, sequence: int) -> void:
 	_finish_critical_ack_work(peer_id, 0)
 	_snapshot_critical_indexes.erase(peer_id)
 	_snapshot_critical_strategy.erase(peer_id)
+	_snapshot_critical_threat.erase(peer_id)
 	_critical_ack_prepared.erase(peer_id)
 	_critical_ack_history.erase(peer_id)
 	_snapshot_baseline_sequence.erase(peer_id)
@@ -3241,6 +3293,7 @@ func _teardown() -> void:
 	_snapshot_critical_deferred.clear()
 	_snapshot_critical_jobs.clear()
 	_snapshot_critical_strategy.clear()
+	_snapshot_critical_threat.clear()
 	_critical_slices = 0
 	_critical_resumes = 0
 	_critical_ticket = 0
@@ -3263,7 +3316,7 @@ func _teardown() -> void:
 	_critical_usec = 0
 	_critical_scans = 0
 	_critical_deferred_count = 0
-	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0}
+	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0, "threat_probes": 0, "threat_hits": 0}
 	_snapshot_build_cost.clear()
 	_snapshot_queue_serial = 0
 	_host_snapshot_frame = -1

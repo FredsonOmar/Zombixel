@@ -102,6 +102,7 @@ func run() -> void:
 	await critical_ack_index_first_checks()
 	await critical_ack_restore_order_checks()
 	await critical_sample_priority_checks()
+	await critical_threat_history_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -2378,6 +2379,87 @@ func critical_sample_priority_checks() -> void:
 	print("CRITICAL_SAMPLE_PRIORITY ", JSON.stringify({"cold_visits": visits, "warm_stable_visits": warm_visits, "restored_visits": restore_visits}))
 	host._teardown()
 	check(host.get_snapshot_critical_stats().get("sample_priority_visits", -1) == 0, "teardown resets sample priority telemetry")
+	host.queue_free()
+	await process_frame
+
+func critical_threat_history_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0})
+	before.infected[500].position = Vector3(5, 0, 0)
+	before.infected[511].position = Vector3(5, 0, 0)
+	var after := before.duplicate(true)
+	after.infected[500].health = 5.0
+	var cache := {}
+	var first: Dictionary = host._new_critical_job(before, after)
+	first.peer_id = 21
+	while not first.done:
+		host._critical_step(first, cache, 64)
+	check(first.critical, "first scan learns unsampled close threat")
+	var repeat: Dictionary = host._new_critical_job(before, after)
+	repeat.peer_id = 21
+	var visits := 0
+	while not repeat.done:
+		visits += host._critical_step(repeat, cache, 1)
+	print("CRITICAL_THREAT_HISTORY ", JSON.stringify({"repeat_visits": visits}))
+	if not host.has_method("_probe_critical_threat"):
+		check(false, "bounded threat history exists")
+		host.queue_free()
+		await process_frame
+		return
+	check(repeat.critical and visits == 2, "learned unsampled threat requires only validation and comparison with warm index")
+	check(host._snapshot_critical_threat[21].slot == 500 and host._snapshot_critical_threat[21].id == "500", "history records stable identity and slot")
+	var stable: Dictionary = host._new_critical_job(before, before)
+	stable.peer_id = 21
+	var stats: Dictionary = host.get_snapshot_critical_stats()
+	while not stable.done:
+		host._critical_step(stable, cache, 64)
+	check(not stable.critical and host.get_snapshot_critical_stats().actor_comparisons - stats.actor_comparisons == 512, "old threat is revalidated and never produces stale damage or duplicate comparisons")
+	var swapped := before.duplicate(true)
+	var temporary: Dictionary = swapped.infected[500]
+	swapped.infected[500] = swapped.infected[499]
+	swapped.infected[499] = temporary
+	swapped.infected[499].health = 5.0
+	var moved: Dictionary = host._new_critical_job(before, swapped)
+	moved.peer_id = 21
+	while not moved.done:
+		host._critical_step(moved, cache, 64)
+	check(moved.critical and host._snapshot_critical_threat[21].slot == 499, "changed slot falls back to exact scan and learns new location")
+	var other: Dictionary = host._new_critical_job(before, before)
+	other.peer_id = 22
+	stats = host.get_snapshot_critical_stats()
+	while not other.done:
+		host._critical_step(other, cache, 64)
+	check(host.get_snapshot_critical_stats().threat_probes == stats.threat_probes and not host._snapshot_critical_threat.has(22), "history is isolated by recipient")
+	host._snapshot_critical_threat[21].at = Time.get_ticks_msec() - 3000
+	var expired: Dictionary = host._new_critical_job(before, before)
+	expired.peer_id = 21
+	while not expired.done:
+		host._critical_step(expired, cache, 64)
+	check(not expired.critical and not host._snapshot_critical_threat.has(21), "expired hint is removed without stale classification")
+	host._snapshot_critical_threat[21] = {"id": "500", "slot": 500, "at": Time.get_ticks_msec(), "remaining": 1}
+	var distant := before.duplicate(true)
+	distant.infected[500].position = Vector3(80, 0, 0)
+	distant.infected[500].health = 0.0
+	var far: Dictionary = host._new_critical_job(before, distant)
+	far.peer_id = 21
+	while not far.done:
+		host._critical_step(far, cache, 64)
+	check(not far.critical and not host._snapshot_critical_threat.has(21), "distant remembered actor cannot generate nearby critical priority")
+	host._snapshot_critical_threat[21] = {"id": "500", "slot": 500, "at": Time.get_ticks_msec(), "remaining": 0}
+	var exhausted: Dictionary = host._new_critical_job(before, before)
+	exhausted.peer_id = 21
+	while not exhausted.done:
+		host._critical_step(exhausted, cache, 64)
+	check(not host._snapshot_critical_threat.has(21), "exhausted history expires")
+	host.peers[21] = "21"
+	host._snapshot_critical_threat[21] = {"id": "500", "slot": 500, "at": Time.get_ticks_msec(), "remaining": 3}
+	host._disconnected(21)
+	check(not host._snapshot_critical_threat.has(21), "disconnect clears threat history")
+	host._teardown()
+	check(host.get_snapshot_critical_stats().threat_probes == 0 and host.get_snapshot_critical_stats().threat_hits == 0 and host._snapshot_critical_threat.is_empty(), "teardown clears threat history and metrics")
 	host.queue_free()
 	await process_frame
 
