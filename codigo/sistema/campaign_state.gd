@@ -398,39 +398,77 @@ func shelter_security(building_id: String) -> Dictionary:
 	return result
 
 func shelter_status(identity: String, building_id: String) -> Dictionary:
-	var result: Dictionary = {"checked": 0, "total": 0, "infected": true, "bed": beds.has(building_id), "active": not shelter.is_empty() and shelter.get("building", "") == building_id, "reason": "invalid_building", "can_activate": false}
+	var result: Dictionary = {"checked": 0, "total": 0, "infected": true, "bed": beds.has(building_id), "active": not shelter.is_empty() and shelter.get("building", "") == building_id, "reason": "invalid_building", "site_reason": "invalid_building", "can_activate": false}
+	if layout == null:
+		return result
 	var building: Dictionary = _building(building_id)
 	if building.is_empty():
 		return result
 	result.total = building.rooms.size()
 	if not players.has(identity):
 		result.reason = "invalid_actor"
+		result.site_reason = "invalid_actor"
 		return result
 	for room: Dictionary in building.rooms:
 		if players[identity].inspected_rooms.has(_room_key(building_id, room)):
 			result.checked += 1
 	result.security = shelter_security(building_id)
 	result.infected = result.security.infected
+	# Site preparation is independent of the currently active base and distance.
+	# The actual activation guard still checks both at confirmation.
+	if not _actor_ready(identity):
+		result.site_reason = "invalid_actor"
+	elif result.checked < result.total:
+		result.site_reason = "rooms_unchecked"
+	elif not result.bed:
+		result.site_reason = "bed_required"
+	elif not building_threat.is_valid():
+		result.site_reason = "threat_unknown"
+	elif result.infected:
+		result.site_reason = "infected"
+	else:
+		result.site_reason = "ready"
 	if not _actor_ready(identity):
 		result.reason = "invalid_actor"
 	elif result.active:
 		result.reason = "active"
 	elif not shelter.is_empty():
 		result.reason = "shared_shelter_exists"
-	elif result.checked < result.total:
-		result.reason = "rooms_unchecked"
-	elif not result.bed:
-		result.reason = "bed_required"
-	elif not building_threat.is_valid():
-		result.reason = "threat_unknown"
-	elif result.infected:
-		result.reason = "infected"
+	elif result.site_reason != "ready":
+		result.reason = result.site_reason
 	elif not _near(players[identity].position, beds[building_id].position):
 		result.reason = "too_far"
 	else:
 		result.reason = "ready"
 		result.can_activate = true
 	return result
+
+## Read-only planning for a selected site. Never moves supplies, reserves a
+## bed, or bypasses the fresh activation and abandonment checks.
+func shelter_relocation_status(identity: String, destination_id: String) -> Dictionary:
+	var candidate: Dictionary = shelter_status(identity, destination_id)
+	var source_id: String = str(shelter.get("building", ""))
+	var valid_site: bool = candidate.site_reason != "invalid_building"
+	var level: int = int(site_storage_levels.get(destination_id, 0)) if valid_site else 0
+	var storage: Dictionary = shelter_storage_status(identity)
+	if candidate.active:
+		level = storage.level
+	var near_destination: bool = valid_site and players.has(identity) and beds.has(destination_id) and _near(players[identity].position, beds[destination_id].position)
+	return {
+		"source_id": source_id,
+		"source_storage": storage,
+		"destination_id": destination_id,
+		"same_site": candidate.active,
+		"destination_reason": candidate.site_reason,
+		"destination_prepared": candidate.site_reason == "ready",
+		"destination_checked": candidate.checked,
+		"destination_rooms": candidate.total,
+		"destination_bed": candidate.bed,
+		"destination_level": level,
+		"destination_capacity": DEPOT_CAPACITIES[level] if valid_site else 0,
+		"near_destination": near_destination,
+		"can_activate_now": candidate.can_activate,
+	}
 
 func _actor_ready(identity: String) -> bool:
 	return _active(identity) and players[identity].connected and players[identity].session.health > 0.0 and players[identity].carried_by.is_empty() and not players[identity].sleeping
@@ -625,10 +663,13 @@ func abandon_shelter(identity: String) -> bool:
 	if refund:
 		session.inventory.bed += 1
 		beds.erase(site)
+	# Only people resting at the abandoned site lose their resting place.
+	# Remote campers keep their independent sleep schedule.
+	for identity_at_site: String in players:
+		if players[identity_at_site].sleeping and _shelter_contains(players[identity_at_site].position):
+			stop_sleep(identity_at_site)
 	shelter.clear()
 	for record: Dictionary in players.values():
-		record.sleeping = false
-		record.sleep_target = 0.0
 		record.session.shelter_built = false
 		record.session.in_shelter = false
 		record.session.storage_level = 0

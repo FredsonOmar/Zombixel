@@ -37,6 +37,7 @@ func _run() -> void:
 			_test_fortification_integrity(c)
 			_test_shared_storage(c)
 			_test_shelter_invasion(c)
+			_test_relocation_plan(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -495,6 +496,62 @@ func _test_shelter_invasion(c) -> void:
 	check(not a.sleeping and not b.sleeping, "destruction immediately wakes occupants even without depot access")
 	c.setup(812)
 	check(c.shelter.is_empty() and c.bags.is_empty(), "new campaign clears invasion consequences")
+
+func _test_relocation_plan(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	b.session.inventory.bed = 1
+	var source: Dictionary = c.layout.buildings[0]
+	var target: Dictionary = c.layout.buildings[1]
+	var source_id: String = source.id
+	var target_id: String = target.id
+	var p: Vector3 = c.layout.room_position(source, source.rooms[0])
+	var q: Vector3 = c.layout.room_position(target, target.rooms[0])
+	var threats := {"target": false}
+	c.building_threat = func(id: String) -> bool: return id == target_id and threats.target
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", source)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", source_id)
+	c.enter_shelter("a")
+	c.shelter.stash.scrap = 8
+	a.session.expand_storage()
+	c.tick(0.01)
+	if not c.has_method("shelter_relocation_status"):
+		check(false, "relocation planning report exists")
+		return
+	var plan: Dictionary = c.shelter_relocation_status("b", target_id)
+	check(plan.destination_reason == "rooms_unchecked" and plan.source_id == source_id and plan.source_storage.capacity == 40, "uninspected destination reports preparation gap and source investment")
+	_inspect(c, "b", target)
+	c.set_position("b", q)
+	check(c.shelter_relocation_status("b", target_id).destination_reason == "bed_required", "inspected candidate still needs a physical bed")
+	check(c.place_bed("b", q), "second site can be staged without deactivating current base")
+	var before: Dictionary = c.to_dict()
+	plan = c.shelter_relocation_status("b", target_id)
+	check(plan.destination_prepared and plan.near_destination and not plan.can_activate_now and plan.destination_capacity == 24 and plan.source_storage.abandon_reason == "too_far", "prepared candidate reports independent readiness without moving base")
+	check(c.to_dict() == before, "relocation query never mutates campaign or inventory")
+	check(c.shelter_relocation_status("a", target_id).destination_reason == "rooms_unchecked", "candidate preparation cannot borrow teammate room inspections")
+	threats.target = true
+	check(c.shelter_relocation_status("b", target_id).destination_reason == "infected", "new infestation invalidates candidate readiness")
+	threats.target = false
+	check(c.shelter_relocation_status("a", source_id).same_site and c.shelter_relocation_status("a", "missing").destination_reason == "invalid_building", "current and invalid destinations distinguished")
+	check(c.start_sleep("scout"), "distant camper can rest during base transfer")
+	var sleep_target: float = scout.sleep_target
+	c.shelter.stash.food = 1
+	check(not c.abandon_shelter("a") and c.shelter_relocation_status("a", target_id).source_storage.abandon_reason == "stash_not_empty", "relocation report preserves stock guard")
+	a.session.withdraw_item("food")
+	check(c.abandon_shelter("a") and scout.sleeping and scout.sleep_target == sleep_target, "abandonment does not interrupt remote camping")
+	check(c.shelter_relocation_status("b", target_id).can_activate_now and c.activate_shelter("b", target_id), "prepared destination becomes available after old site is abandoned")
+	check(c.shelter.building == target_id and c.shelter.storage_level == 0 and c.site_storage_levels[source_id] == 1 and a.session.inventory.food == 1 and a.session.inventory.bed == 1, "new site inherits neither old capacity nor stock while old investment survives")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter.building == target_id and restored.site_storage_levels[source_id] == 1 and restored.players.scout.sleeping, "relocation and independent camping persist in checkpoint")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
