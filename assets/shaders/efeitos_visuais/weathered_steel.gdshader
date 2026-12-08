@@ -85,4 +85,3 @@ void fragment() {
 	grad /= max(1.0,length(grad)/0.65);
 	NORMAL = normalize(n-grad);
 }
-

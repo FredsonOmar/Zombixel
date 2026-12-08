@@ -114,4 +114,3 @@ func distance(a: Image,b: Image) -> float:
 			total += absf(c.r-d.r)+absf(c.g-d.g)+absf(c.b-d.b)
 			count += 3
 	return total/count
-
