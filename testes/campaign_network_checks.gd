@@ -75,6 +75,7 @@ func run() -> void:
 	await snapshot_backpressure_checks()
 	await input_stream_checks()
 	await connection_quality_checks()
+	await automatic_reconnect_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -333,6 +334,124 @@ func connection_quality_checks() -> void:
 		check(not host.peers.has(id) and host.get_connection_quality(id).is_empty() and not host._snapshot_next_send.has(id) and not host._quality.has(id), "disconnect clears quality and pacing state")
 	client.queue_free()
 	host.queue_free()
+	await process_frame
+
+func automatic_reconnect_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var client = script.new()
+	root.add_child(host)
+	root.add_child(client)
+	if not client.has_method("is_reconnecting"):
+		check(false, "automatic reconnect API exists")
+		host.queue_free()
+		client.queue_free()
+		await process_frame
+		return
+	check(not client.auto_reconnect, "automatic retry remains opt-in until scene integration")
+	client.auto_reconnect = true
+	var attempts: Array = []
+	var resumed: Array = []
+	var identities: Array = []
+	var closed: Array = []
+	var states: Array = []
+	client.reconnecting.connect(func(attempt, delay): attempts.append([attempt, delay]))
+	client.reconnected.connect(func(identity): resumed.append(identity))
+	client.identity_ready.connect(func(identity): identities.append(identity))
+	client.session_closed.connect(func(reason): closed.append(reason))
+	client.snapshot_received.connect(func(state): states.append(state))
+	var port := 35000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "resume-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "resume-fixture") == OK, "automatic reconnect fixture opens real ENet peers")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "automatic reconnect fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var credentials: Dictionary = client.get_local_credentials()
+		var registry: Dictionary = host.export_identity_registry()
+		var id: int = client._enet.get_unique_id()
+		host.send_snapshot(id, {"revision": 9})
+		deadline = Time.get_ticks_msec() + 1000
+		while states.is_empty() and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 1, "initial private state received")
+		var source = client._api
+		client._transport_lost(source, "fixture interrupted link")
+		check(client.is_reconnecting() and not client.active and attempts == [[1, 500]] and closed.is_empty(), "interruption schedules bounded retry instead of terminal closure")
+		check(client.submit({"op": "reload"}) == ERR_UNAVAILABLE, "actions during interruption are rejected rather than replayed")
+		deadline = Time.get_ticks_msec() + 3000
+		while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(client.active and not client.is_reconnecting() and resumed == [credentials.identity] and identities.size() == 1 and closed.is_empty(), "automatic retry resumes without recreating local identity")
+		check(client.get_local_credentials() == credentials and host.export_identity_registry() == registry, "automatic retry preserves credentials and persistent slot")
+		if client.active and host.peers.size() == 2:
+			id = client._enet.get_unique_id()
+			host.send_snapshot(id, {"revision": 10})
+			deadline = Time.get_ticks_msec() + 1000
+			while states.size() < 2 and Time.get_ticks_msec() < deadline:
+				await process_frame
+			check(states.size() == 2 and states.back().revision == 10, "fresh private snapshot arrives after recovery")
+			client._transport_lost(source, "obsolete transport event")
+			check(client.active and not client.is_reconnecting(), "old transport cannot interrupt resumed session")
+			client._transport_lost(client._api, "second interruption")
+			client.close_session()
+			check(not client.is_reconnecting() and not client.active and closed.size() == 1, "explicit leave cancels retry during backoff")
+			client._process(0.0)
+			check(client._api == null, "cancelled retry cannot reopen transport")
+			deadline = Time.get_ticks_msec() + 1500
+			while host.peers.size() != 1 and Time.get_ticks_msec() < deadline:
+				await process_frame
+			check(client.join("127.0.0.1", port, "resume-fixture", credentials.identity) == OK, "manual rejoin remains available after cancellation")
+			deadline = Time.get_ticks_msec() + 2500
+			while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+				await process_frame
+			if client.active and host.peers.size() == 2:
+				host.close_session()
+				deadline = Time.get_ticks_msec() + 1500
+				while client.active and Time.get_ticks_msec() < deadline:
+					await process_frame
+				check(not client.active and not client.is_reconnecting() and closed.size() == 2, "explicit host closure never starts automatic retry")
+			else:
+				check(false, "manual rejoin completes before host closure")
+	host.queue_free()
+	client.queue_free()
+	await process_frame
+	await _check_retry_limits(script)
+
+func _check_retry_limits(script) -> void:
+	var transport = script.new()
+	root.add_child(transport)
+	transport.auto_reconnect = true
+	var attempts: Array = []
+	var closed: Array = []
+	transport.reconnecting.connect(func(attempt, delay): attempts.append([attempt, delay]))
+	transport.session_closed.connect(func(reason): closed.append(reason))
+	for i in range(5):
+		transport._schedule_retry("fixture unavailable")
+	check(attempts == [[1, 500], [2, 1000], [3, 2000], [4, 4000]], "retry backoff is capped at four attempts")
+	check(not transport.is_reconnecting() and closed.size() == 1 and closed[0].contains("exhausted"), "exhaustion emits one terminal closure")
+	transport._schedule_retry("fixture changed credentials")
+	transport._resume_identity = "a".repeat(32)
+	transport._process(0.0)
+	check(not transport.is_reconnecting() and closed.size() == 2, "changed credentials cancel pending retry")
+	# Exercise the actual acceptance parser with a changed host identity.
+	var identity := "b".repeat(32)
+	transport.local_identity = identity
+	transport.reconnect_token = "c".repeat(64)
+	transport._resume_identity = identity
+	transport._resume_token_hash = transport.reconnect_token.sha256_text()
+	transport._resume_host = "d".repeat(32)
+	transport._resume_address = "127.0.0.1"
+	transport._resume_port = 35999
+	transport._schedule_retry("fixture changed host")
+	var started: bool = transport._start_join("127.0.0.1", 35999) == OK
+	check(started, "changed authority fixture starts transport")
+	if started:
+		transport._authenticate(1, JSON.stringify({"version": transport.PROTOCOL, "type": "accepted", "identity": identity, "token": "", "host_identity": "e".repeat(32)}).to_utf8_buffer())
+		await process_frame
+		await process_frame
+		check(not transport.active and not transport.is_reconnecting() and closed.size() == 3 and closed.back().contains("authority changed"), "different host identity aborts automatic acceptance")
+	transport.queue_free()
 	await process_frame
 
 func voice_checks() -> void:

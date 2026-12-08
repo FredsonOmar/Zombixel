@@ -31,6 +31,8 @@ signal voice_playback(peer_id: int, pcm: PackedByteArray, radio: bool)
 signal error_occurred(reason: String)
 signal identity_ready(identity: String)
 signal credentials_changed
+signal reconnecting(attempt: int, delay_ms: int)
+signal reconnected(identity: String)
 
 const Identity = preload("res://codigo/sistema/campaign_identity.gd")
 const MAX_PLAYERS := 8
@@ -49,6 +51,7 @@ const SNAPSHOT_SLOW_MS := 250
 const SNAPSHOT_POOR_MS := 500
 const SNAPSHOT_STALL_MS := 1500
 const QUALITY_RECOVERY_SAMPLES := 3
+const RECONNECT_DELAYS_MS := [500, 1000, 2000, 4000]
 
 var is_host := false
 var active := false
@@ -56,6 +59,16 @@ var local_identity := ""
 var reconnect_token := ""
 var peers: Dictionary = {}
 var last_error := ""
+# Opt in only once the scene handles reconnecting/reconnected lifecycle signals.
+var auto_reconnect := false
+var _resume_address := ""
+var _resume_port := 0
+var _resume_host := ""
+var _resume_identity := ""
+var _resume_token_hash := ""
+var _retrying := false
+var _retry_attempt := 0
+var _retry_at := 0
 var _api: SceneMultiplayer
 var _enet: ENetMultiplayerPeer
 var _code := ""
@@ -96,6 +109,7 @@ func host(port: int = 27970, code: String = "", bind_address: String = "*") -> E
 		return _fail(ERR_INVALID_PARAMETER, "Invalid host address, port or code")
 	if not local_identity.is_empty() and (not _hex(local_identity, 32) or _registry.has(local_identity)):
 		return _fail(ERR_INVALID_DATA, "Host identity must be valid and excluded from guest registry")
+	_clear_reconnect()
 	_code = code if not code.is_empty() else _random(12)
 	_port = port
 	_prepare(true)
@@ -121,8 +135,14 @@ func join(address: String, port: int, code: String, identity: String = "") -> Er
 		return _fail(ERR_INVALID_PARAMETER, "An IP address, port and access code are required")
 	if not identity.is_empty() and (not _hex(identity, 32) or not _hex(reconnect_token, 64)):
 		return _fail(ERR_UNAUTHORIZED, "Saved survivor requires its own reconnect token")
+	_clear_reconnect()
+	_resume_address = address
+	_resume_port = port
 	local_identity = identity
 	_code = code
+	return _start_join(address, port)
+
+func _start_join(address: String, port: int) -> Error:
 	_prepare(false)
 	var result := _enet.create_client(address, port, 4)
 	if result != OK:
@@ -153,7 +173,14 @@ func _prepare(server: bool) -> void:
 	# Explicitly polled private API; no global SceneTree multiplayer replacement.
 
 func _process(_delta: float) -> void:
+	if _retrying and (not auto_reconnect or local_identity != _resume_identity or reconnect_token.sha256_text() != _resume_token_hash):
+		_end("Automatic reconnection cancelled")
+		return
 	if _api == null:
+		if _retrying and Time.get_ticks_msec() >= _retry_at:
+			var result := _start_join(_resume_address, _resume_port)
+			if result != OK and _retrying:
+				_schedule_retry("Cannot reconnect")
 		return
 	var polled_api := _api
 	if _closing and Time.get_ticks_msec() >= _close_deadline:
@@ -165,11 +192,11 @@ func _process(_delta: float) -> void:
 		return
 	if result != OK:
 		_fail(result, "ENet polling failed")
-		_end_if_current(polled_api, "Network polling failed")
+		_transport_lost(polled_api, "Network polling failed")
 		return
 	if _joining and Time.get_ticks_msec() >= _deadline:
 		_fail(ERR_TIMEOUT, "Connection/authentication timed out or session full")
-		_end_if_current(polled_api, "Connection timed out")
+		_transport_lost(polled_api, "Connection timed out")
 		return
 	if is_host and active and not _closing:
 		_flush_inputs(Time.get_ticks_msec())
@@ -259,6 +286,9 @@ func _authenticate(id: int, bytes: PackedByteArray) -> void:
 			if not _hex(identity, 32) or not _hex(host_identity, 32) or (local_identity != "" and local_identity != identity) or (token != "" and not _hex(token, 64)) or (local_identity == "" and token == ""):
 				_reject(id, "Invalid host acceptance")
 				return
+			if _retrying and (host_identity != _resume_host or token != ""):
+				call_deferred("_end_if_current", _api, "Reconnect authority changed")
+				return
 			local_identity = identity
 			if token != "":
 				reconnect_token = token
@@ -313,9 +343,24 @@ func _connected(id: int) -> void:
 		active = true
 		_joining = false
 		peers[_enet.get_unique_id()] = local_identity
-		identity_ready.emit(local_identity)
-		credentials_changed.emit()
-		peer_joined.emit(id, str(peers.get(id, "")))
+		_resume_host = str(peers.get(1, ""))
+		_resume_identity = local_identity
+		_resume_token_hash = reconnect_token.sha256_text()
+		var source := _api
+		var resumed := _retrying
+		_retrying = false
+		_retry_attempt = 0
+		_retry_at = 0
+		if resumed:
+			# Preserve the scene's existing local replica until the next full state.
+			reconnected.emit(local_identity)
+		else:
+			identity_ready.emit(local_identity)
+			if source != _api or not active:
+				return
+			credentials_changed.emit()
+		if source == _api and active:
+			peer_joined.emit(id, str(peers.get(id, "")))
 
 func _disconnected(id: int) -> void:
 	var identity: String = peers.get(id, "")
@@ -340,10 +385,10 @@ func _disconnected(id: int) -> void:
 func _connection_failed() -> void:
 	var source := _api
 	_fail(ERR_CANT_CONNECT, "ENet connection failed")
-	call_deferred("_end_if_current", source, "Connection failed")
+	call_deferred("_transport_lost", source, "Connection failed")
 
 func _server_left() -> void:
-	call_deferred("_end_if_current", _api, "Host disconnected; no migration")
+	call_deferred("_transport_lost", _api, "Host disconnected; no migration")
 
 func _publish_roster() -> void:
 	for id in peers:
@@ -703,6 +748,9 @@ func import_identity_registry(registry: Dictionary) -> Error:
 	return OK
 
 func close_session() -> void:
+	if _retrying:
+		_end("Left session")
+		return
 	if _enet == null or _closing:
 		return
 	_closing = true
@@ -724,9 +772,42 @@ func _end_if_current(source: SceneMultiplayer, reason: String) -> void:
 	if source != null and source == _api:
 		_end(reason)
 
-func _end(reason: String) -> void:
-	if _enet == null:
+func _transport_lost(source: SceneMultiplayer, reason: String) -> void:
+	if source == null or source != _api:
 		return
+	if not is_host and not _closing and auto_reconnect and (active or _retrying) and _hex(local_identity, 32) and _hex(reconnect_token, 64) and _hex(_resume_host, 32) and local_identity == _resume_identity and reconnect_token.sha256_text() == _resume_token_hash and not _resume_address.is_empty():
+		_teardown()
+		_schedule_retry(reason)
+	else:
+		_end(reason)
+
+func _schedule_retry(reason: String) -> void:
+	_retrying = true
+	if not auto_reconnect or _retry_attempt >= RECONNECT_DELAYS_MS.size():
+		_end(reason + "; reconnection exhausted")
+		return
+	var delay: int = RECONNECT_DELAYS_MS[_retry_attempt]
+	_retry_attempt += 1
+	_retry_at = Time.get_ticks_msec() + delay
+	reconnecting.emit(_retry_attempt, delay)
+
+func is_reconnecting() -> bool:
+	return _retrying
+
+func _clear_reconnect() -> void:
+	_retrying = false
+	_retry_attempt = 0
+	_retry_at = 0
+	_resume_address = ""
+	_resume_port = 0
+	_resume_host = ""
+	_resume_identity = ""
+	_resume_token_hash = ""
+
+func _end(reason: String) -> void:
+	if _enet == null and not _retrying:
+		return
+	_clear_reconnect()
 	_teardown()
 	session_closed.emit(reason)
 
@@ -758,6 +839,7 @@ func _teardown() -> void:
 	_input_aims.clear()
 
 func _exit_tree() -> void:
+	_clear_reconnect()
 	if _enet != null:
 		_teardown()
 
