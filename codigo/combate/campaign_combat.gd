@@ -22,6 +22,7 @@ var counter_target: CharacterBody3D
 var swing_target: CharacterBody3D
 var dodge_elapsed: float = 0.0
 var dodge_feedback_shown: bool = false
+var dodge_counter_granted: bool = false
 var action_target: CharacterBody3D
 var action_remaining: float = 0.0
 var struggle_presses: int = 0
@@ -286,6 +287,8 @@ func reset() -> void:
 	charge_elapsed = 0.0
 	charge_light_refund = 0.0
 	dodge_elapsed = 0.0
+	dodge_feedback_shown = false
+	dodge_counter_granted = false
 	counter_target = null
 	swing_target = null
 	action_target = null
@@ -764,6 +767,7 @@ func dodge() -> void:
 	_clear_feedback()
 	dodge_elapsed = 0.0
 	dodge_feedback_shown = false
+	dodge_counter_granted = false
 	dodge_remaining = 0.28
 	var moving: Vector3 = Vector3(world.player.velocity.x, 0.0, world.player.velocity.z)
 	dodge_direction = moving.normalized() if moving.length() > 0.1 else -world.player.aim_direction
@@ -775,10 +779,12 @@ func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
 		return false
 	if dodge_remaining <= 0.0:
 		return false
-	if dodge_elapsed <= 0.14 and world.session.has_skill("combat_counter") and is_instance_valid(enemy) and enemy.active and enemy in world.enemies:
-		# The first avoided attacker owns this window; a crowd cannot extend it.
-		if counter_remaining <= 0.0:
-			counter_remaining = 0.85
+	var window: float = world.session.counter_window_duration() if world.session.has_method("counter_window_duration") else (0.7 if world.session.has_skill("combat_counter") else 0.0)
+	if dodge_elapsed <= 0.14 and window > 0.0 and is_instance_valid(enemy) and enemy.active and enemy in world.enemies:
+		# Even if the first attacker disappears, this dodge cannot grant another window.
+		if counter_remaining <= 0.0 and not dodge_counter_granted:
+			dodge_counter_granted = true
+			counter_remaining = window
 			counter_target = enemy
 			_confirm_dodge(true)
 			world._show_notice("Esquiva perfeita • [Espaço] Contra-atacar")

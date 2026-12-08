@@ -1612,7 +1612,43 @@ func defense_window_checks() -> void:
 	game.combat.dodge()
 	check(not game.combat.receive_attack(second, 12) and game.combat.dodge_remaining == 0.0, "replica cannot create dodge protection")
 	game.authoritative = true
+	counter_skill_checks(first, second)
 	execution_outcome_checks()
+
+func counter_skill_checks(first: CharacterBody3D, second: CharacterBody3D) -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.session.skills = {"combat_counter": true}
+	game.player.aim_direction = Vector3.BACK
+	game.combat.reset()
+	game.combat.dodge()
+	check(game.combat.receive_attack(second, 12) and is_equal_approx(game.combat.counter_remaining, game.session.counter_window_duration()), "counter uses actual session skill duration")
+	game.paused = true
+	game.combat.tick(0.2)
+	check(is_equal_approx(game.combat.counter_remaining, game.session.counter_window_duration()), "paused simulation preserves skill window")
+	game.paused = false
+	game.combat.tick(0.31)
+	check(game.combat.counter_target == second and is_equal_approx(game.combat.counter_remaining, 0.39), "counter window counts down from session value through dodge recovery")
+	game.combat.tick(0.40)
+	check(game.combat.counter_remaining == 0.0 and game.combat.counter_target == null, "counter expires at session duration rather than old hardcoded duration")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.dodge()
+	game.combat.receive_attack(second, 12)
+	game.enemies.erase(second)
+	game.enemies.append(first)
+	game.combat.tick(0.05)
+	check(game.combat.counter_remaining == 0.0 and game.combat.counter_target == null, "removed original attacker closes window during perfect dodge")
+	check(game.combat.receive_attack(first, 12) and game.combat.counter_remaining == 0.0 and game.combat.counter_target == null, "same dodge cannot grant second counter after original attacker disappears")
+	game.combat.tick(0.3)
+	game.combat.dodge()
+	check(game.combat.receive_attack(first, 12) and game.combat.counter_target == first and is_equal_approx(game.combat.counter_remaining, game.session.counter_window_duration()), "new dodge grants a fresh skill window")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills = {}
+	game.combat.dodge()
+	check(game.combat.receive_attack(first, 12) and game.combat.counter_remaining == 0.0 and sound_is("dodge_evade"), "real session without skill avoids damage without granting counter")
+	game.enemies.append(second)
+	game.combat.reset()
 
 func execution_outcome_checks() -> void:
 	for old in game.enemies:
