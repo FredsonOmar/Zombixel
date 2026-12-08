@@ -28,6 +28,7 @@ func _run() -> void:
 	check(not game._prepare_new_campaign(), "active campaign cannot enter the terminal restart path")
 	check(game.save_campaign(PATH) == OK, "complete authority checkpoint initial creation succeeds")
 	check(FileAccess.file_exists(PATH + game.CHECKPOINT_BACKUP_SUFFIX) and FileAccess.get_file_as_string(PATH) == FileAccess.get_file_as_string(PATH + game.CHECKPOINT_BACKUP_SUFFIX), "first generation creates an exact self-contained recovery copy")
+	check(not FileAccess.file_exists(PATH + game.CHECKPOINT_PENDING_SUFFIX), "successful publication removes transaction intent")
 	var document: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(PATH))
 	check(document.get("model") == "campaign_checkpoint" and document.get("version") == 2 and document.get("campaign") is Dictionary and document.get("authority") is Dictionary and document.get("allies") is Dictionary and not FileAccess.file_exists(PATH + ".host.json"), "one versioned checkpoint contains campaign, allies and private authority in the same atomic generation")
 	if document.get("authority") is Dictionary:
@@ -41,6 +42,7 @@ func _run() -> void:
 		DirAccess.remove_absolute(backup)
 		DirAccess.make_dir_absolute(backup)
 		check(game.save_campaign(PATH) != OK and FileAccess.get_file_as_string(PATH) == previous, "blocked recovery target aborts publication without altering the primary checkpoint")
+		check(not game._read_checkpoint_intent(PATH).is_empty(), "interrupted mirror publication leaves a recoverable intent")
 		DirAccess.remove_absolute(backup)
 		game._write_checkpoint(backup, previous)
 		check(game.save_campaign(PATH.get_base_dir()) != OK and FileAccess.get_file_as_string(PATH) == previous, "actual directory write failure preserves previous complete checkpoint bytes")
@@ -77,7 +79,7 @@ func _run() -> void:
 	await _disconnect_lifecycle()
 	await _permanent_load_guard()
 	for archive: String in game._checkpoint_history_paths(PATH): DirAccess.remove_absolute(archive)
-	for path: String in [PATH, PATH + ".host.json", PATH + game.CHECKPOINT_BACKUP_SUFFIX]:
+	for path: String in [PATH, PATH + ".host.json", PATH + game.CHECKPOINT_BACKUP_SUFFIX, PATH + game.CHECKPOINT_PENDING_SUFFIX]:
 		if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
 	game.free()
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
@@ -122,6 +124,7 @@ func _startup_resume_lifecycle() -> void:
 	game._write_checkpoint(path, "{broken")
 	fresh._resume_startup_campaign()
 	check(fresh._startup_choice_pending and fresh.simulation_paused() and fresh.local_identity == fresh_identity, "failed startup resume keeps choice pending and fresh world frozen")
+	check(fresh._startup_resume_path == path + game.CHECKPOINT_BACKUP_SUFFIX and fresh.resume_dialog.ok_button_text == "Tentar outra cópia", "corrupted primary offers mirror only after another explicit confirmation")
 	game._write_checkpoint(path, original)
 	await process_frame
 	fresh.resume_dialog.hide()
@@ -130,8 +133,32 @@ func _startup_resume_lifecycle() -> void:
 	check(FileAccess.get_file_as_string(path) == original, "declining resume preserves previous save bytes")
 	fresh.automatic_persistence = false
 	fresh.free()
+	# Emulate loss of power after mirror publication but before the primary.
+	game.session.inventory.ammo = 4
+	check(game.save_campaign(path) == OK, "interrupted generation fixture encodes a newer valid campaign")
+	var newer: String = FileAccess.get_file_as_string(path)
+	game.session.inventory.ammo = original_ammo
+	var intent: Dictionary = {"version": 1, "bytes": newer.to_utf8_buffer().size(), "sha256": newer.sha256_text()}
+	game._write_checkpoint(path + game.CHECKPOINT_PENDING_SUFFIX, JSON.stringify(intent))
+	game._write_checkpoint(path, original)
+	check(game._startup_checkpoint_candidates(path)[0] == path + game.CHECKPOINT_BACKUP_SUFFIX, "matching intent promotes the newer mirror over the older primary")
+	var recovering = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	recovering.resume_directory = directory
+	recovering.credentials_path = directory.path_join("credentials.json")
+	recovering.seed_override = 812
+	root.add_child(recovering)
+	recovering.set_physics_process(false)
+	check(recovering._startup_choice_pending and recovering.resume_dialog.ok_button_text == "Recuperar", "interrupted publication is offered explicitly during startup")
+	recovering.resume_dialog.hide()
+	recovering._resume_startup_campaign()
+	check(not recovering._startup_choice_pending and recovering.session.inventory.ammo == 4 and recovering.checkpoint_path != path, "confirmed interrupted generation restores newest mirrored progress into a new target")
+	check(FileAccess.get_file_as_string(path) == original and FileAccess.get_file_as_string(path + game.CHECKPOINT_BACKUP_SUFFIX) == newer, "recovery preserves both source generations")
+	recovering.automatic_persistence = false
+	recovering.free()
+	DirAccess.remove_absolute(path)
+	check(game._latest_campaign_path(directory) == path and game._startup_checkpoint_candidates(path)[0] == path + game.CHECKPOINT_BACKUP_SUFFIX, "startup still discovers an orphan mirror when the primary is missing")
 	for archive: String in game._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
-	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX, other]:
+	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX, path + game.CHECKPOINT_PENDING_SUFFIX, other]:
 		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
 	check(game._latest_campaign_path(directory).is_empty(), "empty startup directory offers no saved campaign")
 	DirAccess.remove_absolute(directory)

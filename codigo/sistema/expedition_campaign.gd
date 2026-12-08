@@ -3,6 +3,7 @@ const CampaignSnapshotCodec = preload("res://codigo/sistema/campaign_snapshot_co
 const CampaignReplication = preload("res://codigo/sistema/campaign_replication.gd")
 const CampaignIdentity = preload("res://codigo/sistema/campaign_identity.gd")
 const CHECKPOINT_BACKUP_SUFFIX := ".backup.json"
+const CHECKPOINT_PENDING_SUFFIX := ".pending.json"
 const CHECKPOINT_MAX_BYTES := 33554432
 const CHECKPOINT_HISTORY_MARKER := ".history-"
 const CHECKPOINT_HISTORY_LIMIT := 3
@@ -63,6 +64,7 @@ var load_dialog: FileDialog
 var resume_dialog: ConfirmationDialog
 var resume_directory: String = "user://"
 var _startup_resume_path: String = ""
+var _startup_recovery_queue: Array[String] = []
 var _startup_choice_pending: bool = false
 var _close_checkpoint_saved: bool = false
 var _autosave_remaining: float = AUTOSAVE_INTERVAL
@@ -135,7 +137,7 @@ func _ready() -> void:
 	load_dialog = FileDialog.new()
 	load_dialog.access = FileDialog.ACCESS_USERDATA
 	load_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	load_dialog.filters = PackedStringArray(["*.json ; Campanha salva"])
+	load_dialog.filters = PackedStringArray(["*_v3.json, *.backup.json, *.history-*.json ; Campanhas e recuperação", "*.json ; Outros checkpoints compatíveis"])
 	load_dialog.title = "Carregar campanha — saves anteriores são preservados"
 	load_dialog.file_selected.connect(_load_selected)
 	hud.add_child(load_dialog)
@@ -1631,31 +1633,86 @@ func _session_closed(reason: String) -> void:
 	_close_checkpoint_saved = false
 	_show_notice(reason + " • sessão encerrada, sem migração." + (" Falha ao salvar: " + error_string(save_error) if save_error != OK else ""))
 
-## Discover only primary campaign filenames, including legacy timestamp-only
-## saves. Do not parse every large checkpoint or select backup/history files.
+## Discover a logical primary even when an interruption left only its mirror
+## or historical generations. Never mistake a journal for a playable save.
 func _latest_campaign_path(directory_path: String) -> String:
 	var directory := DirAccess.open(directory_path)
 	if directory == null: return ""
 	var latest := ""
 	var newest: int = -1
 	for name_: String in directory.get_files():
-		if not name_.begins_with("campaign_") or not name_.ends_with("_v3.json"): continue
-		if _is_checkpoint_recovery(name_): continue
-		var path: String = directory_path.path_join(name_)
-		var modified: int = FileAccess.get_modified_time(path)
+		var primary: String = _checkpoint_primary_name(name_)
+		if not primary.begins_with("campaign_") or not primary.ends_with("_v3.json"): continue
+		var path: String = directory_path.path_join(primary)
+		var modified: int = FileAccess.get_modified_time(directory_path.path_join(name_))
 		if modified > newest or (modified == newest and path > latest):
 			latest = path
 			newest = modified
 	return latest
 
+func _checkpoint_primary_name(name_: String) -> String:
+	if _is_checkpoint_backup(name_): return name_.trim_suffix(CHECKPOINT_BACKUP_SUFFIX)
+	if _is_checkpoint_history(name_): return name_.left(name_.rfind(CHECKPOINT_HISTORY_MARKER))
+	return name_
+
+func _checkpoint_matches_intent(path: String, intent: Dictionary) -> bool:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null: return false
+	var matches_size: bool = file.get_length() == int(intent.bytes)
+	file.close()
+	return matches_size and FileAccess.get_sha256(path) == intent.sha256
+
+## The intent only identifies the attempted generation; it cannot authorize
+## loading. The ordinary detached campaign validation still applies.
+func _read_checkpoint_intent(path: String) -> Dictionary:
+	var file := FileAccess.open(path + CHECKPOINT_PENDING_SUFFIX, FileAccess.READ)
+	if file == null: return {}
+	if file.get_length() > 1024:
+		file.close()
+		return {}
+	var json := JSON.new()
+	var parse_error: Error = json.parse(file.get_as_text())
+	file.close()
+	if parse_error != OK: return {}
+	var parsed = json.data
+	if not parsed is Dictionary or parsed.size() != 3 or parsed.get("version") != 1: return {}
+	var bytes = parsed.get("bytes")
+	if not (bytes is int or bytes is float) or bytes <= 0 or bytes > CHECKPOINT_MAX_BYTES or floor(float(bytes)) != float(bytes): return {}
+	var digest = parsed.get("sha256")
+	if not digest is String or digest.length() != 64: return {}
+	for digit: String in digest:
+		if not "0123456789abcdef".contains(digit): return {}
+	return parsed
+
+func _startup_checkpoint_candidates(primary: String) -> Array[String]:
+	var candidates: Array[String] = []
+	var backup: String = primary + CHECKPOINT_BACKUP_SUFFIX
+	var intent: Dictionary = _read_checkpoint_intent(primary)
+	# A verified mirror of an interrupted newer generation takes precedence
+	# over an older primary. Selection still requires explicit confirmation.
+	if not intent.is_empty() and not _checkpoint_matches_intent(primary, intent) and _checkpoint_matches_intent(backup, intent):
+		candidates.append(backup)
+	if FileAccess.file_exists(primary): candidates.append(primary)
+	if FileAccess.file_exists(backup) and not candidates.has(backup): candidates.append(backup)
+	var history: Array[String] = _checkpoint_history_paths(primary)
+	history.reverse()
+	candidates.append_array(history)
+	return candidates
+
 func _offer_startup_resume() -> void:
-	_startup_resume_path = _latest_campaign_path(resume_directory)
-	if _startup_resume_path.is_empty(): return
+	var primary: String = _latest_campaign_path(resume_directory)
+	if primary.is_empty(): return
+	_startup_recovery_queue = _startup_checkpoint_candidates(primary)
+	if _startup_recovery_queue.is_empty(): return
+	_startup_resume_path = _startup_recovery_queue.pop_front()
 	_startup_choice_pending = true
 	resume_dialog = ConfirmationDialog.new()
 	resume_dialog.title = "Continuar campanha"
 	resume_dialog.dialog_text = "Existe uma campanha salva neste dispositivo.\nDeseja retomar o último checkpoint ou iniciar outra campanha?\nOs saves anteriores serão preservados."
 	resume_dialog.ok_button_text = "Continuar"
+	if _is_checkpoint_recovery(_startup_resume_path):
+		resume_dialog.dialog_text = "O checkpoint principal está ausente ou uma gravação pode ter sido interrompida.\nDeseja recuperar uma cópia disponível? Os arquivos originais serão preservados."
+		resume_dialog.ok_button_text = "Recuperar"
 	resume_dialog.cancel_button_text = "Nova campanha"
 	resume_dialog.confirmed.connect(_resume_startup_campaign)
 	resume_dialog.canceled.connect(_decline_startup_resume)
@@ -1668,16 +1725,25 @@ func _resume_startup_campaign() -> void:
 	_startup_choice_pending = false
 	_startup_resume_path = ""
 	var error: Error = _load_selected(path)
-	if error != OK:
-		_startup_resume_path = path
-		_startup_choice_pending = true
+	if error == OK:
+		_startup_recovery_queue.clear()
+		return
+	_startup_resume_path = path
+	_startup_choice_pending = true
+	if error in [ERR_PARSE_ERROR, ERR_INVALID_DATA, ERR_FILE_NOT_FOUND, ERR_FILE_CANT_OPEN, ERR_CANT_OPEN] and not _startup_recovery_queue.is_empty():
+		_startup_resume_path = _startup_recovery_queue.pop_front()
+		resume_dialog.dialog_text = "Não foi possível retomar a cópia anterior: " + error_string(error) + ".\nDeseja tentar a próxima cópia disponível? Ela pode conter progresso anterior."
+		resume_dialog.ok_button_text = "Tentar outra cópia"
+	else:
 		resume_dialog.dialog_text = "Não foi possível retomar: " + error_string(error) + ".\nTente novamente ou escolha Nova campanha.\nOs arquivos anteriores permanecem disponíveis em F9."
-		resume_dialog.popup_centered.call_deferred(Vector2i(465, 180))
+		resume_dialog.ok_button_text = "Tentar novamente"
+	resume_dialog.popup_centered.call_deferred(Vector2i(465, 180))
 
 func _decline_startup_resume() -> void:
 	if not _startup_choice_pending: return
 	_startup_choice_pending = false
 	_startup_resume_path = ""
+	_startup_recovery_queue.clear()
 	_show_notice("Nova campanha iniciada. Saves anteriores disponíveis em F9.")
 
 ## Independent runs must never share a target even if created in the same second.
@@ -1756,11 +1822,22 @@ func save_campaign(path: String) -> Error:
 ## If the primary write fails, the recovery copy still contains the attempted
 ## generation. The caller receives the failure; no automatic rollback occurs.
 func _write_checkpoint_pair(path: String, encoded: String) -> Error:
-	if path.is_empty() or _is_checkpoint_recovery(path): return ERR_INVALID_PARAMETER
-	if DirAccess.dir_exists_absolute(path) or encoded.to_utf8_buffer().size() > CHECKPOINT_MAX_BYTES: return ERR_FILE_CANT_WRITE
-	var error: Error = _write_checkpoint(path + CHECKPOINT_BACKUP_SUFFIX, encoded)
+	if path.is_empty() or _is_checkpoint_recovery(path) or path.ends_with(CHECKPOINT_PENDING_SUFFIX): return ERR_INVALID_PARAMETER
+	var bytes: int = encoded.to_utf8_buffer().size()
+	if DirAccess.dir_exists_absolute(path) or bytes > CHECKPOINT_MAX_BYTES: return ERR_FILE_CANT_WRITE
+	# Persist a small intent first. A crash between mirror and primary publication
+	# can then be recognized without guessing from filesystem timestamps.
+	var intent: Dictionary = {"version": 1, "bytes": bytes, "sha256": encoded.sha256_text()}
+	var pending: String = path + CHECKPOINT_PENDING_SUFFIX
+	var error: Error = _write_checkpoint(pending, JSON.stringify(intent))
 	if error != OK: return error
-	return _write_checkpoint(path, encoded)
+	error = _write_checkpoint(path + CHECKPOINT_BACKUP_SUFFIX, encoded)
+	if error != OK: return error
+	error = _write_checkpoint(path, encoded)
+	if error != OK: return error
+	var cleanup: Error = DirAccess.remove_absolute(pending)
+	if cleanup != OK: push_warning("Checkpoint published; pending intent cleanup failed: " + error_string(cleanup))
+	return OK
 
 func _is_checkpoint_backup(path: String) -> bool:
 	return path.to_lower().ends_with(CHECKPOINT_BACKUP_SUFFIX)
@@ -1918,7 +1995,7 @@ func load_campaign(path: String) -> Error:
 	if network.active or not authoritative: return ERR_UNAUTHORIZED
 	if campaign.ended or session.permadead: return ERR_UNAUTHORIZED
 	var candidate = load("res://codigo/sistema/campaign_state.gd").new()
-	if path.is_empty(): return ERR_INVALID_PARAMETER
+	if path.is_empty() or path.ends_with(CHECKPOINT_PENDING_SUFFIX): return ERR_INVALID_PARAMETER
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null: return FileAccess.get_open_error()
 	if file.get_length() > CHECKPOINT_MAX_BYTES:
