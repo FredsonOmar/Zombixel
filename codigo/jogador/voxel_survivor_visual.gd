@@ -14,6 +14,7 @@ var shoulders: Array[Node3D] = []
 var forearms: Array[Node3D] = []
 var hands: Array[Node3D] = []
 var crowbar: Node3D
+var reload_visual: Node3D
 var backpack: Node3D
 var motion_initialized := false
 var last_actor_position := Vector3.ZERO
@@ -380,7 +381,19 @@ func _physics_process(delta: float) -> void:
 		reset_terrain_contact()
 	# The old sprite hid the separate rod while attacking. The articulated
 	# weapon must instead remain in the hand during a real equipped melee swing.
-	crowbar.visible = actor.active and actor.has_method("voxel_melee_equipped") and actor.voxel_melee_equipped()
+	var reloading := false
+	if actor.active and actor.has_method("voxel_context_action_pose"):
+		var action: Vector2 = actor.voxel_context_action_pose()
+		reloading = action.x==1.0
+	if reloading and not is_instance_valid(reload_visual):
+		# Generic voxel sidearm silhouette, attached only during reload.
+		reload_visual = _joint(hands[1],"ReloadSidearm",Vector3(0,-0.045,0.045))
+		_part(reload_visual,"SidearmSilhouette",[
+			_box(Vector3(0,-0.085,0.015),Vector3(0.052,0.19,0.052),Color("#505655")),
+			_box(Vector3(0,-0.025,-0.025),Vector3(0.058,0.065,0.10),Color("#343632"))])
+	if is_instance_valid(reload_visual):
+		reload_visual.visible = reloading
+	crowbar.visible = not reloading and actor.active and actor.has_method("voxel_melee_equipped") and actor.voxel_melee_equipped()
 
 func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bool = true) -> void:
 	var snap_pose := initial_pose
@@ -462,12 +475,22 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	if state=="attack" and alive and is_instance_valid(actor) and actor.has_method("voxel_melee_pose_kind"):
 		strike_kind = actor.voxel_melee_pose_kind()
 	var strike := strike_kind in ["charge","normal","heavy","counter"]
-	var upper_blend := maxf(blend,1.0-exp(-maxf(delta,0.0)*50.0)) if strike or dodge_load>0.0 or hurt_load>0.0 else blend
+	var action := Vector2.ZERO
+	if alive and state not in ["hurt","dodge"] and is_instance_valid(actor) and actor.has_method("voxel_context_action_pose"):
+		action = actor.voxel_context_action_pose()
+	var action_load := sin(PI*action.y) if action.x>0.0 else 0.0
+	var upper_blend := maxf(blend,1.0-exp(-maxf(delta,0.0)*50.0)) if strike or dodge_load>0.0 or hurt_load>0.0 or action.x>0.0 else blend
 	var strike_pose := Vector4.ZERO
 	if strike:
 		strike_pose = _survivor_melee_pose(strike_kind,phase)
 		lean = strike_pose.z
 		twist = strike_pose.w
+	if action.x==1.0:
+		lean += 0.10*action_load
+		twist = -0.18*action_load
+	elif action.x==2.0:
+		lean = 0.18+0.48*smoothstep(0.62,0.92,action.y)
+		twist = -0.28*(1.0-smoothstep(0.62,0.90,action.y))
 	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
 	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing-dodge_local.x*0.38*dodge_load)+inertial,upper_blend)
 	var head_yaw_compensation := 0.70 if moving else 0.40
@@ -479,6 +502,10 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		var gait := swing * side * stride_weight
 		var hip := gait * amplitude - (0.85 if crouched else 0.0)
 		var knee := maxf(0.0,-gait) * (0.95 if running else 0.60) + (1.55 if crouched else 0.05)
+		if action.x==2.0:
+			var bend := smoothstep(0.10,0.45,action.y)
+			hip -= 0.40*bend
+			knee += 0.82*bend
 		if dodge_load>0.0:
 			# Split the stance into a leading and trailing leg. For side steps,
 			# select the leg on the direction of travel; for sagittal steps,
@@ -526,7 +553,17 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 			if hurt_load>0.0:
 				arm = -0.68*hurt_load
 				elbow -= 0.52*hurt_load
-		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*0.12),upper_blend)
+		var arm_roll := side*0.12
+		if action.x==1.0:
+			var insert := smoothstep(0.20,0.48,action.y)*(1.0-smoothstep(0.62,0.88,action.y))
+			arm = -0.78 if i==1 else -0.55-0.38*insert
+			elbow = -0.94 if i==1 else -0.70-0.40*insert
+			arm_roll = -side*(0.34 if i==1 else 0.50*insert+0.12)
+		elif action.x==2.0:
+			var drop := smoothstep(0.66,0.94,action.y)
+			arm = lerpf(-2.05,-0.38,drop) if i==1 else -0.58
+			elbow = lerpf(-0.85,-0.16,drop) if i==1 else -0.52
+		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,arm_roll),upper_blend)
 		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,upper_blend)
 	pelvis.position.y = support_height + (0.008*absf(lift) if running else 0.0)
 	# A small upper-body shift follows the supporting leg; never moves the capsule.

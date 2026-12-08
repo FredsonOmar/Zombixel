@@ -174,6 +174,16 @@ func voxel_hurt_phase(fallback: float) -> float:
 		return clampf(1.0-stun_time/0.22,0.0,1.0)
 	return fallback
 
+func voxel_context_action_pose() -> Vector2:
+	# Presentation-only: x identifies action, y is normalized progress.
+	if home == null or home.player != self or not active or stun_time>0.0:
+		return Vector2.ZERO
+	if home.combat.reload_remaining>0.0:
+		return Vector2(1.0,clampf(1.0-home.combat.reload_remaining/maxf(home.session.reload_duration(),0.001),0.0,1.0))
+	if home.combat.mode=="finish" and home.combat.action_remaining>0.0:
+		return Vector2(2.0,clampf(1.0-home.combat.action_remaining/maxf(home.session.execution_duration(),0.001),0.0,1.0))
+	return Vector2.ZERO
+
 func voxel_melee_pose_kind() -> String:
 	# Only the survivor whose combat controller is represented by this rig.
 	if home == null or home.player != self:
