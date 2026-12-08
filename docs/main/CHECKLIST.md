@@ -139,3 +139,43 @@ as fórmulas teóricas da V2 em resultados medidos. Um resultado só
 pode ser classificado como equilíbrio aprovado depois de revisão
 humana dos trade-offs; invariantes funcionais como ausência de
 duplicação podem ser reprovados objetivamente.
+
+
+## Roteiro de revisão ambiental (TASK-024)
+
+**Estado: proposto; nenhuma captura ou sessão visual foi executada na V3.**
+Usar campanha normal em três sementes fixas, com revisão, versão de
+geração, modo gráfico e resolução identificados. Avaliar cinco regiões
+essenciais e pelo menos uma região opcional quando presente. Comparar
+dia e noite no mesmo local; não mudar a luz artificialmente sem
+identificar a fixture. Registrar locais por ID e posição interna na
+evidência técnica, sem revelar coordenadas desconhecidas no HUD.
+
+| ID | Observação | Critério de aceite proposto | Contrato automatizado relacionado |
+|---|---|---|---|
+| AMB-01 | Vista de aproximação de cada tipo de edifício | Função reconhecível sem legenda; entrada real distinguível | `building_architecture_checks.gd` |
+| AMB-02 | Entrada, circulação e saída de interior | Objetos e recortes não confundem caminho e colisão | `building_architecture_checks.gd`, `world_layout_checks.gd` |
+| AMB-03 | Mesmo local em dois horários | Atmosfera muda sem incoerência de sombras ou perda injustificada de leitura | `lighting_runtime_checks.gd` |
+| AMB-04 | Comparar duas sementes e repetir uma delas | Variação coerente entre sementes; identidade estática reprodutível | `world_layout_checks.gd` |
+| AMB-05 | Observar uma investigação sonora em cenário controlado | A pista causal percebida corresponde ao evento; não confundir ambiência com alerta | `campaign_noise_travel_checks.gd` |
+| AMB-06 | Chegar a um distrito desconhecido e consultar mapa antes/depois | Apresentação não antecipa conhecimento individual | `campaign_map_full_checks.gd` |
+| AMB-07 | Sair de um chunk e voltar ao mesmo edifício | Elementos estáticos preservam identidade; estado dinâmico não é contradito | `building_architecture_checks.gd`, `campaign_checkpoint_checks.gd` |
+| AMB-08 | Revisar uma composição de objetos em casa, comércio ou hospital | Função anterior e alteração plausível são inferíveis sem texto expositivo | Revisão humana; sem suíte estética equivalente |
+
+### Ficha de observação
+
+- Identificação: AMB-ID, revisão, semente, distrito, horário, câmera e
+  resolução; captura sem edição que oculte problemas.
+- Resposta espontânea do avaliador: que lugar parece ser, o que sugere
+  ter ocorrido, onde parece ser possível entrar e qual perigo percebeu.
+- Comparação com o estado real: acesso, colisão, ameaças, conhecimento
+  e elementos estáticos/dinâmicos; anotar sinais falsos.
+- Resultado funcional e resultado visual separados, com justificativa:
+  aprovado, reprovado, bloqueado ou não executado.
+- Encaminhar problemas reproduzíveis à frente responsável, com captura
+  e caminho do recurso quando conhecido. Não registrar propostas como
+  assets aprovados nem alterar manifesto ou geração nesta task.
+
+Não estabelecer nota visual mínima arbitrária. A prioridade inicial é
+detectar incoerências que prejudicam a decisão do jogador; avaliação de
+estilo e cânone permanece dependente do usuário.

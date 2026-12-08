@@ -239,3 +239,116 @@ Primeiro medir a base em campanhas normais; só depois propor alterações de
 taxas, quantidades, intervalos ou custos. Não usar uma única semente
 como evidência de equilíbrio global. Ver
 [roteiro de balanceamento](CHECKLIST.md#roteiro-de-balanceamento-task-024).
+
+
+## Identidade, ambientação e narrativa ambiental (TASK-024, rodada 3)
+
+Proposta de direção criativa para revisão humana, baseada na geografia
+e nos sistemas da revisão `5d41b19`. Não estabelece cânone novo nem
+pressupõe que as propostas de composição visual já foram implementadas.
+As frentes paralelas de arte, água, iluminação, áudio e IA conservam
+seus próprios escopos e critérios técnicos.
+
+### Identidade da experiência
+
+**Sobreviver em lugares reconhecíveis que perderam sua normalidade.**
+O cenário deve parecer ter sido habitado antes do colapso. O jogador
+não precisa conhecer previamente a história de cada distrito: entende
+sua antiga função pela arquitetura e pelo cotidiano interrompido.
+A tensão nasce da diferença entre um lugar aparentemente familiar e a
+incerteza de atravessá-lo agora.
+
+Quatro pilares propostos:
+
+- **Mundo plausível:** edifícios, caminhos, mobiliário, drenagem e vegetação
+  têm função e contexto; ruína não é uma decoração distribuída ao acaso.
+- **Ameaças legíveis:** a atmosfera pode ocultar informação, mas não deve
+  contradizer a geometria física nem transformar todo perigo em surpresa
+  sem pistas. Não revelar inimigos fora do conhecimento do jogador.
+- **Histórias inferidas:** objetos e sua disposição sugerem acontecimentos,
+  sem depender de textos expositivos ou afirmar fatos que o jogo não
+  confirma.
+- **Sobrevivência emergente:** escassez, relógio, infecção, ruído e rotas
+  de retorno produzem histórias diferentes sem exigir roteiro linear.
+
+Não definir nesta rodada data ou causa do colapso, antagonista,
+facções, cronologia oficial, identidade dos ocupantes anteriores ou
+destino final da humanidade. Esses temas precisam de escolha criativa
+posterior; não são lacunas a preencher com fatos inventados.
+
+### Gramática dos distritos
+
+Os valores abaixo são os metadados `danger` e `resources` registrados
+por `world_layout.gd`, não probabilidades medidas de morte ou garantias
+de encontrar suprimentos em cada recipiente. As composições narrativas
+são sugestões; não são uma lista de assets aprovados.
+
+| Região | Perigo nominal | Recursos de referência | Composição ambiental proposta |
+|---|---:|---|---|
+| Mata periférica | 1 | Água, sucata | Trilhas e sinais de manutenção humana entre vegetação natural; distinguir passagem de obstáculo |
+| Campos e sítios | 1 | Alimento, água | Cercas, áreas de cultivo e depósitos que indiquem atividade rural interrompida |
+| Vila residencial | 2 | Alimento, água | Quintais e objetos domésticos com arranjos distintos, preservando entradas e circulação |
+| Centro comercial | 3 | Alimento, água, sucata | Fachadas legíveis, estoque e áreas de atendimento que revelem a função anterior |
+| Hospital Santa Luz | 4 | Medicamento, cura | Separação visual entre circulação, atendimento e laboratório, sem denunciar a sala da cura |
+| Transporte (opcional) | 3 | Sucata, alimento | Fluxo de passageiros ou carga interrompido, rotas e acessos reconhecíveis |
+| Segurança (opcional) | 5 | Sucata, munição | Controle de acesso e organização de equipamentos, sem presumir facção ou evento específico |
+| Serviços públicos (opcional) | 2 | Medicamento, água, sucata | Áreas de atendimento e manutenção associadas às antigas funções municipais |
+| Rural (opcional) | 1 | Alimento, água; sucata na cooperativa | Infraestrutura agrícola vinculada ao terreno e à atividade local |
+| Rio, várzea, litoral e lago (opcionais) | 1–3 | Água | Margens e travessias coerentes com o relevo; presença de água não garante água potável |
+
+As cinco regiões essenciais existem em todas as sementes. As demais
+dependem da versão e da semente. Marcos como torre d'água, mercearia e
+passarela são referências espaciais possíveis nas versões que os
+incluem (v4, v5 e v6, respectivamente); não substituem o mapa físico
+nem devem aparecer como descoberta antes da observação exigida pelo jogo.
+
+### Como construir uma micro-história ambiental
+
+Cada composição candidata deve ter uma antiga função identificável,
+uma alteração plausível e uma consequência perceptível. Exemplo
+conceitual: em uma mercearia, disposição do caixa e das prateleiras
+estabelece a função; objetos deslocados sugerem interrupção; o jogador
+pode procurar outra saída ao notar acesso estreito. A composição não
+cria automaticamente bloqueio, loot, ruído, NPC ou evento de gameplay.
+
+| Camada | Informação ao jogador | Restrição |
+|---|---|---|
+| Silhueta e fachada | Tipo de edifício, acesso provável | Sem confundir entradas decorativas com utilizáveis |
+| Interior e objetos | Uso anterior, direção de circulação | Preservar colisões e passagem existentes; objetos narrativos não concedem itens sem regra |
+| Desgaste e vegetação | Exposição, manutenção interrompida, contexto | Variar com material e local; não aplicar a mesma sujeira a tudo |
+| Luz e som | Hora, exposição e pistas de presença | Separar atmosfera de sinais de gameplay; som decorativo não simula ameaça real por acidente |
+| Estado dinâmico | Ação recente observável: coleta, barricada ou passagem | Representar estado autorizado; não reconstruir uma história contraditória após streaming |
+
+### Exploração emergente e continuidade
+
+Em vez de garantir um acontecimento em cada saída, combinar objetivos
+do jogador com situações já sustentadas pelo runtime: uma rota pode
+ser interrompida por uma ameaça; um som audível pode provocar investigação;
+a perda de suprimentos pode levar à mudança de plano. O mapa mantém
+conhecimento pessoal e observações sujeitas a envelhecimento. Não
+converter essa informação em rastreador onisciente.
+
+Uma composição futura deverá distinguir:
+(1) cenário estático derivado da semente e versão;
+(2) estado dinâmico autoritativo já persistido;
+(3) efeito visual transitório sem consequência de gameplay.
+Se um detalhe mudar navegação, recursos, geometria ou o estado
+serializado, deve ser avaliado na frente responsável, considerando
+compatibilidade de geração e saves. A rodada documental não autoriza
+novo formato de persistência nem gerador de eventos.
+
+### Evidências existentes e próximos passos
+
+- [Geografia](../../codigo/mundo/world_layout.gd) (`_region`,
+  `_build_landmarks`, `region_at`) e [dados do mundo](../../dados/mundo/conteudo_mundo.gd).
+- [Integração de assets](ASSET_INTEGRATION.md) e
+  [manifesto](../../dados/mundo/landmark_manifest.json): distinção entre
+  proposta artística e asset registrado.
+- [Ruído e investigação](../../testes/campaign_noise_travel_checks.gd),
+  [arquitetura](../../testes/building_architecture_checks.gd),
+  [iluminação](../../testes/lighting_runtime_checks.gd) e
+  [conhecimento cartográfico](../../testes/campaign_map_full_checks.gd):
+  contratos funcionais existentes, não validação estética desta proposta.
+- [Roteiro de revisão ambiental](CHECKLIST.md#roteiro-de-revisão-ambiental-task-024):
+  selecionar locais existentes, capturar vistas comparáveis e avaliar a
+  legibilidade antes de solicitar novos assets ou sistemas.
