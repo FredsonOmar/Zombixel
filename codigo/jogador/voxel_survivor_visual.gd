@@ -689,6 +689,13 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 			# The central probe cannot see a curb underneath the toe, nor
 			# the uphill corners while the ground normal is still blending.
 			at.y += _survivor_sole_clearance(at,body_basis*ankle_basis)
+			# An uphill surface can consume the authored knee lift. Reserve a
+			# small clearance for the stepping sole relative to the actual floor.
+			if idle_turn_active and i==idle_turn_foot and state in ["idle","crouch_idle"]:
+				var progress := clampf(idle_turn_elapsed/IDLE_TURN_STEP_TIME,0.0,1.0)
+				var step_gap := sin(PI*progress)*(0.022 if state=="crouch_idle" else 0.040)
+				var sole_y := (at+body_basis*(ankle_basis*sole_local)).y
+				at.y += maxf(0.0,float(hit.position.y)+step_gap-sole_y)
 		targets.append(body.to_local(at))
 		target_bases.append(ankle_basis)
 		contact_targets[i] = at
