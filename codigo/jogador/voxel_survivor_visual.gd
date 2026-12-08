@@ -35,6 +35,8 @@ var idle_turn_start := 0.0
 var idle_turn_angle := 0.0
 var idle_turn_foot := 0
 var idle_turn_next := -1
+var idle_pivot_valid := false
+var idle_pivot_world := Vector3.ZERO
 const IDLE_TURN_STEP_TIME := 0.20
 const THIGH_LENGTH := 0.24
 const SHIN_LENGTH := 0.22
@@ -461,6 +463,7 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	torso.position.x = lerpf(torso.position.x,weight_shift,blend)
 
 func _clear_idle_turn() -> void:
+	idle_pivot_valid = false
 	idle_turn_active = false
 	idle_turn_elapsed = 0.0
 	idle_turn_next = -1
@@ -471,6 +474,7 @@ func _update_idle_turn(yaw: float,delta: float,blend: float) -> void:
 		if absf(error)<deg_to_rad(15.0):
 			body.rotation.y = lerp_angle(body.rotation.y,yaw,blend)
 			idle_turn_next = -1
+			idle_pivot_valid = false
 			return
 		idle_turn_active = true
 		idle_turn_elapsed = 0.0
@@ -478,6 +482,13 @@ func _update_idle_turn(yaw: float,delta: float,blend: float) -> void:
 		idle_turn_angle = clampf(error,-deg_to_rad(45.0),deg_to_rad(45.0))
 		idle_turn_foot = idle_turn_next if idle_turn_next>=0 else (1 if error>0.0 else 0)
 		idle_turn_next = 1-idle_turn_foot
+		idle_pivot_valid = false
+		if is_instance_valid(actor):
+			var sole := feet[idle_turn_next].to_global(Vector3(0,-SOLE_DEPTH,SOLE_CENTER))
+			var hit := _ground_probe(sole)
+			if not hit.is_empty() and absf(float(hit.position.y)-sole.y)<0.025:
+				idle_pivot_world = sole
+				idle_pivot_valid = true
 	idle_turn_elapsed = minf(IDLE_TURN_STEP_TIME,idle_turn_elapsed+maxf(delta,0.0))
 	var progress := idle_turn_elapsed/IDLE_TURN_STEP_TIME
 	body.rotation.y = idle_turn_start+idle_turn_angle*smoothstep(0.0,1.0,progress)
@@ -552,6 +563,7 @@ func _update_secondary_motion(sample: Vector3,yaw: float,state: String,phase: fl
 	pack_offset_velocity = result[1]
 
 func reset_terrain_contact() -> void:
+	idle_pivot_valid = false
 	for i in range(2):
 		ground_offsets[i] = 0.0
 		ground_normals[i] = Vector3.UP
@@ -601,6 +613,7 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	var sole_forward := body_basis.z * SOLE_CENTER
 	var vertical_scale := body_basis.y.length()
 	var lowest := minf(feet[0].global_position.y,feet[1].global_position.y)
+	var pivot_index := 1-idle_turn_foot if survivor_lock and idle_pivot_valid and state in ["idle","crouch_idle"] else -1
 	for i in range(2):
 		var at := feet[i].global_position
 		var clearance := maxf(0.0,at.y-lowest)
@@ -618,9 +631,20 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 			at = _survivor_stride_anchor(i,at,sole_forward,body_forward,anchor_support,moving)
 		else:
 			at = _stride_anchor(i,at,sole_forward,body_forward,support,moving)
+		if i==pivot_index:
+			var correction := idle_pivot_world-(at+sole_forward)
+			correction.y = 0.0
+			if correction.length()<=0.14:
+				at += correction
+			else:
+				idle_pivot_valid = false
+				pivot_index = -1
 		var sole_at := at + sole_forward
 		var hit := _ground_probe(sole_at)
 		if survivor_lock and hit.is_empty():
+			if i==pivot_index:
+				idle_pivot_valid = false
+				pivot_index = -1
 			# Never hold a planted foot over an unsupported ledge.
 			if anchored[i]:
 				anchored[i] = false
@@ -680,7 +704,8 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	var max_reach := THIGH_LENGTH+SHIN_LENGTH-0.0005
 	for i in range(2):
 		var dz := targets[i].z-thighs[i].position.z
-		var vertical := sqrt(maxf(0.0,max_reach*max_reach-dz*dz))
+		var dx := targets[i].x-thighs[i].position.x if i==pivot_index else 0.0
+		var vertical := sqrt(maxf(0.0,max_reach*max_reach-dz*dz-dx*dx))
 		desired_pelvis = minf(desired_pelvis,targets[i].y+vertical)
 	# Optional presentation-only compression, after targets are captured so
 	# the planted soles do not move with the pelvis.
@@ -695,7 +720,7 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		desired_pelvis -= _contact_pelvis_drop()
 	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
 	for i in range(2):
-		_solve_leg(i,targets[i],target_bases[i])
+		_solve_leg(i,targets[i],target_bases[i],i==pivot_index)
 
 func _survivor_sole_clearance(at: Vector3,ankle_world: Basis) -> float:
 	# Match the actual boot sole bounds. Ignore unsupported corners rather
@@ -790,15 +815,23 @@ func _stride_anchor(i: int,at: Vector3,sole_forward: Vector3,body_forward: Vecto
 	anchored[i] = false
 	return at
 
-func _solve_leg(index: int, target: Vector3, ankle_basis: Basis) -> void:
-	# Analytic two-link IK in the sagittal plane. Bone lengths stay constant.
+func _solve_leg(index: int, target: Vector3, ankle_basis: Basis, lateral_pivot: bool = false) -> void:
+	# Analytic two-link IK; only the stationary pivot may tilt the leg plane.
+	# Bone lengths remain constant in both paths.
 	var hip_y := pelvis.position.y+thighs[index].position.y
 	var down := hip_y-target.y
+	var lateral := target.x-thighs[index].position.x if lateral_pivot else 0.0
+	var roll := atan2(lateral,down) if lateral_pivot else 0.0
+	if lateral_pivot:
+		down = Vector2(down,lateral).length()
 	var forward := target.z-thighs[index].position.z
 	var distance := clampf(Vector2(down,forward).length(),absf(THIGH_LENGTH-SHIN_LENGTH)+0.001,THIGH_LENGTH+SHIN_LENGTH-0.0005)
 	var knee := acos(clampf((distance*distance-THIGH_LENGTH*THIGH_LENGTH-SHIN_LENGTH*SHIN_LENGTH)/(2.0*THIGH_LENGTH*SHIN_LENGTH),-1.0,1.0))
 	var hip := atan2(-forward,down)-atan2(SHIN_LENGTH*sin(knee),THIGH_LENGTH+SHIN_LENGTH*cos(knee))
-	thighs[index].rotation = Vector3(hip,0,0)
+	if lateral_pivot:
+		thighs[index].rotation = (Basis(Vector3.BACK,roll)*Basis(Vector3.RIGHT,hip)).get_euler()
+	else:
+		thighs[index].rotation = Vector3(hip,0,0)
 	shins[index].rotation = Vector3(knee,0,0)
 	var shin_local := (body.global_basis.inverse()*shins[index].global_basis).orthonormalized()
 	feet[index].basis = (shin_local.inverse()*ankle_basis).orthonormalized()
