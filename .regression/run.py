@@ -344,6 +344,48 @@ def comparar_eficiencia(base, atual):
             "importacao": {**diferenca("importacao"), "quantidade_base": imports_a, "quantidade_atual": imports_b}}
 
 
+def resumir_concorrencia_benchmark(rel):
+    """Valida lotes aprovados; largura planejada nao mede simultaneidade real."""
+    p = rel.get("paralelismo") or {}
+    modo, jobs, _ = modo_execucao(rel)
+    total = len(rel["suites"])
+    solicitado = p.get("solicitados", jobs)
+    if (type(solicitado) is not int or not 1 <= solicitado <= 4
+            or jobs != min(solicitado, total)
+            or (modo == "sequencial" and solicitado != 1)):
+        raise ValueError("Concorrencia solicitada inconsistente")
+    larguras = []
+    if p.get("adaptativo"):
+        if (modo != "copia_por_suite" or solicitado < 2
+                or not isinstance(p.get("lotes"), list) or p.get("em_andamento", []) != []):
+            raise ValueError("Plano adaptativo incompleto")
+        inicio = 0
+        for lote in p["lotes"]:
+            maximo = min(jobs, total - inicio)
+            if (not isinstance(lote, dict) or type(lote.get("inicio")) is not int
+                    or lote["inicio"] != inicio or type(lote.get("jobs")) is not int
+                    or not 1 <= lote["jobs"] <= maximo):
+                raise ValueError("Lote adaptativo fora do plano")
+            limites = lote.get("limites")
+            if (not isinstance(limites, dict)
+                    or any(type(limites.get(k)) is not int or limites[k] < 0
+                           for k in ("ram", "cpu", "disco", "solicitado"))
+                    or limites["solicitado"] != maximo
+                    or min(limites[k] for k in ("ram", "cpu", "disco", "solicitado")) != lote["jobs"]):
+                raise ValueError("Limites de lote adaptativo inconsistentes")
+            larguras.append(lote["jobs"])
+            inicio += lote["jobs"]
+        if inicio != total:
+            raise ValueError("Lotes adaptativos nao cobrem todas as suites")
+        origem = "lotes_registrados"
+    else:
+        larguras = [min(jobs, total - inicio) for inicio in range(0, total, jobs)]
+        origem = "plano_inferido"
+    return {"execucao": rel["execucao"], "origem": origem, "larguras_planejadas": larguras,
+            "lotes": len(larguras), "largura_maxima": max(larguras),
+            "largura_media": round(total / len(larguras), 3)}
+
+
 def comparar_benchmarks(base, atual):
     """Compara series independentes de rodadas, sem inferencia estatistica."""
     if any(not isinstance(grupo, list) or len(grupo) < 3 for grupo in (base, atual)):
@@ -380,7 +422,9 @@ def comparar_benchmarks(base, atual):
     resultado = {"observacional": True, "commit": base[0]["git"]["commit"],
                  "suites_comparadas": comparacoes_base[0]["suites_comparadas"],
                  "execucoes_base": ids[:len(base)], "execucoes_atual": ids[len(base):],
-                 "politica_base": politicas[0], "politica_atual": politicas[1]}
+                 "politica_base": politicas[0], "politica_atual": politicas[1],
+                 "concorrencia": {"base": [resumir_concorrencia_benchmark(r) for r in base],
+                                  "atual": [resumir_concorrencia_benchmark(r) for r in atual]}}
     for chave in ("tempo_parede", "copia", "importacao", "suites"):
         a = [c[chave]["segundos_base"] for c in comparacoes_base]
         b = [c[chave]["segundos_atual"] for c in comparacoes_atual]

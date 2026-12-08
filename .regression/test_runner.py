@@ -773,6 +773,38 @@ class TesteValidacao(unittest.TestCase):
         self.assertEqual(dados["tempo_parede"]["atual"]["mediana"], 42)
         self.assertEqual(dados["tempo_parede"]["aceleracao_mediana"], 1.4762)
         self.assertEqual(dados["tempo_parede"]["classificacao"], "atual_menor_sem_sobreposicao")
+        self.assertEqual(dados["concorrencia"]["base"][0]["larguras_planejadas"], [1, 1])
+        self.assertEqual(dados["concorrencia"]["atual"][0]["larguras_planejadas"], [2])
+        config = {"ram_reserva_mib": 1024, "ram_por_job_mib": 1536, "disco_reserva_mib": 1024}
+        def adaptativo(r, larguras):
+            inicio, lotes = 0, []
+            for largura in larguras:
+                maximo = min(2, 2 - inicio)
+                lotes.append({"inicio": inicio, "jobs": largura,
+                              "limites": {"ram": largura, "cpu": 8, "disco": 8, "solicitado": maximo}})
+                inicio += largura
+            return {**r, "paralelismo": {**r["paralelismo"], "adaptativo": True,
+                     "config_recursos": config, "lotes": lotes, "em_andamento": []}}
+        adaptados = [adaptativo(r, l) for r, l in zip(atual, ([1, 1], [2], [1, 1]))]
+        variavel = runner.comparar_benchmarks(base, adaptados)
+        self.assertEqual([r["larguras_planejadas"] for r in variavel["concorrencia"]["atual"]],
+                         [[1, 1], [2], [1, 1]])
+        self.assertEqual(variavel["concorrencia"]["atual"][0]["origem"], "lotes_registrados")
+        for larguras in ([1], [2, 1], [0, 2], [3]):
+            with self.subTest(larguras=larguras), self.assertRaises(ValueError):
+                runner.comparar_benchmarks(base, [*adaptados[:2], adaptativo(atual[2], larguras)])
+        self.assertEqual(variavel["concorrencia"]["atual"][0]["largura_media"], 1)
+        self.assertEqual(variavel["concorrencia"]["atual"][1]["largura_maxima"], 2)
+        self.assertEqual(variavel["concorrencia"]["base"][0]["origem"], "plano_inferido")
+        for campo, valor in (("inicio", 1), ("limites", {"ram": 0, "cpu": 8, "disco": 8, "solicitado": 2})):
+            invalido = copy.deepcopy(adaptados[2])
+            invalido["paralelismo"]["lotes"][0][campo] = valor
+            with self.subTest(campo=campo), self.assertRaises(ValueError):
+                runner.comparar_benchmarks(base, [*adaptados[:2], invalido])
+        invalido = copy.deepcopy(adaptados[2])
+        invalido["paralelismo"]["em_andamento"] = ["b"]
+        with self.assertRaises(ValueError):
+            runner.comparar_benchmarks(base, [*adaptados[:2], invalido])
         sobreposicao = [rel("x"+str(i), t, True) for i, t in enumerate((40, 42, 80))]
         self.assertEqual(runner.comparar_benchmarks(base, sobreposicao)["tempo_parede"]["classificacao"],
                          "intervalos_sobrepostos")
