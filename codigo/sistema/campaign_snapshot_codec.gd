@@ -116,7 +116,7 @@ static func _refresh_visual_budget() -> void:
 	var frame := Engine.get_process_frames()
 	if frame != _visual_budget_frame:
 		_visual_budget_frame = frame
-		_visual_budget = {"correction_paths": 0, "prediction_paths": 0, "correction_denied": 0, "prediction_denied": 0, "physics_queries": 0, "path_usec": 0}
+		_visual_budget = {"correction_paths": 0, "prediction_paths": 0, "correction_denied": 0, "prediction_denied": 0, "physics_queries": 0, "path_usec": 0, "enemy_samples": 0, "field_writes": 0, "animation_writes": 0, "settled_skips": 0, "visual_position_writes": 0}
 
 static func _reserve_visual_path(prediction: bool) -> bool:
 	_refresh_visual_budget()
@@ -243,6 +243,8 @@ static func _query_visual_path(enemy: CharacterBody3D, start: Vector3, finish: V
 	return count == 3
 
 static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, arrival_ms: int = -1) -> void:
+	_refresh_visual_budget()
+	_visual_budget.enemy_samples += 1
 	var timing := _remote_timing(enemy, Time.get_ticks_msec() if arrival_ms < 0 else arrival_ms)
 	var previous_position: Vector3 = enemy.position
 	var previous_health: float = enemy.health
@@ -256,30 +258,83 @@ static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, a
 	var previous_target: Vector3 = enemy.get_meta(REMOTE_SPRITE_TARGET, enemy.sprite.position)
 	var visual_offset: Vector3 = enemy.sprite.position - previous_target
 	var previous_tween: Tween = enemy.get_meta(REMOTE_BLEND_META, null) if enemy.has_meta(REMOTE_BLEND_META) else null
-	enemy.set_physics_process(false)
-	enemy.position = incoming.position
-	enemy.health = int(incoming.health)
-	enemy.active = incoming.get("active", enemy.health > 0)
-	enemy.knockdown_time = incoming.get("knockdown_time", 0.0)
-	enemy.stun_time = incoming.get("stun_time", 0.0)
-	enemy.attack_pending = incoming.get("attack_pending", false)
-	enemy.attack_time = incoming.get("attack_time", 0.0)
-	enemy.alert_state = str(incoming.get("alert_state", "idle"))
-	enemy.aim_direction = incoming.get("aim_direction", enemy.aim_direction)
-	enemy.facing = incoming.get("facing", enemy.facing)
-	enemy.velocity = incoming.get("velocity", Vector3.ZERO)
+	# Compare live properties, not just the last wire record: external changes
+	# and newly constructed replicas must still converge to authority.
+	if enemy.is_physics_processing():
+		enemy.set_physics_process(false)
+		_visual_budget.field_writes += 1
+	if enemy.position != incoming.position:
+		enemy.position = incoming.position
+		_visual_budget.field_writes += 1
+	if enemy.health != int(incoming.health):
+		enemy.health = int(incoming.health)
+		_visual_budget.field_writes += 1
+	var next_active: Variant = incoming.get("active", enemy.health > 0)
+	if enemy.active != next_active:
+		enemy.active = next_active
+		_visual_budget.field_writes += 1
+	var next_knockdown_time: Variant = incoming.get("knockdown_time", 0.0)
+	if enemy.knockdown_time != next_knockdown_time:
+		enemy.knockdown_time = next_knockdown_time
+		_visual_budget.field_writes += 1
+	var next_stun_time: Variant = incoming.get("stun_time", 0.0)
+	if enemy.stun_time != next_stun_time:
+		enemy.stun_time = next_stun_time
+		_visual_budget.field_writes += 1
+	var next_attack_pending: Variant = incoming.get("attack_pending", false)
+	if enemy.attack_pending != next_attack_pending:
+		enemy.attack_pending = next_attack_pending
+		_visual_budget.field_writes += 1
+	var next_attack_time: Variant = incoming.get("attack_time", 0.0)
+	if enemy.attack_time != next_attack_time:
+		enemy.attack_time = next_attack_time
+		_visual_budget.field_writes += 1
+	var next_alert_state: Variant = str(incoming.get("alert_state", "idle"))
+	if enemy.alert_state != next_alert_state:
+		enemy.alert_state = next_alert_state
+		_visual_budget.field_writes += 1
+	var next_aim_direction: Variant = incoming.get("aim_direction", enemy.aim_direction)
+	if enemy.aim_direction != next_aim_direction:
+		enemy.aim_direction = next_aim_direction
+		_visual_budget.field_writes += 1
+	var next_facing: Variant = incoming.get("facing", enemy.facing)
+	if enemy.facing != next_facing:
+		enemy.facing = next_facing
+		_visual_budget.field_writes += 1
+	var next_velocity: Variant = incoming.get("velocity", Vector3.ZERO)
+	if enemy.velocity != next_velocity:
+		enemy.velocity = next_velocity
+		_visual_budget.field_writes += 1
 	var animation: String = str(incoming.get("animation", "idle_south"))
 	if enemy.sprite.sprite_frames.has_animation(animation):
-		if enemy.sprite.animation != animation: enemy.sprite.play(animation)
-		enemy.sprite.set_frame_and_progress(int(incoming.get("frame", 0)), float(incoming.get("frame_progress", 0.0)))
+		if enemy.sprite.animation != animation:
+			enemy.sprite.play(animation)
+			_visual_budget.animation_writes += 1
+		var frame := int(incoming.get("frame", 0))
+		var progress := float(incoming.get("frame_progress", 0.0))
+		if enemy.sprite.frame != frame or not is_equal_approx(enemy.sprite.frame_progress, progress):
+			enemy.sprite.set_frame_and_progress(frame, progress)
+			_visual_budget.animation_writes += 1
 	var sprite_target: Vector3 = incoming.get("sprite_position", previous_target)
-	enemy.set_meta(REMOTE_SPRITE_TARGET, sprite_target)
-	enemy.sprite.position = sprite_target
-	enemy.sprite.rotation.z = float(incoming.get("sprite_rotation", 0.0))
+	if not had_snapshot or sprite_target != previous_target:
+		enemy.set_meta(REMOTE_SPRITE_TARGET, sprite_target)
+	var rotation_z := float(incoming.get("sprite_rotation", 0.0))
+	if not is_equal_approx(enemy.sprite.rotation.z, rotation_z):
+		enemy.sprite.rotation.z = rotation_z
+		_visual_budget.field_writes += 1
 	var tint: Array = incoming.get("tint", [1.0, 1.0, 1.0, 1.0])
-	enemy.sprite.modulate = Color(tint[0], tint[1], tint[2], tint[3])
-	enemy.status.text = str(incoming.get("status", ""))
-	enemy.status.visible = incoming.get("status_visible", enemy.infected_type != "special")
+	var color := Color(tint[0], tint[1], tint[2], tint[3])
+	if enemy.sprite.modulate != color:
+		enemy.sprite.modulate = color
+		_visual_budget.field_writes += 1
+	var label_text := str(incoming.get("status", ""))
+	if enemy.status.text != label_text:
+		enemy.status.text = label_text
+		_visual_budget.field_writes += 1
+	var label_visible: bool = incoming.get("status_visible", enemy.infected_type != "special")
+	if enemy.status.visible != label_visible:
+		enemy.status.visible = label_visible
+		_visual_budget.field_writes += 1
 	# First sight, teleports, level changes and combat transitions are immediate.
 	# Smooth only horizontal render offsets; keep the host's pose height exact.
 	var step: Vector3 = previous_position - enemy.position
@@ -305,7 +360,7 @@ static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, a
 	if can_blend and previous_tween != null and previous_tween.is_running() and step.is_zero_approx() and sprite_target.is_equal_approx(previous_target):
 		var keep_prediction: bool = previous_prediction.is_zero_approx() or (allow_prediction and stable_pose and previous_velocity.is_equal_approx(enemy.velocity) and _visual_path_clear(enemy, offset, previous_prediction, true) and _visual_path_clear(enemy, Vector3.ZERO, previous_prediction, true))
 		if keep_prediction:
-			enemy.sprite.position = previous_target + visual_offset
+			# Existing tween still owns every attachment; avoid resetting transforms.
 			return
 	if previous_tween != null and previous_tween.is_valid():
 		previous_tween.kill()
@@ -313,7 +368,21 @@ static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, a
 		enemy.remove_meta(REMOTE_BLEND_META)
 	if enemy.has_meta(REMOTE_PREDICTION_META):
 		enemy.remove_meta(REMOTE_PREDICTION_META)
+	# No tween, no residual offset and all attachments already at their
+	# targets: avoid rebuilding target dictionaries or rewriting transforms.
+	if not can_blend and had_snapshot and _visuals_settled(enemy, sprite_target):
+		_visual_budget.settled_skips += 1
+		return
 	_blend_enemy_visuals(enemy, sprite_target, offset if can_blend else Vector3.ZERO, timing.seconds, lead)
+
+static func _visuals_settled(enemy: CharacterBody3D, sprite_target: Vector3) -> bool:
+	if enemy.sprite.position != sprite_target:
+		return false
+	for node in enemy.get_children():
+		if node is Node3D and (node == enemy.status or node.name == "GroundingShadow" or node is Sprite3D):
+			if not node.has_meta(REMOTE_BASE_POSITION) or node.position != node.get_meta(REMOTE_BASE_POSITION):
+				return false
+	return true
 
 static func _blend_enemy_visuals(enemy: CharacterBody3D, sprite_target: Vector3, offset: Vector3, duration: float, lead: Vector3 = Vector3.ZERO) -> void:
 	# Keep the shadow and awareness label attached to the same rendered silhouette.
@@ -334,7 +403,10 @@ static func _blend_enemy_visuals(enemy: CharacterBody3D, sprite_target: Vector3,
 		enemy.set_meta(REMOTE_BLEND_META, tween)
 	for node: Node3D in targets:
 		var target: Vector3 = targets[node]
-		node.position = target + offset
+		var visual_position := target + offset
+		if node.position != visual_position:
+			node.position = visual_position
+			_visual_budget.visual_position_writes += 1
 		if tween != null:
 			tween.tween_property(node, "position", target + lead, duration).set_trans(Tween.TRANS_LINEAR)
 	if tween != null and not lead.is_zero_approx():

@@ -111,6 +111,7 @@ func _run() -> void:
 	await _check_obstacle_prediction(restored, snapshot, floor)
 	await _check_visual_budget(restored, snapshot)
 	await _check_visual_admission(restored, snapshot)
+	await _check_redundant_snapshots(restored, snapshot)
 	enemy.free()
 	restored.free()
 	print("RESULT ", JSON.stringify({"failed": failed, "passed": passed}))
@@ -458,6 +459,55 @@ func _check_visual_admission(replica: Enemy, initial: Dictionary) -> void:
 	check(replica.has_meta("coop_visual_prediction") and codec.get_visual_query_stats().prediction_paths == 2, "selected actor spends exactly two prediction path reservations")
 	codec.restore_visual_admission(inner)
 	floor.free()
+
+func _check_redundant_snapshots(replica: Enemy, initial: Dictionary) -> void:
+	var codec = load("res://codigo/sistema/campaign_snapshot_codec.gd")
+	if not codec.has_method("_visuals_settled"):
+		check(false, "settled snapshot fast path exists")
+		return
+	var state := initial.duplicate(true)
+	state.velocity = Vector3.ZERO
+	state.attack_pending = false
+	state.attack_time = 0.0
+	state.stun_time = 0.0
+	state.knockdown_time = 0.0
+	codec.apply_enemy_snapshot(replica, state, 50000)
+	await process_frame
+	await process_frame
+	# Settle the locally advancing animation once before measuring.
+	codec.apply_enemy_snapshot(replica, state, 50150)
+	var start: Dictionary = codec.get_visual_query_stats()
+	for i in range(100):
+		codec.apply_enemy_snapshot(replica, state, 50300 + i * 150)
+	var result: Dictionary = codec.get_visual_query_stats()
+	check(result.enemy_samples - start.enemy_samples == 100 and result.settled_skips - start.settled_skips == 100, "100 identical settled snapshots bypass visual target rebuild")
+	check(result.field_writes == start.field_writes and result.animation_writes == start.animation_writes and result.visual_position_writes == start.visual_position_writes, "identical settled samples perform no redundant presentation or actor field writes")
+	check(result.physics_queries == start.physics_queries, "settled snapshots require no obstacle queries")
+	print("SETTLED_SNAPSHOT_WRITES ", JSON.stringify({"samples": result.enemy_samples - start.enemy_samples, "skipped": result.settled_skips - start.settled_skips, "field_writes": result.field_writes - start.field_writes, "animation_writes": result.animation_writes - start.animation_writes, "visual_position_writes": result.visual_position_writes - start.visual_position_writes}))
+	# The wire state is unchanged, but the local replica may have drifted.
+	replica.health -= 1
+	replica.status.text = "local drift"
+	replica.sprite.set_frame_and_progress(int(state.frame), 0.8)
+	replica.set_physics_process(true)
+	var shadow: Node3D = replica.get_node("GroundingShadow")
+	shadow.position.x += 0.1
+	codec.apply_enemy_snapshot(replica, state, 65300)
+	check(replica.health == state.health and replica.status.text == state.status and not replica.is_physics_processing(), "unchanged wire state repairs local actor drift")
+	check(is_equal_approx(replica.sprite.frame_progress, state.frame_progress), "unchanged wire state repairs local animation drift")
+	check(is_zero_approx(shadow.position.x), "settled path detects and repairs attachment drift")
+	var claw := Sprite3D.new()
+	claw.position = Vector3(0.12, 0.8, 0)
+	replica.add_child(claw)
+	codec.apply_enemy_snapshot(replica, state, 65450)
+	check(claw.has_meta("coop_base_position") and claw.position.is_equal_approx(Vector3(0.12, 0.8, 0)), "new attachment receives a base pose instead of being ignored")
+	state.position.x += 0.3
+	state.health -= 5
+	state.attack_pending = true
+	state.sprite_position.y -= 0.1
+	state.status = "attack"
+	codec.apply_enemy_snapshot(replica, state, 65600)
+	check(replica.position == state.position and replica.health == state.health and replica.attack_pending and replica.sprite.position == state.sprite_position and replica.status.text == "attack", "changed combat and pose fields apply immediately after identical snapshots")
+	claw.free()
 
 func _check_recipient_projection() -> void:
 	var campaign = load("res://codigo/sistema/campaign_state.gd").new()
