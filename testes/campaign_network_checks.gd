@@ -78,6 +78,7 @@ func run() -> void:
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
 	await entity_delta_checks()
+	await delta_build_optimization_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -658,6 +659,90 @@ func entity_delta_checks() -> void:
 			check(is_same(client._snapshot_received_state, retained) and retained.has("private") and client.get_snapshot_reconstruction_stats() == stats_before, "failed patch after removal commits neither state nor copy statistics")
 	host.queue_free()
 	client.queue_free()
+	await process_frame
+
+# Reference V18 comparison path, instrumented to count serialized temporary
+# bytes. This is not a wall-clock benchmark.
+func _legacy_delta_encode(value: Variant, stats: Dictionary) -> PackedByteArray:
+	var bytes := var_to_bytes(value)
+	stats.encodes += 1
+	stats.encoded_bytes += bytes.size()
+	return bytes
+
+func _legacy_delta_fixture(host: Node, before: Dictionary, after: Dictionary, stats: Dictionary) -> Dictionary:
+	var changes := {}
+	var removed := []
+	var entities := {}
+	for key in after:
+		if before.has(key) and _legacy_delta_encode(before[key], stats) == _legacy_delta_encode(after[key], stats):
+			continue
+		if host.ENTITY_ID_FIELDS.has(key) and before.has(key):
+			var field: String = host.ENTITY_ID_FIELDS[key]
+			var old: Dictionary = host._entity_index(before[key], field)
+			var current: Dictionary = host._entity_index(after[key], field)
+			if not old.is_empty() and not current.is_empty():
+				var upserts := {}
+				for id in current.order:
+					if not old.records.has(id) or _legacy_delta_encode(old.records[id], stats) != _legacy_delta_encode(current.records[id], stats):
+						upserts[id] = current.records[id]
+				var patch := {"upserts": upserts}
+				if _legacy_delta_encode(old.order, stats) != _legacy_delta_encode(current.order, stats):
+					patch["order"] = current.order
+				if _legacy_delta_encode({key: patch}, stats).size() < _legacy_delta_encode({key: after[key]}, stats).size():
+					entities[key] = patch
+					continue
+		changes[key] = after[key]
+	for key in before:
+		if not after.has(key):
+			removed.append(key)
+	return {"changes": changes, "removed": removed, "entities": entities}
+
+func delta_build_optimization_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("get_delta_build_stats"):
+		check(false, "optimized delta generation API exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"revision": 1, "infected": [], "private": {"items": [1, 2, 3]}, "obsolete": true}
+	for i in range(180):
+		before.infected.append(_pose_fixture("build_%03d" % i, float(i), true))
+	var sparse := before.duplicate(true)
+	sparse.revision = 2
+	sparse.infected[5].health -= 1
+	sparse.infected[90].position.x += 0.15
+	var dense := sparse.duplicate(true)
+	for actor in dense.infected:
+		actor.position.x += 0.3
+	dense.erase("obsolete")
+	var legacy := {"encodes": 0, "encoded_bytes": 0}
+	var first: Dictionary = host.get_delta_build_stats()
+	var sparse_expected := _legacy_delta_fixture(host, before, sparse, legacy)
+	var sparse_actual: Dictionary = host._build_snapshot_delta(before, sparse)
+	check(var_to_bytes(sparse_actual) == var_to_bytes(sparse_expected), "sparse delta is byte-identical to V18 reference")
+	var dense_expected := _legacy_delta_fixture(host, sparse, dense, legacy)
+	var dense_actual: Dictionary = host._build_snapshot_delta(sparse, dense)
+	check(var_to_bytes(dense_actual) == var_to_bytes(dense_expected), "dense fallback is byte-identical to V18 reference")
+	var measured: Dictionary = host.get_delta_build_stats()
+	var encoded: int = measured.encoded_bytes - first.encoded_bytes
+	var calls: int = measured.encodes - first.encodes
+	check(measured.reused_sizes - first.reused_sizes == 2, "both collection decisions reuse current encoded size")
+	check(encoded < legacy.encoded_bytes and calls < legacy.encodes, "sparse and dense generation reduce temporary serialization bytes and calls")
+	print("DELTA_BUILD_WORK ", JSON.stringify({"entities": 180, "v18_bytes": legacy.encoded_bytes, "v19_bytes": encoded, "v18_calls": legacy.encodes, "v19_calls": calls}))
+	var tricky := [{"x": 1}, {"x": 1.0}, {"x": &"one"}, {"x": "one"}, {"x": -0.0}, {"x": 0.0}, {"x": {"a": 1, "b": 2}}, {"x": {"b": 2, "a": 1}}, {"x": PackedByteArray([1, 2])}]
+	var exact := true
+	for a in tricky:
+		for b in tricky:
+			if host._delta_value_equal(a.x, b.x) != (var_to_bytes(a.x) == var_to_bytes(b.x)):
+				exact = false
+	check(exact, "fast comparisons preserve serialized scalar types signed zero and dictionary order")
+	var detached: Dictionary = host.get_delta_build_stats()
+	detached.encodes = -1
+	check(host.get_delta_build_stats().encodes >= 0, "generation counters are detached")
+	host._teardown()
+	check(host.get_delta_build_stats().builds == 0 and host.get_delta_build_stats().encoded_bytes == 0, "session teardown clears generation counters")
+	host.queue_free()
 	await process_frame
 
 func packed_snapshot_checks() -> void:

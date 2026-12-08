@@ -107,6 +107,7 @@ var _snapshot_sent_delta: Dictionary = {}
 var _snapshot_full_at: Dictionary = {}
 var _snapshot_received_state: Dictionary = {}
 var _snapshot_reconstruction_stats := {"full": 0, "delta": 0, "deep_copies": 0, "shared_fields": 0}
+var _delta_build_stats := {"builds": 0, "encodes": 0, "encoded_bytes": 0, "reused_sizes": 0, "fast_compares": 0}
 var _visual_correction_age: Dictionary = {}
 var _visual_prediction_age: Dictionary = {}
 var _visual_load_level := 0
@@ -586,7 +587,7 @@ func _presentation_tier(record: Dictionary, previous: Dictionary, observer: Vect
 	if not record.get("active") == true or not previous.get("active") == true:
 		return 0
 	for key in ["kind", "health", "alert_state", "animation", "facing", "status", "status_visible", "tint"]:
-		if not record.has(key) or not previous.has(key) or var_to_bytes(record[key]) != var_to_bytes(previous[key]):
+		if not record.has(key) or not previous.has(key) or not _delta_value_equal(record[key], previous[key]):
 			return 0
 	if record.alert_state != "idle" or record.kind == "special":
 		return 0
@@ -657,19 +658,51 @@ func _unpack_snapshot(packet: Dictionary) -> Dictionary:
 		return {}
 	return decoded
 
+func get_delta_build_stats() -> Dictionary:
+	return _delta_build_stats.duplicate()
+
+func _encode_delta_value(value: Variant) -> PackedByteArray:
+	var encoded := var_to_bytes(value)
+	_delta_build_stats.encodes += 1
+	_delta_build_stats.encoded_bytes += encoded.size()
+	return encoded
+
+# A native inequality is sufficient to send a replacement. Native equality
+# alone is not sufficient for containers, floats or vectors: retain the
+# exact Variant serialization comparison for those (including signed zero).
+func _delta_value_equal(before: Variant, after: Variant) -> bool:
+	if typeof(before) != typeof(after) or before != after:
+		_delta_build_stats.fast_compares += 1
+		return false
+	match typeof(before):
+		TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_STRING, TYPE_STRING_NAME, TYPE_PACKED_BYTE_ARRAY:
+			_delta_build_stats.fast_compares += 1
+			return true
+	return _encode_delta_value(before) == _encode_delta_value(after)
+
 # Other fields remain top-level replacements. Only explicitly identified entity
 # collections get granular patches, preserving exact order and membership.
 func _build_snapshot_delta(baseline: Dictionary, state: Dictionary) -> Dictionary:
+	_delta_build_stats.builds += 1
 	var changes: Dictionary = {}
 	var removed: Array = []
 	var entities: Dictionary = {}
 	for key in state:
-		if baseline.has(key) and var_to_bytes(baseline[key]) == var_to_bytes(state[key]):
-			continue
-		if ENTITY_ID_FIELDS.has(key) and baseline.has(key):
-			var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key])
-			if not patch.is_empty() and var_to_bytes({key: patch}).size() < var_to_bytes({key: state[key]}).size():
-				entities[key] = patch
+		if baseline.has(key):
+			if ENTITY_ID_FIELDS.has(key):
+				# Serialize the current collection once, retaining its exact size
+				# for the patch/full choice. The outer one-key wrapper is common
+				# to both alternatives, so comparing value sizes is equivalent.
+				var encoded := _encode_delta_value(state[key])
+				if _encode_delta_value(baseline[key]) == encoded:
+					continue
+				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key])
+				if not patch.is_empty():
+					_delta_build_stats.reused_sizes += 1
+					if _encode_delta_value(patch).size() < encoded.size():
+						entities[key] = patch
+						continue
+			elif _delta_value_equal(baseline[key], state[key]):
 				continue
 		changes[key] = state[key]
 	for key in baseline:
@@ -699,11 +732,11 @@ func _build_entity_patch(before: Variant, after: Variant, id_field: String) -> D
 		return {}
 	var upserts: Dictionary = {}
 	for id in current.order:
-		if not old.records.has(id) or var_to_bytes(old.records[id]) != var_to_bytes(current.records[id]):
+		if not old.records.has(id) or not _delta_value_equal(old.records[id], current.records[id]):
 			upserts[id] = current.records[id]
 	var patch := {"upserts": upserts}
 	# An explicit order is needed only for additions, removals or reordering.
-	if var_to_bytes(old.order) != var_to_bytes(current.order):
+	if not _delta_value_equal(old.order, current.order):
 		patch["order"] = current.order
 	return patch
 
@@ -1354,6 +1387,7 @@ func _teardown() -> void:
 	_snapshot_full_at.clear()
 	_snapshot_received_state = {}
 	_snapshot_reconstruction_stats = {"full": 0, "delta": 0, "deep_copies": 0, "shared_fields": 0}
+	_delta_build_stats = {"builds": 0, "encodes": 0, "encoded_bytes": 0, "reused_sizes": 0, "fast_compares": 0}
 	_visual_correction_age.clear()
 	_visual_prediction_age.clear()
 	_reset_visual_load()
