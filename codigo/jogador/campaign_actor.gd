@@ -29,6 +29,7 @@ var attack_target: CharacterBody3D
 var attack_recovery: float = 0.0
 const InfectedHorde = preload("res://codigo/inimigos/infected_horde_3d.gd")
 var infected_horde = InfectedHorde.new()
+const InfectedIntensity = preload("res://codigo/inimigos/infected_intensity_3d.gd")
 
 func _ready() -> void:
 	super._ready()
@@ -159,6 +160,11 @@ func _enemy_direction(delta: float) -> Vector3:
 	var offset: Vector3 = investigation_target - global_position
 	offset.y = 0.0
 	if visible_target and offset.length() <= float(attack_profile.reach) and cooldown <= 0.0 and not attack_pending:
+		var director = InfectedIntensity.for_target(home.player)
+		director.tick(home.player, delta)
+		if not director.request(self, home.player):
+			infected_steering.reset()
+			return Vector3.ZERO
 		attack_windup = float(attack_profile.windup)
 		attack_time = attack_windup
 		attack_pending = true
@@ -256,6 +262,8 @@ func _physics_process(delta: float) -> void:
 		attack_time = maxf(0.0, attack_time - delta)
 		attack_recovery = maxf(0.0, attack_recovery - delta)
 		infected_horde.tick(delta)
+		if active and is_instance_valid(home.player) and home.player.has_meta(InfectedIntensity.META):
+			InfectedIntensity.for_target(home.player).tick(home.player, delta)
 		if not attack_pending:
 			attack_target = null
 	footstep_remaining = maxf(0.0, footstep_remaining - delta)
