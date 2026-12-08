@@ -237,6 +237,46 @@ func _camera_checks() -> void:
 	controller.follow(baseline_camera, actor, 1.0 / 60.0)
 	check(zero_camera.global_position.is_equal_approx(baseline_camera.global_position), "zero elapsed time does not consume the next movement sample")
 
+	# A long gap is not a reliable continuous motion sample.
+	var resume_camera: Camera3D = controller.build(rig)
+	var resume_reference: Camera3D = controller.build(rig)
+	actor.position = Vector3.ZERO
+	controller.follow(resume_camera, actor, 1.0 / 60.0)
+	controller.follow(resume_reference, actor, 1.0 / 60.0)
+	for i in range(20):
+		actor.position.x += 0.08
+		controller.follow(resume_camera, actor, 1.0 / 60.0)
+		controller.follow(resume_reference, actor, 1.0 / 60.0)
+	var resume_start := resume_camera.global_position
+	actor.position.x += 0.20
+	controller.follow(resume_camera, actor, 2.0)
+	# Reference: fresh motion sample after a gap, with the same previous pose.
+	resume_reference.set_meta(controller.LAST_MOVEMENT, Vector3.ZERO)
+	controller.follow(resume_reference, actor, 1.0 / 60.0)
+	check(resume_camera.global_position.distance_to(resume_start) < 0.20, "long gap does not cause an abrupt pan on the first moving sample")
+	check(resume_camera.global_position.is_equal_approx(resume_reference.global_position), "long gap discards stale motion history on resume")
+	actor.position.x += 0.08
+	resume_reference.set_meta(controller.LAST_MOVEMENT, Vector3.ZERO)
+	controller.follow(resume_reference, actor, 1.0 / 60.0)
+	controller.follow(resume_camera, actor, 1.0 / 60.0)
+	check(resume_camera.global_position.is_equal_approx(resume_reference.global_position), "resume does not reuse displacement accumulated during the gap")
+	controller.follow(resume_camera, actor, 2.0)
+	check(resume_camera.global_position.is_equal_approx(actor.global_position + offset), "long stationary interval settles camera exactly")
+	var next_actor := Node3D.new()
+	rig.add_child(next_actor)
+	next_actor.position = actor.position + Vector3(0.3, 0.4, 0.0)
+	controller.follow(resume_camera, next_actor, 0.0)
+	check(resume_camera.global_position.is_equal_approx(next_actor.global_position + offset), "switching tracked actor while paused snaps to the new focus")
+	next_actor.position.y += 6.0
+	controller.follow(resume_camera, next_actor, 2.0)
+	check(resume_camera.global_position.is_equal_approx(next_actor.global_position + offset), "teleport during long gap still snaps immediately")
+	next_actor.free()
+	var lost_focus_position := resume_camera.global_position
+	controller.follow(resume_camera, null, 1.0 / 60.0)
+	check(resume_camera.global_position == lost_focus_position, "missing tracked actor leaves camera unchanged")
+	controller.follow(resume_camera, actor, 1.0 / 60.0)
+	check(resume_camera.global_position.is_equal_approx(actor.global_position + offset), "camera recovers after tracked actor is freed")
+
 	rig.free()
 
 func _camera_benchmark() -> void:

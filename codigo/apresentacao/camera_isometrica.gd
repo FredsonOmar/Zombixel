@@ -10,6 +10,8 @@ const MOVING_DEAD_ZONE := 0.04
 const HEIGHT_DEAD_ZONE := 0.12
 const MAX_INTEGRATION_STEP := 1.0 / 120.0
 const MAX_INTEGRATION_STEPS := 32
+const RESUME_GAP := 0.5
+const RESUME_STEP := 1.0 / 60.0
 const TELEPORT_DISTANCE := 5.0
 const TARGET_ID := &"isometric_follow_target_id"
 const LAST_TARGET := &"isometric_follow_last_target"
@@ -46,11 +48,18 @@ static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> voi
 		return
 	var movement := target - previous
 	var prior_movement: Vector3 = camera.get_meta(LAST_MOVEMENT, Vector3.ZERO)
+	# A long gap is not evidence of sustained movement. Resume with a
+	# fresh sample and a normal-sized smoothing step rather than a jump.
+	var resumed := step >= RESUME_GAP
+	if resumed:
+		prior_movement = Vector3.ZERO
+		if movement != Vector3.ZERO:
+			step = minf(step, RESUME_STEP)
 	# An already settled camera needs no transform or metadata writes.
 	if not snap and movement == Vector3.ZERO and prior_movement == Vector3.ZERO:
 		if camera.global_position == target + VIEW_OFFSET and camera.global_basis.is_equal_approx(_view_basis):
 			return
-	camera.set_meta(LAST_MOVEMENT, Vector3.ZERO if snap else movement)
+	camera.set_meta(LAST_MOVEMENT, Vector3.ZERO if snap or resumed else movement)
 	camera.set_meta(TARGET_ID, player_id)
 	camera.set_meta(LAST_TARGET, target)
 	var focus := target
