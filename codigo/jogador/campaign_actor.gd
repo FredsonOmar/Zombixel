@@ -27,6 +27,8 @@ const InfectedCombat = preload("res://codigo/inimigos/infected_combat_profile.gd
 var attack_profile: Dictionary
 var attack_target: CharacterBody3D
 var attack_recovery: float = 0.0
+const InfectedHorde = preload("res://codigo/inimigos/infected_horde_3d.gd")
+var infected_horde = InfectedHorde.new()
 
 func _ready() -> void:
 	super._ready()
@@ -123,6 +125,13 @@ func hear_noise(origin: Vector3, radius: float) -> void:
 		return
 	_begin_investigation(origin, strength)
 
+func receive_horde_alert(origin: Vector3) -> void:
+	# An ally's alarm is only a local stimulus, not a shared player position.
+	if is_player or not active or not home.authoritative or alert_state != "idle" or attack_pending:
+		return
+	if infected_horde.can_receive(self, origin):
+		_begin_investigation(origin, 1.0)
+
 func _enemy_direction(delta: float) -> Vector3:
 	var visible_target: bool = can_see_player()
 	if visible_target:
@@ -133,7 +142,9 @@ func _enemy_direction(delta: float) -> Vector3:
 			if confirm_time < 0.55:
 				return Vector3.ZERO
 		alert_state = "chase"
+		infected_horde.observe(self, true)
 	else:
+		infected_horde.observe(self, false)
 		confirm_time = 0.0
 		memory_time = maxf(0.0, memory_time - delta)
 		investigation_noise_strength = maxf(0.0, investigation_noise_strength - delta * 2.0)
@@ -173,7 +184,8 @@ func _enemy_direction(delta: float) -> Vector3:
 				investigation_scan_time -= 0.75
 				aim_at(global_position + aim_direction.rotated(Vector3.UP, PI / 2.0))
 		return Vector3.ZERO
-	return infected_steering.direction(self, investigation_target, delta)
+	var desired: Vector3 = infected_steering.direction(self, investigation_target, delta)
+	return infected_horde.adjust(self, desired, infected_steering)
 
 func _attack_connects() -> bool:
 	if not is_instance_valid(attack_target) or attack_target != home.player or not attack_target.active:
@@ -243,6 +255,7 @@ func _physics_process(delta: float) -> void:
 	if not is_player:
 		attack_time = maxf(0.0, attack_time - delta)
 		attack_recovery = maxf(0.0, attack_recovery - delta)
+		infected_horde.tick(delta)
 		if not attack_pending:
 			attack_target = null
 	footstep_remaining = maxf(0.0, footstep_remaining - delta)
