@@ -2595,6 +2595,95 @@ func shelter_contingency_withdrawal_status(identities: Array, building_id: Strin
 	result.reason = "no_ready_destination" if result.recommended_id.is_empty() else "ready_to_plan_departure" if result.can_depart else result.departure_reason
 	return result
 
+## Ordered one-way itinerary. Each prefix budgets from the ORIGINAL carried
+## inventory, including all preceding rests. No assumed loot or depot refill.
+## The single contingency buffer is reserved at every checkpoint, not added
+## once per leg. Only the final stop may be the primary shelter.
+func shelter_contingency_itinerary_status(identities: Array, building_id: String, candidate_index: int, stops: Array, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_itinerary", "source_id": building_id, "stages": [], "departure": {}, "total_minutes": 0.0, "buffer_minutes": 0.0, "first_blocked_index": -1, "reachable_prefix": 0, "all_stages_ready": false, "can_plan_departure": false, "journey_assessed": false}
+	if _contingency_emergency_building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if stops.is_empty() or stops.size() > 8:
+		return result
+	if not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON):
+		result.reason = "invalid_duration"
+		return result
+	var seen: Dictionary = {}
+	var options: Array = []
+	var elapsed: float = 0.0
+	var primary_id: String = str(shelter.get("building", ""))
+	for i: int in range(stops.size()):
+		var stop: Variant = stops[i]
+		if not _keys(stop, ["id", "travel_minutes", "rest_minutes"]) or not stop.id is String or stop.id == building_id or seen.has(stop.id) or _building(stop.id).is_empty():
+			return result
+		if stop.id == primary_id and i != stops.size() - 1:
+			result.reason = "primary_must_be_final"
+			return result
+		if not _number(stop.travel_minutes, 1.0, PROVISION_MAX_HORIZON) or not _number(stop.rest_minutes, 0.0, PROVISION_MAX_HORIZON):
+			result.reason = "invalid_duration"
+			return result
+		elapsed += float(stop.travel_minutes) + float(stop.rest_minutes)
+		if elapsed + buffer_minutes > PROVISION_MAX_HORIZON:
+			result.reason = "invalid_duration"
+			return result
+		seen[stop.id] = true
+		options.append({"id": stop.id, "travel_minutes": elapsed})
+	# Reuse existing local departure and destination checks. For this call
+	# the supplied travel duration represents each cumulative END checkpoint.
+	var survey: Dictionary = shelter_contingency_withdrawal_status(identities, building_id, candidate_index, options, 0.0, buffer_minutes)
+	if not survey.valid:
+		result.reason = survey.reason
+		return result
+	result.valid = true
+	result.total_minutes = elapsed
+	result.buffer_minutes = buffer_minutes
+	result.departure = {"ready": survey.departure_ready, "reason": survey.departure_reason, "rally": survey.rally}
+	var by_id: Dictionary = {}
+	for site: Dictionary in survey.destinations:
+		by_id[site.id] = site
+	elapsed = 0.0
+	var previous_point: Vector3 = survey.rally.point
+	var previous_required := {"food": 0, "water": 0}
+	for i: int in range(stops.size()):
+		var stop: Dictionary = stops[i]
+		var site: Dictionary = by_id[stop.id]
+		var arrival_time: float = elapsed + float(stop.travel_minutes)
+		var finish_time: float = arrival_time + float(stop.rest_minutes)
+		var arrival_budget: Dictionary = shelter_contingency_provision_status(identities, building_id, arrival_time, 0.0, 0.0, buffer_minutes)
+		var finish_budget: Dictionary = site.provisions
+		var reason: String = "ready"
+		if not arrival_budget.valid:
+			reason = arrival_budget.reason
+		elif not arrival_budget.covered:
+			reason = "arrival_shortfall"
+		elif not site.destination_ready:
+			reason = site.reason
+		elif not finish_budget.covered:
+			reason = "rest_shortfall"
+		var incremental: Dictionary = {}
+		if finish_budget.valid:
+			for kind: String in PROVISION_DRAIN:
+				incremental[kind] = int(finish_budget.required[kind]) - int(previous_required[kind])
+			previous_required = finish_budget.required.duplicate()
+		var entrance: Vector3 = _building(stop.id).entrance
+		var leg_distance: float = Vector2(previous_point.x, previous_point.z).distance_to(Vector2(entrance.x, entrance.z))
+		var stage := {"index": i, "id": stop.id, "travel_minutes": float(stop.travel_minutes), "rest_minutes": float(stop.rest_minutes), "arrival_offset_minutes": arrival_time, "finish_offset_minutes": finish_time, "distance": leg_distance, "arrival_budget": arrival_budget, "finish_budget": finish_budget, "incremental_required": incremental, "destination_ready": site.destination_ready, "security": site.security, "arrival": site.arrival, "members": site.members, "reason": reason, "prefix_ready": false}
+		if site.has("access"):
+			stage.access = site.access
+		if result.first_blocked_index < 0 and reason != "ready":
+			result.first_blocked_index = i
+		stage.prefix_ready = result.first_blocked_index < 0
+		if stage.prefix_ready:
+			result.reachable_prefix += 1
+		result.stages.append(stage)
+		previous_point = entrance
+		elapsed = finish_time
+	result.all_stages_ready = result.first_blocked_index < 0
+	result.can_plan_departure = survey.departure_ready and result.all_stages_ready
+	result.reason = "stage_blocked" if not result.all_stages_ready else "ready_to_plan_departure" if result.can_plan_departure else survey.departure_reason
+	return result
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:

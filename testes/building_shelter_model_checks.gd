@@ -21,6 +21,14 @@ func _run() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
 	# Explicit shards for machines with a short external execution limit.
 	# With no shard argument, the original complete suite still runs.
+	if args.has("--shelter-persistence-only"):
+		_run_persistence_checks(c)
+		_finish()
+		return
+	if args.has("--shelter-late-no-persistence"):
+		_run_late_checks(c, false)
+		_finish()
+		return
 	if args.has("--shelter-late-only"):
 		_run_late_checks(c)
 		_finish()
@@ -64,7 +72,7 @@ func _run() -> void:
 			_run_late_checks(c)
 	_finish()
 
-func _run_late_checks(c) -> void:
+func _run_late_checks(c, include_persistence: bool = true) -> void:
 	_test_egress(c)
 	_test_team_egress(c)
 	_test_rally(c)
@@ -80,6 +88,11 @@ func _run_late_checks(c) -> void:
 	_test_contingency_emergency(c)
 	_test_contingency_rally(c)
 	_test_contingency_withdrawal(c)
+	_test_contingency_itinerary(c)
+	if include_persistence:
+		_run_persistence_checks(c)
+
+func _run_persistence_checks(c) -> void:
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -2760,6 +2773,90 @@ func _test_contingency_withdrawal(c) -> void:
 	restored.threat_at = func(_pos: Vector3) -> bool: return false
 	restored.building_threat = func(site: String) -> bool: return site == sid
 	check(restored.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30) == c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30), "refuge withdrawal reconstructs without persistent plan")
+
+func _test_contingency_itinerary(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var source: Dictionary = c.layout.buildings[1]
+	var alternate: Dictionary = c.layout.buildings[2]
+	var pid: String = primary.id
+	var sid: String = source.id
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(source, source.rooms[0])
+	var threats := {"alternate": false, "primary": false}
+	c.building_threat = func(site: String) -> bool: return (site == aid and threats.alternate) or (site == pid and threats.primary)
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_pos: Vector3) -> bool: return false
+	var stops: Array = [{"id": aid, "travel_minutes": 90.0, "rest_minutes": 120.0}, {"id": pid, "travel_minutes": 150.0, "rest_minutes": 60.0}]
+	check(not c.shelter_contingency_itinerary_status(["a"], sid, 0, stops, 30).valid, "refuge itinerary requires primary context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", pid)
+	for who: String in ["a", "b"]:
+		_inspect(c, who, alternate)
+		_inspect(c, who, source)
+		c.set_position(who, q)
+		var session = c.players[who].session
+		session.hunger = 20.0
+		session.thirst = 20.0
+		session.inventory.food = 2
+		session.inventory.water = 2
+	c.shelter.stash.water = 10
+	c.shelter.stash.food = 10
+	var rally: Dictionary = c.shelter_contingency_rally_status(["a", "b"], sid)
+	check(rally.selected_index >= 0, "refuge itinerary fixture finds source rally")
+	if rally.selected_index < 0:
+		return
+	var index: int = rally.selected_index
+	var point: Vector3 = rally.point
+	var preview: Dictionary = c.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30)
+	check(preview.valid and preview.all_stages_ready and not preview.can_plan_departure and preview.reason == "team_not_gathered", "refuge itinerary separates stage forecast from actual departure")
+	c.set_position("a", point)
+	c.set_position("b", point)
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_itinerary_status(["b", "a"], sid, index, stops, 30)
+	check(plan.valid and plan.can_plan_departure and plan.reachable_prefix == 2 and plan.first_blocked_index == -1 and not plan.journey_assessed, "refuge itinerary validates local stages without claiming journey clearance")
+	check(plan.stages[0].id == aid and plan.stages[1].id == pid and plan.stages[0].arrival_offset_minutes == 90 and plan.stages[0].finish_offset_minutes == 210 and plan.stages[1].arrival_offset_minutes == 360 and plan.total_minutes == 420, "refuge itinerary preserves order and cumulative rest time")
+	check(plan.stages[0].arrival_budget.total_minutes == 120 and plan.stages[0].finish_budget.total_minutes == 240 and plan.stages[1].arrival_budget.total_minutes == 390 and plan.stages[1].finish_budget.total_minutes == 450, "refuge itinerary reserves buffer once per cumulative checkpoint")
+	check(plan.stages[0].finish_budget.required == {"food": 2, "water": 2} and plan.stages[1].finish_budget.required == {"food": 2, "water": 4} and plan.stages[1].incremental_required == {"food": 0, "water": 2}, "refuge itinerary accumulates resource needs without rounding each leg separately")
+	check(plan.stages[0].members.a.recommended and plan.stages[1].access.can_exit_now and not c.beds.has(aid), "refuge itinerary surveys alternate rest rooms and primary anchor independently")
+	check(c.to_dict() == before and c.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30) == plan, "refuge itinerary deterministic and read-only")
+	b.session.inventory.water = 1
+	var scarce: Dictionary = c.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30)
+	check(scarce.reachable_prefix == 1 and scarce.first_blocked_index == 1 and scarce.stages[1].reason == "arrival_shortfall" and not scarce.can_plan_departure, "refuge itinerary detects shortage before second arrival")
+	check(scarce.stages[1].arrival_budget.shortfall.water == 1 and scarce.stages[1].finish_budget.carried.water == 3, "refuge itinerary cannot reuse consumed provisions or primary stock")
+	var long_rest: Array = [{"id": aid, "travel_minutes": 90.0, "rest_minutes": 300.0}, stops[1]]
+	var rest_gap: Dictionary = c.shelter_contingency_itinerary_status(["a", "b"], sid, index, long_rest, 30)
+	check(rest_gap.first_blocked_index == 0 and rest_gap.stages[0].arrival_budget.covered and rest_gap.stages[0].reason == "rest_shortfall" and rest_gap.reachable_prefix == 0, "refuge itinerary distinguishes reaching a stop from sustaining its rest")
+	b.session.inventory.water = 2
+	threats.alternate = true
+	var blocked: Dictionary = c.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30)
+	check(blocked.stages[0].reason == "security_infected" and blocked.stages[1].reason == "ready" and not blocked.stages[1].prefix_ready and blocked.reachable_prefix == 0, "refuge itinerary does not skip failed mandatory stage")
+	threats.alternate = false
+	threats.primary = true
+	var final_blocked: Dictionary = c.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30)
+	check(final_blocked.first_blocked_index == 1 and final_blocked.reachable_prefix == 1 and final_blocked.stages[1].reason == "security_infected", "refuge itinerary identifies viable prefix when final destination fails")
+	threats.primary = false
+	c.set_connected("b", false)
+	check(not c.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30).can_plan_departure, "refuge itinerary rejects unavailable team")
+	c.set_connected("b", true)
+	check(c.shelter_contingency_itinerary_status(["a", "b"], sid, index, [stops[1], stops[0]], 30).reason == "primary_must_be_final", "refuge itinerary does not assume midroute depot resupply")
+	check(not c.shelter_contingency_itinerary_status(["a"], sid, index, [stops[0], stops[0]], 30).valid and not c.shelter_contingency_itinerary_status(["a"], sid, index, [], 30).valid and not c.shelter_contingency_itinerary_status(["a"], sid, index, [{"id": sid, "travel_minutes": 90, "rest_minutes": 0}], 30).valid, "refuge itinerary rejects empty cyclic and source stops")
+	check(not c.shelter_contingency_itinerary_status(["a"], sid, index, [{"id": aid, "travel_minutes": 0, "rest_minutes": 0}], 30).valid and not c.shelter_contingency_itinerary_status(["a"], sid, index, [{"id": aid, "travel_minutes": 90, "rest_minutes": NAN}], 30).valid and not c.shelter_contingency_itinerary_status(["a"], sid, index, stops, 10080).valid, "refuge itinerary rejects malformed durations and excessive horizon")
+	check(not c.shelter_contingency_itinerary_status(["a"], sid, index, [null], 30).valid and not c.shelter_contingency_itinerary_status(["a"], sid, -1, stops, 30).valid, "refuge itinerary rejects malformed stop and unstated rally")
+	check(c.shelter.stash.water == 10 and c.shelter.stash.food == 10 and c.shelter.position == p, "refuge itinerary preserves base stock and anchor")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30).can_plan_departure, "refuge itinerary reload requires live observations")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(_site: String) -> bool: return false
+	check(restored.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30) == c.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30), "refuge itinerary reconstructs without persistent state")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
