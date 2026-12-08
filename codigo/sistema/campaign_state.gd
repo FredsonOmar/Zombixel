@@ -2243,6 +2243,94 @@ func handoff_contingency_watch(outgoing: String, incoming: String, building_id: 
 		players[dependent.identity].contingency_watcher = incoming
 	return true
 
+## Augment a small bipartite assignment (at most MAX_PLAYERS actors).
+## An idle reserve may replace only one group in the independent plan.
+func _assign_watch_reserve(watcher: String, groups: Dictionary, assigned: Dictionary, seen: Dictionary) -> bool:
+	for reserve: String in groups[watcher].idle_candidates:
+		if seen.has(reserve):
+			continue
+		seen[reserve] = true
+		if not assigned.has(reserve) or _assign_watch_reserve(str(assigned[reserve]), groups, assigned, seen):
+			assigned[reserve] = watcher
+			return true
+	return false
+
+## Read-only redundancy survey of actual active shifts, not a failover
+## promise. Reuse the handoff authority: both watches must still be ready.
+## Existing watchers can be listed as shared options but are never counted
+## as independent reserves, even if they watch another refuge.
+func shelter_contingency_watch_reserve_status(building_id: String) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_refuge", "id": building_id, "groups": {}, "unwatched_sleepers": [], "degraded_groups": [], "without_idle_reserve": [], "unmatched_groups": [], "independent_assignments": {}, "all_currently_covered": false, "all_independently_replaceable": false}
+	if layout == null or ended or shelter.is_empty() or shelter.get("legacy", false) or shelter.get("building", "") == building_id or _building(building_id).is_empty():
+		return result
+	result.valid = true
+	var ids: Array = players.keys()
+	ids.sort()
+	var occupied_watchers: Dictionary = {}
+	for who: String in ids:
+		var record: Dictionary = players[who]
+		if not record.sleeping or str(record.get("contingency_sleep", "")).is_empty():
+			continue
+		var watcher: String = str(record.get("contingency_watcher", ""))
+		if not watcher.is_empty():
+			occupied_watchers[watcher] = true
+		if record.contingency_sleep != building_id:
+			continue
+		if watcher.is_empty():
+			result.unwatched_sleepers.append(who)
+			continue
+		if not result.groups.has(watcher):
+			result.groups[watcher] = {"dependents": [], "blocked": {}, "current_ready": false, "idle_candidates": [], "shared_candidates": [], "rejected": {}, "assigned_reserve": ""}
+		var group: Dictionary = result.groups[watcher]
+		group.dependents.append(who)
+		var reason: String = _contingency_rest_reason(who, building_id)
+		if float(record.sleep_target) <= elapsed_minutes + 0.0000001:
+			reason = "shift_expired"
+		elif reason == "ready" and not _contingency_watcher_ready(who, watcher, building_id):
+			reason = "watcher_unavailable"
+		elif reason == "ready" and record.has("contingency_watch_post"):
+			reason = _contingency_watch_post_reason(watcher, building_id, int(record.contingency_watch_post))
+		if reason != "ready":
+			group.blocked[who] = reason
+	var watchers: Array = result.groups.keys()
+	watchers.sort()
+	if watchers.is_empty():
+		result.reason = "no_active_watch"
+		return result
+	for watcher: String in watchers:
+		var group: Dictionary = result.groups[watcher]
+		group.current_ready = group.blocked.is_empty()
+		if not group.current_ready:
+			result.degraded_groups.append(watcher)
+			continue
+		for candidate: String in ids:
+			if candidate == watcher:
+				continue
+			var handoff: Dictionary = shelter_contingency_handoff_status(watcher, candidate, building_id)
+			if not handoff.can_handoff:
+				group.rejected[candidate] = {"reason": handoff.reason, "blocked": handoff.blocked}
+			elif occupied_watchers.has(candidate):
+				group.shared_candidates.append(candidate)
+			else:
+				group.idle_candidates.append(candidate)
+		if group.idle_candidates.is_empty():
+			result.without_idle_reserve.append(watcher)
+	var assigned: Dictionary = {}
+	for watcher: String in watchers:
+		if result.groups[watcher].current_ready:
+			_assign_watch_reserve(watcher, result.groups, assigned, {})
+	for reserve: String in assigned:
+		var watcher: String = assigned[reserve]
+		result.independent_assignments[watcher] = reserve
+		result.groups[watcher].assigned_reserve = reserve
+	for watcher: String in watchers:
+		if not result.independent_assignments.has(watcher):
+			result.unmatched_groups.append(watcher)
+	result.all_currently_covered = result.degraded_groups.is_empty() and result.unwatched_sleepers.is_empty()
+	result.all_independently_replaceable = result.all_currently_covered and result.unmatched_groups.is_empty()
+	result.reason = "coverage_degraded" if not result.all_currently_covered else "ready" if result.all_independently_replaceable else "reserve_shortfall"
+	return result
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:

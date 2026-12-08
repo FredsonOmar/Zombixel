@@ -76,6 +76,7 @@ func _run_late_checks(c) -> void:
 	_test_contingency_watch_posts(c)
 	_test_contingency_post_sleep(c)
 	_test_contingency_watch_handoff(c)
+	_test_contingency_watch_reserves(c)
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -2384,6 +2385,84 @@ func _test_contingency_watch_handoff(c) -> void:
 	c.set_connected("relief", false)
 	c.tick(0.1)
 	check(not b.sleeping and not scout.sleeping and camper.sleeping, "watch handoff transfers live wake responsibility to replacement only")
+	c.stop_sleep("camper")
+
+func _test_contingency_watch_reserves(c) -> void:
+	c.setup(812)
+	for who: String in ["a", "b", "other", "camper", "r1", "r2", "solo"]:
+		var record: Dictionary = c.add_player(who)
+		_empty(record.session)
+	var a: Dictionary = c.players.a
+	var b: Dictionary = c.players.b
+	var camper: Dictionary = c.players.camper
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternate: Dictionary = c.layout.buildings[1]
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternate, alternate.rooms[0])
+	var rear: Vector3 = c.layout.room_position(alternate, alternate.rooms[1])
+	var threats := {"refuge": false}
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.refuge
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_point: Vector3) -> bool: return false
+	check(not c.shelter_contingency_watch_reserve_status(aid).valid, "watch reserve survey requires primary base")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", primary.id)
+	check(c.shelter_contingency_watch_reserve_status(aid).reason == "no_active_watch" and not c.shelter_contingency_watch_reserve_status(aid).all_currently_covered, "watch reserve survey avoids vacuous coverage")
+	check(not c.shelter_contingency_watch_reserve_status(primary.id).valid and not c.shelter_contingency_watch_reserve_status("missing").valid, "watch reserve survey rejects invalid refuge")
+	for who: String in ["a", "b", "other", "camper", "r1", "r2", "solo"]:
+		_inspect(c, who, alternate)
+		c.set_position(who, q)
+	var posts: Dictionary = c.shelter_contingency_watch_posts("other", aid)
+	check(posts.recommended_index >= 0, "watch reserve fixture finds surveyed post")
+	if posts.recommended_index < 0:
+		return
+	var index: int = posts.recommended_index
+	var point: Vector3 = posts.point
+	c.set_position("other", point)
+	c.set_position("r1", point)
+	c.set_position("r2", p)
+	c.set_position("solo", p)
+	check(c.start_contingency_watch_sleep("b", "a", aid, 60.0) and c.start_contingency_post_sleep("camper", "other", aid, 90.0, index), "watch reserve fixture starts two active groups")
+	var scarce: Dictionary = c.shelter_contingency_watch_reserve_status(aid)
+	check(scarce.all_currently_covered and scarce.groups.size() == 2 and scarce.groups.a.dependents == ["b"] and scarce.groups.other.dependents == ["camper"], "watch reserve groups reflect active dependencies")
+	check(scarce.groups.a.idle_candidates == ["r1"] and scarce.groups.other.idle_candidates == ["r1"] and scarce.groups.a.shared_candidates == ["other"], "watch reserve separates idle and already committed watchers")
+	check(scarce.without_idle_reserve.is_empty() and scarce.unmatched_groups.size() == 1 and scarce.independent_assignments.size() == 1 and scarce.reason == "reserve_shortfall", "watch reserve cannot double count a shared idle substitute")
+	check(not scarce.all_independently_replaceable and scarce.groups.a.rejected.has("b") and scarce.groups.other.rejected.has("r2"), "watch reserve rejects sleeping and remote replacements")
+	c.set_position("r2", rear)
+	var before: Dictionary = c.to_dict()
+	var full: Dictionary = c.shelter_contingency_watch_reserve_status(aid)
+	check(full.all_independently_replaceable and full.reason == "ready" and full.groups.a.idle_candidates == ["r1", "r2"] and full.groups.other.idle_candidates == ["r1"], "watch reserve distinguishes flexible and constrained groups")
+	check(full.independent_assignments == {"a": "r2", "other": "r1"} and full.groups.a.assigned_reserve == "r2" and full.groups.other.assigned_reserve == "r1", "watch reserve matching reallocates flexible group to preserve scarce post coverage")
+	check(c.to_dict() == before and c.shelter_contingency_watch_reserve_status(aid) == full and b.contingency_watcher == "a" and camper.contingency_watcher == "other", "watch reserve report is deterministic and read-only")
+	c.set_connected("r1", false)
+	var disconnected: Dictionary = c.shelter_contingency_watch_reserve_status(aid)
+	check(disconnected.all_currently_covered and disconnected.without_idle_reserve == ["other"] and not disconnected.all_independently_replaceable, "watch reserve flags sole post substitute becoming unavailable")
+	c.set_connected("r1", true)
+	c.set_position("solo", q)
+	check(c.start_contingency_sleep("solo", aid), "watch reserve fixture starts unassigned guarded sleeper")
+	var unwatched: Dictionary = c.shelter_contingency_watch_reserve_status(aid)
+	check(unwatched.unwatched_sleepers == ["solo"] and not unwatched.all_currently_covered and unwatched.reason == "coverage_degraded", "watch reserve does not mistake guarded camping for assigned watch")
+	c.stop_sleep("solo")
+	c.set_position("solo", p)
+	c.set_position("other", point + Vector3(0, 0, -1.0))
+	var lost: Dictionary = c.shelter_contingency_watch_reserve_status(aid)
+	check(lost.degraded_groups == ["other"] and lost.groups.other.blocked.get("camper") == "watcher_off_post" and not lost.independent_assignments.has("other"), "watch reserve detects actual lost coverage without promising retroactive rescue")
+	c.set_position("other", point)
+	threats.refuge = true
+	var invaded: Dictionary = c.shelter_contingency_watch_reserve_status(aid)
+	check(invaded.degraded_groups == ["a", "other"] and invaded.independent_assignments.is_empty(), "watch reserve detects common refuge failure")
+	threats.refuge = false
+	check(c.handoff_contingency_watch("a", "r2", aid) and c.handoff_contingency_watch("other", "r1", aid), "watch reserve independent assignments execute through existing handoff authority")
+	check(b.sleeping and camper.sleeping and b.contingency_watcher == "r2" and camper.contingency_watcher == "r1", "watch reserve transfer preserves active rest")
+	var changed: Dictionary = c.shelter_contingency_watch_reserve_status(aid)
+	check(changed.all_independently_replaceable and changed.groups.has("r1") and changed.groups.has("r2") and not changed.groups.has("a"), "watch reserve recomputes roles after handoff")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_contingency_watch_reserve_status(aid).reason == "no_active_watch", "watch reserve needs no persistent reservations")
+	c.stop_sleep("b")
 	c.stop_sleep("camper")
 
 func _v5(document: Dictionary) -> Dictionary:
