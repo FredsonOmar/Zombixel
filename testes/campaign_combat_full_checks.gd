@@ -1617,3 +1617,54 @@ func integration_guard_checks() -> void:
 	second.combat.reset()
 	second.queue_free()
 	game.combat.reset()
+	stamina_balance_checks()
+
+func stamina_balance_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.session.skills = {"combat_heavy": true}
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	check(game.combat.mode == "charge" and is_equal_approx(game.session.stamina, 72.0), "heavy preparation reserves full real session cost")
+	game.combat.tick(0.3)
+	game.combat.attack_released()
+	check(game.combat.swing_kind == "normal" and is_equal_approx(game.session.stamina, 88.0), "quick release with heavy skill pays only normal cost")
+	game.combat.attack_released()
+	check(is_equal_approx(game.session.stamina, 88.0), "duplicate release cannot refund twice")
+	game.combat.tick(0.4)
+	check(game.combat.provisions_blocked(), "quick release starts full effort recovery at release")
+	game.combat.tick(0.21)
+	check(not game.combat.provisions_blocked(), "effort recovery ends after normal interval")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.tick(0.4)
+	game.combat.attack_released()
+	check(game.combat.swing_kind == "heavy" and is_equal_approx(game.session.stamina, 72.0), "full charge retains heavy cost")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.interrupt()
+	game.combat.attack_released()
+	check(is_equal_approx(game.session.stamina, 72.0) and game.combat.mode == "idle", "interrupted charge forfeits reservation without later refund")
+	game.combat.reset()
+	game.session.stamina = 15.0
+	game.combat.attack_pressed()
+	check(game.combat.swing_pending and game.combat.swing_kind == "normal" and is_equal_approx(game.session.stamina, 3.0), "low vigor still allows affordable normal attack")
+	game.combat.reset()
+	game.session.stamina = 5.0
+	game.combat.attack_pressed()
+	check(not game.combat.swing_pending and game.combat.mode == "idle" and is_equal_approx(game.session.stamina, 5.0), "insufficient normal vigor rejects attack without spending")
+	game.combat.reset()
+	game.session.skills.survival_effort = true
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.attack_released()
+	check(is_equal_approx(game.session.stamina, 90.4), "survival effort perk applies to settled light cost")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.session.infection = 80.0
+	game.session.stamina = 10.0
+	game.combat.attack_released()
+	check(is_equal_approx(game.session.stamina, game.session.stamina_limit()), "refund respects reduced stamina limit")
+	game.combat.reset()

@@ -16,6 +16,7 @@ var melee_cooldown: float = 0.0
 var heavy_recovery: bool = false
 var effort_remaining: float = 0.0
 var charge_elapsed: float = 0.0
+var charge_light_refund: float = 0.0
 var melee_pose_owned: bool = false
 var counter_target: CharacterBody3D
 var swing_target: CharacterBody3D
@@ -173,6 +174,7 @@ func reset() -> void:
 	effort_remaining = 0.0
 	spread = 0.0
 	charge_elapsed = 0.0
+	charge_light_refund = 0.0
 	dodge_elapsed = 0.0
 	counter_target = null
 	swing_target = null
@@ -234,8 +236,10 @@ func attack_pressed() -> void:
 	if is_instance_valid(downed) and downed.infected_type != "special" and downed.knockdown_time > 0.0:
 		_begin_execution(downed, "finish")
 		return
-	if world.session.has_skill("combat_heavy"):
+	if world.session.has_skill("combat_heavy") and world.session.stamina >= world.session.effort_cost("heavy"):
 		if _pay("heavy"):
+			# Reserve the heavy cost up front; a valid quick release settles at light cost.
+			charge_light_refund = maxf(0.0, world.session.effort_cost("heavy") - world.session.effort_cost("attack"))
 			_clear_feedback()
 			mode = "charge"
 			melee_weapon_id = _weapon_id("melee")
@@ -251,7 +255,11 @@ func attack_released() -> void:
 		return
 	mode = "idle"
 	if _available() and _same_weapon("melee", melee_weapon_id):
-		_start_swing("heavy" if charge_elapsed >= 0.4 else "normal")
+		var heavy: bool = charge_elapsed >= 0.4
+		if not heavy:
+			world.session.stamina = minf(world.session.stamina_limit(), world.session.stamina + charge_light_refund)
+		charge_light_refund = 0.0
+		_start_swing("heavy" if heavy else "normal")
 	else:
 		interrupt()
 	# Keep the raised pose until the released swing completes.
@@ -265,8 +273,8 @@ func _start_swing(kind: String) -> void:
 	var base_recovery: float = world.session.melee_recovery_duration() if world.session.has_method("melee_recovery_duration") else 0.55
 	heavy_recovery = kind == "heavy"
 	melee_cooldown = base_recovery + (0.30 if heavy_recovery else 0.0)
-	if heavy_recovery:
-		effort_remaining = maxf(effort_remaining, melee_cooldown)
+	# Recovery begins at release, not at the start of a potentially long hold.
+	effort_remaining = maxf(effort_remaining, maxf(0.6, melee_cooldown))
 	world.player.attack_time = swing_remaining
 	world.player.attack_pending = true
 	_sync_swing_pose()
@@ -658,6 +666,7 @@ func push() -> void:
 	_recoil(target, 0.32)
 
 func interrupt() -> void:
+	charge_light_refund = 0.0
 	_release_melee_pose()
 	_clear_feedback()
 	_hide_impact()
