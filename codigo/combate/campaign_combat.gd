@@ -327,8 +327,12 @@ func _pay(action: String) -> bool:
 		world._show_notice("Sem vigor para esta ação.")
 		return false
 	world.session.stamina -= cost
-	effort_remaining = 0.6
+	_extend_effort_recovery()
 	return true
+
+## A new action must never shorten an existing recovery penalty.
+func _extend_effort_recovery(duration: float = 0.6) -> void:
+	effort_remaining = maxf(effort_remaining, duration)
 
 func provisions_blocked() -> bool:
 	return mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
@@ -364,8 +368,8 @@ func attack_pressed() -> void:
 func attack_released() -> void:
 	if not world.authoritative or mode != "charge":
 		return
-	mode = "idle"
 	if _available() and _same_weapon("melee", melee_weapon_id):
+		mode = "idle"
 		var heavy: bool = charge_elapsed >= 0.4
 		if not heavy:
 			world.session.stamina = minf(world.session.stamina_limit(), world.session.stamina + charge_light_refund)
@@ -385,7 +389,7 @@ func _start_swing(kind: String) -> void:
 	heavy_recovery = kind == "heavy"
 	melee_cooldown = base_recovery + (0.30 if heavy_recovery else 0.0)
 	# Recovery begins at release, not at the start of a potentially long hold.
-	effort_remaining = maxf(effort_remaining, maxf(0.6, melee_cooldown))
+	_extend_effort_recovery(maxf(0.6, melee_cooldown))
 	world.player.attack_time = swing_remaining
 	world.player.attack_pending = true
 	_sync_swing_pose()
@@ -648,6 +652,8 @@ func _execution_target_valid() -> bool:
 	return is_instance_valid(action_target) and action_target.active and action_target in world.enemies and _can_target(action_target, 1.7, false)
 
 func _end_execution() -> void:
+	if mode in ["finish", "stealth", "struggle"]:
+		_extend_effort_recovery()
 	mode = "idle"
 	action_target = null
 	action_remaining = 0.0
@@ -676,6 +682,7 @@ func _tick_execution(delta: float) -> void:
 	if mode == "struggle":
 		_end_execution()
 		melee_cooldown = 1.5
+		_extend_effort_recovery(melee_cooldown)
 		world._show_notice("Disputa perdida • recupere o equilíbrio.")
 		_feedback("Disputa perdida")
 		return
@@ -703,7 +710,7 @@ func shoot() -> void:
 	shot_pose_remaining = SHOT_POSE_DURATION
 	shot_pose_direction = Vector3(world.player.aim_direction.x, 0.0, world.player.aim_direction.z).normalized()
 	_sync_firearm_pose()
-	effort_remaining = 0.6
+	_extend_effort_recovery()
 	var origin: Vector3 = world.player.global_position + Vector3(0.0, 0.4, 0.0)
 	_play_sound(SFX_SHOT, origin)
 	_clear_voice(contact_audio)
@@ -823,6 +830,9 @@ func push() -> void:
 	_recoil(target, 0.32)
 
 func interrupt() -> void:
+	# A held charge still requires recovery if interrupted after the initial cost timer.
+	if mode == "charge":
+		_extend_effort_recovery()
 	_release_firearm_pose()
 	charge_light_refund = 0.0
 	_release_melee_pose()

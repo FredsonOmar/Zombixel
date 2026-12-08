@@ -1649,6 +1649,7 @@ func execution_outcome_checks() -> void:
 	for _i in range(4): game.combat.contextual()
 	check(game.combat.mode == "idle" and game.player.attack_time == 0.0 and game.combat.struggle_presses == 0 and victim.knockdown_time >= 3.5 and game.combat.prompt().contains("Disputa vencida"), "winning struggle clears pose and preserves longer knockdown")
 	check(sound_is("push_contact") and burst_visible(), "winning struggle confirms knockdown contact")
+	check(is_equal_approx(game.combat.effort_remaining, 0.6), "winning struggle starts full effort recovery")
 	game.combat.reset()
 	game.session.stamina = 100.0
 	victim.knockdown_time = 0.0
@@ -1667,6 +1668,16 @@ func execution_outcome_checks() -> void:
 	game.combat.tick(3.1)
 	check(game.combat.mode == "idle" and game.combat.melee_cooldown == 1.5 and game.combat.prompt().contains("Disputa perdida"), "timeout retains recovery penalty and reports loss")
 	check(not sound_is("push_contact") and not burst_visible(), "lost struggle has no success cue")
+	check(is_equal_approx(game.combat.effort_remaining, 1.5) and game.combat.provisions_blocked(), "lost struggle blocks vigor recovery for existing balance penalty")
+	game.combat.magazine = 4
+	game.player.aim_direction = Vector3.LEFT
+	game.combat.shoot()
+	check(game.combat.magazine == 3 and is_equal_approx(game.combat.effort_remaining, 1.5), "allowed firearm shot cannot shorten struggle recovery")
+	game.combat.tick(0.7)
+	check(game.combat.provisions_blocked() and is_equal_approx(game.combat.effort_remaining, 0.8), "struggle penalty survives shot recovery")
+	game.combat.tick(0.81)
+	check(not game.combat.provisions_blocked(), "struggle penalty expires normally")
+	game.player.aim_direction = Vector3.RIGHT
 	game.combat.reset()
 	game.session.stamina = 100.0
 	victim.knock_down(3.5)
@@ -1675,6 +1686,11 @@ func execution_outcome_checks() -> void:
 	check(not victim.active and game.combat.prompt().contains("Finalização") and game.combat.prompt().contains("Abate") and game.session.weapon_durability("melee") == 92.0 and game.last_noise_radius == 1.8, "confirmed finish reports kill with unchanged wear and noise")
 	check(game.combat.melee_weapon_id.is_empty() and game.combat.action_target == null and game.player.attack_time == 0.0, "completed execution releases action binding and pose")
 	check(sound_is("execution_finish") and burst_visible(), "confirmed finish plays contact sound")
+	check(is_equal_approx(game.combat.effort_remaining, 0.6) and game.combat.provisions_blocked(), "finish starts full effort recovery after completion")
+	game.combat.tick(0.59)
+	check(game.combat.provisions_blocked(), "finish recovery remains until full interval")
+	game.combat.tick(0.02)
+	check(not game.combat.provisions_blocked(), "finish recovery releases provisions normally")
 	game.combat.reset()
 	game.session.stamina = 100.0
 	victim = enemy(Vector3(1, 0, 0))
@@ -1683,6 +1699,7 @@ func execution_outcome_checks() -> void:
 	game.combat.tick(1.2)
 	check(not victim.active and game.combat.prompt().contains("Execução furtiva") and game.last_noise_radius == 1.8, "confirmed stealth reports distinct quiet kill")
 	check(sound_is("execution_finish") and burst_visible() and game.combat.impact_fx.material_override.albedo_color.g > game.combat.impact_fx.material_override.albedo_color.r, "stealth finish has distinct visual confirmation")
+	check(is_equal_approx(game.combat.effort_remaining, 0.6), "stealth completion starts full effort recovery")
 	game.combat.reset()
 	integration_guard_checks()
 
@@ -1783,6 +1800,19 @@ func stamina_balance_checks() -> void:
 	game.combat.interrupt()
 	game.combat.attack_released()
 	check(is_equal_approx(game.session.stamina, 72.0) and game.combat.mode == "idle", "interrupted charge forfeits reservation without later refund")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.tick(1.0)
+	game.map_open = true
+	game.combat.attack_released()
+	game.map_open = false
+	check(game.combat.mode == "idle" and is_equal_approx(game.session.stamina, 72.0) and is_equal_approx(game.combat.effort_remaining, 0.6), "invalid release after long charge preserves cost and starts recovery")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.effort_remaining = 1.2
+	game.combat.push()
+	check(is_equal_approx(game.combat.effort_remaining, 1.2) and is_equal_approx(game.session.stamina, 82.0), "paid action never reduces a longer effort penalty")
 	game.combat.reset()
 	game.session.stamina = 15.0
 	game.combat.attack_pressed()
