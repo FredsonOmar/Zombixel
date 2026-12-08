@@ -44,6 +44,16 @@ var rain_detail_region:=Rect2i()
 var detail_builds:=0
 var detail_cache_hits:=0
 var canonical_detail_cache:=true
+# Only immutable render resources, not nodes or hydraulic state.
+const DORMANT_LIMIT:=2
+const DORMANT_BYTES:=4*1024*1024
+var dormant_enabled:=true
+var dormant: Dictionary={}
+var dormant_bytes:=0
+var base_builds:=0
+var base_reuses:=0
+var rain_builds:=0
+var rain_reuses:=0
 var detail_mesh_us:=0
 var rain_detail_retry:=0
 # Separate from planar budget: rain geometry may be active without reflection passes.
@@ -314,6 +324,8 @@ func disable_planar_reflection() -> void:
 func setup(model: RefCounted) -> void:
 	# Sample camera after ordinary frame updates to avoid a stale mirror transform.
 	process_priority=100
+	dormant.clear()
+	dormant_bytes=0
 	super.setup(model)
 	position = Vector3(grid.origin.x, 0.0, grid.origin.y)
 	water_mat.shader = OPTICS
@@ -411,6 +423,45 @@ func _exit_tree() -> void:
 	for key in overlays.keys():
 		_restore_overlay(key)
 
+# The adapter owns a fixed hydraulic window. A chunk's base mesh and rain
+# placement are deterministic for that window, even while its water evolves.
+func set_resident(keys: Array) -> void:
+	if not dormant_enabled:
+		dormant.clear()
+		dormant_bytes=0
+	else:
+		for key in chunks.keys():
+			if not keys.has(key): remember_patch(key)
+	super.set_resident(keys)
+
+func remember_patch(key: Vector2i) -> void:
+	var holder: Node3D=chunks[key]
+	var water: MeshInstance3D=holder.get_node("FloodSurface")
+	var base: ArrayMesh=water.get_meta("base_mesh")
+	var rain:=holder.get_node_or_null("RainVisual") as MultiMeshInstance3D
+	var entry: Dictionary={"base":base}
+	if rain!=null:
+		entry.rain=rain.multimesh
+		entry.bounds=rain.custom_aabb
+	elif holder.has_meta("dormant_rain"):
+		var saved: Dictionary=holder.get_meta("dormant_rain")
+		entry.rain=saved.rain
+		entry.bounds=saved.bounds
+	# Conservative estimated payload, not an allocator/VRAM measurement.
+	var bytes:=base.surface_get_array_len(0)*64+base.surface_get_array_index_len(0)*4
+	if entry.has("rain"): bytes+=entry.rain.instance_count*64+1024
+	if bytes>DORMANT_BYTES: return
+	entry.bytes=bytes
+	if dormant.has(key):
+		dormant_bytes-=int(dormant[key].bytes)
+		dormant.erase(key)
+	while dormant.size()>=DORMANT_LIMIT or dormant_bytes+bytes>DORMANT_BYTES:
+		var oldest=dormant.keys()[0]
+		dormant_bytes-=int(dormant[oldest].bytes)
+		dormant.erase(oldest)
+	dormant[key]=entry
+	dormant_bytes+=bytes
+
 func _build_chunk(key: Vector2i) -> void:
 	var holder := Node3D.new()
 	holder.name = "FloodPatch_%d_%d" % [key.x, key.y]
@@ -420,7 +471,17 @@ func _build_chunk(key: Vector2i) -> void:
 	var patch := window.intersection(Rect2(Vector2(key) * grid.layout.CHUNK, Vector2.ONE * grid.layout.CHUNK))
 	var water := MeshInstance3D.new()
 	water.name = "FloodSurface"
-	var base:=_mesh(patch,true)
+	var base: ArrayMesh
+	if dormant_enabled and dormant.has(key):
+		var entry: Dictionary=dormant[key]
+		dormant_bytes-=int(entry.bytes)
+		dormant.erase(key)
+		base=entry.base
+		base_reuses+=1
+		if entry.has("rain"): holder.set_meta("dormant_rain",{"rain":entry.rain,"bounds":entry.bounds})
+	else:
+		base=_mesh(patch,true)
+		base_builds+=1
 	water.set_meta("base_mesh",base)
 	water.mesh=detail_mesh(water,patch,contact_detail_region)
 	water.material_override = water_mat
@@ -554,7 +615,20 @@ func _sync_rain() -> void:
 		if active and node==null:
 			if rain_cells.is_empty():
 				rain_cells=RAIN.select_cells(grid)
-			node=RAIN.build(grid,key,rain_material,rain_cells)
+			if dormant_enabled and holder.has_meta("dormant_rain"):
+				var entry: Dictionary=holder.get_meta("dormant_rain")
+				holder.remove_meta("dormant_rain")
+				node=MultiMeshInstance3D.new()
+				node.name="RainVisual"
+				node.multimesh=entry.rain
+				node.custom_aabb=entry.bounds
+				node.material_override=rain_material
+				node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				rain_reuses+=1
+			else:
+				if holder.has_meta("dormant_rain"): holder.remove_meta("dormant_rain")
+				node=RAIN.build(grid,key,rain_material,rain_cells)
+				rain_builds+=1
 			holder.add_child(node)
 		if node!=null:
 			node.visible=active
