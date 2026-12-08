@@ -22,7 +22,20 @@ uniform float splitting : hint_range(0.0, 1.0, 0.01) = 0.0;
 uniform float rot_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
 uniform float wetness : hint_range(0.0, 1.0, 0.01) = 0.0;
 uniform float damp_history : hint_range(0.0, 1.0, 0.01) = 0.65;
+group_uniforms Exposure;
+uniform float fibre_detail : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float split_relief : hint_range(0.0, 0.006, 0.0005) = 0.0;
+// Red vertex mask must be authored; leave disabled on unpainted meshes.
+uniform float edge_damage : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float moss_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float runoff_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float exterior_exposure : hint_range(0.0, 1.0, 0.01) = 0.5;
 group_uniforms;
+varying vec3 local_at;
+
+void vertex() {
+	local_at = VERTEX;
+}
 
 float hash2(vec2 p) {
 	return fract(sin(dot(p,vec2(127.1,311.7))) * 43758.5453);
@@ -44,7 +57,8 @@ void fragment() {
 	vec2 dx = dFdx(p);
 	vec2 dy = dFdy(p);
 	vec2 sample_uv = scan_region.xy + fract(p) * region;
-	vec3 base = textureGrad(wood_color,sample_uv,dx*region,dy*region).rgb * wood_tint.rgb;
+	vec3 raw = textureGrad(wood_color,sample_uv,dx*region,dy*region).rgb * wood_tint.rgb;
+	vec3 base = raw;
 	NORMAL_MAP = textureGrad(wood_normal,sample_uv,dx*region,dy*region).rgb;
 	NORMAL_MAP_DEPTH = clamp(normal_strength,0.0,1.0);
 	float rough = clamp(textureGrad(wood_roughness,sample_uv,dx*region,dy*region).r,0.30,1.0);
@@ -84,6 +98,51 @@ void fragment() {
 	// Moisture darkens exposed fibres more than intact coatings.
 	float water = clamp(wetness,0.0,1.0)*mix(0.65,1.0,broad);
 	float unsealed = (1.0-paint)*(1.0-coat);
+	float extra_height = 0.0;
+	float fibre = clamp(fibre_detail,0.0,1.0);
+	float exposure = clamp(exterior_exposure,0.0,1.0);
+	float history = clamp(damp_history,0.0,1.0);
+	if (fibre > 0.0) {
+		vec2 fibre_scale = vec2(7.0,180.0);
+		float ffp = max(length(dx*fibre_scale),length(dy*fibre_scale));
+		float resolved = 1.0-smoothstep(0.30,0.95,ffp);
+		float strands = noise2(p*fibre_scale+vec2(82.0,16.0),ffp)-0.5;
+		float weight = fibre*unsealed*resolved*mix(0.45,1.0,age);
+		base *= 1.0+strands*weight*0.32;
+		rough = clamp(rough+strands*weight*0.14,0.08,1.0);
+		extra_height += strands*weight*0.0012;
+	}
+	if (edge_damage > 0.0) {
+		float mask = clamp(COLOR.r,0.0,1.0)*clamp(edge_damage,0.0,1.0);
+		float splinter = mask*smoothstep(0.25,0.75,fleck*0.55+grain*0.45);
+		// Reveal the uncoated scan under worn paint; keep the original grain.
+		base = mix(base,raw*mix(1.06,0.72,splinter),splinter);
+		unsealed = mix(unsealed,1.0,splinter);
+		rough = mix(rough,0.96,splinter);
+		extra_height -= splinter*0.0022;
+	}
+	if (moss_amount > 0.0) {
+		float habitat = smoothstep(0.43,0.76,broad*0.72+fleck*0.28+rot*0.12);
+		float moss = clamp(moss_amount,0.0,1.0)*history*habitat
+			*mix(0.45,1.0,exposure)*mix(0.4,1.0,unsealed);
+		vec3 moss_color = mix(vec3(0.105,0.14,0.055),vec3(0.23,0.28,0.105),fleck);
+		base = mix(base,moss_color,moss*0.83);
+		rough = mix(rough,0.97,moss);
+		extra_height += moss*(0.25+fleck*0.75)*0.002;
+	}
+	if (runoff_amount > 0.0) {
+		// Local Y points up: elongated stains are static, not flowing water.
+		vec2 flow_uv = vec2(local_at.x+local_at.z*0.71,local_at.y)*vec2(27.0,2.4);
+		float flow_fp = max(length(dFdx(flow_uv)),length(dFdy(flow_uv)));
+		float streak = noise2(flow_uv+vec2(45.0,21.0),flow_fp);
+		float source = noise2(flow_uv+vec2(45.0,21.8),flow_fp);
+		float stain = clamp(runoff_amount,0.0,1.0)*history*exposure
+			*smoothstep(0.46,0.78,streak)*smoothstep(0.28,0.68,source);
+		base *= mix(vec3(1.0),vec3(0.47,0.49,0.40),stain*0.75);
+		rough = mix(rough,0.89,stain);
+	}
+	extra_height -= split*clamp(split_relief,0.0,0.006);
+	extra_height *= 1.0-smoothstep(0.015,0.06,fp);
 	base *= 1.0-water*mix(0.08,0.40,unsealed);
 	rough = mix(rough,mix(0.13,0.38,rot),water*0.78);
 	NORMAL_MAP_DEPTH *= 1.0-water*0.32;
@@ -92,7 +151,7 @@ void fragment() {
 	METALLIC = 0.0;
 	SPECULAR = 0.5;
 	// Small virtual relief from raised coating edges and split fibres.
-	float h = (paint*0.0007-split*0.0018+rot*(fleck-0.5)*0.0015)*(1.0-water*0.35);
+	float h = (paint*0.0007-split*0.0018+rot*(fleck-0.5)*0.0015+extra_height)*(1.0-water*0.35);
 	vec3 dpdx = dFdx(VERTEX);
 	vec3 dpdy = dFdy(VERTEX);
 	vec3 n = normalize(NORMAL);
