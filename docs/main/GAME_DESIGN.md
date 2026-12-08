@@ -1363,3 +1363,141 @@ Fontes: [HUD](../../codigo/interface/full_campaign_hud.gd),
 [HUD compacto](../../testes/clean_hud_checks.gd),
 [HUD funcional](../../testes/full_campaign_hud_checks.gd).
 Ver [roteiro de revisão de interface](CHECKLIST.md#roteiro-de-revisão-de-interface-task-024).
+
+
+## Design sonoro, acústica e comunicação (TASK-024, rodada 12)
+
+Direção proposta: o som deve reforçar identidade ambiental, leitura
+espacial e decisões de sobrevivência, sem revelar informação que
+o personagem não poderia obter. Referência funcional: `5d41b19`.
+Separar voz humana, ruído de gameplay e apresentação sonora.
+
+### Três contratos independentes
+
+| Camada | Responsabilidade | Autoridade |
+|---|---|---|
+| Ruído de gameplay | Estímulo que pode iniciar investigação dos infectados | Host; origem, raio e condições compartilhadas |
+| Apresentação sonora | Ambiência, efeitos, distância audível e mixagem | Reprodução local; não cria efeito de gameplay por si só |
+| Comunicação humana | Voz de proximidade e rádio mediante consentimento | Host autoriza audiência; cliente captura e reproduz |
+
+Na base, `emit_noise()` envia origem e raio efetivo aos infectados.
+Condição de vento aplica fator 0,7; noite aplica fator 1,2.
+Habilidades de furtividade podem reduzir ações pertinentes,
+mas não o raio base de disparo. O modelo de audição considera
+distância até a origem; não há cálculo de transmissão acústica
+por materiais ou percurso de som nessa rotina. Uma parede que
+bloqueia visão não garante bloqueio sonoro.
+
+A transmissão de voz não chama `emit_noise()` no fluxo
+inspecionado. Não prometer que falar atrai infectados ou que
+sussurrar reduz ameaça. Se essa regra for desejada, exige
+decisão explícita de gameplay e alternativa de comunicação
+para quem não usa microfone; não inferir intensidade acústica
+do personagem pelo volume real da voz do usuário.
+
+### Comunicação: parâmetros da base
+
+| Parâmetro | Valor ou comportamento |
+|---|---|
+| Captura | Consentimento explícito, somente em runtime |
+| Proximidade | V pressionado; autorização até 18 m |
+| Rádio | B pressionado; prevalece se V também estiver pressionado |
+| Rádio elegível | Carregado, ligado, carga positiva e sobrevivente apto |
+| Carga | 100 inicialmente; transmissão autorizada custa 0,2 ponto/s; recepção não cobra carga |
+| Formato de voz | PCM16 mono, 24.000 amostras/s |
+| Pacote | Até 480 amostras ou 960 bytes, 20 ms |
+| Buffers | 0,12 s de captura e 0,12 s de reprodução |
+| Reprodução | AudioStreamPlayer não posicional; ganho local para proximidade |
+| Mixagem | Bus Voz com limitador de pico, teto -1 dB |
+| Limpeza | Speaker sem atividade por mais de 2.000 ms é liberado |
+
+Fluxo nominal de PCM contínuo por transmissor: 48.000 bytes/s,
+384 kbit/s de carga útil, antes de cabeçalhos, transporte,
+retransmissões ou distribuição pelo host. Não equivale a
+largura de banda medida. Um pacote cheio representa 0,02 s
+e, via rádio, débito nominal de 0,004 ponto. A duração é
+calculada pela quantidade de bytes recebidos dividida por 48.000.
+Os buffers não são uma promessa de latência de ponta a ponta.
+
+O ganho local de proximidade é linear: clamp(1 - distância/22, 0, 1).
+A autorização do host usa limite de 18 m. Logo, no limite de
+autorização, ganho teórico é aproximadamente 0,182 (18,2%);
+logo além dele o host deixa de encaminhar novas amostras.
+Essa diferença entre atenuação e audiência pode gerar transição
+abrupta; medir antes de decidir se limites devem coincidir ou
+se um pequeno fade local é suficiente. Não estender audiência
+para corrigir apresentação sem decisão de rede e privacidade.
+
+A reprodução de rádio usa ganho nominal 1, sem atenuação de
+proximidade. Não há localização estéreo por direção nem oclusão
+de voz por paredes nesse fluxo. Descrever voz como baseada em
+distância, não áudio espacial completo.
+
+### Consentimento, segurança e continuidade
+
+Abrir menu, iniciar sessão ou pressionar PTT não concede
+consentimento. A captura cria bus privado silenciado para
+evitar monitoramento local; sem PTT ativo o buffer é limpo.
+Perda de foco encerra transmissão; revogação ou encerramento
+da sessão interrompe captura, limpa estado e remove bus
+privado. Áudio recebido pode ser reproduzido sem habilitar
+o próprio microfone. Não usar teste sintético como evidência
+de permissão concedida pelo sistema operacional.
+
+O host deve manter destinatários limitados à audiência
+autorizada, sem eco ao emissor nem acesso de outros pares.
+Em revisão humana, distinguir microfone ativo, transmissão
+ativa, rádio indisponível, recepção e erro. Não persistir
+consentimento ou gravar conversas como recurso implícito.
+Qualquer recurso futuro de gravação exigiria escopo e
+consentimento próprios.
+
+### Ambiência: frente paralela
+
+A branch `multi-ia/audio` foi observada em `c5903a0`
+(TASK-007 V3), com integração local na cena de campanha.
+Seu README descreve três loops mono PCM16 a 24 kHz e nove
+eventos curtos sintéticos, quatro players locais, suavização
+de ganho de 2,5 s, intervalos de eventos de 12–30 s e
+amostragem do contexto a cada 0,25 s. A água usa proximidade
+ao retângulo mais próximo, com alcance de atenuação de 45 m.
+A ambiência é não posicional e não replica eventos ou cria
+ruído de gameplay.
+
+O bus Ambiente é descrito com -3 dB e o limitador de Master
+com teto -0,5 dB; Voz permanece separada. O probe headless
+e o probe de integração são específicos daquela revisão e
+não provam escuta humana, latência real ou multiplayer
+ativo. Clima, interiores, emissores posicionais e gravações
+de campo não fazem parte daquele protótipo. Nenhum asset
+ou ajuste dessa frente foi importado nesta documentação.
+
+### Evolução acústica proposta
+
+| Etapa candidata | Valor de experiência | Limite de integração |
+|---|---|---|
+| 1. Identidade local | Diferenciar mata, campo, cidade, água e noite | Variação suave; evitar repetição perceptível |
+| 2. Eventos físicos | Passos, portas, contato, combate e água coerentes | Sincronizar evento confirmado; não duplicar impacto |
+| 3. Direção e distância | Identificar origem de sons próximos | Emissores posicionais limitados e perfil auditivo legível |
+| 4. Oclusão e interior | Distinguir exterior, parede, abertura e cômodo | Medir filtros e transições; não criar visibilidade artificial |
+| 5. Propagação de gameplay | Se aprovada, som contorna obstáculos de maneira previsível | Contrato de autoridade, custo, percepção e persistência |
+
+Não exigir simulação de ondas completa, reverberação física
+ou gravações externas como pré-requisito. Separar som percebido
+pelo jogador e estímulo da IA; se ambos divergirem, documentar
+a intenção e oferecer feedback adequado. Avaliar mixagem em
+cena silenciosa e densa, com voz e efeitos simultâneos.
+Priorizar inteligibilidade, conforto e resposta previsível;
+não definir loudness final, latência máxima ou orçamento de
+emissores sem medição no dispositivo-alvo.
+
+Fontes: [voz](../../codigo/sistema/campaign_voice.gd),
+[perfil](../../dados/audio/perfil_voz.gd),
+[mixagem](../../dados/audio/mixagem.tres),
+[rede](../../codigo/sistema/campaign_network.gd),
+[estado](../../codigo/sistema/campaign_state.gd),
+[sessão](../../codigo/sistema/full_session.gd),
+[runtime](../../codigo/sistema/expedition_campaign.gd),
+[ruído](../../testes/campaign_noise_travel_checks.gd),
+[rede e voz](../../testes/campaign_network_checks.gd).
+Ver [roteiro de revisão sonora](CHECKLIST.md#roteiro-de-revisão-sonora-task-024).

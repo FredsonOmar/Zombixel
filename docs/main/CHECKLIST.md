@@ -478,3 +478,39 @@ Separar aprovação funcional, avaliação visual e acessibilidade
 humana. Avaliar as mudanças posteriores de foco e áudio na
 revisão efetivamente integrada. Não chamar uma opção de
 acessível ou aprovada antes de demonstrar seu funcionamento.
+
+
+## Roteiro de revisão sonora (TASK-024)
+
+**Estado: proposto; nenhuma captura de microfone, reprodução
+ou teste de gameplay foi executado na V12.** Registrar revisão,
+modo, dispositivo de áudio, driver, volume, contexto do mundo,
+identidades e condição de rede. Usar PCM sintético para verificações
+automatizadas e sessão privada consentida para escuta humana.
+
+| ID | Cenário | Evidência esperada | Contrato de referência |
+|---|---|---|---|
+| SON-01 | Emitir ruído dentro/fora do alcance, de dia/noite e sob vento | Origem, raio e reação coerentes; não confundir som ouvido com alerta | `campaign_noise_travel_checks.gd`, `campaign_combat_full_checks.gd` |
+| SON-02 | Iniciar sem consentimento, autorizar, usar PTT e revogar | Nenhuma captura automática; fim de transmissão e limpeza | `campaign_network_checks.gd`; dispositivo real requer teste humano |
+| SON-03 | Voz a 0, 11, 18 e mais de 18 m | Audiência autorizada e ganho observado; avaliar corte na fronteira | `campaign_network_checks.gd`, `campaign_coop_runtime_checks.gd` (parcial) |
+| SON-04 | Rádio desligado, ligado, sem carga e recepção | Autoridade, débito somente na transmissão e falha clara | `full_session_checks.gd`, `campaign_network_checks.gd` |
+| SON-05 | Sobrepor vozes e efeitos, atrasar pacotes e sair da sessão | Limites de buffers, pico, limpeza, ausência de eco indevido | `campaign_network_checks.gd`; efeitos integrados requerem ensaio novo |
+| SON-06 | Percorrer biomas, margem de água, amanhecer e retorno | Transição local suave e players limitados; nenhum ruído de gameplay inventado | Probes específicos da frente de áudio na revisão testada |
+| SON-07 | Comparar exterior, interior, obstáculo e direção de fontes | Registrar capacidades atuais; oclusão e espacialização novas exigem implementação | Ensaio acústico futuro |
+| SON-08 | Jogar com áudio reduzido, normal e desligado | Alertas críticos compreensíveis sem revelar ameaças ocultas | `clean_hud_checks.gd`, `campaign_playable_combat_checks.gd` (parcial) |
+
+### Medidas e proteção de privacidade
+
+Para voz, medir distância, destinatários, ganho, tamanho e
+frequência de pacotes, latência percebida/medida, descartes,
+picos e duração de transmissão. Não guardar conteúdo de fala
+ou identificadores privados nas evidências; usar sinais de teste
+e autorização explícita dos participantes para escuta real.
+Para ambiência, registrar bioma, hora, água, número de players,
+transições, repetição e custo de processamento. Separar picos
+digitais de conforto e inteligibilidade, que exigem escuta.
+
+O aceite deve distinguir protocolo, reprodução sintética,
+dispositivo real, composição integrada e avaliação humana.
+Não abrir microfone em execução automatizada. Não atribuir
+resultados de um probe isolado a uma sessão de rede real.
