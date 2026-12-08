@@ -60,6 +60,11 @@ def gravar_json_atomico(caminho, dados):
 
 def atualizar_contagens(resumo):
     resumo["suites_concluidas"] = len(resumo["suites"])
+    diagnosticos = {}
+    for item in resumo["suites"]:
+        classe = item.get("diagnostico", "infraestrutura")
+        diagnosticos[classe] = diagnosticos.get(classe, 0) + 1
+    resumo["diagnosticos"] = diagnosticos
     resumo["verificacoes"] = sum(item["verificacoes"] for item in resumo["suites"])
     resumo["verificacoes_gameplay"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "gameplay")
     resumo["verificacoes_recursos"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "recursos")
@@ -105,8 +110,39 @@ def selecionar_suites(raiz, suites, nomes=None, reexecutar=None):
     return [suite for suite in suites if suite["nome"] in selecionados]
 
 
-def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nomes=None, reexecutar=None):
+def executar_tentativa(comando, copia, resultados, suite, numero):
+    comando = list(comando)
+    sufixo = "" if numero == 1 else f"-retry-{numero - 1}"
+    base = suite["nome"] + sufixo
+    if "--log-file" in comando:
+        comando[comando.index("--log-file") + 1] = str(resultados / (base + "-engine.log"))
+    log = resultados / (base + ".log")
+    execucao = executar_processo(comando, copia, 240, log)
+    validacao = validar_saida(execucao["texto"], execucao["codigo"], suite["protocolo"])
+    if execucao["timeout"]:
+        validacao["status"] = "falhou"
+    elif execucao["codigo"] == 2 and "DEPENDÊNCIA INDISPONÍVEL" in execucao["texto"]:
+        validacao["status"] = "bloqueado"
+    item = {**validacao, "numero": numero, "comando": comando, "log": str(log),
+            "timeout": execucao["timeout"], "segundos": execucao["segundos"]}
+    # ERROR: FAIL e push_error("FAIL ...") são mensagens de assertions,
+    # mas qualquer outro erro do motor torna a tentativa inconclusiva.
+    erros_motor = [erro for erro in item["erros"] if not re.match(r"^\s*ERROR: FAIL(?::| )", erro)]
+    if item["status"] == "aprovado":
+        item["natureza"] = "aprovado"
+    elif (item["status"] == "falhou" and not item["timeout"] and not erros_motor
+          and item["conclusao_validada"] and item["falhas"] > 0
+          and item["codigo_processo"] in (0, 1)):
+        item["natureza"] = "verificacao"
+    else:
+        item["natureza"] = "infraestrutura"
+    return item
+
+
+def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nomes=None, reexecutar=None, repeticoes=0):
     """Importa cópia isolada e executa as suítes selecionadas, mesmo após falhas."""
+    if type(repeticoes) is not int or not 0 <= repeticoes <= 3:
+        raise ValueError("Repetições de diagnóstico devem estar entre 0 e 3")
     raiz = Path(raiz).resolve()
     descobertas = descobrir_testes(raiz)
     suites = selecionar_suites(raiz, descobertas, nomes, reexecutar)
@@ -124,7 +160,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
                   suites_descobertas=len(descobertas), suites_total=len(suites),
                   suites_selecionadas=[suite["nome"] for suite in suites],
                   relatorio_origem=str(Path(reexecutar).resolve()) if reexecutar is not None else None,
-                  suite_atual=None)
+                  suite_atual=None, repeticoes_diagnostico=repeticoes)
 
     def checkpoint(fase, suite_atual=None):
         atualizar_contagens(resumo)
@@ -183,16 +219,28 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
                     comando += ["--script", "res://" + suite["script"], "--log-file", str(resultados / (suite["nome"] + "-engine.log"))]
                     if suite["argumentos"]:
                         comando += ["--", *suite["argumentos"]]
-                log = resultados / (suite["nome"] + ".log")
-                execucao = executar_processo(comando, copia, 240, log)
-                validacao = validar_saida(execucao["texto"], execucao["codigo"], suite["protocolo"])
-                if execucao["codigo"] == 2 and "DEPENDÊNCIA INDISPONÍVEL" in execucao["texto"]:
-                    validacao["status"] = "bloqueado"
-                item = {**suite, **validacao, "comando": comando, "log": str(log),
-                        "timeout": execucao["timeout"], "segundos": execucao["segundos"]}
+                primeira = executar_tentativa(comando, copia, resultados, suite, 1)
+                tentativas = [primeira]
+                diagnostico = primeira["natureza"]
+                if diagnostico == "verificacao":
+                    diagnostico = "nao_repetido"
+                    for numero in range(2, repeticoes + 2):
+                        checkpoint("suites", {**suite, "tentativas": tentativas, "tentativa_atual": numero})
+                        tentativa = executar_tentativa(comando, copia, resultados, suite, numero)
+                        tentativas.append(tentativa)
+                        if tentativa["natureza"] == "aprovado":
+                            diagnostico = "intermitente"
+                            break
+                        if tentativa["natureza"] != "verificacao":
+                            diagnostico = "inconclusivo"
+                            break
+                        diagnostico = "persistente"
+                # O resultado principal e as contagens continuam sendo os da
+                # primeira tentativa, mesmo quando uma repetição passa.
+                item = {**suite, **primeira, "tentativas": tentativas, "diagnostico": diagnostico}
                 resumo["suites"].append(item)
                 checkpoint("suites")
-                print(f'{suite["nome"]}: {item["status"]}; {item["verificacoes"]} verificações; {item["falhas"]} falhas', flush=True)
+                print(f'{suite["nome"]}: {item["status"]}; {item["verificacoes"]} verificações; {item["falhas"]} falhas; diagnóstico={diagnostico}', flush=True)
             checkpoint("artefatos")
             artefatos = copia / "output/validation"
             if any(artefatos.iterdir()):
@@ -310,6 +358,8 @@ if __name__ == "__main__":
     parser.add_argument("--godot", default=os.environ.get("GODOT_EXE") or os.environ.get("GODOT_BIN") or "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe")
     parser.add_argument("--blender", default=os.environ.get("BLENDER_EXE"))
     parser.add_argument("--import-timeout", type=int, default=900, help="Limite finito da importação fria em segundos (padrão: 900).")
+    parser.add_argument("--diagnose-retries", type=int, choices=range(4), default=0,
+                        help="Até 3 repetições diagnósticas de falhas de verificações; nunca altera a reprovação original.")
     selecao = parser.add_mutually_exclusive_group()
     selecao.add_argument("--suite", action="append", help="Nome exato da suíte; repita para selecionar várias.")
     selecao.add_argument("--rerun-failed", type=Path, help="Reexecuta suítes falhas ou bloqueadas de um summary.json final do mesmo projeto.")
@@ -326,7 +376,8 @@ if __name__ == "__main__":
         raise SystemExit(0 if suites else 1)
     try:
         codigo, _ = executar_regressao(raiz, argumentos.godot, argumentos.blender, argumentos.import_timeout,
-                                       nomes=argumentos.suite, reexecutar=argumentos.rerun_failed)
+                                       nomes=argumentos.suite, reexecutar=argumentos.rerun_failed,
+                                       repeticoes=argumentos.diagnose_retries)
     except ValueError as erro:
         parser.error(str(erro))
     raise SystemExit(codigo)

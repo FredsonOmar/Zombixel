@@ -27,6 +27,17 @@ A seleção usa nomes exatos, inclusive variantes com argumentos próprios. A re
 
 Os relatórios parcial e final informam `escopo` (integral/seletivo), `suites_descobertas`, `suites_total`, `suites_selecionadas` e `relatorio_origem`. Código 0 de uma rodada seletiva aprova somente as suítes escolhidas, nunca toda a regressão. A seleção não reduz a cópia de recursos nem elimina a importação fria. O contrato central continua executando a rodada integral sem filtros.
 
+## Diagnóstico de instabilidade
+
+```powershell
+python .regression/run.py --suite campaign_checkpoint_checks --diagnose-retries 2
+python .regression/run.py --rerun-failed '.regression/results/<UTC>/summary.json' --diagnose-retries 1
+```
+
+O diagnóstico é opcional (0 a 3 repetições, padrão 0), limitado às falhas de verificações com protocolo consistente. Cada tentativa usa um novo processo, mas a mesma cópia importada; estado persistido entre tentativas pode influenciar os resultados. Uma falha seguida de aprovação é classificada como intermitente observada, não prova de aleatoriedade ou de causa. Falhas repetidas são persistentes na amostra; erro operacional durante repetição torna o diagnóstico inconclusivo. Timeouts, erros de motor, protocolo inválido e dependências ausentes são classificados como infraestrutura/execução e não são repetidos automaticamente. Suítes sem repetição recebem diagnóstico nao_repetido ou aprovado, conforme o resultado.
+
+O relatório preserva a primeira tentativa, o código de saída e as contagens originais. Uma repetição aprovada nunca converte falha em sucesso. Cada tentativa tem log separado e o resumo inclui diagnósticos agregados e a lista de tentativas. O checkpoint guarda as tentativas anteriores durante uma repetição. A rodada integral do contrato central continua sem repetições extras.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

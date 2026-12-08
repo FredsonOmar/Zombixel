@@ -82,6 +82,77 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_diagnostico_repeticoes_preserva_falha_original_e_nao_duplica_contagens(self):
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        ok = {"codigo": 0, "texto": "PASS um\nCHECKS: 1 | FAILURES: 0", "timeout": False, "segundos": 0.01}
+        fail = {"codigo": 1, "texto": "FAIL um\nCHECKS: 1 | FAILURES: 1", "timeout": False, "segundos": 0.02}
+        infra = {"codigo": 1, "texto": "SCRIPT ERROR: erro", "timeout": False, "segundos": 0.03}
+        timeout = {**ok, "timeout": True}
+        bloqueado = {"codigo": 2, "texto": "DEPENDÊNCIA INDISPONÍVEL: fixture", "timeout": False, "segundos": 0.01}
+        for respostas, classificacao, total in (
+            ([fail, ok], "intermitente", 2),
+            ([timeout], "infraestrutura", 1),
+            ([bloqueado], "infraestrutura", 1),
+            ([fail, fail, fail], "persistente", 3),
+            ([fail, infra], "inconclusivo", 2),
+            ([infra], "infraestrutura", 1),
+            ([ok], "aprovado", 1),
+        ):
+            with self.subTest(classificacao=classificacao), tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+                root = Path(directory)
+                (root / "tests").mkdir()
+                (root / "tests/a_checks.gd").write_text("extends SceneTree", encoding="utf-8")
+                tentativas = iter(respostas)
+                logs = []
+                def execute(command, cwd, limit, log):
+                    if "--version" in command:
+                        return {**ok, "texto": "4.7.2.stable"}
+                    if "--import" in command:
+                        return {**ok, "texto": ""}
+                    logs.append(str(log))
+                    return next(tentativas)
+                with patch.object(runner, "executar_processo", side_effect=execute):
+                    code, report = runner.executar_regressao(root, "fixture-godot.exe", repeticoes=2)
+                item = report["suites"][0]
+                self.assertEqual(item["diagnostico"], classificacao)
+                self.assertEqual(len(item["tentativas"]), total)
+                self.assertEqual(len(set(logs)), total)
+                self.assertEqual(report["verificacoes"], 0 if respostas[0] in (infra, bloqueado) else 1)
+                self.assertEqual(code, 0 if respostas[0] == ok else 2 if respostas[0] == bloqueado else 1)
+                self.assertEqual(item["status"], {0: "aprovado", 1: "falhou", 2: "bloqueado"}[code])
+                self.assertEqual(report["diagnosticos"][classificacao], 1)
+
+    def test_diagnostico_real_godot_falha_depois_aprova(self):
+        import tempfile
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "project.godot").write_text('config_version=5\n[application]\nconfig/name="Fixture retry"\n', encoding="utf-8")
+            (root / "tests/flaky_checks.gd").write_text(
+                'extends SceneTree\nfunc _initialize():\n'
+                '\tvar marker = "res://output/validation/retry.txt"\n'
+                '\tif FileAccess.file_exists(marker):\n'
+                '\t\tprint("PASS: fixture")\n\t\tprint("CHECKS: 1 | FAILURES: 0")\n\t\tquit(0)\n'
+                '\telse:\n\t\tvar file = FileAccess.open(marker, FileAccess.WRITE)\n'
+                '\t\tfile.store_string("first attempt")\n\t\tfile.close()\n'
+                '\t\tprint("FAIL: fixture")\n\t\tprint("CHECKS: 1 | FAILURES: 1")\n\t\tquit(1)\n',
+                encoding="utf-8")
+            code, report = runner.executar_regressao(root, MOTOR_GODOT, repeticoes=1)
+            self.assertEqual(code, 1, report)
+            item = report["suites"][0]
+            self.assertEqual(item["diagnostico"], "intermitente", report)
+            self.assertEqual([t["status"] for t in item["tentativas"]], ["falhou", "aprovado"])
+            self.assertEqual(report["verificacoes"], 1)
+            self.assertTrue(all(Path(t["log"]).is_file() for t in item["tentativas"]))
+            self.assertFalse((root / "output").exists())
+
     def test_selecao_exata_executa_apenas_suites_solicitadas(self):
         import tempfile
         from unittest.mock import patch
