@@ -79,6 +79,18 @@ O comando é offline e somente leitura; imprime JSON consolidado com origem do r
 
 A referência opcional consolida as comparações de revisões e desempenho conforme os critérios anteriores. Cada comparação declara disponível, indisponível com motivo, ou sem referência; nenhuma comparação indisponível altera o resultado da rodada atual. `evidencia_integral` exige aprovação integral, revisão Git observada limpa/estável sem sparse checkout e verificações de gameplay em suítes aprovadas; não representa certificação de release, cobertura de linhas, aprovação visual nem prova de ausência de bugs. Não há nota artificial de qualidade ou percentual de aprovação que oculte bloqueios. O código 0 deste comando indica somente que o relatório foi gerado; o resultado da regressão permanece em `resultado` e `codigo_original`. Entradas inconsistentes são rejeitadas com código 2. O comando não altera os relatórios de origem nem o contrato central.
 
+## Priorização de suítes
+
+```powershell
+python .regression/run.py --plan-priority --prioritize-from HEAD~1
+python .regression/run.py --prioritize-from HEAD~1 --priority-history '.regression/results/<BASE>/summary.json'
+python .regression/run.py --priority-history '.regression/results/<BASE>/summary.json'
+```
+
+A priorização é opcional e nunca elimina suítes. O modo `--plan-priority` imprime JSON sem executar motores nem copiar o projeto. A referência Git é resolvida para um commit; a diferença até o checkout inclui alterações rastreadas (inclusive preparadas e removidas) e arquivos novos não ignorados. O histórico opcional deve ser final e do mesmo worktree; apenas identidades de suítes correspondentes recebem peso. O plano, sua origem e os caminhos alterados ficam em `prioridade` nos relatórios da rodada.
+
+Pesos aditivos, uma vez por categoria: 400 para falha anterior de verificação, 300 para script de teste modificado, 200 para referência direta alterada, 100 para referência transitiva alterada, 50 para bloqueio ou outro erro anterior e 25 para mudança de configuração global (runner, contrato ou project.godot no Godot). Empates preservam a ordem original. A análise percorre referências literais `res://` de arquivos textuais conhecidos, com cache e proteção contra ciclos; não resolve dependências dinâmicas, classes implícitas, caminhos de Python nem arquivos ausentes no sparse checkout. Pontuação zero não demonstra ausência de impacto. A ordenação não é prova de causalidade e pode alterar interações entre suítes que compartilham estado na cópia. O contrato central permanece na ordem padrão, sem priorização. Para comparar tempos, prefira execuções com a mesma ordem e condições.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

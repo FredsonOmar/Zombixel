@@ -82,6 +82,95 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_prioridade_referencias_transitivas_e_historico_sem_excluir_suites(self):
+        import tempfile
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            (root / "tests").mkdir()
+            (root / "codigo").mkdir()
+            for nome, fonte in (
+                ("a_checks", 'extends SceneTree'),
+                ("b_checks", 'extends SceneTree\nconst Dep = preload("res://codigo/meio.gd")'),
+                ("c_checks", 'extends SceneTree\nconst Dep = preload("res://codigo/alvo.gd")'),
+                ("d_checks", 'extends SceneTree'),
+            ):
+                (root / "tests" / (nome + ".gd")).write_text(fonte, encoding="utf-8")
+            (root / "codigo/meio.gd").write_text('extends Node\nconst Dep = preload("res://codigo/alvo.gd")', encoding="utf-8")
+            (root / "codigo/alvo.gd").write_text('extends Node\nconst Dep = preload("res://codigo/meio.gd")', encoding="utf-8")
+            suites = runner.descobrir_testes(root)
+            anterior = {"versao": 1, "completo": True, "codigo": 1, "status": "falhou",
+                        "projeto": str(root), "suites": [{**suites[3], "status": "falhou", "natureza": "verificacao"}]}
+            ordenadas, plano = runner.priorizar_suites(root, suites, ["codigo/alvo.gd"], anterior)
+            self.assertEqual([s["nome"] for s in ordenadas], ["d_checks", "c_checks", "b_checks", "a_checks"])
+            self.assertEqual(len(plano), 4)
+            self.assertEqual(plano[1]["referencias_diretas"], ["codigo/alvo.gd"])
+            self.assertEqual(plano[2]["referencias_transitivas"], ["codigo/alvo.gd"])
+            self.assertEqual(plano[3]["pontuacao"], 0)
+            self.assertEqual(set(s["nome"] for s in ordenadas), set(s["nome"] for s in suites))
+            with self.assertRaises(ValueError):
+                runner.priorizar_suites(root, suites, [], {**anterior, "completo": False})
+            with self.assertRaises(ValueError):
+                runner.priorizar_suites(root, suites, ["../fora.gd"])
+
+    def test_prioridade_git_inclui_alteracoes_locais_sem_mutacao(self):
+        import tempfile
+        import subprocess
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(root), *args], text=True, stderr=subprocess.STDOUT).strip()
+            git("init", "-q")
+            for nome in ("modificado.gd", "removido.gd", "stage.gd"):
+                (root / nome).write_text("antes", encoding="utf-8")
+            git("add", ".")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
+            (root / "modificado.gd").write_text("depois", encoding="utf-8")
+            (root / "removido.gd").unlink()
+            (root / "stage.gd").write_text("stage", encoding="utf-8")
+            git("add", "stage.gd")
+            (root / " novo teste.gd").write_text("novo", encoding="utf-8")
+            estado = git("status", "--porcelain")
+            commit, alterados = runner.alteracoes_git(root, "HEAD")
+            self.assertEqual(commit, git("rev-parse", "HEAD"))
+            self.assertEqual(alterados, [" novo teste.gd", "modificado.gd", "removido.gd", "stage.gd"])
+            self.assertEqual(estado, git("status", "--porcelain"))
+
+    def test_prioridade_ordem_real_e_escopo_integral_preservado(self):
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            (root / "tests").mkdir()
+            for nome in ("a_checks", "b_checks"):
+                (root / "tests" / (nome + ".gd")).write_text("extends SceneTree", encoding="utf-8")
+            ordem = []
+            def execute(command, cwd, limit, log):
+                if "--version" in command:
+                    texto = "4.7.2.stable"
+                elif "--import" in command:
+                    texto = ""
+                else:
+                    ordem.append(command[command.index("--script")+1])
+                    texto = "PASS um\nCHECKS: 1 | FAILURES: 0"
+                return {"codigo": 0, "texto": texto, "timeout": False, "segundos": 0.01}
+            with patch.object(runner, "executar_processo", side_effect=execute):
+                code, report = runner.executar_regressao(root, "fixture-godot.exe", alterados=["tests/b_checks.gd"])
+            self.assertEqual(code, 0)
+            self.assertEqual(ordem, ["res://tests/b_checks.gd", "res://tests/a_checks.gd"])
+            self.assertEqual(report["escopo"], "integral")
+            self.assertEqual(report["suites_total"], 2)
+            self.assertEqual(report["prioridade"]["plano"][0]["nome"], "b_checks")
+            self.assertEqual(report["verificacoes"], 2)
+
     def test_qualidade_consolidada_nao_confunde_bloqueio_com_cobertura(self):
         spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
         runner = importlib.util.module_from_spec(spec)

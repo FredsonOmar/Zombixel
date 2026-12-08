@@ -3,7 +3,7 @@ import json
 import math
 import re
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import subprocess
 import time
 import shutil
@@ -140,9 +140,10 @@ def comparar_desempenho(base, atual, percentual=20.0, minimo_segundos=1.0):
 
 def git_leitura(raiz, *argumentos):
     """Git somente leitura, sem atualização opcional do índice."""
-    return subprocess.run(["git", "--no-optional-locks", "-C", str(raiz), *argumentos],
+    saida = subprocess.run(["git", "--no-optional-locks", "-C", str(raiz), *argumentos],
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=20, check=True).stdout.strip()
+                          timeout=20, check=True).stdout
+    return saida if "-z" in argumentos else saida.strip()
 
 
 def registrar_git(raiz):
@@ -396,6 +397,98 @@ def selecionar_suites(raiz, suites, nomes=None, reexecutar=None):
     return [suite for suite in suites if suite["nome"] in selecionados]
 
 
+def caminho_prioridade(valor):
+    if not isinstance(valor, str) or not valor or "\\" in valor or ":" in valor or "\x00" in valor:
+        raise ValueError("Caminho de prioridade inválido")
+    caminho = PurePosixPath(valor)
+    if caminho.is_absolute() or ".." in caminho.parts or not caminho.parts:
+        raise ValueError(f"Caminho fora do projeto: {valor}")
+    return caminho.as_posix()
+
+
+def alteracoes_git(raiz, referencia):
+    """Diferença de uma revisão até o checkout, incluindo arquivos não rastreados."""
+    if Path(git_leitura(raiz, "rev-parse", "--show-toplevel")).resolve() != raiz.resolve():
+        raise ValueError("O projeto precisa ser a raiz do repositório")
+    commit = git_leitura(raiz, "rev-parse", "--verify", "--end-of-options", referencia + "^{commit}")
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+        raise ValueError("Referência Git inválida")
+    rastreados = git_leitura(raiz, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", commit, "--")
+    novos = git_leitura(raiz, "ls-files", "--others", "--exclude-standard", "-z")
+    return commit, sorted({caminho_prioridade(p) for p in (rastreados + novos).split("\x00") if p})
+
+
+def priorizar_suites(raiz, suites, alterados, anterior=None):
+    """Heurística determinística de ordenação, nunca filtro de execução."""
+    raiz = Path(raiz).resolve()
+    alterados = {caminho_prioridade(p) for p in alterados}
+    historico = {}
+    if anterior is not None:
+        if (not isinstance(anterior, dict) or anterior.get("versao") != 1
+                or anterior.get("completo", True) is not True
+                or anterior.get("codigo") not in (0, 1, 2)
+                or anterior.get("status") != {0: "aprovado", 1: "falhou", 2: "bloqueado"}[anterior["codigo"]]
+                or not isinstance(anterior.get("projeto"), str)
+                or Path(anterior["projeto"]).resolve() != raiz
+                or not isinstance(anterior.get("suites"), list)):
+            raise ValueError("Histórico de prioridade incompatível")
+        for item in anterior["suites"]:
+            if (not isinstance(item, dict) or not isinstance(item.get("nome"), str)
+                    or item["nome"] in historico
+                    or item.get("status") not in ("aprovado", "falhou", "bloqueado")):
+                raise ValueError("Histórico contém identidade ou estado inválido")
+            historico[item["nome"]] = item
+    cache = {}
+    extensoes = {".gd", ".tscn", ".tres", ".gdshader", ".gdshaderinc", ".py", ".json", ".godot"}
+    def referencias(caminho):
+        if caminho in cache:
+            return cache[caminho]
+        cache[caminho] = set()
+        local = raiz / caminho
+        if local.suffix.lower() not in extensoes or not local.is_file():
+            return cache[caminho]
+        if not local.resolve().is_relative_to(raiz):
+            raise ValueError(f"Referência fora do projeto: {caminho}")
+        fonte = local.read_text(encoding="utf-8")
+        for ref in re.findall(r"""["']res://([^"'\r\n]+)["']""", fonte):
+            try:
+                ref = caminho_prioridade(ref)
+            except ValueError:
+                continue
+            if PurePosixPath(ref).parts[0] in DIRETORIOS_COPIA or ref in ARQUIVOS_COPIA:
+                cache[caminho].add(ref)
+        return cache[caminho]
+    ordem = []
+    for indice, suite in enumerate(suites):
+        script = caminho_prioridade(suite["script"])
+        diretas = referencias(script)
+        visitados = {script} | diretas
+        fila = list(diretas)
+        while fila:
+            novas = referencias(fila.pop()) - visitados
+            visitados.update(novas)
+            fila.extend(novas)
+        diretas_alteradas = sorted(diretas & alterados)
+        transitivas_alteradas = sorted((visitados - diretas - {script}) & alterados)
+        script_alterado = script in alterados
+        global_alterado = bool(alterados & {".regression/run.py", ".regression/project.json"}
+                               or (suite["motor"] == "godot" and "project.godot" in alterados))
+        previo = historico.get(suite["nome"])
+        if previo and any(previo.get(k) != suite.get(k) for k in ("script", "motor", "argumentos", "protocolo", "grafico")):
+            previo = None
+        falha_anterior = bool(previo and previo["status"] == "falhou" and previo.get("natureza") == "verificacao")
+        bloqueio_anterior = bool(previo and previo["status"] != "aprovado" and not falha_anterior)
+        pontuacao = (400 * falha_anterior + 300 * script_alterado + 200 * bool(diretas_alteradas)
+                     + 100 * bool(transitivas_alteradas) + 50 * bloqueio_anterior + 25 * global_alterado)
+        plano = {"nome": suite["nome"], "script": script, "pontuacao": pontuacao,
+                 "script_alterado": script_alterado, "referencias_diretas": diretas_alteradas,
+                 "referencias_transitivas": transitivas_alteradas, "configuracao_global": global_alterado,
+                 "falha_anterior": falha_anterior, "bloqueio_ou_erro_anterior": bloqueio_anterior}
+        ordem.append((-pontuacao, indice, suite, plano))
+    ordem.sort(key=lambda item: item[:2])
+    return [i[2] for i in ordem], [i[3] for i in ordem]
+
+
 def executar_tentativa(comando, copia, resultados, suite, numero):
     comando = list(comando)
     sufixo = "" if numero == 1 else f"-retry-{numero - 1}"
@@ -425,7 +518,8 @@ def executar_tentativa(comando, copia, resultados, suite, numero):
     return item
 
 
-def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nomes=None, reexecutar=None, repeticoes=0):
+def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nomes=None, reexecutar=None, repeticoes=0,
+                      alterados=None, historico_prioridade=None, origem_prioridade=None):
     """Importa cópia isolada e executa as suítes selecionadas, mesmo após falhas."""
     inicio_rodada = time.monotonic()
     if type(repeticoes) is not int or not 0 <= repeticoes <= 3:
@@ -434,6 +528,10 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     git_inicio = registrar_git(raiz)
     descobertas = descobrir_testes(raiz)
     suites = selecionar_suites(raiz, descobertas, nomes, reexecutar)
+    prioridade = None
+    if alterados is not None or historico_prioridade is not None:
+        suites, plano = priorizar_suites(raiz, suites, alterados or [], historico_prioridade)
+        prioridade = {"alterados": sorted(set(alterados or [])), "plano": plano, "origem": origem_prioridade}
     seletivo = nomes is not None or reexecutar is not None
     identificador = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     resultados = raiz / ".regression/results" / identificador
@@ -442,7 +540,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     estado.mkdir(parents=True, exist_ok=True)
     resumo = {"versao": 1, "execucao": identificador, "projeto": str(raiz), "godot": str(godot),
               "suites": [], "problemas": [], "verificacoes": 0, "relatorio": str(resultados / "summary.json"),
-              "git": {**git_inicio, "estavel": None}}
+              "git": {**git_inicio, "estavel": None}, "prioridade": prioridade}
     parcial = resultados / "partial.json"
     resumo.update(completo=False, status="em_andamento", codigo=None,
                   escopo="seletivo" if seletivo else "integral",
@@ -727,6 +825,9 @@ if __name__ == "__main__":
                          help="Compara resultados de dois commits com relatórios integrais e checkout limpo.")
     selecao.add_argument("--quality-report", type=Path, metavar="ATUAL",
                          help="Consolida um relatório final ou parcial sem executar testes.")
+    selecao.add_argument("--plan-priority", action="store_true", help="Mostra a ordem sugerida sem executar testes.")
+    parser.add_argument("--prioritize-from", help="Revisão Git de referência para priorizar arquivos alterados.")
+    parser.add_argument("--priority-history", type=Path, help="Relatório final anterior para priorizar falhas.")
     parser.add_argument("--baseline", type=Path, help="Relatório final de referência para --quality-report.")
     parser.add_argument("--slowdown-percent", type=float, default=20.0)
     parser.add_argument("--min-delta-seconds", type=float, default=1.0)
@@ -734,6 +835,26 @@ if __name__ == "__main__":
     if argumentos.import_timeout <= 0:
         parser.error("--import-timeout deve ser positivo")
     raiz = Path(__file__).resolve().parents[1]
+    alterados, historico, origem = None, None, None
+    if argumentos.prioritize_from or argumentos.priority_history or argumentos.plan_priority:
+        if argumentos.quality_report or argumentos.compare_revisions or argumentos.compare_performance or argumentos.list_suites:
+            parser.error("Prioridade não se combina com modos de consulta de relatórios ou listagem")
+        try:
+            origem = {}
+            if argumentos.prioritize_from:
+                commit, alterados = alteracoes_git(raiz, argumentos.prioritize_from)
+                origem["commit_base"] = commit
+            if argumentos.priority_history:
+                historico = json.loads(argumentos.priority_history.read_text(encoding="utf-8"))
+                if not isinstance(historico, dict):
+                    raise ValueError("Histórico inválido")
+                origem["relatorio"] = str(argumentos.priority_history.resolve())
+            if argumentos.plan_priority:
+                _, plano = priorizar_suites(raiz, descobrir_testes(raiz), alterados or [], historico)
+                print(json.dumps({"origem": origem, "alterados": alterados or [], "plano": plano}, ensure_ascii=True, indent=2))
+                raise SystemExit(0 if plano else 1)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as erro:
+            parser.error(str(erro))
     if argumentos.baseline is not None and argumentos.quality_report is None:
         parser.error("--baseline exige --quality-report")
     if argumentos.quality_report:
@@ -783,8 +904,9 @@ if __name__ == "__main__":
     try:
         codigo, _ = executar_regressao(raiz, argumentos.godot, argumentos.blender, argumentos.import_timeout,
                                        nomes=argumentos.suite, reexecutar=argumentos.rerun_failed,
-                                       repeticoes=argumentos.diagnose_retries)
-    except ValueError as erro:
+                                       repeticoes=argumentos.diagnose_retries, alterados=alterados,
+                                       historico_prioridade=historico, origem_prioridade=origem)
+    except (ValueError, OSError) as erro:
         parser.error(str(erro))
     raise SystemExit(codigo)
 
