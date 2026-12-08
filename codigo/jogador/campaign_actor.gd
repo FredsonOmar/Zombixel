@@ -22,6 +22,8 @@ const STEP_HEIGHT: float = 0.28
 const VoxelSurvivorVisual = preload("res://codigo/jogador/voxel_survivor_visual.gd")
 const VoxelInfectedVisual = preload("res://codigo/jogador/voxel_infected_visual.gd")
 var voxel_visual: Node3D
+# Weak presentation reference only; never keeps a defeated actor alive.
+var finish_support_target: WeakRef
 # Local visual-only contact certificate. Never serialized to snapshots.
 var visual_floor_tick := -1
 var visual_floor_position := Vector3.ZERO
@@ -200,10 +202,22 @@ func voxel_finish_visual_anchor() -> Node3D:
 
 func voxel_finish_visual_bounds() -> Array[AABB]:
 	var bounds: Array[AABB] = []
-	var anchor := voxel_finish_visual_anchor()
-	if not is_instance_valid(anchor):
+	if home == null or home.player != self or not active:
+		finish_support_target = null
 		return bounds
-	var target = home.combat.action_target.voxel_visual
+	var anchor := voxel_finish_visual_anchor()
+	if is_instance_valid(anchor):
+		finish_support_target = weakref(home.combat.action_target)
+	var support_actor = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(support_actor) or not support_actor.active or not is_instance_valid(support_actor.voxel_visual) or not support_actor.voxel_visual.visible:
+		finish_support_target = null
+		return bounds
+	var target = support_actor.voxel_visual
+	# Retain the occupied support area through cancellation and visual rise.
+	# Release on disappearance, distance, or completed standing transition.
+	if support_actor.global_position.distance_to(global_position)>2.0 or (support_actor.knockdown_time<=0.0 and target.collapse_progress<=0.0):
+		finish_support_target = null
+		return bounds
 	for part: MeshInstance3D in target.enemy_meshes:
 		if is_instance_valid(part) and part.is_visible_in_tree():
 			bounds.append(part.global_transform*part.get_aabb())
