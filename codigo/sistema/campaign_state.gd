@@ -805,6 +805,58 @@ func shelter_expedition_status(identity: String, outbound_minutes: float, search
 		result.deliverable = mini(result.pickup_free, result.deposit_free)
 	return result
 
+## A cooperative plan combines the existing personal forecasts, but counts the
+## shared depot and its return capacity only once. No teammate's inventory
+## is changed or loaded on their behalf.
+func shelter_team_expedition_status(identities: Array, outbound_minutes: float, search_minutes: float, return_minutes: float) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_team", "can_depart": false, "members": {}, "blocked_members": {}, "total_minutes": 0.0, "load_from_depot": {"food": 0, "water": 0}, "shared_missing": {"food": 0, "water": 0}, "departure_free": 0, "pickup_free": 0, "deposit_free": 0, "deliverable": 0, "delivery_allocations": {}}
+	if identities.is_empty() or identities.size() > MAX_PLAYERS:
+		return result
+	var seen: Dictionary = {}
+	for identity: Variant in identities:
+		if not identity is String or identity.is_empty() or seen.has(identity):
+			return result
+		seen[identity] = true
+	var ids: Array = identities.duplicate()
+	ids.sort()
+	for identity: String in ids:
+		var plan: Dictionary = shelter_expedition_status(identity, outbound_minutes, search_minutes, return_minutes)
+		result.members[identity] = plan
+		result.total_minutes = plan.total_minutes
+		if not plan.valid:
+			result.reason = plan.reason
+			result.blocked_members[identity] = plan.reason
+			return result
+		if not plan.can_depart:
+			result.blocked_members[identity] = plan.reason
+		for kind: String in PROVISION_DRAIN:
+			result.load_from_depot[kind] += int(plan.load_from_depot[kind])
+	result.valid = true
+	var loaded := 0
+	for kind: String in PROVISION_DRAIN:
+		var wanted: int = result.load_from_depot[kind]
+		result.shared_missing[kind] = maxi(0, wanted - int(shelter.stash[kind]))
+		loaded += wanted
+	if result.shared_missing.food > 0 or result.shared_missing.water > 0:
+		result.reason = "supplies_required"
+		return result
+	if not result.blocked_members.is_empty():
+		result.reason = "member_blocked"
+		return result
+	result.reason = "ready"
+	result.can_depart = true
+	result.deposit_free = int(shelter_storage_status(ids[0]).free) + loaded
+	var deposit_left: int = result.deposit_free
+	for identity: String in ids:
+		var plan: Dictionary = result.members[identity]
+		result.departure_free += int(plan.departure_free)
+		result.pickup_free += int(plan.pickup_free)
+		var delivery: int = mini(deposit_left, int(plan.pickup_free))
+		result.delivery_allocations[identity] = delivery
+		result.deliverable += delivery
+		deposit_left -= delivery
+	return result
+
 ## An evacuation snapshot assigns only currently accessible physical capacity.
 ## Reserve one backpack slot for the bed before distributing stored items.
 ## The assignment is advice, not an inventory reservation or a remote command.

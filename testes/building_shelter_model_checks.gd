@@ -44,6 +44,7 @@ func _run() -> void:
 			_test_evacuation(c)
 			_test_provision_forecast(c)
 			_test_expedition_plan(c)
+			_test_team_expedition(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -925,6 +926,72 @@ func _test_expedition_plan(c) -> void:
 	fixture.consume("water")
 	fixture.tick(175.0)
 	check(fixture.hunger >= 20.0 and fixture.thirst >= 20.0 and fixture.inventory.scrap == plan.deliverable, "return trip preserves planned reserve and collected cargo")
+
+func _test_team_expedition(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	_empty(b.session)
+	_empty(scout.session)
+	a.session.inventory.bed = 1
+	for record: Dictionary in [a, b]:
+		record.session.hunger = 60.0
+		record.session.thirst = 60.0
+		record.session.inventory.food = 1
+		record.session.inventory.water = 1
+	a.session.inventory.ammo = 3
+	b.session.inventory.ammo = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.enter_shelter("b")
+	c.shelter.stash.food = 3
+	c.shelter.stash.water = 3
+	c.shelter.stash.scrap = 18
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_team_expedition_status(["b", "a"], 300.0, 300.0, 600.0)
+	check(plan.valid and plan.members.a.can_depart and plan.members.b.can_depart and not plan.can_depart, "individually feasible expeditions may exceed shared stock together")
+	check(plan.load_from_depot == {"food": 2, "water": 4} and plan.shared_missing == {"food": 0, "water": 1} and plan.reason == "supplies_required", "cooperative expedition counts each shared provision only once")
+	check(plan.deliverable == 0 and c.to_dict() == before, "infeasible team preview does not reserve cargo or mutate stock")
+	c.shelter.stash.water += 1
+	c.shelter.stash.scrap -= 1
+	plan = c.shelter_team_expedition_status(["b", "a"], 300.0, 300.0, 600.0)
+	check(plan.can_depart and plan.total_minutes == 1200.0 and plan.departure_free == 10 and plan.pickup_free == 12, "team combines personal departure and pickup capacities")
+	check(plan.deposit_free == 6 and plan.deliverable == 6 and plan.delivery_allocations == {"a": 5, "b": 1}, "team delivery cannot double count shared depot space")
+	check(c.shelter_team_expedition_status(["a", "b"], 300.0, 300.0, 600.0) == plan, "team allocation is deterministic regardless of participant order")
+	check(not c.shelter_team_expedition_status([], 300.0, 300.0, 600.0).valid and not c.shelter_team_expedition_status(["a", "a"], 300.0, 300.0, 600.0).valid and not c.shelter_team_expedition_status(["a", 1], 300.0, 300.0, 600.0).valid, "empty duplicate and malformed teams are rejected")
+	check(c.shelter_team_expedition_status(["a", "missing"], 300.0, 300.0, 600.0).reason == "invalid_actor" and c.shelter_team_expedition_status(["a", "scout"], 300.0, 300.0, 600.0).reason == "access_denied", "unknown and remote members cannot contribute expedition capacity")
+	check(c.shelter_team_expedition_status(["a", "b"], NAN, 0.0, 1.0).reason == "invalid_duration", "team validates shared itinerary duration")
+	c.set_connected("b", false)
+	check(not c.shelter_team_expedition_status(["a", "b"], 300.0, 300.0, 600.0).can_depart, "disconnected participant invalidates team departure")
+	c.set_connected("b", true)
+	c.enter_shelter("b")
+	b.session.inventory.ammo = 10
+	var blocked: Dictionary = c.shelter_team_expedition_status(["a", "b"], 300.0, 300.0, 600.0)
+	check(blocked.reason == "member_blocked" and blocked.blocked_members.b == "bag_full" and blocked.deliverable == 0, "one overfull backpack prevents collective departure")
+	b.session.inventory.ammo = 1
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_team_expedition_status(["a", "b"], 300.0, 300.0, 600.0) == plan, "cooperative forecast reconstructs from checkpoint")
+	var load_a: Dictionary = c.withdraw_shelter_supplies("a", plan.members.a.load_from_depot)
+	var load_b: Dictionary = c.withdraw_shelter_supplies("b", plan.members.b.load_from_depot)
+	check(load_a.taken == plan.members.a.load_from_depot and load_b.taken == plan.members.b.load_from_depot and c.shelter.stash.water == 0, "each member loads only their own supplies from shared stock")
+	var loaded_plan: Dictionary = c.shelter_team_expedition_status(["a", "b"], 300.0, 300.0, 600.0)
+	check(loaded_plan.can_depart and loaded_plan.load_from_depot == {"food": 0, "water": 0} and loaded_plan.pickup_free == plan.pickup_free and loaded_plan.deliverable == plan.deliverable, "loading actual provisions preserves collective capacity estimate")
+	a.session.consume("water")
+	b.session.consume("water")
+	check(a.session.add_item("scrap", plan.delivery_allocations.a) == 5 and b.session.add_item("scrap", plan.delivery_allocations.b) == 1, "assigned return cargo fits each physical backpack")
+	check(a.session.confirm_deposit({"scrap": 5}).accepted == {"scrap": 5} and b.session.confirm_deposit({"scrap": 1}).accepted == {"scrap": 1} and a.session.stash_count() == 24, "planned collective delivery fills depot without overflow")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
