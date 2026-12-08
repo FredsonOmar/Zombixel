@@ -33,6 +33,7 @@ func _run() -> void:
 			_test_entry_authority(c)
 			_test_progressive_repair(c)
 			_test_dynamic_security(c)
+			_test_construction_space(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -311,6 +312,45 @@ func _test_dynamic_security(c) -> void:
 	var restored = c.get_script().new()
 	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_security(id).entry_state == "open" and restored.shelter_security(id).alert == "unknown", "checkpoint derives current defense without serializing stale threat")
 	check(c.shelter_security("missing").entry_state == "unknown", "invented building has no claimed protection")
+
+func _test_construction_space(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	if not c.has_method("bed_placement_status"):
+		check(false, "construction placement reports exact rejection reason")
+		return
+	var entry: Vector3 = building.entrance - Vector3(0, 0, 1.3)
+	c.set_position("a", entry)
+	check(c._bed_fits(entry, building) and c.bed_placement_status("a", entry) == "reserved_passage", "previously legal entrance footprint is now reserved")
+	check(not c.place_bed("a", entry) and a.session.inventory.bed == 1, "blocked entrance placement consumes no bed")
+	var back: Rect2 = building.rooms[1].rect
+	var door: Vector3 = building.position + Vector3(back.get_center().x, 0, back.end.y)
+	c.set_position("a", door)
+	check(c._bed_fits(door, building) and c.bed_placement_status("a", door) == "reserved_passage", "interior authored doorway remains walkable")
+	c.set_position("a", p)
+	check(c.bed_placement_status("a", p + Vector3(4, 0, 0)) == "too_far", "placement preview rejects distant target")
+	var fixture: Dictionary = building.duplicate(true)
+	fixture.slabs = []
+	check(c._construction_space(p, fixture, Vector2(1, 2)) == "unsupported_floor", "construction requires authored floor support")
+	var local := Vector2(p.x - building.position.x, p.z - building.position.z)
+	fixture.slabs = [{"floor": 0, "rect": Rect2(local - Vector2(0.5, 1.0), Vector2(0.5, 2.0))}]
+	check(c._construction_space(p, fixture, Vector2(1, 2)) == "unsupported_floor", "partial slab cannot support entire footprint")
+	fixture.slabs.append({"floor": 0, "rect": Rect2(local - Vector2(0, 1.0), Vector2(0.5, 2.0))})
+	check(c._construction_space(p, fixture, Vector2(1, 2)) == "ready", "adjacent authored slabs support complete footprint")
+	check(c.bed_placement_status("a", p) == "ready" and c.place_bed("a", p) and a.session.inventory.bed == 0, "valid placement preview agrees with authoritative commit")
+	check(c.bed_placement_status("a", p) == "bed_exists", "existing bed blocks duplicate placement")
+	var document: Dictionary = c.to_dict()
+	document.beds[id].position = [entry.x, entry.y, entry.z]
+	var restored = c.get_script().new()
+	check(restored.apply_dict(document) == OK and restored.beds[id].position == entry, "previously legal saved bed stays loadable without relocation")
+	check(c.pickup_bed("a", id) and c.bed_placement_status("a", p) == "ready", "pickup frees the site for valid replacement")
+	c.setup(812)
+	check(c.beds.is_empty(), "new campaign clears construction occupancy")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

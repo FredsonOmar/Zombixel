@@ -422,16 +422,19 @@ func shelter_status(identity: String, building_id: String) -> Dictionary:
 func _actor_ready(identity: String) -> bool:
 	return _active(identity) and players[identity].connected and players[identity].session.health > 0.0 and players[identity].carried_by.is_empty() and not players[identity].sleeping
 
-## Fixed orientation matches the runtime 1m X by 2m Z bed mesh.
+## Keep the historical placement contract for existing v6 checkpoints.
 func _bed_fits(position: Vector3, building: Dictionary) -> bool:
-	if building.is_empty() or not position.is_finite():
+	return _footprint_fits(position, building, Vector2(1, 2))
+
+func _footprint_fits(position: Vector3, building: Dictionary, size: Vector2) -> bool:
+	if building.is_empty() or not position.is_finite() or not size.is_finite() or size.x <= 0.0 or size.y <= 0.0:
 		return false
 	var origin: Vector3 = building.position
 	var floor_index: int = roundi((position.y - origin.y) / 3.2)
 	if floor_index < 0 or floor_index >= int(building.floors) or absf(position.y - origin.y - floor_index * 3.2) > 0.25:
 		return false
 	var local: Vector2 = Vector2(position.x - origin.x, position.z - origin.z)
-	var footprint := Rect2(local - Vector2(0.5, 1.0), Vector2(1.0, 2.0))
+	var footprint := Rect2(local - size * 0.5, size)
 	var interior := Rect2(-building.size * 0.5, building.size)
 	if not interior.encloses(footprint.grow(0.05)):
 		return false
@@ -448,12 +451,84 @@ func _bed_fits(position: Vector3, building: Dictionary) -> bool:
 			return false
 	return true
 
+## Remove the supported portions of a footprint; overlapping slabs cannot
+## count twice and adjacent slabs can support one continuous construction.
+func _floor_supported(footprint: Rect2, building: Dictionary, floor_index: int) -> bool:
+	var uncovered: Array[Rect2] = [footprint]
+	for slab: Dictionary in building.get("slabs", []):
+		if int(slab.floor) != floor_index:
+			continue
+		var remaining: Array[Rect2] = []
+		for patch: Rect2 in uncovered:
+			var cut: Rect2 = patch.intersection(slab.rect)
+			if not cut.has_area():
+				remaining.append(patch)
+				continue
+			for piece: Rect2 in [
+				Rect2(patch.position, Vector2(cut.position.x - patch.position.x, patch.size.y)),
+				Rect2(Vector2(cut.end.x, patch.position.y), Vector2(patch.end.x - cut.end.x, patch.size.y)),
+				Rect2(Vector2(cut.position.x, patch.position.y), Vector2(cut.size.x, cut.position.y - patch.position.y)),
+				Rect2(Vector2(cut.position.x, cut.end.y), Vector2(cut.size.x, patch.end.y - cut.end.y))]:
+				if piece.has_area():
+					remaining.append(piece)
+		uncovered = remaining
+		if uncovered.is_empty():
+			return true
+	return false
+
+## Match world_layout._authored_solids doorway widths; reserve a 1.2m
+## approach on either side rather than only the wall's empty opening.
+func _reserved_passage(footprint: Rect2, building: Dictionary, floor_index: int) -> bool:
+	var half: Vector2 = building.size * 0.5
+	if footprint.intersects(Rect2(-2.0, half.y - 1.35, 4.0, 2.4), true):
+		return true
+	for room: Dictionary in building.get("rooms", []):
+		if int(room.floor) != floor_index or str(room.id).begins_with("hall"):
+			continue
+		var r: Rect2 = room.rect
+		var center: Vector2 = r.get_center()
+		if building.type == "hospital":
+			var door_x: float = r.end.x if center.x < 0.0 else r.position.x
+			if footprint.intersects(Rect2(door_x - 1.2, center.y - 1.5, 2.4, 3.0), true):
+				return true
+		elif center.y < 0.0 and footprint.intersects(Rect2(center.x - 1.4, r.end.y - 1.2, 2.8, 2.4), true):
+			return true
+	return false
+
+func _construction_space(position: Vector3, building: Dictionary, size: Vector2) -> String:
+	if not _footprint_fits(position, building, size):
+		return "obstructed"
+	var origin: Vector3 = building.position
+	var floor_index: int = roundi((position.y - origin.y) / 3.2)
+	var local := Vector2(position.x - origin.x, position.z - origin.z)
+	var footprint := Rect2(local - size * 0.5, size)
+	if not _floor_supported(footprint, building, floor_index):
+		return "unsupported_floor"
+	if _reserved_passage(footprint, building, floor_index):
+		return "reserved_passage"
+	return "ready"
+
+## Read-only preview and authoritative placement share one validation path.
+func bed_placement_status(identity: String, position: Vector3) -> String:
+	if not _actor_ready(identity):
+		return "invalid_actor"
+	if not position.is_finite():
+		return "invalid_position"
+	if not _near(players[identity].position, position):
+		return "too_far"
+	var building: Dictionary = layout.building_at(Vector2(position.x, position.z))
+	if building.is_empty():
+		return "outside_building"
+	if beds.has(building.id):
+		return "bed_exists"
+	if int(players[identity].session.inventory.get("bed", 0)) <= 0:
+		return "bed_required"
+	return _construction_space(position, building, Vector2(1, 2))
+
 func place_bed(identity: String, position: Vector3) -> bool:
-	if not _actor_ready(identity) or not position.is_finite() or not _near(players[identity].position, position) or int(players[identity].session.inventory.get("bed", 0)) <= 0:
+	if bed_placement_status(identity, position) != "ready":
 		return false
 	var building: Dictionary = layout.building_at(Vector2(position.x, position.z))
-	if building.is_empty() or beds.has(building.id) or not _bed_fits(position, building):
-		return false
 	players[identity].session.inventory.bed -= 1
 	beds[building.id] = {"position": position, "owner": identity}
 	return true
