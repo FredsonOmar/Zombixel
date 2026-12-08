@@ -62,17 +62,21 @@ vec2 offset_for(vec2 cell) {
 
 // Calculate one sampling layout per fragment, shared by all PBR channels.
 // The discontinuous hash offsets must NEVER enter the mip/anisotropic gradients.
-vec4 irregular_sample(sampler2D map, vec2 uv, vec2 dx, vec2 dy, vec2 cell, vec2 weight) {
-	vec4 a = textureGrad(map, uv + offset_for(cell), dx, dy);
-	vec4 b = textureGrad(map, uv + offset_for(cell + vec2(1.0, 0.0)), dx, dy);
-	vec4 c = textureGrad(map, uv + offset_for(cell + vec2(0.0, 1.0)), dx, dy);
-	vec4 d = textureGrad(map, uv + offset_for(cell + vec2(1.0, 1.0)), dx, dy);
+vec4 irregular_sample(sampler2D map, vec2 dx, vec2 dy, vec2 weight, vec2 uv_a, vec2 uv_b, vec2 uv_c, vec2 uv_d) {
+	vec4 a = textureGrad(map, uv_a, dx, dy);
+	vec4 b = textureGrad(map, uv_b, dx, dy);
+	vec4 c = textureGrad(map, uv_c, dx, dy);
+	vec4 d = textureGrad(map, uv_d, dx, dy);
 	return mix(mix(a, b, weight.x), mix(c, d, weight.x), weight.y);
 }
 
 // Fade procedural detail into its mean when a pixel covers a noise cell.
 // This limits shimmering at a distant/oblique isometric camera angle.
 float filtered_noise(vec2 at, float footprint) {
+	// Fully filtered octaves contribute exactly their mean; skip their hashes.
+	if (footprint >= 1.0) {
+		return 0.5;
+	}
 	return mix(value_noise(at), 0.5, smoothstep(0.35, 1.0, footprint));
 }
 
@@ -152,7 +156,12 @@ void fragment() {
 	vec2 cell = floor(grid);
 	// Retain the original scan near patch centres; blend without hard seams.
 	vec2 weight = smoothstep(vec2(0.12), vec2(0.88), fract(grid));
-	vec3 color = irregular_sample(color_map, uv, dx, dy, cell, weight).rgb;
+	// Reuse the exact same four hashed coordinates across the three PBR maps.
+	vec2 uv_a = uv + offset_for(cell);
+	vec2 uv_b = uv + offset_for(cell + vec2(1.0, 0.0));
+	vec2 uv_c = uv + offset_for(cell + vec2(0.0, 1.0));
+	vec2 uv_d = uv + offset_for(cell + vec2(1.0, 1.0));
+	vec3 color = irregular_sample(color_map, dx, dy, weight, uv_a, uv_b, uv_c, uv_d).rgb;
 	float footprint = max(length(world_dx), length(world_dy));
 	float noise = filtered_noise(at * 0.22, footprint * 0.22) * 0.48
 		+ filtered_noise(at * 0.65, footprint * 0.65) * 0.30
@@ -165,9 +174,9 @@ void fragment() {
 	color *= contrasted / max(luminance, 0.008);
 	ALBEDO = color * albedo_tint.rgb * macro;
 	// Albedo, normal and roughness keep identical patch coordinates and weights.
-	NORMAL_MAP = irregular_sample(normal_map, uv, dx, dy, cell, weight).rgb;
+	NORMAL_MAP = irregular_sample(normal_map, dx, dy, weight, uv_a, uv_b, uv_c, uv_d).rgb;
 	NORMAL_MAP_DEPTH = clamp(normal_strength, 0.0, 1.0);
-	ROUGHNESS = clamp(irregular_sample(rough_map, uv, dx, dy, cell, weight).r, 0.65, 1.0);
+	ROUGHNESS = clamp(irregular_sample(rough_map, dx, dy, weight, uv_a, uv_b, uv_c, uv_d).r, 0.65, 1.0);
 	SPECULAR = 0.25;
 	float age = clamp(ageing, 0.0, 1.0);
 	float crack_retention = 0.0;
@@ -185,37 +194,42 @@ void fragment() {
 			float scale_c = clamp(crack_scale, 0.3, 3.0);
 			vec2 p = at * scale_c;
 			float fp = footprint * scale_c;
-			vec2 warp = vec2(filtered_noise(p * 3.7 + vec2(11.2), fp * 3.7),
-				filtered_noise(p * 3.7 + vec2(39.7), fp * 3.7));
-			vec2 warped = p + (warp - 0.5) * 0.27;
-			bool concrete = crack_pattern == 1;
-			float edge = concrete ? concrete_distance(warped) : fracture_distance(warped * vec2(1.25, 0.83));
-			float cluster = filtered_noise(p * 0.36 + vec2(83.1), fp * 0.36);
-			float breaks = filtered_noise(p * 1.8 + vec2(46.2, 17.8), fp * 1.8);
-			// Asphalt fatigue is localized into broken clusters, not an all-over mosaic.
-			float gate = concrete ? smoothstep(0.28, 0.60, cluster) : smoothstep(0.42, 0.70, cluster) * smoothstep(0.30, 0.57, breaks);
-			float chips = filtered_noise(p * 16.0 + vec2(27.0, 63.0), fp * 16.0);
-			float width = mix(0.003, concrete ? 0.010 : 0.008, age) * mix(0.60, 1.55, chips);
-			float aa = clamp(fp * 0.48, 0.001, 0.07);
-			float core = 1.0 - smoothstep(max(width - aa, 0.0), width + aa, edge);
-			float shoulder = 1.0 - smoothstep(width, width * 3.2 + aa, edge);
-			// Short, thinner secondary fractures remain near the primary network.
-			float secondary = abs(value_noise(warped * 2.4 + vec2(35.2, 8.1)) - 0.5);
-			float branch = (1.0 - smoothstep(width * 0.22, width * 0.65 + aa, secondary))
-				* (1.0 - smoothstep(0.02, 0.14, edge)) * clamp(crack_branches, 0.0, 1.0);
-			float strength = gate * age * clamp(crack_strength, 0.0, 1.0);
-			float visible = 1.0 - smoothstep(0.025, 0.13, fp);
-			float crack = max(core, branch * 0.68) * strength * visible;
-			float rim = max(shoulder - core, 0.0) * strength * visible * chips;
-			float chip_field = filtered_noise(p * 31.0 + vec2(9.0, 57.0), fp * 31.0);
-			float spall = shoulder * smoothstep(0.57, 0.82, chip_field) * strength * visible
-				* clamp(crack_spalling, 0.0, 1.0) * (concrete ? 1.0 : 0.55);
-			ALBEDO *= 1.0 - crack * 0.66 + rim * 0.13 + spall * 0.20;
-			ROUGHNESS = mix(ROUGHNESS, 0.96, clamp(crack + rim * 0.4 + spall, 0.0, 1.0));
-			crack_retention = crack;
-			// Perturb the geometric normal by the screen derivatives of a shallow
-			// virtual depression. No displacement, collision or new texture reads.
-			float h = -clamp(crack_relief, 0.0, 0.025) * (shoulder * strength * visible + spall * 0.35);
+			float h = 0.0;
+			// Fully faded fractures cannot affect color, roughness or retention.
+			// Keep height derivatives outside this per-fragment branch.
+			if (fp < 0.13) {
+				vec2 warp = vec2(filtered_noise(p * 3.7 + vec2(11.2), fp * 3.7),
+					filtered_noise(p * 3.7 + vec2(39.7), fp * 3.7));
+				vec2 warped = p + (warp - 0.5) * 0.27;
+				bool concrete = crack_pattern == 1;
+				float edge = concrete ? concrete_distance(warped) : fracture_distance(warped * vec2(1.25, 0.83));
+				float cluster = filtered_noise(p * 0.36 + vec2(83.1), fp * 0.36);
+				float breaks = filtered_noise(p * 1.8 + vec2(46.2, 17.8), fp * 1.8);
+				// Asphalt fatigue is localized into broken clusters, not an all-over mosaic.
+				float gate = concrete ? smoothstep(0.28, 0.60, cluster) : smoothstep(0.42, 0.70, cluster) * smoothstep(0.30, 0.57, breaks);
+				float chips = filtered_noise(p * 16.0 + vec2(27.0, 63.0), fp * 16.0);
+				float width = mix(0.003, concrete ? 0.010 : 0.008, age) * mix(0.60, 1.55, chips);
+				float aa = clamp(fp * 0.48, 0.001, 0.07);
+				float core = 1.0 - smoothstep(max(width - aa, 0.0), width + aa, edge);
+				float shoulder = 1.0 - smoothstep(width, width * 3.2 + aa, edge);
+				// Short, thinner secondary fractures remain near the primary network.
+				float secondary = abs(value_noise(warped * 2.4 + vec2(35.2, 8.1)) - 0.5);
+				float branch = (1.0 - smoothstep(width * 0.22, width * 0.65 + aa, secondary))
+					* (1.0 - smoothstep(0.02, 0.14, edge)) * clamp(crack_branches, 0.0, 1.0);
+				float strength = gate * age * clamp(crack_strength, 0.0, 1.0);
+				float visible = 1.0 - smoothstep(0.025, 0.13, fp);
+				float crack = max(core, branch * 0.68) * strength * visible;
+				float rim = max(shoulder - core, 0.0) * strength * visible * chips;
+				float chip_field = filtered_noise(p * 31.0 + vec2(9.0, 57.0), fp * 31.0);
+				float spall = shoulder * smoothstep(0.57, 0.82, chip_field) * strength * visible
+					* clamp(crack_spalling, 0.0, 1.0) * (concrete ? 1.0 : 0.55);
+				ALBEDO *= 1.0 - crack * 0.66 + rim * 0.13 + spall * 0.20;
+				ROUGHNESS = mix(ROUGHNESS, 0.96, clamp(crack + rim * 0.4 + spall, 0.0, 1.0));
+				crack_retention = crack;
+				// Perturb the geometric normal by the screen derivatives of a shallow
+				// virtual depression. No displacement, collision or new texture reads.
+				h = -clamp(crack_relief, 0.0, 0.025) * (shoulder * strength * visible + spall * 0.35);
+			}
 			vec3 dpdx = dFdx(VERTEX);
 			vec3 dpdy = dFdy(VERTEX);
 			vec3 n = normalize(NORMAL);

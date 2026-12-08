@@ -47,3 +47,18 @@ Evidence: Godot 4.7.2 Forward+ Vulkan on RX 6600, 18 captures at 960x540, 15/15 
 deposit_detail (0..1, default 0.8) adds irregular fine edges, granular powder, moss tuft variation and interrupted mineral crusts instead of continuous rings. deposit_relief (0..0.008, default 0.0025) adds a virtual micro-height normal perturbation with pixel-footprint fade; no displacement. deposit_exposure (0..1, default 0.5) is an artistic caller control: sheltered surfaces retain more deposits, exposed ones less. No real shelter detection or accumulated environmental state. At detail = 0 and exposure = 0.5, V7 deposit appearance is preserved. All deposit amounts still default to zero.
 
 Evidence: Godot 4.7.2 Forward+ Vulkan on RX 6600, 24 captures at 960x540, 20/20 comparisons passed. V7 aged dry/wet identities, reset, zero damp history, legacy deposit profile and distant relief toggle all yielded zero mean RGB difference. Close relief and sheltered/exposed profiles changed rendered pixels. Close-up inspection found fewer conspicuous mineral rings; relief remains subtle. Local fixture and captures: output/task019-ground-v8/. No additional texture samples; ALU cost, full campaign regression and runtime weather linkage remain unverified.
+
+## V9 - Work avoidance and GPU timing
+
+The four hashed UV offsets are computed once and reused across the three PBR maps (still 12 texture reads). Fully filtered noise octaves return 0.5 without hashing. Fracture topology evaluation is skipped when its existing visibility fade is zero; height derivatives remain outside the per-fragment conditional. No visual quality parameter was changed.
+
+Evidence: Godot 4.7.2 Forward+ Vulkan / RX 6600, 960x540. RenderingServer viewport GPU time, 40 warm-up frames then 60 positive samples per condition, median in ms. Two passes in opposite order:
+| Scenario | V8 forward | V9 forward | V8 reverse | V9 reverse |
+| --- | --- | --- | --- | --- |
+| Dry | 0.969 | 0.923 | 1.003 | 0.949 |
+| Near | 0.775 | 0.739 | 0.775 | 0.743 |
+| Medium | 0.940 | 1.028 | 0.986 | 0.933 |
+| Far (expanded planes) | 0.939 | 0.942 | 0.996 | 0.928 |
+| Oblique | 2.061 | 2.106 | 2.079 | 2.072 |
+
+All ten paired static image comparisons and five additional paired camera-path positions returned zero sampled mean RGB difference. Captures and logs: output/task019-ground-v9/. Timings are whole isolated viewport GPU time, not isolated shader time. Dry and near improved in both passes; other cases varied by order. No claim of universal speedup, continuous-motion temporal stability or campaign FPS. Full regression and runtime integration remain pending.
