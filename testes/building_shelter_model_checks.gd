@@ -53,6 +53,7 @@ func _run() -> void:
 			_test_bed_move(c)
 			_test_team_maintenance(c)
 			_test_resilience(c)
+			_test_egress(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1512,6 +1513,69 @@ func _test_resilience(c) -> void:
 	c.damage_barricade(id, 80.0)
 	report = c.barricade_resilience_status("a", id, 1, 0, 1.0)
 	check(not report.preparation.materials.recipe_known and report.preparation.materials.required.is_empty(), "unknown repair recipe is not invented or treated as free")
+
+func _test_egress(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[1])
+	var threats := {"inside": false, "attack": false}
+	c.building_threat = func(_id: String) -> bool: return threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return threats.attack
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	check(c.shelter_return_access_status(id).reason == "no_bed", "return access requires an installed bed")
+	var before: Dictionary = c.to_dict()
+	var report: Dictionary = c.shelter_egress_status(id, p)
+	check(report.valid and report.geometry_reachable and report.can_exit_now and report.waypoints[0] == p and report.stairs_used == 0, "egress survey connects rear room to open ground entrance")
+	var route_valid := true
+	var measured := 0.0
+	for i: int in range(1, report.waypoints.size()):
+		var prev: Vector3 = report.waypoints[i - 1] - building.position
+		var next: Vector3 = report.waypoints[i] - building.position
+		route_valid = route_valid and c._egress_segment_clear(building, 0, Vector2(prev.x, prev.z), Vector2(next.x, next.z))
+		measured += prev.distance_to(next)
+	check(route_valid and is_equal_approx(measured, report.distance), "reported route segments respect walls slabs and clearance")
+	check(c.to_dict() == before and c.shelter_egress_status(id, p) == report, "egress survey is deterministic and read-only")
+	check(not c.shelter_egress_status(id, Vector3(NAN, 0, 0)).valid and not c.shelter_egress_status(id, p + Vector3(0, 3.2, 0)).valid and not c.shelter_egress_status("missing", p).valid, "egress rejects invalid origin floor and building")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	check(c.shelter_return_access_status(id) == report, "installed return point uses the same route geometry")
+	c.set_position("a", building.entrance)
+	c.set_entry_closed("a", id, building.entrance, true)
+	report = c.shelter_return_access_status(id)
+	check(report.geometry_reachable and not report.can_exit_now and report.entry_action == "open_door", "closed ordinary door requires opening despite reachable interior route")
+	c.set_barricade("a", id, building.entrance)
+	report = c.shelter_return_access_status(id)
+	check(report.geometry_reachable and not report.can_exit_now and report.entry_action == "remove_reinforcement", "reinforced entry is not mistaken for a freely openable door")
+	threats.attack = true
+	check(c.shelter_return_access_status(id).reason == "security_under_attack", "live attack blocks clear exit recommendation")
+	threats.attack = false
+	c.damage_barricade(id, 100.0)
+	check(c.shelter_return_access_status(id).can_exit_now, "breached entry restores geometric exit when threats clear")
+	var half: Vector2 = building.size * 0.5
+	building.walls.append({"floor": 0, "rect": Rect2(-half.x, 0.0, building.size.x, 0.3)})
+	report = c.shelter_return_access_status(id)
+	check(report.valid and not report.geometry_reachable and report.reason == "no_sampled_route", "continuous interior obstruction disconnects bed from entrance")
+	building.walls.pop_back()
+	var hospital: Dictionary = c.layout.hospital
+	var top_room: Dictionary = hospital.rooms[10]
+	var upper: Vector3 = c.layout.room_position(hospital, top_room)
+	report = c.shelter_egress_status(hospital.id, upper)
+	check(report.geometry_reachable and report.stairs_used == 2 and report.waypoints[-1].y == hospital.position.y, "hospital egress connects upper floor through both authored stairs")
+	var stairs: Array = hospital.stairs.duplicate(true)
+	hospital.stairs.pop_back()
+	check(not c.shelter_egress_status(hospital.id, upper).geometry_reachable, "missing stair link isolates upper floor")
+	hospital.stairs = stairs
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_return_access_status(id).geometry_reachable and not restored.shelter_return_access_status(id).can_exit_now, "checkpoint restores geometry but not previously confirmed clearance")
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.shelter_return_access_status(id).can_exit_now, "fresh clearance restores open entry recommendation")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

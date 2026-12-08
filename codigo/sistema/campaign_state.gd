@@ -788,6 +788,143 @@ func shelter_space_status(identity: String, building_id: String, floor_index: in
 		result.can_place_now = result.reason == "ready"
 	return result
 
+## Conservative one-metre, four-connected evacuation survey. It uses
+## authored walls, slabs and stair links, not the live physics/navmesh.
+func shelter_egress_status(building_id: String, origin: Vector3) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_building", "geometry_reachable": false, "can_exit_now": false, "entry_action": "unknown", "security_alert": "unknown", "waypoints": [], "distance": 0.0, "stairs_used": 0}
+	if layout == null:
+		return result
+	var building: Dictionary = _building(building_id)
+	if building.is_empty():
+		return result
+	if not origin.is_finite():
+		result.reason = "invalid_origin"
+		return result
+	var centre: Vector3 = building.position
+	var relative: Vector3 = origin - centre
+	var floor_index: int = roundi(relative.y / 3.2)
+	var start := Vector2(relative.x, relative.z)
+	var half: Vector2 = building.size * 0.5
+	if floor_index < 0 or floor_index >= int(building.floors) or absf(relative.y - floor_index * 3.2) > 0.25 or not Rect2(-half, building.size).has_point(start):
+		result.reason = "invalid_origin"
+		return result
+	result.valid = true
+	var security: Dictionary = shelter_security(building_id)
+	result.security_alert = security.alert
+	var entry: Dictionary = barricades.get(building_id, {})
+	result.entry_action = "remove_reinforcement" if entry.get("reinforced", false) and entry.get("closed", false) else "open_door" if entry.get("closed", false) else "none"
+	if not _egress_segment_clear(building, floor_index, start, start):
+		result.reason = "origin_obstructed"
+		return result
+	var goal := Vector3i(0, 0, floori(half.y - 1.0))
+	# The target is an interior approach to the single modeled ground entrance.
+	if not _egress_segment_clear(building, 0, Vector2(goal.x, goal.z), Vector2(0, half.y - 0.5)):
+		result.reason = "entrance_obstructed"
+		return result
+	var links: Dictionary = {}
+	for stair: Dictionary in building.stairs:
+		var low: int = int(stair.floor)
+		var a: Vector3 = stair.start - centre
+		var b: Vector3 = stair.end - centre
+		var direction := Vector2(b.x - a.x, b.z - a.z).normalized()
+		if direction == Vector2.ZERO or float(stair.width) < 0.8 or low < 0 or low + 1 >= int(building.floors):
+			continue
+		var lower: Vector2 = Vector2(a.x, a.z) - direction
+		var upper: Vector2 = Vector2(b.x, b.z) + direction
+		var from := Vector3i(roundi(lower.x), low, roundi(lower.y))
+		var to := Vector3i(roundi(upper.x), low + 1, roundi(upper.y))
+		if not _egress_segment_clear(building, low, Vector2(from.x, from.z), lower) or not _egress_segment_clear(building, low + 1, Vector2(to.x, to.z), upper):
+			continue
+		# Stairs bridge intentional slab gaps, but authored walls across
+		# their lane still invalidate this connector.
+		var stair_lane := Rect2(Vector2(a.x, a.z), Vector2.ZERO).expand(Vector2(b.x, b.z)).grow(0.4)
+		var blocked := false
+		for wall: Dictionary in building.walls:
+			if int(wall.floor) in [low, low + 1] and wall.rect.intersects(stair_lane, true):
+				blocked = true
+				break
+		if not blocked:
+			if not links.has(from):
+				links[from] = []
+			if not links.has(to):
+				links[to] = []
+			links[from].append(to)
+			links[to].append(from)
+	var queue: Array[Vector3i] = []
+	var previous: Dictionary = {}
+	# Connect the exact origin to nearby lattice points without crossing walls.
+	for x: int in range(floori(start.x), ceili(start.x) + 1):
+		for z: int in range(floori(start.y), ceili(start.y) + 1):
+			var node := Vector3i(x, floor_index, z)
+			if _egress_segment_clear(building, floor_index, start, Vector2(x, z)):
+				queue.append(node)
+				previous[node] = null
+	var cursor := 0
+	while cursor < queue.size() and not previous.has(goal):
+		var current: Vector3i = queue[cursor]
+		cursor += 1
+		for offset: Vector3i in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
+			var next: Vector3i = current + offset
+			if not previous.has(next) and _egress_segment_clear(building, current.y, Vector2(current.x, current.z), Vector2(next.x, next.z)):
+				previous[next] = current
+				queue.append(next)
+		for next: Vector3i in links.get(current, []):
+			if not previous.has(next):
+				previous[next] = current
+				queue.append(next)
+	if not previous.has(goal):
+		result.reason = "no_sampled_route"
+		return result
+	var reversed: Array[Vector3i] = []
+	var node: Variant = goal
+	while node != null:
+		reversed.append(node)
+		node = previous[node]
+	reversed.reverse()
+	result.waypoints.append(origin)
+	for cell: Vector3i in reversed:
+		var point := centre + Vector3(cell.x, cell.y * 3.2, cell.z)
+		var last: Vector3 = result.waypoints[-1]
+		if not point.is_equal_approx(last):
+			result.distance += last.distance_to(point)
+			if absf(point.y - last.y) > 1.0:
+				result.stairs_used += 1
+			result.waypoints.append(point)
+	result.geometry_reachable = true
+	result.can_exit_now = result.entry_action == "none" and security.alert == "clear"
+	result.reason = "security_" + str(security.alert) if security.alert != "clear" else result.entry_action if result.entry_action != "none" else "ready"
+	return result
+
+func _egress_segment_clear(building: Dictionary, floor_index: int, a: Vector2, b: Vector2) -> bool:
+	var lane := Rect2(a, Vector2.ZERO).expand(b).grow(0.4)
+	if not Rect2(-building.size * 0.5, building.size).encloses(lane):
+		return false
+	for wall: Dictionary in building.walls:
+		if int(wall.floor) == floor_index and wall.rect.intersects(lane, true):
+			return false
+	# Reserve stair runs for explicit vertical connectors; do not walk
+	# straight across a staircase just because the ground slab exists.
+	var centre: Vector3 = building.position
+	for stair: Dictionary in building.stairs:
+		if floor_index not in [int(stair.floor), int(stair.floor) + 1]:
+			continue
+		var start: Vector3 = stair.start - centre
+		var end: Vector3 = stair.end - centre
+		var run := Rect2(Vector2(start.x, start.z), Vector2.ZERO).expand(Vector2(end.x, end.z))
+		# Expand sideways only, preserving the landing ends.
+		if absf(end.z - start.z) >= absf(end.x - start.x):
+			run = run.grow_individual(float(stair.width) * 0.5, 0, float(stair.width) * 0.5, 0)
+		else:
+			run = run.grow_individual(0, float(stair.width) * 0.5, 0, float(stair.width) * 0.5)
+		if run.intersects(lane, true):
+			return false
+	return _floor_supported(lane, building, floor_index)
+
+func shelter_return_access_status(building_id: String) -> Dictionary:
+	if not beds.has(building_id):
+		return {"valid": false, "reason": "no_bed", "geometry_reachable": false, "can_exit_now": false}
+	return shelter_egress_status(building_id, beds[building_id].position)
+
 ## Read-only preview and authoritative placement share one validation path.
 func bed_placement_status(identity: String, position: Vector3) -> String:
 	if not _actor_ready(identity):
