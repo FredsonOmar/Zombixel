@@ -838,6 +838,8 @@ func save_game(path: String) -> Error:
 	# Reject a checkpoint our own reader could not restore before touching the destination.
 	if not session._valid_document(document.session) or not exploration._valid_document(document.world.exploration) or not _valid_world_checkpoint(document.world) or not _valid_find_history(document.world, session.collected):
 		return ERR_INVALID_DATA
+	if DirAccess.dir_exists_absolute(path):
+		return ERR_ALREADY_EXISTS
 	if FileAccess.file_exists(path):
 		var old := JSON.new()
 		if old.parse(FileAccess.get_file_as_string(path)) != OK or not old.data is Dictionary or old.data.get("format") != "santa-luz-survival" or not session._whole_between(old.data.get("version"), 1, 2):
@@ -865,7 +867,12 @@ func load_game(path: String) -> Error:
 		return ERR_INVALID_PARAMETER
 	if not is_home() or finished or simulation_paused() or session.permadead:
 		return ERR_UNAUTHORIZED
-	var file := FileAccess.open(path, FileAccess.READ)
+	# A committed checkpoint always wins. Recover only a missing destination,
+	# and never overwrite or discard an existing file to resolve an interruption.
+	var temporary := path + ".tmp"
+	var recovering := not FileAccess.file_exists(path) and not DirAccess.dir_exists_absolute(path) and FileAccess.file_exists(temporary)
+	var source := temporary if recovering else path
+	var file := FileAccess.open(source, FileAccess.READ)
 	if file == null:
 		return FileAccess.get_open_error()
 	var json := JSON.new()
@@ -892,6 +899,13 @@ func load_game(path: String) -> Error:
 		return ERR_INVALID_DATA
 	if not _valid_world_checkpoint(state) or not _valid_find_history(state, candidate.collected):
 		return ERR_INVALID_DATA
+	# Promote a fully validated orphan before changing the running game.
+	if recovering:
+		if FileAccess.file_exists(path) or DirAccess.dir_exists_absolute(path):
+			return ERR_ALREADY_EXISTS
+		var promotion := DirAccess.rename_absolute(temporary, path)
+		if promotion != OK:
+			return promotion
 	# All validation precedes all mutation: a bad file cannot half-load a run.
 	session = candidate
 	exploration = mapped

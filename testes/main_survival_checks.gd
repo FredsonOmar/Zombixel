@@ -23,12 +23,70 @@ func _run() -> void:
 	await _check_ui_work(passed, failed)
 	await _check_isometric_compatibility(passed, failed)
 	await _check_long_run(passed, failed)
+	await _check_checkpoint_interruption(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
 func _check(ok: bool, label: String, passed: Array[String], failed: Array[String]) -> void:
 	print(("PASS " if ok else "FAIL ") + label)
 	(passed if ok else failed).append(label)
+
+func _check_checkpoint_interruption(passed: Array[String], failed: Array[String]) -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var path := "res://output/validation/task23-interrupted-fixture.json"
+	var temporary := path + ".tmp"
+	for name in [path, temporary]:
+		if FileAccess.file_exists(name) or DirAccess.dir_exists_absolute(name):
+			_check(false, "interruption test refuses existing fixtures", passed, failed)
+			world.queue_free()
+			return
+	world.session.stash.scrap = 17
+	if world.save_game(path) != OK:
+		_check(false, "interruption fixture can be saved", passed, failed)
+		world.queue_free()
+		return
+	var original := FileAccess.get_file_as_string(path)
+	var document: Dictionary = JSON.parse_string(original)
+	var pending := document.duplicate(true)
+	pending.session.base.state.stash.scrap = 29
+	_write_checkpoint_fixture(temporary, pending)
+	var pending_bytes := FileAccess.get_file_as_string(temporary)
+	_check(world.save_game(path) == ERR_ALREADY_EXISTS and FileAccess.get_file_as_string(path) == original and FileAccess.get_file_as_string(temporary) == pending_bytes, "save never overwrites interrupted temporary file or committed checkpoint", passed, failed)
+	_check(world.load_game(path) == OK and world.session.stash.scrap == 17 and FileAccess.get_file_as_string(temporary) == pending_bytes, "committed checkpoint takes precedence over uncommitted temporary", passed, failed)
+	DirAccess.remove_absolute(path)
+	var recovered: bool = world.load_game(path) == OK
+	_check(recovered and world.session.stash.scrap == 29 and FileAccess.get_file_as_string(path) == pending_bytes and not FileAccess.file_exists(temporary), "valid orphan temporary recovers missing checkpoint without changing bytes", passed, failed)
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	if FileAccess.file_exists(temporary):
+		DirAccess.remove_absolute(temporary)
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	file.store_string("{\"format\":")
+	file.close()
+	var before: Dictionary = world.session.to_dict()
+	var enemy = world.enemies[0]
+	_check(world.load_game(path) == ERR_INVALID_DATA and world.session.to_dict() == before and world.enemies[0] == enemy and not FileAccess.file_exists(path) and FileAccess.get_file_as_string(temporary) == "{\"format\":", "truncated orphan is preserved without mutating live state", passed, failed)
+	_write_checkpoint_fixture(temporary, pending)
+	file = FileAccess.open(path, FileAccess.WRITE)
+	file.store_string("broken primary")
+	file.close()
+	_check(world.load_game(path) == ERR_INVALID_DATA and world.session.to_dict() == before and FileAccess.get_file_as_string(path) == "broken primary" and FileAccess.get_file_as_string(temporary) == pending_bytes, "corrupt committed checkpoint never silently falls back to uncommitted data", passed, failed)
+	DirAccess.remove_absolute(path)
+	var future := pending.duplicate(true)
+	future.version = 99
+	_write_checkpoint_fixture(temporary, future)
+	_check(world.load_game(path) == ERR_INVALID_DATA and not FileAccess.file_exists(path) and world.session.to_dict() == before, "future orphan version is not promoted", passed, failed)
+	DirAccess.remove_absolute(temporary)
+	DirAccess.make_dir_absolute(path)
+	_check(world.save_game(path) == ERR_ALREADY_EXISTS and DirAccess.dir_exists_absolute(path) and not FileAccess.file_exists(temporary), "checkpoint save refuses a directory destination before writing temporary data", passed, failed)
+	DirAccess.remove_absolute(path)
+	world.queue_free()
+	await process_frame
 
 func _check_long_run(passed: Array[String], failed: Array[String]) -> void:
 	var packed := load("res://cenas/prototipos/survival_prototype.tscn") as PackedScene
