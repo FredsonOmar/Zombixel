@@ -80,6 +80,7 @@ func run() -> void:
 	await snapshot_delta_checks()
 	await entity_delta_checks()
 	await delta_build_optimization_checks()
+	await property_delta_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -681,7 +682,7 @@ func entity_delta_checks() -> void:
 	var delta: Dictionary = host._build_snapshot_delta(initial, next)
 	check(delta.entities.has("infected") and not delta.changes.has("infected"), "changed infected collection uses entity-aware patch")
 	if delta.entities.has("infected"):
-		check(delta.entities.infected.upserts.size() == 2 and not delta.entities.infected.has("order"), "only two changed infected records sent without repeating order")
+		check(delta.entities.infected.upserts.size() + delta.entities.infected.get("fields", {}).size() == 2 and not delta.entities.infected.has("order"), "only two changed infected records sent without repeating order")
 		var restored: Dictionary = host._apply_entity_patch(initial.infected, delta.entities.infected, "id")
 		check(restored.get("value") == next.infected, "entity patch restores exact complete infected array")
 	var reordered: Array = next.infected.duplicate(true)
@@ -702,8 +703,8 @@ func entity_delta_checks() -> void:
 	var all_changed := next.duplicate(true)
 	for record in all_changed.infected:
 		record.health = 1
-	var dense: Dictionary = host._build_snapshot_delta(next, all_changed)
-	check(not dense.entities.has("infected") and dense.changes.get("infected") == all_changed.infected, "dense changes fall back to smaller complete collection")
+	var dense: Dictionary = host._build_snapshot_delta(next, all_changed, false)
+	check(not dense.entities.has("infected") and dense.changes.get("infected") == all_changed.infected, "legacy dense changes fall back to smaller complete collection")
 	var survivors: Array = []
 	var weapons: Array = []
 	for i in range(7):
@@ -744,6 +745,8 @@ func entity_delta_checks() -> void:
 		var legacy_bytes := var_to_bytes(legacy_packet).size()
 		print("ENTITY_TRAFFIC ", JSON.stringify({"incremental_bytes": incremental_bytes, "full_bytes": full_bytes, "v7_bytes": legacy_bytes, "entities": infected.size(), "changed": 2}))
 		check(states.size() == 2 and states.back() == next, "live ENet delivers exact entity delta state")
+		if host.has_method("_build_record_fields"):
+			check(delta.entities.infected.get("fields", {}).size() == 2 and var_to_bytes(client._snapshot_received_state) == var_to_bytes(next), "live property delta reconstructs exact private baseline")
 		check(incremental_bytes > 0 and incremental_bytes < legacy_bytes * 0.1 and full_bytes > incremental_bytes, "two changed infected use less than ten percent of V7 update bytes")
 		next.revision = 3
 		next.infected = reordered
@@ -760,6 +763,10 @@ func entity_delta_checks() -> void:
 			var stats_before: Dictionary = client.get_snapshot_reconstruction_stats()
 			client._packet(1, var_to_bytes({"type": "snapshot_delta", "sequence": sequence + 1, "base": sequence, "changes": {}, "removed": ["private"], "entities": {"infected": {"upserts": {}, "order": ["unknown"]}}}))
 			check(is_same(client._snapshot_received_state, retained) and retained.has("private") and client.get_snapshot_reconstruction_stats() == stats_before, "failed patch after removal commits neither state nor copy statistics")
+			if host.has_method("_build_record_fields"):
+				var target_id: String = next.infected[0].id
+				client._packet(1, var_to_bytes({"type": "snapshot_delta", "sequence": sequence + 1, "base": sequence, "changes": {}, "removed": [], "entities": {"infected": {"upserts": {}, "fields": {target_id: {"changes": {"id": "forged"}, "removed": []}}}}}))
+				check(is_same(client._snapshot_received_state, retained) and client._snapshot_received_sequence == sequence and states.size() == 3, "invalid property packet cannot commit or reach scene listener")
 	host.queue_free()
 	client.queue_free()
 	await process_frame
@@ -822,10 +829,10 @@ func delta_build_optimization_checks() -> void:
 	var legacy := {"encodes": 0, "encoded_bytes": 0}
 	var first: Dictionary = host.get_delta_build_stats()
 	var sparse_expected := _legacy_delta_fixture(host, before, sparse, legacy)
-	var sparse_actual: Dictionary = host._build_snapshot_delta(before, sparse)
+	var sparse_actual: Dictionary = host._build_snapshot_delta(before, sparse, false)
 	check(var_to_bytes(sparse_actual) == var_to_bytes(sparse_expected), "sparse delta is byte-identical to V18 reference")
 	var dense_expected := _legacy_delta_fixture(host, sparse, dense, legacy)
-	var dense_actual: Dictionary = host._build_snapshot_delta(sparse, dense)
+	var dense_actual: Dictionary = host._build_snapshot_delta(sparse, dense, false)
 	check(var_to_bytes(dense_actual) == var_to_bytes(dense_expected), "dense fallback is byte-identical to V18 reference")
 	var measured: Dictionary = host.get_delta_build_stats()
 	var encoded: int = measured.encoded_bytes - first.encoded_bytes
@@ -845,6 +852,60 @@ func delta_build_optimization_checks() -> void:
 	check(host.get_delta_build_stats().encodes >= 0, "generation counters are detached")
 	host._teardown()
 	check(host.get_delta_build_stats().builds == 0 and host.get_delta_build_stats().encoded_bytes == 0, "session teardown clears generation counters")
+	host.queue_free()
+	await process_frame
+
+func property_delta_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_build_record_fields"):
+		check(false, "property patch API exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"infected": [], "revision": 1}
+	for i in range(180):
+		var record: Dictionary = _pose_fixture("property_%03d" % i, float(i), true)
+		record["obsolete"] = "old"
+		before.infected.append(record)
+	var after := before.duplicate(true)
+	after.revision = 2
+	for record in after.infected:
+		record.position.x += 0.15
+		record.frame = 1
+	after.infected[0].erase("obsolete")
+	after.infected[0]["new_field"] = [1, 2]
+	var legacy: Dictionary = host._build_snapshot_delta(before, after, false)
+	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	check(delta.entities.has("infected") and delta.entities.infected.get("fields", {}).size() == 180 and delta.entities.infected.upserts.is_empty(), "dense movement transmits individual changed fields")
+	var restored: Dictionary = host._apply_entity_patch(before.infected, delta.entities.infected, "id")
+	check(var_to_bytes(restored.get("value")) == var_to_bytes(after.infected), "property patches preserve exact record types order additions and removals")
+	check(before.infected[0].has("obsolete") and not before.infected[0].has("new_field"), "property reconstruction leaves previous records intact")
+	var legacy_packet := {"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": legacy.changes, "removed": legacy.removed, "entities": legacy.entities}
+	var new_packet := {"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": delta.changes, "removed": delta.removed, "entities": delta.entities}
+	var old_raw := var_to_bytes(legacy_packet)
+	var new_raw := var_to_bytes(new_packet)
+	var old_wire: PackedByteArray = host._pack_snapshot_bytes(old_raw)
+	var new_wire: PackedByteArray = host._pack_snapshot_bytes(new_raw)
+	check(new_raw.size() < old_raw.size() and new_wire.size() < old_wire.size(), "property patch saves raw and compressed application bytes")
+	print("PROPERTY_DELTA_BYTES ", JSON.stringify({"entities": 180, "v22_raw": old_raw.size(), "v23_raw": new_raw.size(), "v22_wire": old_wire.size(), "v23_wire": new_wire.size()}))
+	var id: String = before.infected[0].id
+	for invalid in [
+		{"upserts": {}, "fields": {"missing": {"changes": {"health": 1}, "removed": []}}},
+		{"upserts": {}, "fields": {id: {"changes": {"id": "other"}, "removed": []}}},
+		{"upserts": {}, "fields": {id: {"changes": {}, "removed": ["id"]}}},
+		{"upserts": {}, "fields": {id: {"changes": {}, "removed": ["obsolete", "obsolete"]}}},
+		{"upserts": {}, "fields": {id: {"changes": {"obsolete": 1}, "removed": ["obsolete"]}}},
+		{"upserts": {id: before.infected[0]}, "fields": {id: {"changes": {"health": 1}, "removed": []}}},
+		{"upserts": {}, "fields": {id: {"changes": {"health": 1}, "removed": []}}, "order": []}
+	]:
+		check(host._apply_entity_patch(before.infected, invalid, "id").is_empty(), "invalid property patch rejected atomically")
+	var reordered := {"id": id, "b": 2, "a": 1}
+	check(host._build_record_fields({"id": id, "a": 1, "b": 2}, reordered, "id").is_empty(), "record key reorder requires full replacement")
+	var exact_before := {"id": id, "health": 1, "offset": -0.0}
+	var exact_after := {"id": id, "health": 1.0, "offset": 0.0}
+	var partial: Dictionary = host._build_record_fields(exact_before, exact_after, "id")
+	check(var_to_bytes(host._apply_record_fields(exact_before, partial, "id")) == var_to_bytes(exact_after), "property changes preserve integer float distinctions and signed zero")
 	host.queue_free()
 	await process_frame
 
