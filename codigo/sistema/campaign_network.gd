@@ -88,6 +88,9 @@ const SNAPSHOT_CRITICAL_ROWS_SLOW := 2048
 const SNAPSHOT_CRITICAL_USEC_NORMAL := 1000
 const SNAPSHOT_CRITICAL_USEC_SLOW := 500
 const SNAPSHOT_CRITICAL_SLICE_ROWS := 64
+const SNAPSHOT_CRITICAL_NEAR_SQUARED := 100.0
+const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
+const SNAPSHOT_CRITICAL_TIMERS := ["knockdown_time", "stun_time", "attack_time"]
 const SNAPSHOT_COMPARE_MAX_BYTES := 65536
 const SNAPSHOT_COMPARE_MIN_WIRE := 512
 const SNAPSHOT_COMPARE_SOFT_USEC := 1500
@@ -176,7 +179,7 @@ var _critical_rows := 0
 var _critical_usec := 0
 var _critical_scans := 0
 var _critical_deferred_count := 0
-var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0}
+var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0}
 var _snapshot_build_cost: Dictionary = {}
 var _snapshot_queue_serial := 0
 var _host_snapshot_frame := -1
@@ -775,13 +778,15 @@ func _critical_entities(before: Dictionary, after: Dictionary, cache: Dictionary
 	return job.critical
 
 func _new_critical_job(before: Dictionary, after: Dictionary) -> Dictionary:
-	return {"before": before, "after": after, "collection": 0, "cursor": 0, "loaded": false, "indexing": false, "done": not after.get("position") is Vector3, "critical": false}
+	return {"before": before, "after": after, "collection": 0, "cursor": 0, "loaded": false, "indexing": false, "medium": [], "medium_phase": false, "done": not after.get("position") is Vector3, "critical": false}
 
 func _critical_next_collection(job: Dictionary) -> void:
 	job.collection += 1
 	job.cursor = 0
 	job.loaded = false
 	job.indexing = false
+	job.medium = []
+	job.medium_phase = false
 	job.done = job.collection >= 2
 
 # Each step consumes at most the supplied number of actual record visits.
@@ -824,12 +829,36 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 		var loaded: bool = job.loaded
 		var records: Dictionary = cache[collection].records if loaded else {}
 		var observer: Vector3 = job.after.position
+		var medium: Array = job.medium
+		var medium_phase: bool = job.medium_phase
+		var near_first: bool = collection == "infected" and current.size() >= SNAPSHOT_CRITICAL_NEAR_FIRST_MIN
+		if medium_phase:
+			current = medium
+		var comparisons := 0
+		var postponed := 0
+		var invalid_index := false
 		while cursor < current.size() and visits < allowance:
 			var actor: Variant = current[cursor]
 			visits += 1
-			if not actor is Dictionary or not actor.get("position") is Vector3 or actor.position.distance_squared_to(observer) > SNAPSHOT_CRITICAL_RADIUS_SQUARED:
-				cursor += 1
-				continue
+			if not medium_phase:
+				if not actor is Dictionary:
+					cursor += 1
+					continue
+				var point: Variant = actor.get("position")
+				if not point is Vector3:
+					cursor += 1
+					continue
+				var distance: float = point.distance_squared_to(observer)
+				if distance > SNAPSHOT_CRITICAL_RADIUS_SQUARED:
+					cursor += 1
+					continue
+				# For large hordes, examine close threats first. Medium
+				# range candidates remain bounded by the original array.
+				if near_first and distance > SNAPSHOT_CRITICAL_NEAR_SQUARED:
+					medium.append(actor)
+					postponed += 1
+					cursor += 1
+					continue
 			if not loaded:
 				if not cache.has(collection) or not is_same(cache[collection].source, old):
 					cache[collection] = {"source": old, "records": {}, "cursor": 0, "complete": false}
@@ -841,29 +870,52 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 				records = cache[collection].records
 				_snapshot_critical_stats.index_hits += 1
 			if records.is_empty():
-				cursor = current.size()
+				invalid_index = true
 				break
 			cursor += 1
 			var id: Variant = actor.get(id_field)
-			if records.has(id) and _critical_actor_changed(records[id], actor, collection):
-				job.done = true
-				job.critical = true
-				break
+			var previous: Variant = records.get(id)
+			if previous is Dictionary:
+				comparisons += 1
+				if _critical_actor_changed(previous, actor, collection):
+					job.done = true
+					job.critical = true
+					break
+		_snapshot_critical_stats.actor_comparisons += comparisons
+		_snapshot_critical_stats.medium_deferred += postponed
 		job.cursor = cursor
 		job.loaded = loaded
-		if not job.done and cursor >= current.size():
-			if not loaded:
-				_snapshot_critical_stats.no_nearby += 1
-			_critical_next_collection(job)
+		if not job.done:
+			if invalid_index:
+				_critical_next_collection(job)
+			elif cursor >= current.size():
+				if not medium_phase and not medium.is_empty():
+					job.medium_phase = true
+					job.cursor = 0
+				else:
+					if not loaded:
+						_snapshot_critical_stats.no_nearby += 1
+					_critical_next_collection(job)
 	return visits
 
 func _critical_actor_changed(previous: Dictionary, actor: Dictionary, collection: String) -> bool:
-	if _critical_health(previous.get("health"), actor.get("health"), 1.0) or _critical_fields(previous, actor, ["active", "attack_pending"]):
+	# The common path is stable health/flags with ordinary timer ticks.
+	# Avoid per-actor arrays, redundant has() calls and timer helper calls.
+	# Missing keys keep the old classification.
+	var old_health: Variant = previous.get("health")
+	var health: Variant = actor.get("health")
+	if (old_health is int or old_health is float) and (health is int or health is float) and (float(health) <= float(old_health) - 1.0 or (float(old_health) > 0.0 and float(health) <= 0.0)):
+		return true
+	if previous.get("active") != actor.get("active") and previous.has("active") and actor.has("active"):
+		return true
+	if previous.get("attack_pending") != actor.get("attack_pending") and previous.has("attack_pending") and actor.has("attack_pending"):
 		return true
 	if collection == "survivors":
-		return _critical_fields(previous, actor, ["status"])
-	for key in ["knockdown_time", "stun_time", "attack_time"]:
-		if _critical_timer(previous, actor, key):
+		return previous.get("status") != actor.get("status") and previous.has("status") and actor.has("status")
+	for key in SNAPSHOT_CRITICAL_TIMERS:
+		var old: Variant = previous.get(key, 0.0)
+		var next: Variant = actor.get(key, 0.0)
+		if (old is int or old is float) and (next is int or next is float) and old != next and (old > 0.0) != (next > 0.0):
 			return true
 	return false
 
@@ -2740,7 +2792,7 @@ func _teardown() -> void:
 	_critical_usec = 0
 	_critical_scans = 0
 	_critical_deferred_count = 0
-	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0}
+	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0}
 	_snapshot_build_cost.clear()
 	_snapshot_queue_serial = 0
 	_host_snapshot_frame = -1

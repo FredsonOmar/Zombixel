@@ -86,6 +86,7 @@ func run() -> void:
 	await critical_index_checks()
 	await critical_budget_checks()
 	await critical_slice_checks()
+	await critical_near_first_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1221,6 +1222,64 @@ func critical_slice_checks() -> void:
 	print("CRITICAL_SLICES ", JSON.stringify({"visits": visits, "slices": slices, "slice_limit": 64, "cached_visits": second_visits}))
 	host._teardown()
 	check(host.get_critical_scan_budget().resumes == 0 and host.get_critical_scan_budget().partial_jobs == 0, "teardown clears incremental telemetry")
+	host.queue_free()
+	await process_frame
+
+func critical_near_first_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.get_snapshot_critical_stats().has("medium_deferred"):
+		check(false, "near-first classification exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0, "active": true, "attack_pending": false, "attack_time": 1.0, "stun_time": 0.0, "knockdown_time": 0.0})
+	before.infected[511].position = Vector3(5, 0, 0)
+	var after := before.duplicate(true)
+	after.infected[511].health = 5.0
+	var cache := {}
+	var job: Dictionary = host._new_critical_job(before, after)
+	var visits := 0
+	while not job.done:
+		visits += host._critical_step(job, cache, 64)
+	var stats: Dictionary = host.get_snapshot_critical_stats()
+	check(job.critical and stats.actor_comparisons == 1 and stats.medium_deferred == 511, "near tail damage is compared before 511 medium threats")
+	check(visits == 1025 and stats.indexed_rows == 512, "near-first respects complete baseline validation and bounded visits")
+	var medium := before.duplicate(true)
+	medium.infected[0].attack_pending = true
+	var medium_job: Dictionary = host._new_critical_job(before, medium)
+	while not medium_job.done:
+		host._critical_step(medium_job, cache, 64)
+	check(medium_job.critical and host.get_snapshot_critical_stats().actor_comparisons == 3, "medium threat is still classified after close actors")
+	var stable := before.duplicate(true)
+	for actor in stable.infected:
+		actor.attack_time = 0.9
+		actor.health = 9.5
+	var ordinary: Dictionary = host._new_critical_job(before, stable)
+	var stable_visits := 0
+	while not ordinary.done:
+		stable_visits += host._critical_step(ordinary, cache, 64)
+	check(not ordinary.critical and stable_visits == 1023, "ordinary medium candidates remain exact and bounded")
+	var cases := [
+		[{"health": 10.0}, {"health": 9.0}, true],
+		[{"health": 0.2}, {"health": 0.0}, true],
+		[{"health": 10.0}, {"health": 9.1}, false],
+		[{"health": 10.0}, {"health": "unknown"}, false],
+		[{"attack_time": 1.0}, {"attack_time": 0.9}, false],
+		[{"attack_time": 1.0}, {"attack_time": 0.0}, true],
+		[{}, {"attack_time": 1.0}, true],
+		[{"attack_pending": false}, {}, false],
+		[{"active": true}, {"active": false}, true],
+		[{"stun_time": "bad"}, {"stun_time": 2.0}, false]
+	]
+	for item in cases:
+		check(host._critical_actor_changed(item[0], item[1], "infected") == item[2], "fast comparison preserves prior field semantics")
+	check(host._critical_actor_changed({"status": "active"}, {"status": "downed"}, "survivors"), "survivor status remains critical")
+	print("CRITICAL_NEAR ", JSON.stringify({"old_comparisons": 512, "new_comparisons": stats.actor_comparisons, "deferred": stats.medium_deferred, "ordinary_visits": stable_visits}))
+	host._teardown()
+	check(host.get_snapshot_critical_stats().actor_comparisons == 0 and host.get_snapshot_critical_stats().medium_deferred == 0, "near-first counters reset")
 	host.queue_free()
 	await process_frame
 
