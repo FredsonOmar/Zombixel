@@ -87,6 +87,7 @@ func run() -> void:
 	await critical_budget_checks()
 	await critical_slice_checks()
 	await critical_near_first_checks()
+	await critical_spatial_strategy_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1159,8 +1160,9 @@ func critical_slice_checks() -> void:
 	after.infected[511].health = 5.0
 	var cache := {}
 	var job: Dictionary = host._new_critical_job(before, after)
+	var sample_cost := 8 if host.get_snapshot_critical_stats().has("spatial_samples") else 0
 	var visits: int = host._critical_step(job, cache, 64)
-	check(visits == 64 and job.indexing and not job.done and cache.infected.cursor == 63, "first slice pauses during index construction")
+	check(visits == 64 and job.indexing and not job.done and cache.infected.cursor == 63 - sample_cost, "first slice pauses during index construction")
 	var slices := 1
 	var bounded := true
 	while not job.done and slices < 64:
@@ -1169,12 +1171,12 @@ func critical_slice_checks() -> void:
 		visits += count
 		slices += 1
 	check(bounded and job.done and job.critical, "sliced scan finds damage at final record")
-	check(visits == 1025 and host.get_snapshot_critical_stats().indexed_rows == 512, "index and scan resume without revisiting completed rows")
+	check(visits == 1025 + sample_cost and host.get_snapshot_critical_stats().indexed_rows == 512, "index and scan resume without revisiting completed rows")
 	var second: Dictionary = host._new_critical_job(before, before)
 	var second_visits := 0
 	while not second.done:
 		second_visits += host._critical_step(second, cache, 64)
-	check(not second.critical and second_visits == 512 and host.get_snapshot_critical_stats().index_builds == 1, "completed immutable index is reused across scans")
+	check(not second.critical and second_visits == 512 + sample_cost and host.get_snapshot_critical_stats().index_builds == 1, "completed immutable index is reused across scans")
 	var broken := before.duplicate(true)
 	broken.infected[511].id = broken.infected[0].id
 	var invalid: Dictionary = host._new_critical_job(broken, after)
@@ -1189,18 +1191,18 @@ func critical_slice_checks() -> void:
 	host._critical_rows = host._critical_row_limit() - 64
 	host._queue_snapshot(21, after)
 	var partial: Dictionary = host._snapshot_critical_indexes[21].infected
-	check(host._snapshot_critical_jobs.has(21) and partial.cursor == 63 and not partial.complete, "production scheduler pauses a partial job at row budget")
+	check(host._snapshot_critical_jobs.has(21) and partial.cursor == 63 - sample_cost and not partial.complete, "production scheduler pauses a partial job at row budget")
 	var original_ticket: int = host._snapshot_critical_deferred[21]
 	var latest := before.duplicate(true)
 	host._queue_snapshot(21, latest)
-	check(not host._snapshot_critical_jobs.has(21) and host._snapshot_critical_deferred[21] == original_ticket and partial.cursor == 63, "replacement discards obsolete scan cursor but preserves partial baseline index")
+	check(not host._snapshot_critical_jobs.has(21) and host._snapshot_critical_deferred[21] == original_ticket and partial.cursor == 63 - sample_cost, "replacement discards obsolete scan cursor but preserves partial baseline index")
 	finish_critical_fixture(host, 21)
 	check(not host.get_peer_snapshot_schedule(21).critical and partial.complete and partial.cursor == 512, "replacement finishes shared index without stale damage priority")
 	host._critical_frame = -1
 	host._refresh_critical_budget()
 	host._critical_rows = host._critical_row_limit() - 64
 	host._queue_snapshot(21, after)
-	check(host._snapshot_critical_jobs.has(21) and int(host._snapshot_critical_jobs[21].cursor) == 64, "cached index allows current scan to pause independently")
+	check(host._snapshot_critical_jobs.has(21) and int(host._snapshot_critical_jobs[21].cursor) == 64 - sample_cost, "cached index allows current scan to pause independently")
 	await process_frame
 	host._drain_critical_scans()
 	check(host.get_critical_scan_budget().resumes >= 1, "scheduler resumes partial job in a later frame")
@@ -1246,7 +1248,7 @@ func critical_near_first_checks() -> void:
 		visits += host._critical_step(job, cache, 64)
 	var stats: Dictionary = host.get_snapshot_critical_stats()
 	check(job.critical and stats.actor_comparisons == 1 and stats.medium_deferred == 511, "near tail damage is compared before 511 medium threats")
-	check(visits == 1025 and stats.indexed_rows == 512, "near-first respects complete baseline validation and bounded visits")
+	check(visits == 1025 + (8 if stats.has("spatial_samples") else 0) and stats.indexed_rows == 512, "near-first respects complete baseline validation and bounded visits")
 	var medium := before.duplicate(true)
 	medium.infected[0].attack_pending = true
 	var medium_job: Dictionary = host._new_critical_job(before, medium)
@@ -1261,7 +1263,7 @@ func critical_near_first_checks() -> void:
 	var stable_visits := 0
 	while not ordinary.done:
 		stable_visits += host._critical_step(ordinary, cache, 64)
-	check(not ordinary.critical and stable_visits == 1023, "ordinary medium candidates remain exact and bounded")
+	check(not ordinary.critical and stable_visits == 1023 + (8 if stats.has("spatial_samples") else 0), "ordinary medium candidates remain exact and bounded")
 	var cases := [
 		[{"health": 10.0}, {"health": 9.0}, true],
 		[{"health": 0.2}, {"health": 0.0}, true],
@@ -1280,6 +1282,72 @@ func critical_near_first_checks() -> void:
 	print("CRITICAL_NEAR ", JSON.stringify({"old_comparisons": 512, "new_comparisons": stats.actor_comparisons, "deferred": stats.medium_deferred, "ordinary_visits": stable_visits}))
 	host._teardown()
 	check(host.get_snapshot_critical_stats().actor_comparisons == 0 and host.get_snapshot_critical_stats().medium_deferred == 0, "near-first counters reset")
+	host.queue_free()
+	await process_frame
+
+func critical_spatial_strategy_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.get_snapshot_critical_stats().has("spatial_samples"):
+		check(false, "adaptive spatial strategy exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0})
+	var cache := {}
+	var ordinary: Dictionary = host._new_critical_job(before, before)
+	var visits := 0
+	while not ordinary.done:
+		visits += host._critical_step(ordinary, cache, 64)
+	var direct: Dictionary = host.get_snapshot_critical_stats()
+	check(not ordinary.critical and direct.direct_scans == 1 and direct.medium_deferred == 0 and visits == 1033, "uniform medium horde uses single direct pass including initial index")
+	var repeat: Dictionary = host._new_critical_job(before, before)
+	var repeat_visits := 0
+	while not repeat.done:
+		repeat_visits += host._critical_step(repeat, cache, 64)
+	check(repeat_visits == 520 and host.get_snapshot_critical_stats().index_builds == 1, "warm medium scan visits only 512 records plus eight samples")
+	var damage := before.duplicate(true)
+	damage.infected[511].health = 5.0
+	check(host._critical_snapshot(before, damage, cache), "direct strategy detects medium damage at end")
+	var hidden := before.duplicate(true)
+	hidden.infected[1].position = Vector3(5, 0, 0)
+	hidden.infected[1].health = 5.0
+	check(host._critical_snapshot(before, hidden, cache), "unsampled near threat remains detectable on direct path")
+	var mixed := before.duplicate(true)
+	mixed.infected[511].position = Vector3(5, 0, 0)
+	mixed.infected[511].health = 5.0
+	var job: Dictionary = host._new_critical_job(before, mixed)
+	var sampled: int = host._critical_step(job, cache, 3)
+	check(sampled == 3 and job.sample_cursor == 3 and not job.strategy_ready, "spatial sampling itself respects partial row budget")
+	var next: int = host._critical_step(job, cache, 5)
+	check(next == 5 and job.strategy_ready and job.near_first and job.cursor == 0, "sampling resumes and selects near-first on mixed distribution")
+	var old_stats: Dictionary = host.get_snapshot_critical_stats()
+	while not job.done:
+		host._critical_step(job, cache, 64)
+	check(job.critical and host.get_snapshot_critical_stats().actor_comparisons - old_stats.actor_comparisons == 1, "mixed strategy preserves early near threat detection")
+	var close := before.duplicate(true)
+	for actor in close.infected:
+		actor.position = Vector3(5, 0, 0)
+	var close_job: Dictionary = host._new_critical_job(before, close)
+	var close_visits := 0
+	while not close_job.done:
+		close_visits += host._critical_step(close_job, cache, 64)
+	check(not close_job.critical and close_visits == 520, "uniform close horde avoids second pass")
+	var distant := before.duplicate(true)
+	for actor in distant.infected:
+		actor.position = Vector3(80, 0, 0)
+	var distant_cache := {}
+	var far_job: Dictionary = host._new_critical_job(before, distant)
+	while not far_job.done:
+		host._critical_step(far_job, distant_cache, 64)
+	check(not far_job.critical and distant_cache.is_empty(), "distant horde still avoids baseline index")
+	var stats: Dictionary = host.get_snapshot_critical_stats()
+	check(stats.spatial_samples == 8 * (stats.direct_scans + stats.near_first_scans), "every completed strategy charges all sample visits")
+	print("CRITICAL_SPATIAL ", JSON.stringify({"v43_warm_uniform_visits": 1024, "v44_warm_uniform_visits": repeat_visits, "samples": 8, "direct_scans": stats.direct_scans, "near_first_scans": stats.near_first_scans}))
+	host._teardown()
+	check(host.get_snapshot_critical_stats().spatial_samples == 0 and host.get_snapshot_critical_stats().direct_scans == 0 and host.get_snapshot_critical_stats().near_first_scans == 0, "spatial counters reset")
 	host.queue_free()
 	await process_frame
 

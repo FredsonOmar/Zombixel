@@ -90,6 +90,7 @@ const SNAPSHOT_CRITICAL_USEC_SLOW := 500
 const SNAPSHOT_CRITICAL_SLICE_ROWS := 64
 const SNAPSHOT_CRITICAL_NEAR_SQUARED := 100.0
 const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
+const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
 const SNAPSHOT_CRITICAL_TIMERS := ["knockdown_time", "stun_time", "attack_time"]
 const SNAPSHOT_COMPARE_MAX_BYTES := 65536
 const SNAPSHOT_COMPARE_MIN_WIRE := 512
@@ -179,7 +180,7 @@ var _critical_rows := 0
 var _critical_usec := 0
 var _critical_scans := 0
 var _critical_deferred_count := 0
-var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0}
+var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0}
 var _snapshot_build_cost: Dictionary = {}
 var _snapshot_queue_serial := 0
 var _host_snapshot_frame := -1
@@ -778,7 +779,7 @@ func _critical_entities(before: Dictionary, after: Dictionary, cache: Dictionary
 	return job.critical
 
 func _new_critical_job(before: Dictionary, after: Dictionary) -> Dictionary:
-	return {"before": before, "after": after, "collection": 0, "cursor": 0, "loaded": false, "indexing": false, "medium": [], "medium_phase": false, "done": not after.get("position") is Vector3, "critical": false}
+	return {"before": before, "after": after, "collection": 0, "cursor": 0, "loaded": false, "indexing": false, "medium": [], "medium_phase": false, "sample_cursor": 0, "sample_near": 0, "sample_medium": 0, "near_first": false, "strategy_ready": false, "done": not after.get("position") is Vector3, "critical": false}
 
 func _critical_next_collection(job: Dictionary) -> void:
 	job.collection += 1
@@ -787,6 +788,11 @@ func _critical_next_collection(job: Dictionary) -> void:
 	job.indexing = false
 	job.medium = []
 	job.medium_phase = false
+	job.sample_cursor = 0
+	job.sample_near = 0
+	job.sample_medium = 0
+	job.near_first = false
+	job.strategy_ready = false
 	job.done = job.collection >= 2
 
 # Each step consumes at most the supplied number of actual record visits.
@@ -801,6 +807,34 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 			_critical_next_collection(job)
 			continue
 		var id_field := "identity" if collection == "survivors" else "id"
+		# Probe a bounded, evenly spaced subset including both endpoints.
+		# This selects ordering only; no candidate is excluded by sampling.
+		if not job.strategy_ready:
+			if collection != "infected" or current.size() < SNAPSHOT_CRITICAL_NEAR_FIRST_MIN:
+				job.strategy_ready = true
+			else:
+				var observer_sample: Vector3 = job.after.position
+				while job.sample_cursor < SNAPSHOT_CRITICAL_SPATIAL_SAMPLES and visits < allowance:
+					var sample_index := int(float(job.sample_cursor * (current.size() - 1)) / (SNAPSHOT_CRITICAL_SPATIAL_SAMPLES - 1))
+					var sample: Variant = current[sample_index]
+					job.sample_cursor += 1
+					visits += 1
+					_snapshot_critical_stats.spatial_samples += 1
+					if sample is Dictionary:
+						var point: Variant = sample.get("position")
+						if point is Vector3:
+							var distance: float = point.distance_squared_to(observer_sample)
+							if distance <= SNAPSHOT_CRITICAL_NEAR_SQUARED:
+								job.sample_near += 1
+							elif distance <= SNAPSHOT_CRITICAL_RADIUS_SQUARED:
+								job.sample_medium += 1
+				if job.sample_cursor < SNAPSHOT_CRITICAL_SPATIAL_SAMPLES:
+					break
+				job.near_first = job.sample_near > 0 and job.sample_medium >= 2
+				job.strategy_ready = true
+				_snapshot_critical_stats["near_first_scans" if job.near_first else "direct_scans"] += 1
+				if visits >= allowance:
+					break
 		if job.indexing:
 			var entry: Dictionary = cache[collection]
 			var index_cursor: int = entry.cursor
@@ -831,7 +865,7 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 		var observer: Vector3 = job.after.position
 		var medium: Array = job.medium
 		var medium_phase: bool = job.medium_phase
-		var near_first: bool = collection == "infected" and current.size() >= SNAPSHOT_CRITICAL_NEAR_FIRST_MIN
+		var near_first: bool = job.near_first
 		if medium_phase:
 			current = medium
 		var comparisons := 0
@@ -2792,7 +2826,7 @@ func _teardown() -> void:
 	_critical_usec = 0
 	_critical_scans = 0
 	_critical_deferred_count = 0
-	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0}
+	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0}
 	_snapshot_build_cost.clear()
 	_snapshot_queue_serial = 0
 	_host_snapshot_frame = -1
