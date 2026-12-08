@@ -21,12 +21,66 @@ func _run() -> void:
 		failed.append(text)
 	await _check_fractional_health(passed, failed)
 	await _check_ui_work(passed, failed)
+	await _check_isometric_compatibility(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
 func _check(ok: bool, label: String, passed: Array[String], failed: Array[String]) -> void:
 	print(("PASS " if ok else "FAIL ") + label)
 	(passed if ok else failed).append(label)
+
+func _check_isometric_compatibility(passed: Array[String], failed: Array[String]) -> void:
+	var packed := load("res://cenas/prototipos/isometric_3d.tscn") as PackedScene
+	var world = packed.instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	await physics_frame
+	var enemy = world.enemies[0]
+	world.player.position = Vector3(-9, 0, 2.9)
+	enemy.position = Vector3(-9, 0, 1.8)
+	await physics_frame
+	world.player_attack(world.player, Vector2(1, -1))
+	_check(enemy.health == 50, "isometric melee cannot strike through a vehicle", passed, failed)
+	world.enemy_attack(enemy)
+	_check(world.player.health == 100, "isometric infected cannot damage through solid scenery", passed, failed)
+	world.player.position = Vector3(0, 0, 8)
+	enemy.position = Vector3(5, 0, 8)
+	world.player.health = 100
+	world.enemy_attack(enemy)
+	_check(world.player.health == 100, "isometric distant enemy callback is rejected", passed, failed)
+	world.player.health = 10
+	enemy.position = Vector3(0.8, 0, 8)
+	await physics_frame
+	world.player.velocity = Vector3.RIGHT
+	world.player.attack_pending = true
+	world.player.attack_time = 0.3
+	enemy.velocity = Vector3.LEFT
+	world.enemy_attack(enemy)
+	_check(world.finished and not world.won and world.ending_panel.visible and world.player.health == 0 and world.health_label.text.contains("000"), "isometric fatal hit immediately resolves defeat and updates health HUD", passed, failed)
+	_check(not world.player.attack_pending and world.player.attack_time == 0.0 and world.player.velocity == Vector3.ZERO and not enemy.active and enemy.velocity == Vector3.ZERO, "isometric terminal outcome clears pending actions", passed, failed)
+	world._finish(true)
+	_check(world.finished and not world.won, "isometric first terminal result cannot be replaced", passed, failed)
+	var enemy_health: int = enemy.health
+	world.attack_cooldown = 0.0
+	world.player_attack(world.player, Vector2(1, 1))
+	_check(enemy.health == enemy_health, "isometric post-ending attack cannot change enemy health", passed, failed)
+	world.queue_free()
+	await process_frame
+	world = packed.instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for other in world.enemies:
+		other.set_physics_process(false)
+	world.player.health = 0
+	world.player.active = false
+	world._physics_process(0.01)
+	_check(world.finished and not world.won, "isometric physics catches external fatal damage", passed, failed)
+	world.queue_free()
+	await process_frame
 
 func _check_ui_work(passed: Array[String], failed: Array[String]) -> void:
 	var world := HudProbe.new()

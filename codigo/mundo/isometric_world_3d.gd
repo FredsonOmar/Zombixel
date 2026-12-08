@@ -358,6 +358,9 @@ func _physics_process(delta: float) -> void:
 		if Input.is_action_just_pressed("restart"):
 			get_tree().reload_current_scene()
 		return
+	if player.health <= 0:
+		_finish(false)
+		return
 	if Input.is_action_just_pressed("interact"):
 		interact_nearest()
 	_update_hud()
@@ -399,7 +402,7 @@ func interact_nearest() -> void:
 		_show_notice("Recolhido: " + str(item.get_meta("label")))
 
 func player_attack(attacker: CharacterBody3D, direction: Vector2) -> void:
-	if attack_cooldown > 0.0:
+	if finished or attacker != player or not player.active or attack_cooldown > 0.0:
 		return
 	attack_cooldown = 0.08
 	var right := Vector3(0.7071,0.0,-0.7071)
@@ -413,15 +416,32 @@ func player_attack(attacker: CharacterBody3D, direction: Vector2) -> void:
 		var flat := Vector3(offset.x,0.0,offset.z)
 		if flat.length() > 1.45 or world_direction.dot(flat.normalized()) < 0.0:
 			continue
+		if not enemy.active or not _clear_combat_line(attacker.global_position, enemy.global_position):
+			continue
 		enemy.take_damage(25)
 		if enemy.health <= 0:
 			enemies.erase(enemy)
 			enemy.queue_free()
 			_show_notice("Infectado eliminado")
 
-func enemy_attack(_enemy: CharacterBody3D) -> void:
-	if is_instance_valid(player):
-		player.take_damage(10)
+func _clear_combat_line(origin: Vector3, destination: Vector3) -> bool:
+	var height := Vector3(0, 0.45, 0)
+	var ray := PhysicsRayQueryParameters3D.create(origin + height, destination + height, 1)
+	ray.hit_from_inside = true
+	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+func enemy_attack(enemy: CharacterBody3D) -> void:
+	if finished or not is_instance_valid(player) or not player.active:
+		return
+	if not is_instance_valid(enemy) or enemy not in enemies or not enemy.active:
+		return
+	if enemy.global_position.distance_to(player.global_position) > 1.15 or not _clear_combat_line(enemy.global_position, player.global_position):
+		return
+	player.take_damage(10)
+	if player.health <= 0:
+		_finish(false)
+	else:
+		_update_hud()
 
 func _show_notice(message: String) -> void:
 	hint_label.text = message
@@ -442,14 +462,25 @@ func _update_hud() -> void:
 			hint_label.text = "WASD mover   •   ESPAÇO atacar   •   F interagir   •   R reiniciar"
 
 func _finish(success: bool) -> void:
+	# The first terminal event is authoritative, as in the urban prototype.
+	if finished:
+		return
 	finished = true
-	won = success
+	won = success and player.health > 0
 	player.active = false
+	player.attack_pending = false
+	player.attack_time = 0.0
+	player.velocity = Vector3.ZERO
 	for enemy in enemies:
 		enemy.active = false
+		enemy.attack_pending = false
+		enemy.attack_time = 0.0
+		enemy.velocity = Vector3.ZERO
+	_update_hud()
+	hint_label.text = "[R] Reiniciar expedição"
 	ending_panel.visible = true
 	var text := ending_panel.get_node("EndingText") as Label
-	text.text = "VOCÊ CHEGOU AO ABRIGO" if success else "A EXPEDIÇÃO TERMINOU"
+	text.text = "VOCÊ CHEGOU AO ABRIGO" if won else "A EXPEDIÇÃO TERMINOU"
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
