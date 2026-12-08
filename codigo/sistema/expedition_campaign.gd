@@ -4,6 +4,8 @@ const CampaignReplication = preload("res://codigo/sistema/campaign_replication.g
 const CampaignIdentity = preload("res://codigo/sistema/campaign_identity.gd")
 const CHECKPOINT_BACKUP_SUFFIX := ".backup.json"
 const CHECKPOINT_MAX_BYTES := 33554432
+const CHECKPOINT_HISTORY_MARKER := ".history-"
+const CHECKPOINT_HISTORY_LIMIT := 3
 const AUTOSAVE_INTERVAL := 120.0
 const AUTOSAVE_UNSAFE_RECHECK := 5.0
 const AUTOSAVE_RETRY_INTERVAL := 30.0
@@ -60,6 +62,7 @@ var load_dialog: FileDialog
 var _close_checkpoint_saved: bool = false
 var _autosave_remaining: float = AUTOSAVE_INTERVAL
 var _autosave_terminal_saved: bool = false
+var _checkpoint_history_error: Error = OK
 var _shelter_feedback: Dictionary = {}
 var _remote_shelter_context: Dictionary = {}
 var allies
@@ -533,7 +536,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_L: command({"op": "close_entry"})
 			KEY_C: command({"op": "carry"})
 			KEY_ENTER: command({"op": "respawn"})
-			KEY_F5: _show_notice("Campanha salva." if save_campaign(checkpoint_path) == OK else "Não foi possível salvar.")
+			KEY_F5:
+				var error: Error = save_campaign(checkpoint_path)
+				_show_notice(_checkpoint_success_notice("Campanha salva.") if error == OK else "Não foi possível salvar: " + error_string(error))
 			KEY_F9:
 				if authoritative and not network.active: load_dialog.popup_centered(Vector2i(600, 320))
 			KEY_N:
@@ -1654,9 +1659,10 @@ func _tick_autosave(delta: float) -> void:
 		_autosave_remaining = AUTOSAVE_RETRY_INTERVAL
 		_show_notice("Falha no salvamento automático: " + error_string(error) + ". Tentaremos novamente; F5 para salvar manualmente.")
 	else:
-		_show_notice("Campanha encerrada salva." if campaign.ended else "Salvamento automático concluído.")
+		_show_notice(_checkpoint_success_notice("Campanha encerrada salva." if campaign.ended else "Salvamento automático concluído."))
 
 func save_campaign(path: String) -> Error:
+	_checkpoint_history_error = OK
 	if _developer_mode: return ERR_UNAUTHORIZED
 	if not authoritative: return ERR_UNAUTHORIZED
 	var magazines: Dictionary = {}
@@ -1670,17 +1676,22 @@ func save_campaign(path: String) -> Error:
 	if candidate.apply_dict(document.campaign) != OK or _validate_private_data(sidecar, candidate) != OK: return ERR_INVALID_DATA
 	var ally_candidate = load("res://codigo/sistema/ally_travel_state.gd").new()
 	if not ally_candidate.from_dict(document.allies, candidate.layout, candidate.players.keys()): return ERR_INVALID_DATA
-	var error: Error = _write_checkpoint_pair(path, JSON.stringify(document, "", true, true))
-	if error == OK and path == checkpoint_path:
-		_autosave_remaining = AUTOSAVE_INTERVAL
-		_autosave_terminal_saved = campaign.ended
+	var encoded: String = JSON.stringify(document, "", true, true)
+	var error: Error = _write_checkpoint_pair(path, encoded)
+	if error == OK:
+		_checkpoint_history_error = _archive_checkpoint(path, encoded)
+		if _checkpoint_history_error != OK:
+			push_warning("Checkpoint saved; history unavailable: " + error_string(_checkpoint_history_error))
+		if path == checkpoint_path:
+			_autosave_remaining = AUTOSAVE_INTERVAL
+			_autosave_terminal_saved = campaign.ended
 	return error
 
 ## Publish a verified, self-contained recovery copy before replacing the primary.
 ## If the primary write fails, the recovery copy still contains the attempted
 ## generation. The caller receives the failure; no automatic rollback occurs.
 func _write_checkpoint_pair(path: String, encoded: String) -> Error:
-	if path.is_empty() or _is_checkpoint_backup(path): return ERR_INVALID_PARAMETER
+	if path.is_empty() or _is_checkpoint_recovery(path): return ERR_INVALID_PARAMETER
 	if DirAccess.dir_exists_absolute(path) or encoded.to_utf8_buffer().size() > CHECKPOINT_MAX_BYTES: return ERR_FILE_CANT_WRITE
 	var error: Error = _write_checkpoint(path + CHECKPOINT_BACKUP_SUFFIX, encoded)
 	if error != OK: return error
@@ -1688,6 +1699,71 @@ func _write_checkpoint_pair(path: String, encoded: String) -> Error:
 
 func _is_checkpoint_backup(path: String) -> bool:
 	return path.to_lower().ends_with(CHECKPOINT_BACKUP_SUFFIX)
+
+## History names are scoped to the exact primary filename and a fixed token.
+func _is_checkpoint_history(path: String) -> bool:
+	var name_: String = path.get_file()
+	var index: int = name_.rfind(CHECKPOINT_HISTORY_MARKER)
+	if index < 0 or not name_.ends_with(".json"): return false
+	var token: String = name_.substr(index + CHECKPOINT_HISTORY_MARKER.length()).trim_suffix(".json")
+	if token.length() != 37 or token.substr(20, 1) != "-": return false
+	if not token.begins_with("00000"): return false
+	for digit: String in token.left(20):
+		if not "0123456789".contains(digit): return false
+	for digit: String in token.right(16):
+		if not "0123456789abcdef".contains(digit): return false
+	return true
+
+func _is_checkpoint_recovery(path: String) -> bool:
+	return _is_checkpoint_backup(path) or _is_checkpoint_history(path)
+
+func _checkpoint_history_paths(path: String) -> Array[String]:
+	var result: Array[String] = []
+	var directory := DirAccess.open(path.get_base_dir())
+	if directory == null: return result
+	var prefix: String = path.get_file() + CHECKPOINT_HISTORY_MARKER
+	for name_: String in directory.get_files():
+		if name_.begins_with(prefix) and _is_checkpoint_history(name_) and name_.length() == prefix.length() + 42:
+			result.append(path.get_base_dir().path_join(name_))
+	result.sort()
+	return result
+
+## Each history entry is a complete validated generation, never a delta.
+## Do not prune until a new archive is written and read back successfully.
+func _archive_checkpoint(path: String, encoded: String) -> Error:
+	if path.is_empty() or _is_checkpoint_recovery(path): return ERR_INVALID_PARAMETER
+	var history: Array[String] = _checkpoint_history_paths(path)
+	# If an earlier retention cleanup failed, do not grow the archive further
+	# until the already-published excess entries can be removed.
+	while history.size() > CHECKPOINT_HISTORY_LIMIT:
+		var cleanup_error: Error = DirAccess.remove_absolute(history.pop_front())
+		if cleanup_error != OK: return cleanup_error
+	var latest: String = history.back() if not history.is_empty() else ""
+	if not latest.is_empty():
+		var file := FileAccess.open(latest, FileAccess.READ)
+		if file != null:
+			var duplicate: bool = file.get_length() <= CHECKPOINT_MAX_BYTES and file.get_as_text() == encoded
+			file.close()
+			if duplicate: return OK
+	var timestamp: int = int(Time.get_unix_time_from_system() * 1000.0)
+	# Preserve ordering even when the system clock moves backwards.
+	if not latest.is_empty():
+		var token: String = latest.get_file().substr(path.get_file().length() + CHECKPOINT_HISTORY_MARKER.length())
+		timestamp = maxi(timestamp, int(token.left(20)) + 1)
+	var archive: String = path + CHECKPOINT_HISTORY_MARKER + "%020d-%s.json" % [timestamp, Crypto.new().generate_random_bytes(8).hex_encode()]
+	var error: Error = _write_checkpoint(archive, encoded)
+	if error != OK: return error
+	history.append(archive)
+	history.sort()
+	while history.size() > CHECKPOINT_HISTORY_LIMIT:
+		error = DirAccess.remove_absolute(history.pop_front())
+		if error != OK: return error
+	return OK
+
+func _checkpoint_success_notice(message: String) -> String:
+	if _checkpoint_history_error != OK:
+		return message + " Histórico indisponível: " + error_string(_checkpoint_history_error)
+	return message
 
 func _write_checkpoint(path: String, encoded: String) -> Error:
 	if path.is_empty(): return ERR_INVALID_PARAMETER
@@ -1872,21 +1948,24 @@ func load_campaign(path: String) -> Error:
 	refresh_stream(true)
 	# A recovered run must not overwrite either the damaged original or the
 	# recovery source. Keep the loaded identity, but allocate a fresh target.
-	if _is_checkpoint_backup(path):
+	if _is_checkpoint_recovery(path):
 		checkpoint_path = _new_checkpoint_path(local_identity + "_recovered_" + Crypto.new().generate_random_bytes(8).hex_encode())
 	else:
 		checkpoint_path = path
 	_autosave_remaining = AUTOSAVE_INTERVAL
-	_autosave_terminal_saved = campaign.ended and not _is_checkpoint_backup(path)
+	_autosave_terminal_saved = campaign.ended and not _is_checkpoint_recovery(path)
 	_reset_ally_runtime()
 	return OK
 
 func _load_selected(path: String) -> void:
 	var error: Error = load_campaign(path)
 	if error == OK:
-		_show_notice("Backup recuperado. Próximos saves usam outro arquivo; fontes preservadas." if _is_checkpoint_backup(path) else "Campanha carregada.")
-	elif error in [ERR_PARSE_ERROR, ERR_INVALID_DATA, ERR_FILE_NOT_FOUND] and not _is_checkpoint_backup(path) and FileAccess.file_exists(path + CHECKPOINT_BACKUP_SUFFIX):
-		_show_notice("Checkpoint indisponível. Use F9 e selecione o arquivo .backup.json para recuperar.")
+		if _is_checkpoint_history(path):
+			_show_notice("Histórico recuperado. Próximos saves usam outro arquivo; fontes preservadas.")
+		else:
+			_show_notice("Backup recuperado. Próximos saves usam outro arquivo; fontes preservadas." if _is_checkpoint_backup(path) else "Campanha carregada.")
+	elif error in [ERR_PARSE_ERROR, ERR_INVALID_DATA, ERR_FILE_NOT_FOUND] and not _is_checkpoint_recovery(path) and (FileAccess.file_exists(path + CHECKPOINT_BACKUP_SUFFIX) or not _checkpoint_history_paths(path).is_empty()):
+		_show_notice("Checkpoint indisponível. Use F9 e selecione .backup.json ou .history- para recuperar.")
 	else:
 		_show_notice("Não foi possível carregar: " + error_string(error))
 

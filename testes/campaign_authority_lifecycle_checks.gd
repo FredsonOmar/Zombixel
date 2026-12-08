@@ -69,16 +69,46 @@ func _run() -> void:
 		stale.store_string("{}"); stale.close()
 		check(game.load_campaign(PATH) == OK, "new envelope never mixes an obsolete separate sidecar into its generation")
 		DirAccess.remove_absolute(PATH + ".host.json")
+	_history_lifecycle()
 	_autosave_lifecycle()
 	_observation_xp()
 	_magazine_lifecycle()
 	await _disconnect_lifecycle()
 	await _permanent_load_guard()
+	for archive: String in game._checkpoint_history_paths(PATH): DirAccess.remove_absolute(archive)
 	for path: String in [PATH, PATH + ".host.json", PATH + game.CHECKPOINT_BACKUP_SUFFIX]:
 		if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
 	game.free()
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
+
+func _history_lifecycle() -> void:
+	var path := "res://output/validation/history-lifecycle.json"
+	var unrelated: String = path + ".history-not-ours.json"
+	var prior_path: String = game.checkpoint_path
+	var previous_ammo: int = game.session.inventory.ammo
+	game._write_checkpoint(unrelated, "unrelated")
+	for amount: int in range(5):
+		game.session.inventory.ammo = amount
+		check(game.save_campaign(path) == OK and game._checkpoint_history_error == OK, "history generation %d publishes verified primary and archive" % amount)
+	var history: Array[String] = game._checkpoint_history_paths(path)
+	check(history.size() == game.CHECKPOINT_HISTORY_LIMIT, "history retains only three latest distinct generations")
+	if history.size() == game.CHECKPOINT_HISTORY_LIMIT:
+		var oldest: String = history[0]
+		var latest: String = history.back()
+		var original: String = FileAccess.get_file_as_string(oldest)
+		check(FileAccess.get_file_as_string(latest) == FileAccess.get_file_as_string(path), "latest history matches verified primary bytes")
+		check(game.save_campaign(path) == OK and game._checkpoint_history_paths(path) == history, "unchanged save does not consume an additional history generation")
+		game._load_selected(oldest)
+		check(game.session.inventory.ammo == 2 and game.notice_text.contains("Histórico recuperado"), "oldest retained generation restores earlier survivor inventory")
+		check(game.checkpoint_path != oldest and game.checkpoint_path != path and game.checkpoint_path.contains("_recovered_"), "history recovery forks to a new target")
+		check(game.save_campaign(oldest) == ERR_INVALID_PARAMETER and FileAccess.get_file_as_string(oldest) == original, "history source cannot be directly overwritten")
+	check(FileAccess.get_file_as_string(unrelated) == "unrelated", "retention never deletes unrelated files sharing the primary prefix")
+	for archive: String in game._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
+	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX, unrelated]:
+		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
+	game.session.inventory.ammo = previous_ammo
+	game.checkpoint_path = prior_path
 
 func _autosave_lifecycle() -> void:
 	var path := "res://output/validation/autosave-lifecycle.json"
@@ -131,6 +161,7 @@ func _autosave_lifecycle() -> void:
 	game.automatic_persistence = false
 	game.checkpoint_path = prior_path
 	game._autosave_remaining = game.AUTOSAVE_INTERVAL
+	for archive: String in game._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
 	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX]:
 		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
 
@@ -213,6 +244,7 @@ func _permanent_load_guard() -> void:
 	check(isolated._prepare_new_campaign(), "explicit persistence opt-out does not force a terminal disk write")
 	isolated._developer_mode = true
 	check(not isolated._prepare_new_campaign(), "terminal DEV sandbox cannot discard the normal campaign by restarting")
+	for archive: String in isolated._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
 	isolated.free()
 	DirAccess.remove_absolute(path)
 	DirAccess.remove_absolute(path + game.CHECKPOINT_BACKUP_SUFFIX)
