@@ -36,6 +36,7 @@ var impact_fx_duration: float = 0.0
 var impact_fx_size: float = 0.0
 var shot_trail: MeshInstance3D
 var shot_trail_remaining: float = 0.0
+const TIMER_EPSILON: float = 0.0000001
 const SHOT_TRAIL_DURATION: float = 0.10
 const SHOT_POSE_DURATION: float = 0.12
 var shot_pose_remaining: float = 0.0
@@ -236,7 +237,7 @@ func _process(delta: float) -> void:
 	else:
 		_prune_finished_audio()
 	# Presentation expires even if the owner dies or the simulation pauses.
-	impact_fx_remaining = maxf(0.0, impact_fx_remaining - delta)
+	impact_fx_remaining = _timer_after(impact_fx_remaining, delta)
 	if impact_fx_remaining <= 0.0 or not is_instance_valid(impact_fx):
 		_hide_impact()
 	else:
@@ -245,7 +246,7 @@ func _process(delta: float) -> void:
 		var color: Color = impact_fx.material_override.albedo_color
 		color.a = 1.0 - progress
 		impact_fx.material_override.albedo_color = color
-	shot_trail_remaining = maxf(0.0, shot_trail_remaining - delta)
+	shot_trail_remaining = _timer_after(shot_trail_remaining, delta)
 	if shot_trail_remaining <= 0.0 or not is_instance_valid(shot_trail):
 		_hide_shot_trail()
 	else:
@@ -290,7 +291,7 @@ func _sync_swing_pose() -> void:
 		_release_melee_pose()
 		charge_elapsed = 0.0
 	elif swing_pending:
-		_set_melee_pose(1 if charge_elapsed >= 0.10 or swing_remaining <= 0.29 else 0)
+		_set_melee_pose(1 if charge_elapsed >= 0.10 - TIMER_EPSILON or swing_remaining <= 0.29 + TIMER_EPSILON else 0)
 	else:
 		_set_melee_pose(clampi(2 + int((0.20 - swing_remaining) / 0.05), 2, 5))
 
@@ -399,7 +400,7 @@ func attack_released() -> void:
 		return
 	if _available() and _same_weapon("melee", melee_weapon_id):
 		mode = "idle"
-		var heavy: bool = charge_elapsed >= 0.4
+		var heavy: bool = _heavy_ready()
 		if not heavy:
 			world.session.stamina = minf(world.session.stamina_limit(), world.session.stamina + charge_light_refund)
 		charge_light_refund = 0.0
@@ -561,10 +562,18 @@ func _base_spread() -> float:
 		return 0.065 if world.session.has_skill("combat_move") else 0.13
 	return 0.012 if world.session.has_skill("combat_still") else 0.025
 
+## Normalize sub-microsecond rounding residue without changing gameplay durations.
+func _timer_after(remaining: float, delta: float) -> float:
+	var next: float = remaining - delta
+	return 0.0 if next <= TIMER_EPSILON else next
+
+func _heavy_ready() -> bool:
+	return charge_elapsed >= 0.4 - TIMER_EPSILON
+
 func tick(delta: float) -> void:
 	if world.simulation_paused() or not world.authoritative:
 		return
-	feedback_remaining = maxf(0.0, feedback_remaining - delta)
+	feedback_remaining = _timer_after(feedback_remaining, delta)
 	if feedback_remaining == 0.0:
 		_clear_feedback()
 	# A remote panel, stun or inactive owner can invalidate an action between inputs.
@@ -574,14 +583,14 @@ func tick(delta: float) -> void:
 	elif mode != "struggle" and not _available() and (mode != "idle" or swing_remaining > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or counter_remaining > 0.0):
 		interrupt()
 		return
-	melee_cooldown = maxf(0.0, melee_cooldown - delta)
+	melee_cooldown = _timer_after(melee_cooldown, delta)
 	if melee_cooldown <= 0.0:
 		heavy_recovery = false
-	counter_remaining = maxf(0.0, counter_remaining - delta)
+	counter_remaining = _timer_after(counter_remaining, delta)
 	if counter_remaining <= 0.0 or not is_instance_valid(counter_target) or not counter_target.active or not counter_target in world.enemies:
 		counter_remaining = 0.0
 		counter_target = null
-	dodge_remaining = maxf(0.0, dodge_remaining - delta)
+	dodge_remaining = _timer_after(dodge_remaining, delta)
 	dodge_elapsed += delta
 	if mode == "charge":
 		charge_elapsed += delta
@@ -589,10 +598,10 @@ func tick(delta: float) -> void:
 		if world.controls_blocked() or not world.player.active:
 			interrupt()
 		else:
-			_set_melee_pose(1 if charge_elapsed >= 0.10 else 0)
-	effort_remaining = maxf(0.0, effort_remaining - delta)
-	shot_cooldown = maxf(0.0, shot_cooldown - delta)
-	shot_pose_remaining = maxf(0.0, shot_pose_remaining - delta)
+			_set_melee_pose(1 if charge_elapsed >= 0.10 - TIMER_EPSILON else 0)
+	effort_remaining = _timer_after(effort_remaining, delta)
+	shot_cooldown = _timer_after(shot_cooldown, delta)
+	shot_pose_remaining = _timer_after(shot_pose_remaining, delta)
 	var recovery: float = 0.3 * world.session.stability_recovery_scale() if world.session.has_method("stability_recovery_scale") else (0.65 if world.session.has_skill("combat_recover") else 0.3)
 	var base_spread: float = _base_spread()
 	# Movement worsens accuracy immediately; settling takes time.
@@ -604,7 +613,7 @@ func tick(delta: float) -> void:
 			_clear_voice(handling_audio)
 			_feedback("Recarga cancelada • arma alterada")
 		else:
-			reload_remaining = maxf(0.0, reload_remaining - delta)
+			reload_remaining = _timer_after(reload_remaining, delta)
 			if reload_remaining == 0.0:
 				_clear_voice(handling_audio)
 				var rounds: int = mini(maxi(0, 4 - magazine), maxi(0, int(world.session.inventory.get("ammo", 0))))
@@ -619,9 +628,9 @@ func tick(delta: float) -> void:
 	if (mode in ["charge", "finish", "stealth"] or swing_pending) and not _same_weapon("melee", melee_weapon_id):
 		interrupt()
 	if swing_remaining > 0.0:
-		swing_remaining = maxf(0.0, swing_remaining - delta)
+		swing_remaining = _timer_after(swing_remaining, delta)
 		world.player.attack_time = swing_remaining
-		if swing_pending and swing_remaining <= 0.20:
+		if swing_pending and swing_remaining <= 0.20 + TIMER_EPSILON:
 			_impact()
 		_sync_swing_pose()
 	_tick_execution(delta)
@@ -710,7 +719,7 @@ func _tick_execution(delta: float) -> void:
 	if mode != "struggle" and world.controls_blocked():
 		interrupt()
 		return
-	action_remaining = maxf(0.0, action_remaining - delta)
+	action_remaining = _timer_after(action_remaining, delta)
 	world.player.attack_time = action_remaining
 	if action_remaining > 0.0:
 		return
@@ -814,7 +823,7 @@ func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
 	if dodge_remaining <= 0.0:
 		return false
 	var window: float = world.session.counter_window_duration() if world.session.has_method("counter_window_duration") else (0.7 if world.session.has_skill("combat_counter") else 0.0)
-	if dodge_elapsed <= 0.14 and window > 0.0 and is_instance_valid(enemy) and enemy.active and enemy in world.enemies:
+	if dodge_elapsed <= 0.14 + TIMER_EPSILON and window > 0.0 and is_instance_valid(enemy) and enemy.active and enemy in world.enemies:
 		# Even if the first attacker disappears, this dodge cannot grant another window.
 		if counter_remaining <= 0.0 and not dodge_counter_granted:
 			dodge_counter_granted = true
@@ -916,7 +925,7 @@ func interrupt() -> void:
 func prompt() -> String:
 	match mode:
 		"charge":
-			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if charge_elapsed >= 0.4 else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
+			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if _heavy_ready() else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
 		"finish": return "Finalizando • %.1fs • dano interrompe" % action_remaining
 		"stealth": return "Execução furtiva • %.1fs • não faça barulho" % action_remaining
 		"struggle": return "Disputa • pressione [E] repetidamente (%d/5) • %.1fs" % [struggle_presses, action_remaining]

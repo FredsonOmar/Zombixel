@@ -2148,3 +2148,66 @@ func action_prompt_checks() -> void:
 	game.session.inventory.ammo = 3
 	check(game.combat.prompt().contains("[R] Recarregar"), "reload hint returns when reserve is available")
 	game.combat.reset()
+	timer_partition_checks()
+
+func timer_partition_checks() -> void:
+	game.session = SessionFixture.new()
+	game.combat.reset()
+	game.player.aim_direction = Vector3.RIGHT
+	game.session.skills.combat_heavy = true
+	game.combat.attack_pressed()
+	for i in range(23):
+		game.combat.tick(1.0 / 60.0)
+	check(not game.combat.prompt().contains("golpe pesado pronto"), "charge is not ready one 60Hz tick early")
+	game.combat.tick(1.0 / 60.0)
+	check(game.combat.prompt().contains("golpe pesado pronto"), "24 ticks at 60Hz reach heavy readiness")
+	game.combat.attack_released()
+	check(game.combat.swing_kind == "heavy" and is_equal_approx(game.session.stamina, 76.0), "partitioned heavy charge settles at full heavy cost")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.tick(0.399)
+	game.combat.attack_released()
+	check(game.combat.swing_kind == "normal" and is_equal_approx(game.session.stamina, 90.0), "meaningfully early release remains a light attack")
+	game.combat.reset()
+	game.combat.magazine = 0
+	game.combat.reload()
+	for i in range(131):
+		game.combat.tick(1.0 / 60.0)
+	check(game.combat.magazine == 0 and game.session.inventory.ammo == 12, "partitioned reload never transfers early")
+	game.combat.tick(1.0 / 60.0)
+	check(game.combat.reload_remaining == 0.0 and game.combat.magazine == 4 and game.session.inventory.ammo == 8, "132 ticks at 60Hz complete reload exactly once")
+	game.combat.tick(1.0 / 60.0)
+	check(game.session.inventory.ammo == 8, "next tick cannot duplicate reload transfer")
+	game.combat.reset()
+	game.combat.shoot()
+	for i in range(24):
+		game.combat.tick(1.0 / 60.0)
+	check(game.combat.shot_cooldown == 0.0, "24 ticks at 60Hz expire firearm cooldown")
+	game.combat.shoot()
+	check(game.combat.magazine == 2, "next shot accepted at exact cadence boundary")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.push()
+	for i in range(33):
+		game.combat.tick(1.0 / 60.0)
+	check(game.combat.melee_cooldown == 0.0, "33 ticks at 60Hz expire push cooldown")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.push()
+	for i in range(6):
+		game.combat.tick(0.1)
+	check(game.combat.effort_remaining == 0.0 and not game.combat.provisions_blocked(), "six 100ms ticks release effort recovery exactly")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	var target = enemy(Vector3.RIGHT)
+	target.knockdown_time = 3.5
+	game.combat.contextual()
+	for i in range(9):
+		game.combat.tick(0.1)
+	check(target.active and game.combat.mode == "finish", "partitioned execution remains pending before duration")
+	game.combat.tick(0.1)
+	check(not target.active and game.combat.mode == "idle" and is_equal_approx(game.session.weapon_durability("melee"), 92.0), "ten 100ms ticks resolve execution once")
+	game.combat.tick(0.1)
+	check(is_equal_approx(game.session.weapon_durability("melee"), 92.0), "execution wear cannot repeat on next tick")
+	game.combat.reset()
