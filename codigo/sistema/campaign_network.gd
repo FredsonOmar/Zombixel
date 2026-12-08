@@ -1157,6 +1157,7 @@ func _remember_critical_threat(job: Dictionary, actor: Dictionary, slot: int) ->
 	var hints: Array = _snapshot_critical_threat.get(peer_id, [])
 	var score := 1
 	var direction := 0
+	var stride := 0
 	for i in range(hints.size() - 1, -1, -1):
 		var hint: Dictionary = hints[i]
 		var age := now - int(hint.at)
@@ -1164,10 +1165,11 @@ func _remember_critical_threat(job: Dictionary, actor: Dictionary, slot: int) ->
 			if age >= 0 and age <= SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS:
 				score = mini(SNAPSHOT_CRITICAL_THREAT_SCORE_CAP, int(hint.score) + 1)
 				direction = int(hint.get("direction", 0))
+				stride = int(hint.get("stride", 0))
 			hints.remove_at(i)
 		elif age < 0 or age > SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS or hint.remaining <= 0:
 			hints.remove_at(i)
-	hints.append({"id": identity, "slot": slot, "at": now, "remaining": SNAPSHOT_CRITICAL_THREAT_REUSES, "score": score, "direction": direction})
+	hints.append({"id": identity, "slot": slot, "at": now, "remaining": SNAPSHOT_CRITICAL_THREAT_REUSES, "score": score, "direction": direction, "stride": stride})
 	hints.sort_custom(_critical_threat_rank)
 	if hints.size() > SNAPSHOT_CRITICAL_THREAT_CAP:
 		hints.pop_back()
@@ -1196,11 +1198,14 @@ func _probe_critical_threat(job: Dictionary, current: Array, allowance: int = 1)
 				job.threat_cursor += 1
 				continue
 			hint.remaining -= 1
-		# Always check the remembered slot first. A bounded signed score
-		# changes only which direction is checked first at each distance.
-		# The score cannot change until the search for this identity ends.
+		# Always check the remembered slot first. Two bounded scores
+		# reorder the four neighbors without omitting any candidate.
+		# Neither score changes until this identity's search ends.
 		var preferred := 1 if int(hint.get("direction", 0)) > 0 else -1
-		var offset := 0 if shift == 0 else ((shift + 1) >> 1) * (preferred if shift % 2 == 1 else -preferred)
+		var distance := (shift + 1) >> 1
+		if shift > 0 and int(hint.get("stride", 0)) > 0:
+			distance = SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS + 1 - distance
+		var offset := 0 if shift == 0 else distance * (preferred if shift % 2 == 1 else -preferred)
 		var slot: int = int(hint.slot) + offset
 		job.threat_shift = shift + 1
 		var finished := shift >= 2 * SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS
@@ -1218,6 +1223,7 @@ func _probe_critical_threat(job: Dictionary, current: Array, allowance: int = 1)
 					if shift > 0:
 						_snapshot_critical_stats.threat_shift_hits += 1
 						hint.direction = clampi(int(hint.get("direction", 0)) + (1 if offset > 0 else -1), -SNAPSHOT_CRITICAL_THREAT_DIRECTION_CAP, SNAPSHOT_CRITICAL_THREAT_DIRECTION_CAP)
+						hint.stride = clampi(int(hint.get("stride", 0)) + (1 if absi(offset) == SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS else -1), -SNAPSHOT_CRITICAL_THREAT_DIRECTION_CAP, SNAPSHOT_CRITICAL_THREAT_DIRECTION_CAP)
 					job.threat_cursor += 1
 					job.threat_shift = 0
 					if not job.sample_priority.has(slot):

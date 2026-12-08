@@ -107,6 +107,7 @@ func run() -> void:
 	await critical_interleaved_threat_checks()
 	await critical_shifted_threat_checks()
 	await critical_threat_direction_checks()
+	await critical_threat_stride_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -2772,6 +2773,79 @@ func critical_threat_direction_checks() -> void:
 	host._remember_critical_threat(learning, before.infected[500], 500)
 	check(host._snapshot_critical_threat[21][0].get("direction", 0) == 0, "expired direction resets when identity is learned again")
 	print("CRITICAL_THREAT_DIRECTION ", JSON.stringify({"visits": measured, "scores": scores}))
+	host._teardown()
+	host.queue_free()
+	await process_frame
+
+func critical_threat_stride_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0})
+	before.infected[480].position = Vector3(5, 0, 0)
+	before.infected[511].position = Vector3(5, 0, 0)
+	var cache := {}
+	host._critical_entities(before, before, cache)
+	var current := before.duplicate(true)
+	current.infected[480].health = 5.0
+	host._snapshot_critical_threat[21] = [{"id": "480", "slot": 480, "at": Time.get_ticks_msec(), "remaining": 3, "score": 2}]
+	var slot := 480
+	var measured := []
+	var scores := []
+	var bounded := true
+	for offset in [2, 2, 2, 2, 1, 1, 1, 1, 0, -2]:
+		var next: int = slot + offset
+		var actor: Dictionary = current.infected[slot]
+		current.infected[slot] = current.infected[next]
+		current.infected[next] = actor
+		slot = next
+		host._snapshot_critical_strategy[21] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+		var job: Dictionary = host._new_critical_job(before, current.duplicate(true))
+		job.peer_id = 21
+		var visits := 0
+		var steps := 0
+		while not job.done and steps < 2048:
+			var used: int = host._critical_step(job, cache, 1)
+			bounded = bounded and used <= 1
+			visits += used
+			steps += 1
+		bounded = bounded and job.done and job.critical
+		measured.append(visits)
+		scores.append(host._snapshot_critical_threat[21][0].get("stride", 0))
+	check(bounded, "stride learning preserves one-row slices and critical classification")
+	check(measured == [6, 3, 3, 3, 5, 5, 5, 3, 2, 6], "repeated two-slot displacement is prioritized and shorter movement restores original order")
+	check(scores == [1, 2, 3, 3, 2, 1, 0, -1, -1, 0], "bounded stride score survives reinforcement and stationary observation")
+	print("CRITICAL_THREAT_STRIDE ", JSON.stringify({"visits": measured, "scores": scores}))
+	if not host._snapshot_critical_threat[21][0].has("stride"):
+		host.queue_free()
+		await process_frame
+		return
+	# Both scores only reorder the same five slots. Exhaustive local tests
+	# include opposite signs and distances, with an unchanged index.
+	for direction in [-3, 3]:
+		for stride in [-3, 3]:
+			for offset in [-2, -1, 0, 1, 2]:
+				var shifted := before.duplicate(true)
+				var actor: Dictionary = shifted.infected[480]
+				shifted.infected[480] = shifted.infected[480 + offset]
+				shifted.infected[480 + offset] = actor
+				actor.health = 5.0
+				host._snapshot_critical_threat[21] = [{"id": "480", "slot": 480, "at": Time.get_ticks_msec(), "remaining": 3, "score": 1, "direction": direction, "stride": stride}]
+				host._snapshot_critical_strategy[21] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+				var job: Dictionary = host._new_critical_job(before, shifted)
+				job.peer_id = 21
+				var visits := 0
+				while not job.done:
+					visits += host._critical_step(job, cache, 1)
+				check(job.critical and visits <= 6, "all direction and stride combinations retain every local candidate")
+	var learned: Dictionary = host._snapshot_critical_threat[21][0]
+	learned.at = Time.get_ticks_msec() - 3000
+	var learning: Dictionary = host._new_critical_job(before, before)
+	learning.peer_id = 21
+	learning.near_first = true
+	host._remember_critical_threat(learning, before.infected[480], 480)
+	check(host._snapshot_critical_threat[21][0].stride == 0, "expired stride resets upon relearning")
 	host._teardown()
 	host.queue_free()
 	await process_frame
