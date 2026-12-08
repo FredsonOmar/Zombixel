@@ -596,7 +596,10 @@ func _solve_reload_support(weight: float) -> void:
 	var shoulder := shoulders[0]
 	var elbow := forearms[0]
 	var start := shoulder.position
-	var palm := torso.to_local(hands[1].to_global(Vector3(-0.088,-0.15,0.06)))
+	# Withdraw along the surface normal before releasing the orientation.
+	# The additional clearance protects the glove during the blend.
+	var clearance := 0.12*sin(PI*weight)
+	var palm := torso.to_local(hands[1].to_global(Vector3(-0.088-clearance,-0.15,0.06)))
 	var hand_x := (torso.global_basis.inverse()*hands[1].global_basis.x).normalized()
 	var hand_y := start-palm
 	hand_y = (hand_y-hand_x*hand_y.dot(hand_x)).normalized()
