@@ -129,6 +129,45 @@ func run() -> void:
 	await physics_frame
 	var crossed_guard: bool = await walk(actor, point(6.55, 0, guard_depth), 100)
 	check(not crossed_guard and actor.position.x > point(7.08, 0, guard_depth).x and actor.position.y > 3.55, "short capsule is stopped by stairwell guard before falling")
+	# Walk the entrance from ground level, not a horizontal cast above the steps.
+	var exterior := StaticBody3D.new()
+	var exterior_shape := CollisionShape3D.new()
+	var exterior_box := BoxShape3D.new()
+	exterior_box.size = Vector3(5.0, 0.20, 4.0)
+	exterior_shape.shape = exterior_box
+	exterior.add_child(exterior_shape)
+	holder.add_child(exterior)
+	exterior.position = Vector3(5.0, -0.10, 4.0)
+	await physics_frame
+	actor.position = Vector3(5.0, 0.42, 3.9)
+	actor.velocity = Vector3.ZERO
+	await physics_frame
+	var entered_house: bool = await walk(actor, Vector3(5.0, 0, 1.25), 180)
+	check(entered_house and absf(actor.position.y - 0.70) < 0.08, "main entry ascends from exterior ground to house floor")
+	var exited_house: bool = await walk(actor, Vector3(5.0, 0, 3.9), 180)
+	check(entered_house and exited_house and absf(actor.position.y - 0.40) < 0.08, "main entry descends to exterior ground after entering")
+	actor.position = point(7.5, 0.67, 12.4)
+	actor.velocity = Vector3.ZERO
+	await physics_frame
+	var returned_house: bool = await walk(actor, point(7.5, 0, 10.5), 150)
+	check(returned_house and absf(actor.position.y - 0.70) < 0.08, "workshop threshold ascends back to house floor")
+	# The taller inspection capsule must use the same ramp and door geometry.
+	capsule.radius = 0.23
+	capsule.height = 1.80
+	actor.position = Vector3(5.0, 0.92, 3.9)
+	actor.velocity = Vector3.ZERO
+	await physics_frame
+	var tall_entered: bool = await walk(actor, Vector3(5.0, 0, 1.25), 180)
+	check(tall_entered and absf(actor.position.y - 1.20) < 0.08, "tall capsule ascends the same entrance")
+	var tall_exited: bool = await walk(actor, Vector3(5.0, 0, 3.9), 180)
+	check(tall_entered and tall_exited and absf(actor.position.y - 0.90) < 0.08, "tall capsule returns to exterior after entering")
+	var continuous_support: bool = true
+	for z: float in [3.12, 2.88, 2.60, 2.35]:
+		var hit: Dictionary = ray(space, Vector3(5.0, 0.8, z), Vector3(5.0, -0.1, z))
+		var expected: float = (3.19 - z) / 0.87 * 0.30
+		continuous_support = continuous_support and not hit.is_empty() and absf(hit.position.y - expected) < 0.025
+	check(continuous_support, "ramp collider follows the continuous visible concrete incline")
+	exterior.free()
 	actor.free()
 	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "interior does not replace campaign entry or player controller")
 	var hoop: Node3D = house.get_node("GarageBasketballHoop")

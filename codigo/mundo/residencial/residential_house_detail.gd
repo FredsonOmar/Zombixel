@@ -370,8 +370,27 @@ static func _corner_boards(state: Dictionary) -> void:
 
 static func _entry(state: Dictionary) -> void:
 	var group: Node3D = state.groups.Entry
-	_solid(group, "EntryStoop", Vector3(1.84, 0.15, 1.16), Vector3(5, 0.075, 2.61), state.materials.concrete)
-	_solid(group, "ThresholdLanding", Vector3(1.48, 0.15, 0.65), Vector3(5, 0.225, 2.32), state.materials.concrete)
+	# Keep the original stoop footprint, but replace the vertical risers with
+	# a continuous concrete approach. The visible wedge IS the convex collider.
+	var points := PackedVector3Array([
+		Vector3(4.08, -0.05, 2.32), Vector3(5.92, -0.05, 2.32),
+		Vector3(4.08, -0.05, 3.19), Vector3(5.92, -0.05, 3.19),
+		Vector3(4.08, 0.30, 2.32), Vector3(5.92, 0.30, 2.32),
+		Vector3(4.08, 0.0, 3.19), Vector3(5.92, 0.0, 3.19),
+	])
+	var stoop := MeshInstance3D.new()
+	stoop.name = "EntryStoop"
+	stoop.mesh = load("res://codigo/mundo/residencial/residential_house_interior.gd").solid_support_mesh(points)
+	stoop.material_override = state.materials.concrete
+	group.add_child(stoop)
+	var body := StaticBody3D.new()
+	stoop.add_child(body)
+	var collision := CollisionShape3D.new()
+	var support := ConvexPolygonShape3D.new()
+	support.points = points
+	collision.shape = support
+	body.add_child(collision)
+	_solid(group, "ThresholdLanding", Vector3(1.84, 0.30, 0.325), Vector3(5, 0.15, 2.1575), state.materials.concrete)
 	for x in [4.32, 5.68]:
 		_beveled_box(state, "Entry", "trim", Vector3(0.14, 2.47, 0.14), Transform3D(Basis.IDENTITY, Vector3(x, 1.535, 2.045)), 0.014)
 		_box(state, "Entry", "wood", Vector3(0.05, 2.35, 0.20), Transform3D(Basis.IDENTITY, Vector3(x + (0.055 if x < 5 else -0.055), 1.475, 1.90)))
