@@ -105,6 +105,7 @@ func run() -> void:
 	await critical_threat_history_checks()
 	await critical_multi_threat_checks()
 	await critical_interleaved_threat_checks()
+	await critical_shifted_threat_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -2622,6 +2623,90 @@ func critical_interleaved_threat_checks() -> void:
 	check(not stable.critical and host.get_snapshot_critical_stats().actor_comparisons - initial.actor_comparisons == 512, "complete scan compares every actor once with both priority sources")
 	print("CRITICAL_INTERLEAVED_THREAT ", JSON.stringify({"first": first + second, "second": 4, "invalid_first": 3, "cold": visits}))
 	host._teardown()
+	host.queue_free()
+	await process_frame
+
+func critical_shifted_threat_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0})
+	before.infected[500].position = Vector3(5, 0, 0)
+	before.infected[511].position = Vector3(5, 0, 0)
+	var cache := {}
+	host._critical_entities(before, before, cache)
+	var supported: bool = host.get_snapshot_critical_stats().has("threat_shift_hits")
+	var measured := []
+	for offset in [-1, 1, -2, 2, -8]:
+		var after := before.duplicate(true)
+		var slot: int = 500 + offset
+		var actor: Dictionary = after.infected[500]
+		after.infected[500] = after.infected[slot]
+		after.infected[slot] = actor
+		actor.health = 5.0
+		host._snapshot_critical_threat[21] = [{"id": "500", "slot": 500, "at": Time.get_ticks_msec(), "remaining": 3, "score": 2}]
+		host._snapshot_critical_strategy[21] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+		var job: Dictionary = host._new_critical_job(before, after)
+		job.peer_id = 21
+		var stats: Dictionary = host.get_snapshot_critical_stats()
+		var visits := 0
+		var bounded := true
+		var steps := 0
+		while not job.done and steps < 2048:
+			var used: int = host._critical_step(job, cache, 1)
+			visits += used
+			bounded = bounded and used <= 1
+			steps += 1
+		measured.append(visits)
+		check(job.done and job.critical and bounded, "shifted threat classification stays within one-row slices")
+		if supported:
+			var result: Dictionary = host.get_snapshot_critical_stats()
+			var expected := 3 if offset == -1 else (4 if offset == 1 else (5 if offset == -2 else 6))
+			if absi(offset) <= 2:
+				check(visits == expected and result.threat_shift_hits - stats.threat_shift_hits == 1, "local shift recovered at expected bounded cost")
+				check(host._snapshot_critical_threat[21][0].slot == slot, "recovered slot persists for next publication")
+			else:
+				check(result.threat_probes - stats.threat_probes == 5 and result.threat_shift_hits == stats.threat_shift_hits, "out-of-radius shift stops local search and falls back")
+		print("CRITICAL_SHIFT_CASE ", JSON.stringify({"offset": offset, "visits": visits}))
+	if not supported:
+		check(false, "bounded local threat recovery exists")
+		host.queue_free()
+		await process_frame
+		return
+	# Reordering alone must not create a critical event.
+	var stable := before.duplicate(true)
+	var moved: Dictionary = stable.infected[500]
+	stable.infected[500] = stable.infected[501]
+	stable.infected[501] = moved
+	host._snapshot_critical_threat[21] = [{"id": "500", "slot": 500, "at": Time.get_ticks_msec(), "remaining": 3, "score": 2}]
+	host._snapshot_critical_strategy[21] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+	var ordinary: Dictionary = host._new_critical_job(before, stable)
+	ordinary.peer_id = 21
+	var initial: Dictionary = host.get_snapshot_critical_stats()
+	while not ordinary.done:
+		host._critical_step(ordinary, cache, 64)
+	check(not ordinary.critical and host.get_snapshot_critical_stats().actor_comparisons - initial.actor_comparisons == 512, "recovered stable actor compared exactly once")
+	check(host._snapshot_critical_threat[21][0].slot == 501 and host._snapshot_critical_threat[21][0].remaining == 2, "stable recovery updates slot and consumes only one reuse")
+	# Remembered slot beyond the shortened array can recover at its edge.
+	var edge_before := before.duplicate(true)
+	edge_before.infected[511].health = 10.0
+	var edge_after := edge_before.duplicate(true)
+	edge_after.infected.remove_at(510)
+	edge_after.infected[510].health = 5.0
+	host._snapshot_critical_threat[21] = [{"id": "511", "slot": 511, "at": Time.get_ticks_msec(), "remaining": 3, "score": 2}]
+	host._snapshot_critical_strategy[21] = {"count": 511, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+	var edge: Dictionary = host._new_critical_job(edge_before, edge_after)
+	edge.peer_id = 21
+	var edge_cache := {}
+	host._critical_entities(edge_before, edge_before, edge_cache)
+	var edge_visits := 0
+	while not edge.done:
+		edge_visits += host._critical_step(edge, edge_cache, 1)
+	check(edge.critical and edge_visits == 2, "shortened array recovers boundary slot without out-of-bounds visit")
+	print("CRITICAL_SHIFT_RECOVERY ", JSON.stringify({"visits": measured, "edge_visits": edge_visits}))
+	host._teardown()
+	check(host.get_snapshot_critical_stats().threat_shift_probes == 0 and host.get_snapshot_critical_stats().threat_shift_hits == 0, "teardown resets shift telemetry")
 	host.queue_free()
 	await process_frame
 

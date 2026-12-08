@@ -109,6 +109,7 @@ const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
 const SNAPSHOT_CRITICAL_STRATEGY_REUSES := 3
 const SNAPSHOT_CRITICAL_THREAT_REUSES := 3
 const SNAPSHOT_CRITICAL_THREAT_CAP := 4
+const SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS := 2
 const SNAPSHOT_CRITICAL_THREAT_SCORE_CAP := 8
 const SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS := 2000
 const SNAPSHOT_CRITICAL_STRATEGY_MOVE_SQUARED := 4.0
@@ -218,7 +219,7 @@ var _critical_rows := 0
 var _critical_usec := 0
 var _critical_scans := 0
 var _critical_deferred_count := 0
-var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0, "threat_probes": 0, "threat_hits": 0}
+var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0, "threat_probes": 0, "threat_hits": 0, "threat_shift_probes": 0, "threat_shift_hits": 0}
 var _snapshot_build_cost: Dictionary = {}
 var _snapshot_queue_serial := 0
 var _host_snapshot_frame := -1
@@ -768,7 +769,7 @@ func _critical_remaining_rows(job: Dictionary, cache: Dictionary) -> int:
 			rows += maxi(0, current.size() - (int(job.cursor) if same_phase else 0))
 			if collection == "infected" and current.size() >= SNAPSHOT_CRITICAL_NEAR_FIRST_MIN:
 				if _snapshot_critical_threat.has(job.get("peer_id", 0)) and (not same_phase or not job.get("threat_checked", false)):
-					rows += SNAPSHOT_CRITICAL_THREAT_CAP
+					rows += SNAPSHOT_CRITICAL_THREAT_CAP * (1 + 2 * SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS)
 				if not same_phase or not job.strategy_ready:
 					rows += SNAPSHOT_CRITICAL_SPATIAL_SAMPLES - (int(job.sample_cursor) if same_phase else 0)
 				if not same_phase or not job.strategy_ready or job.near_first:
@@ -1107,6 +1108,7 @@ func _critical_next_collection(job: Dictionary) -> void:
 	job.erase("threat_checked")
 	job.erase("threat_candidates")
 	job.erase("threat_cursor")
+	job.erase("threat_shift")
 	job.erase("threat_priority")
 	job.erase("priority_skip")
 	job.done = job.collection >= 2
@@ -1183,27 +1185,44 @@ func _probe_critical_threat(job: Dictionary, current: Array, allowance: int = 1)
 	var now := Time.get_ticks_msec()
 	while int(job.threat_cursor) < candidates.size() and visits < allowance:
 		var hint: Dictionary = candidates[job.threat_cursor]
-		job.threat_cursor += 1
-		var slot: int = hint.slot
+		var shift: int = job.get("threat_shift", 0)
 		var age := now - int(hint.at)
-		if age < 0 or age > SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS or hint.remaining <= 0 or slot >= current.size() or slot < int(job.cursor):
+		if shift == 0:
+			if age < 0 or age > SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS or hint.remaining <= 0 or int(hint.slot) < int(job.cursor):
+				hints.erase(hint)
+				job.threat_cursor += 1
+				continue
+			hint.remaining -= 1
+		# Check the remembered slot, then -1,+1,-2,+2. A moved
+		# identity is recovered only within this fixed neighborhood.
+		var offset := 0 if shift == 0 else ((shift + 1) >> 1) * (-1 if shift % 2 == 1 else 1)
+		var slot: int = int(hint.slot) + offset
+		job.threat_shift = shift + 1
+		var finished := shift >= 2 * SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS
+		if slot >= int(job.cursor) and slot < current.size():
+			visits += 1
+			_snapshot_critical_stats.threat_probes += 1
+			if shift > 0:
+				_snapshot_critical_stats.threat_shift_probes += 1
+			var actor: Variant = current[slot]
+			if actor is Dictionary and actor.get("id") == hint.id:
+				finished = true
+				if actor.get("position") is Vector3 and actor.position.distance_squared_to(job.after.position) <= SNAPSHOT_CRITICAL_NEAR_SQUARED:
+					hint.slot = slot
+					_snapshot_critical_stats.threat_hits += 1
+					if shift > 0:
+						_snapshot_critical_stats.threat_shift_hits += 1
+					job.threat_cursor += 1
+					job.threat_shift = 0
+					if not job.sample_priority.has(slot):
+						job.threat_priority.append(slot)
+						job.sample_priority.insert(int(job.sample_priority_cursor), slot)
+						break
+					continue
+		if finished:
 			hints.erase(hint)
-			continue
-		hint.remaining -= 1
-		if job.sample_priority.has(slot) or job.threat_priority.has(slot):
-			continue
-		visits += 1
-		_snapshot_critical_stats.threat_probes += 1
-		var actor: Variant = current[slot]
-		if actor is Dictionary and actor.get("id") == hint.id and actor.get("position") is Vector3 and actor.position.distance_squared_to(job.after.position) <= SNAPSHOT_CRITICAL_NEAR_SQUARED:
-			job.threat_priority.append(slot)
-			# Insert before unprocessed spatial samples. Compare this one
-			# before spending another visit on a lower-ranked hint.
-			job.sample_priority.insert(int(job.sample_priority_cursor), slot)
-			_snapshot_critical_stats.threat_hits += 1
-			break
-		else:
-			hints.erase(hint)
+			job.threat_cursor += 1
+			job.threat_shift = 0
 	if hints.is_empty():
 		_snapshot_critical_threat.erase(peer_id)
 	if int(job.threat_cursor) >= candidates.size():
@@ -3376,7 +3395,7 @@ func _teardown() -> void:
 	_critical_usec = 0
 	_critical_scans = 0
 	_critical_deferred_count = 0
-	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0, "threat_probes": 0, "threat_hits": 0}
+	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0, "threat_probes": 0, "threat_hits": 0, "threat_shift_probes": 0, "threat_shift_hits": 0}
 	_snapshot_build_cost.clear()
 	_snapshot_queue_serial = 0
 	_host_snapshot_frame = -1
