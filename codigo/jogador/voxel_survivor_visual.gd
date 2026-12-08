@@ -437,8 +437,18 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	if state == "attack":
 		twist = lerpf(-0.52,0.65,smoothstep(0.30,0.65,phase))*(1.0-smoothstep(0.70,1.0,phase))
 		lean = 0.10 + 0.13*sin(phase*PI)
+	var strike_kind := ""
+	if state=="attack" and alive and is_instance_valid(actor) and actor.has_method("voxel_melee_pose_kind"):
+		strike_kind = actor.voxel_melee_pose_kind()
+	var strike := strike_kind in ["charge","normal","heavy","counter"]
+	var upper_blend := maxf(blend,1.0-exp(-maxf(delta,0.0)*50.0)) if strike else blend
+	var strike_pose := Vector4.ZERO
+	if strike:
+		strike_pose = _survivor_melee_pose(strike_kind,phase)
+		lean = strike_pose.z
+		twist = strike_pose.w
 	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
-	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing)+inertial,blend)
+	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing)+inertial,upper_blend)
 	var head_yaw_compensation := 0.70 if moving else 0.40
 	head.rotation = head.rotation.lerp(Vector3(-lean*0.55,-twist*head_yaw_compensation,0)-inertial*0.55,blend)
 	backpack.rotation = pack_angles
@@ -469,10 +479,19 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 			arm = lerpf(0.35,-1.45,smoothstep(0.18,0.52,phase))
 			arm = lerpf(arm,-0.08,smoothstep(0.65,1.0,phase))
 			elbow = lerpf(-1.05,-0.15,smoothstep(0.25,0.60,phase))
+		if strike:
+			if i==1:
+				arm = strike_pose.x
+				elbow = strike_pose.y
+			else:
+				# Counterbalance the loaded weapon side without changing its grip.
+				var brace := 1.0 if strike_kind=="charge" else (1.0-smoothstep(0.55,1.0,phase))
+				arm -= brace*(0.38 if strike_kind in ["charge","heavy"] else 0.18)
+				elbow -= brace*0.30
 		if state == "hurt":
 			arm = -0.45*sin(phase*PI)
-		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*0.12),blend)
-		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,blend)
+		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*0.12),upper_blend)
+		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,upper_blend)
 	pelvis.position.y = support_height + (0.008*absf(lift) if running else 0.0)
 	# A small upper-body shift follows the supporting leg; never moves the capsule.
 	var weight_shift := 0.018*upper_swing if moving else 0.0
@@ -480,6 +499,20 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		weight_shift += (0.018 if idle_turn_foot==0 else -0.018)*sin(PI*clampf(idle_turn_elapsed/IDLE_TURN_STEP_TIME,0.0,1.0))
 	weight_shift -= inertial.z*0.12
 	torso.position.x = lerpf(torso.position.x,weight_shift,blend)
+
+func _survivor_melee_pose(kind: String,phase: float) -> Vector4:
+	# x: weapon shoulder, y: elbow, z: trunk pitch, w: trunk yaw.
+	# Combat resolves at 0.20 s remaining of 0.38 s (phase 0.474).
+	# Complete the extension just before that event to allow interpolation.
+	var heavy := kind in ["charge","heavy"]
+	var load := Vector4(0.86,-1.25,-0.08,-0.82) if heavy else Vector4(0.38,-0.95,0.04,-0.42)
+	if kind=="charge":
+		return load
+	var contact := Vector4(-1.76,-0.12,0.36,0.83) if heavy else Vector4(-1.48,-0.18,0.22,0.52)
+	var release_start := 0.15 if heavy else 0.08
+	var stroke := smoothstep(release_start,0.38,phase)
+	var recovery := smoothstep(0.52,1.0,phase)
+	return load.lerp(contact,stroke).lerp(Vector4(-0.08,-0.20,0.0,0.0),recovery)
 
 func _clear_idle_turn() -> void:
 	idle_pivot_valid = false

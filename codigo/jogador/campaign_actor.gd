@@ -163,6 +163,16 @@ func set_voxel_visual(enabled: bool) -> void:
 func voxel_melee_equipped() -> bool:
 	return home != null and home.session.has_weapon("melee")
 
+func voxel_melee_pose_kind() -> String:
+	# Only the survivor whose combat controller is represented by this rig.
+	if home == null or home.player != self:
+		return ""
+	if home.combat.mode == "charge":
+		return "charge"
+	if home.combat.swing_remaining > 0.0:
+		return str(home.combat.swing_kind)
+	return ""
+
 func voxel_attack_phase(fallback: float) -> float:
 	if home != null and home.combat.swing_remaining > 0.0:
 		# Presentation follows the existing combat timer and does not change it.
