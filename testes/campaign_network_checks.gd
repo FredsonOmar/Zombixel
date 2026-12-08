@@ -83,6 +83,7 @@ func run() -> void:
 	await weighted_bandwidth_checks()
 	await demand_bandwidth_checks()
 	await critical_snapshot_checks()
+	await critical_index_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -978,6 +979,70 @@ func critical_snapshot_checks() -> void:
 	check(not host._snapshot_queue_critical.has(22) and not host._snapshot_critical_boost_at.has(22), "disconnect clears critical scheduling state")
 	host._teardown()
 	check(host._snapshot_queue_critical.is_empty() and host._snapshot_critical_boost_at.is_empty(), "teardown clears critical priority")
+	host.queue_free()
+	await process_frame
+
+func critical_index_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("get_snapshot_critical_stats"):
+		check(false, "critical lookup cache telemetry exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(80, 0, i * 0.1), "health": 10.0, "attack_pending": false})
+	host.peers[21] = "21"
+	host.peers[22] = "22"
+	host._snapshot_baseline[21] = before
+	var current := before.duplicate(true)
+	host._queue_snapshot(21, current)
+	var distant: Dictionary = host.get_snapshot_critical_stats()
+	check(distant.index_builds == 0 and distant.indexed_rows == 0 and not host.get_peer_snapshot_schedule(21).critical, "distant horde requires no baseline index")
+	current.infected[0].position = Vector3(5, 0, 0)
+	for i in range(10):
+		host._queue_snapshot(21, current.duplicate(true))
+	var repeated: Dictionary = host.get_snapshot_critical_stats()
+	check(repeated.index_builds == 1 and repeated.indexed_rows == 512 and repeated.index_hits == 9, "ten coalesced large snapshots reuse one baseline lookup")
+	check(not host.get_peer_snapshot_schedule(21).critical, "moving into range is not itself a critical event")
+	current.infected[0].health = 5.0
+	host._queue_snapshot(21, current.duplicate(true))
+	check(host.get_peer_snapshot_schedule(21).critical, "cached lookup detects new nearby damage")
+	host._snapshot_baseline[22] = before.duplicate(true)
+	host._snapshot_baseline[22].infected[0].health = 5.0
+	host._queue_snapshot(22, current.duplicate(true))
+	check(not host.get_peer_snapshot_schedule(22).critical and host.get_peer_snapshot_schedule(21).critical, "recipient lookup caches remain isolated")
+	host._snapshot_sent_state[21] = current.duplicate(true)
+	host._snapshot_inflight[21] = 123
+	host._queue_snapshot(21, current.duplicate(true))
+	check(not host.get_peer_snapshot_schedule(21).critical, "new in-flight reference invalidates cached baseline")
+	var sent_stats: Dictionary = host.get_snapshot_critical_stats()
+	host._ack_snapshot(21, 123)
+	host._queue_snapshot(21, current.duplicate(true))
+	var ack_stats: Dictionary = host.get_snapshot_critical_stats()
+	check(ack_stats.index_builds == sent_stats.index_builds and ack_stats.index_hits == sent_stats.index_hits + 1, "ACK retains lookup for same immutable baseline")
+	var malformed := before.duplicate(true)
+	malformed.infected[1].id = malformed.infected[0].id
+	host._snapshot_baseline[21] = malformed
+	host._queue_snapshot(21, current.duplicate(true))
+	check(not host.get_peer_snapshot_schedule(21).critical, "duplicate baseline IDs remain rejected")
+	var bad_stats: Dictionary = host.get_snapshot_critical_stats()
+	host._queue_snapshot(21, current.duplicate(true))
+	check(host.get_snapshot_critical_stats().index_builds == bad_stats.index_builds, "invalid index is cached without repeated validation")
+	var oversized := before.duplicate(true)
+	oversized.infected.append({"id": "overflow", "position": Vector3.ZERO, "health": 10.0})
+	host._snapshot_baseline[21] = oversized
+	host._queue_snapshot(21, current.duplicate(true))
+	check(host.get_snapshot_critical_stats().index_builds == bad_stats.index_builds and not host.get_peer_snapshot_schedule(21).critical, "oversized baseline remains outside scan budget")
+	var telemetry: Dictionary = host.get_snapshot_critical_stats()
+	telemetry.index_builds = -1
+	check(host.get_snapshot_critical_stats().index_builds >= 0, "critical telemetry is detached")
+	host._disconnected(21)
+	check(not host._snapshot_critical_indexes.has(21) and host._snapshot_critical_indexes.has(22), "disconnect releases only departing recipient lookup")
+	print("CRITICAL_INDEX ", JSON.stringify({"old_rows": 512 * 10, "new_rows": repeated.indexed_rows, "hits": repeated.index_hits, "distant_rows": distant.indexed_rows}))
+	host._teardown()
+	check(host._snapshot_critical_indexes.is_empty() and host.get_snapshot_critical_stats().index_builds == 0, "teardown releases cached states and resets counters")
 	host.queue_free()
 	await process_frame
 

@@ -159,6 +159,9 @@ var _snapshot_queue_since: Dictionary = {}
 var _snapshot_queue_bypasses: Dictionary = {}
 var _snapshot_queue_critical: Dictionary = {}
 var _snapshot_critical_boost_at: Dictionary = {}
+# Only immutable, host-owned sent/acknowledged states may be cached.
+var _snapshot_critical_indexes: Dictionary = {}
+var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0}
 var _snapshot_build_cost: Dictionary = {}
 var _snapshot_queue_serial := 0
 var _host_snapshot_frame := -1
@@ -494,6 +497,7 @@ func _disconnected(id: int) -> void:
 	_snapshot_queue_bypasses.erase(id)
 	_snapshot_queue_critical.erase(id)
 	_snapshot_critical_boost_at.erase(id)
+	_snapshot_critical_indexes.erase(id)
 	_snapshot_build_cost.erase(id)
 	_snapshot_sent_at.erase(id)
 	_snapshot_baseline.erase(id)
@@ -622,7 +626,14 @@ func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
 	# Compare the newest queued state with the state already sent (or
 	# acknowledged), not the obsolete state replaced in the queue.
 	var previous: Dictionary = _snapshot_sent_state.get(peer_id, _snapshot_baseline.get(peer_id, {}))
-	_snapshot_queue_critical[peer_id] = _critical_snapshot(previous, owned_state)
+	var cache: Dictionary = _snapshot_critical_indexes.get(peer_id, {})
+	if not is_same(cache.get("baseline"), previous):
+		cache = {"baseline": previous}
+	if previous.is_empty():
+		_snapshot_critical_indexes.erase(peer_id)
+	else:
+		_snapshot_critical_indexes[peer_id] = cache
+	_snapshot_queue_critical[peer_id] = _critical_snapshot(previous, owned_state, cache)
 
 func _critical_fields(before: Dictionary, after: Dictionary, fields: Array) -> bool:
 	for field in fields:
@@ -638,7 +649,25 @@ func _critical_timer(before: Dictionary, after: Dictionary, key: String) -> bool
 	var next: Variant = after.get(key, 0.0)
 	return (old is int or old is float) and (next is int or next is float) and (old > 0.0) != (next > 0.0)
 
-func _critical_snapshot(before: Dictionary, after: Dictionary) -> bool:
+func get_snapshot_critical_stats() -> Dictionary:
+	return _snapshot_critical_stats.duplicate()
+
+# A lookup-only index avoids the ordered ID list used by delta encoding.
+# Keep the same validation of stable IDs and duplicate rejection.
+func _critical_index(old: Array, id_field: String) -> Dictionary:
+	var records := {}
+	_snapshot_critical_stats.index_builds += 1
+	_snapshot_critical_stats.indexed_rows += old.size()
+	for record in old:
+		if not record is Dictionary:
+			return {}
+		var id: Variant = record.get(id_field)
+		if not (id is String or id is StringName or id is int) or records.has(id):
+			return {}
+		records[id] = record
+	return records
+
+func _critical_snapshot(before: Dictionary, after: Dictionary, cache: Dictionary = {}) -> bool:
 	if before.is_empty():
 		return false
 	if _critical_fields(before, after, ["ended", "status", "sleeping", "magazine"]):
@@ -669,16 +698,27 @@ func _critical_snapshot(before: Dictionary, after: Dictionary) -> bool:
 		if not old is Array or not current is Array or old.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT or current.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT:
 			continue
 		var id_field := "identity" if collection == "survivors" else "id"
-		var indexed := _entity_index(old, id_field)
-		if indexed.is_empty():
-			continue
+		var records := {}
+		var loaded := false
 		for actor in current:
 			if not actor is Dictionary or not actor.get("position") is Vector3 or actor.position.distance_squared_to(observer) > SNAPSHOT_CRITICAL_RADIUS_SQUARED:
 				continue
+			# No nearby actors: do not index the old collection at all.
+			# The first nearby actor lazily loads a recipient-local index.
+			if not loaded:
+				loaded = true
+				if cache.has(collection) and is_same(cache[collection].source, old):
+					records = cache[collection].records
+					_snapshot_critical_stats.index_hits += 1
+				else:
+					records = _critical_index(old, id_field)
+					cache[collection] = {"source": old, "records": records}
+				if records.is_empty():
+					break
 			var id: Variant = actor.get(id_field)
-			if not indexed.records.has(id):
+			if not records.has(id):
 				continue
-			var previous: Dictionary = indexed.records[id]
+			var previous: Dictionary = records[id]
 			if _critical_health(previous.get("health"), actor.get("health"), 1.0) or _critical_fields(previous, actor, ["active", "attack_pending"]):
 				return true
 			if collection == "survivors" and _critical_fields(previous, actor, ["status"]):
@@ -687,6 +727,8 @@ func _critical_snapshot(before: Dictionary, after: Dictionary) -> bool:
 				for key in ["knockdown_time", "stun_time", "attack_time"]:
 					if _critical_timer(previous, actor, key):
 						return true
+		if not loaded:
+			_snapshot_critical_stats.no_nearby += 1
 	return false
 
 func _snapshot_due(id: int, now: int) -> bool:
@@ -764,6 +806,7 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 		raw = delta_raw
 		delivered = projected.state
 		held = projected.held
+	_snapshot_critical_indexes.erase(peer_id)
 	_snapshot_sent_state[peer_id] = delivered.duplicate(true)
 	if held > 0:
 		_snapshot_exact_inflight[peer_id] = state.duplicate(true)
@@ -1912,6 +1955,7 @@ func _resync_snapshot(peer_id: int, sequence: int) -> void:
 	_snapshot_exact_inflight.erase(peer_id)
 	_snapshot_pose_refresh.erase(peer_id)
 	_snapshot_baseline.erase(peer_id)
+	_snapshot_critical_indexes.erase(peer_id)
 	_snapshot_baseline_sequence.erase(peer_id)
 	_snapshot_full_at.erase(peer_id)
 	# Repair respects the same frame budget, but not obsolete link pacing.
@@ -2546,6 +2590,8 @@ func _teardown() -> void:
 	_snapshot_queue_bypasses.clear()
 	_snapshot_queue_critical.clear()
 	_snapshot_critical_boost_at.clear()
+	_snapshot_critical_indexes.clear()
+	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0}
 	_snapshot_build_cost.clear()
 	_snapshot_queue_serial = 0
 	_host_snapshot_frame = -1
