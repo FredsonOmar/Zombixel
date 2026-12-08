@@ -23,6 +23,8 @@ var door_status: Label
 var selected_door: Node3D
 var room_lighting: Node
 var power_status: Label
+var room_weathering: Node
+var weather_status: Label
 
 func _ready() -> void:
 	materials = load("res://codigo/mundo/residencial/residential_materials.gd").create()
@@ -35,6 +37,7 @@ func _ready() -> void:
 	site.get_node("Road").material_override = load("res://codigo/mundo/residencial/residential_materials.gd").create_ground_material(materials.asphalt, 0.5, 1.3)
 	residence = load("res://codigo/mundo/residencial/residential_house_detail.gd").build(self, materials)
 	room_lighting = load("res://codigo/mundo/residencial/residential_room_lighting.gd").install(residence)
+	room_weathering = load("res://codigo/mundo/residencial/residential_room_weathering.gd").install(residence)
 	landscape = load("res://codigo/mundo/residencial/residential_landscape_detail.gd").build(self, materials, 17321)
 	load("res://codigo/mundo/residencial/residential_botanical_detail.gd").build(self, 17321)
 	if not load("res://codigo/mundo/residencial/residential_garden_composition.gd").apply(self):
@@ -259,6 +262,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_B: toggle_light_at_cursor("breaker_switch" if event.shift_pressed else "breaker")
 			KEY_G: toggle_light_at_cursor("fault")
 			KEY_X: toggle_light_at_cursor("unstable")
+			KEY_M:
+				if is_instance_valid(room_weathering):
+					room_weathering.set_profile((room_weathering.profile + 1) % 3)
+					update_weather_status()
 			KEY_P:
 				room_lighting.set_power(not room_lighting.powered)
 				update_power_status()
@@ -273,6 +280,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT: dragging = false
+
+func update_weather_status() -> void:
+	if is_instance_valid(weather_status) and is_instance_valid(room_weathering):
+		weather_status.text = "M: estado dos interiores | %s" % ["Conservado", "Desgastado", "Abandonado"][room_weathering.profile]
 
 func _build_controls() -> void:
 	controls = CanvasLayer.new()
@@ -327,3 +338,13 @@ func _build_controls() -> void:
 	power_hint.add_theme_constant_override("shadow_offset_y", 1)
 	power_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	controls.add_child(power_hint)
+	weather_status = Label.new()
+	weather_status.position = Vector2(10, 248)
+	weather_status.add_theme_font_size_override("font_size", 11)
+	weather_status.add_theme_color_override("font_color", Color("e5e7de"))
+	weather_status.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	weather_status.add_theme_constant_override("shadow_offset_x", 1)
+	weather_status.add_theme_constant_override("shadow_offset_y", 1)
+	weather_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls.add_child(weather_status)
+	update_weather_status()

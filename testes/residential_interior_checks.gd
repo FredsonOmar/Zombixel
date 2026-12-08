@@ -383,6 +383,74 @@ func run() -> void:
 	lighting.set_power(true)
 	lighting.toggle_circuit("garage")
 	lighting.toggle_circuit("bath_ground")
+	var weather_script: GDScript = load("res://codigo/mundo/residencial/residential_room_weathering.gd")
+	var before_collisions: int = house.find_children("*","CollisionShape3D",true,false).size()
+	var weather = weather_script.install(house)
+	check(weather_script.install(house) == weather, "weathering installation is idempotent")
+	check(weather.room_levels.size() == 13 and weather.patches.size() >= 30 and weather.boards.size() >= 100, "weathering covers authored rooms and existing surfaces")
+	var room_coverage: Dictionary = {}
+	var kinds: Dictionary = {}
+	var bounded: bool = true
+	var clean: bool = true
+	for patch: Dictionary in weather.patches:
+		room_coverage[patch.room] = true
+		kinds[patch.kind] = true
+		var wall_size: Vector3 = patch.wall.mesh.size
+		var mesh: MeshInstance3D = patch.mesh
+		var extent: Vector2 = mesh.mesh.size*0.5
+		var center: Vector3 = mesh.position
+		var tangent: Vector3 = mesh.basis.x
+		bounded = bounded and absf(center.dot(tangent))+extent.x <= absf(wall_size.dot(tangent))*0.5+0.001
+		bounded = bounded and absf(center.y)+extent.y <= wall_size.y*0.5+0.001
+		clean = clean and not mesh.visible
+	check(room_coverage.size() == 13 and kinds.size() == 3, "all room types receive wall degradation and three patch families")
+	check(bounded and clean, "weather patches fit the original wall segments and start hidden")
+	weather.set_profile(2)
+	var active_count: int = 0
+	for patch: Dictionary in weather.patches:
+		if patch.mesh.visible:
+			active_count += 1
+	check(active_count == weather.patches.size(), "abandoned profile enables authored patches")
+	check(weather.severity("laundry") > weather.severity("bedroom_two"), "wet service rooms have heavier degradation")
+	var aged_count: int = 0
+	var original_maps: bool = true
+	for board: Dictionary in weather.boards:
+		if board.mesh.material_override != null:
+			aged_count += 1
+			original_maps = original_maps and board.mesh.material_override.normal_texture == board.base.normal_texture
+	check(aged_count > 100 and original_maps, "floor aging preserves original relief maps")
+	weather.set_room_level("laundry",0.0)
+	var isolated: bool = true
+	for patch: Dictionary in weather.patches:
+		if patch.room == "laundry":
+			isolated = isolated and not patch.mesh.visible
+		elif patch.room == "bath_ground":
+			isolated = isolated and patch.mesh.visible
+	check(isolated, "room-specific restoration does not alter neighboring rooms")
+	weather.set_profile(0)
+	var restored: bool = true
+	for board: Dictionary in weather.boards:
+		restored = restored and board.mesh.material_override == board.original
+	for patch: Dictionary in weather.patches:
+		restored = restored and not patch.mesh.visible
+	check(restored, "clean profile restores original materials and hides all weathering")
+	check(house.find_children("*","CollisionShape3D",true,false).size() == before_collisions, "weathering creates no structural collision")
+	check(not weather.set_profile(9) and not weather.set_room_level("unknown",0.2), "invalid weathering inputs rejected")
+	weather.set_profile(1)
+	var mild_strength: float = weather.severity("bath_ground")
+	weather.set_profile(2)
+	check(weather.severity("bath_ground") > mild_strength and mild_strength > 0.0, "worn and abandoned profiles have distinct positive severity")
+	var textures_valid: bool = true
+	for kind: String in weather.patch_textures:
+		var img: Image = weather.patch_textures[kind].get_image()
+		var opaque_pixels: int = 0
+		for y in range(0,img.get_height(),4):
+			for x in range(0,img.get_width(),4):
+				if img.get_pixel(x,y).a > 0.10:
+					opaque_pixels += 1
+		textures_valid = textures_valid and opaque_pixels > 0 and opaque_pixels < 1024 and img.get_pixel(0,0).a == 0.0
+	check(textures_valid, "procedural patches contain visible detail and transparent edges")
+	weather.set_profile(0)
 	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "interior does not replace campaign entry or player controller")
 	var hoop: Node3D = house.get_node("GarageBasketballHoop")
 	check(hoop.position == Vector3(2.6, -0.21, -0.075) and hoop.get_child_count() == 5, "approved exterior hoop placement and assembly retained")
@@ -393,6 +461,17 @@ func run() -> void:
 	check(second.is_energized("garage") and not lighting.is_energized("garage"), "separate residences own independent electrical state")
 	second.set_power(false)
 	check(lighting.powered and not second.powered, "outage is local to its own residence")
+	var other_weather = weather_script.install(rebuilt)
+	var deterministic: bool = weather.patches.size() == other_weather.patches.size()
+	if deterministic:
+		for i in range(weather.patches.size()):
+			var a: Dictionary = weather.patches[i]
+			var b: Dictionary = other_weather.patches[i]
+			deterministic = deterministic and a.room == b.room and a.kind == b.kind and a.mesh.transform.is_equal_approx(b.mesh.transform)
+	check(deterministic, "equal seeds reproduce patch locations and types")
+	other_weather.set_profile(2)
+	check(weather.profile == 0 and not weather.patches[0].mesh.visible and other_weather.patches[0].mesh.visible, "weathering states and materials are independent between houses")
+	print("WEATHER_COUNTS patches=",weather.patches.size()," boards=",weather.boards.size()," rooms=",room_coverage.size())
 	holder.free()
 	await process_frame
 	finish()

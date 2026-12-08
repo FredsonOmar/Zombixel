@@ -31,7 +31,7 @@ static func box(parent: Node3D, label: String, size: Vector3, center: Vector3, s
 	visual.name = label
 	visual.mesh = mesh
 	visual.position = center
-	parent.add_child(visual, label in ["Skirting", "SkirtingCap", "DoorCasing", "DoorCasingHead", "FinishThreshold"])
+	parent.add_child(visual, label in ["Skirting", "SkirtingCap", "DoorCasing", "DoorCasingHead", "FinishThreshold", "Partition", "InnerPlaster"])
 	if solid:
 		var body := StaticBody3D.new()
 		body.name = "SolidSurface"
