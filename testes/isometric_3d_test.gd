@@ -277,6 +277,27 @@ func _camera_checks() -> void:
 	controller.follow(resume_camera, actor, 1.0 / 60.0)
 	check(resume_camera.global_position.is_equal_approx(actor.global_position + offset), "camera recovers after tracked actor is freed")
 
+	# Temporary loss of the same actor must reset the tracking history.
+	var focus_camera: Camera3D = controller.build(rig)
+	actor.position = Vector3.ZERO
+	controller.follow(focus_camera, actor, 1.0 / 60.0)
+	actor.position.x = 0.8
+	controller.follow(focus_camera, actor, 1.0 / 60.0)
+	var held_focus := focus_camera.global_position
+	controller.follow(focus_camera, null, 1.0 / 60.0)
+	check(focus_camera.global_position == held_focus, "temporary target loss preserves the current view")
+	actor.position.x = 1.0
+	controller.follow(focus_camera, actor, 1.0 / 60.0)
+	check(focus_camera.global_position.is_equal_approx(actor.global_position + offset), "reacquiring the same actor resets stale focus")
+	var detached_focus := focus_camera.global_position
+	rig.remove_child(actor)
+	controller.follow(focus_camera, actor, 1.0 / 60.0)
+	check(focus_camera.global_position == detached_focus, "actor outside scene tree leaves the view unchanged")
+	actor.position = Vector3(2.0, 0.4, 0.0)
+	rig.add_child(actor)
+	controller.follow(focus_camera, actor, 1.0 / 60.0)
+	check(focus_camera.global_position.is_equal_approx(actor.global_position + offset), "reattached actor reacquires exact framing")
+
 	rig.free()
 
 func _camera_benchmark() -> void:
