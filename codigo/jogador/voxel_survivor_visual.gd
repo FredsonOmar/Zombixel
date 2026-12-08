@@ -886,6 +886,7 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 				pivot_index = -1
 		if survivor_lock:
 			var shift := finish_foot_offsets[i]
+			var return_speed := 3.0 if moving else FINISH_FOOT_RETURN_SPEED
 			if not finish_bounds.is_empty():
 				var safe_at := _finish_safe_ankle(i,at,finish_bounds)
 				var desired := body_basis.inverse()*(safe_at-at)
@@ -893,13 +894,21 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 				# area. Keep a safe stationary stance until it has cleared.
 				if finish_rising and not moving and _finish_boot_overlap(i,at+body_basis*shift,finish_bounds)<=0.0:
 					desired = shift
-				var next := shift.move_toward(desired,FINISH_FOOT_RETURN_SPEED*maxf(delta,0.0))
+				var next := shift.move_toward(desired,return_speed*maxf(delta,0.0))
 				# Safety wins over smoothing if the previous stance already intersects.
 				if _finish_boot_overlap(i,at+body_basis*next,finish_bounds)>0.0:
-					next = desired
+					# A new gait sample can prefer a different escape direction.
+					# Keep the previous safe offset rather than jumping across the target.
+					if moving and shift.length_squared()>0.000001:
+						if _finish_boot_overlap(i,at+body_basis*shift,finish_bounds)<=0.0:
+							next = shift
+						else:
+							next = body_basis.inverse()*(_finish_safe_ankle(i,at,finish_bounds,shift)-at)
+					else:
+						next = desired
 				shift = next
 			else:
-				shift = shift.move_toward(Vector3.ZERO,FINISH_FOOT_RETURN_SPEED*maxf(delta,0.0))
+				shift = shift.move_toward(Vector3.ZERO,return_speed*maxf(delta,0.0))
 			finish_foot_offsets[i] = shift
 			finish_adjusted[i] = shift.length_squared()>0.000001
 			at += body_basis*shift
@@ -1009,7 +1018,7 @@ func _finish_boot_overlap(index: int,at: Vector3,bounds: Array[AABB]) -> float:
 			overlap = maxf(overlap,minf(hit.size.x,minf(hit.size.y,hit.size.z)))
 	return overlap
 
-func _finish_safe_ankle(index: int,at: Vector3,bounds: Array[AABB]) -> Vector3:
+func _finish_safe_ankle(index: int,at: Vector3,bounds: Array[AABB],preferred: Vector3=Vector3.ZERO) -> Vector3:
 	# Only adjust the visual support where the fallen mesh occupies it.
 	# Search short backward/outward placements, accepting supported terrain.
 	var score := _finish_boot_overlap(index,at,bounds)
@@ -1027,7 +1036,7 @@ func _finish_safe_ankle(index: int,at: Vector3,bounds: Array[AABB]) -> Vector3:
 			if _ground_probe(candidate+body.global_basis.z*SOLE_CENTER).is_empty():
 				continue
 			var overlap := _finish_boot_overlap(index,candidate,bounds)
-			var cost := overlap*10.0+shift.length()
+			var cost := overlap*10.0+shift.distance_to(preferred)
 			if cost<best_cost:
 				best = candidate
 				best_cost = cost
