@@ -1181,7 +1181,54 @@ func impact_fx_checks() -> void:
 	game.combat.magazine = 0
 	game.combat.shoot()
 	check(is_instance_valid(trail) and not trail.visible, "empty magazine never displays shot trail")
+	await collision_origin_checks()
 	await heavy_recovery_checks()
+
+func collision_origin_checks() -> void:
+	game.session = SessionFixture.new()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.velocity = Vector3.ZERO
+	game.combat.reset()
+	var wall := box(Vector3(0, 0.4, 0), Vector3(0.2, 0.8, 0.8))
+	var victim = enemy(Vector3(1, 0, 0), "runner")
+	await frames(2)
+	check(not is_instance_valid(game.combat._target()), "melee ray starting inside solid wall rejects target")
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(victim.health == victim.max_health and game.combat.feedback_text.contains("Errou"), "embedded melee origin cannot damage through wall")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.combat.push()
+	check(victim.knockdown_time == 0.0 and victim.position == Vector3.RIGHT, "embedded push origin cannot knock down or displace target")
+	game.combat.reset()
+	game.combat.magazine = 4
+	game.combat.shoot()
+	check(victim.health == victim.max_health and game.combat.magazine == 3 and game.combat.feedback_text.contains("Obstáculo"), "embedded firearm origin consumes shot at obstruction without damaging target")
+	var trail = game.combat.get_node_or_null("ShotTrail")
+	check(is_instance_valid(trail) and not trail.visible and burst_visible() and game.combat.impact_fx.global_position.distance_to(Vector3.UP * 0.4) < 0.02, "zero-distance obstruction has contact burst but no through-wall trail")
+	wall.queue_free()
+	await frames(2)
+	game.combat.reset()
+	victim.position = Vector3(0.1, 0, 0)
+	await frames(2)
+	game.combat.shoot()
+	check(victim.health == victim.max_health - 35 and game.combat.feedback_text.contains("Acerto"), "point-blank shot detects live collider containing ray origin")
+	game.combat.reset()
+	victim.health = 35
+	victim.position = Vector3.RIGHT
+	await frames(2)
+	game.combat.shoot()
+	check(not victim.active and game.combat.feedback_text.contains("Abate"), "lethal firearm contact confirms kill")
+	game.combat.reset()
+	game.enemies.append(victim)
+	await frames(2)
+	game.combat.shoot()
+	check(victim.health == 0 and game.combat.feedback_text.contains("Obstáculo") and not sound_is("shot_impact_flesh", "ShotContactAudio"), "inactive collider is not reported as a live infected hit")
+	victim.queue_free()
+	game.enemies.clear()
+	game.combat.reset()
+	await frames(2)
 
 func heavy_recovery_checks() -> void:
 	for actor in game.get_node("Actors").get_children():

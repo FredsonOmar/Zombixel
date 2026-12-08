@@ -406,6 +406,8 @@ func _emit_action_noise(radius: float) -> void:
 func _clear_line(enemy: CharacterBody3D) -> bool:
 	var height := Vector3(0.0, 0.4, 0.0)
 	var ray := PhysicsRayQueryParameters3D.create(world.player.global_position + height, enemy.global_position + height, 1)
+	# A ray starting inside a solid obstacle must not allow contact through it.
+	ray.hit_from_inside = true
 	return world.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
 func _can_target(candidate, max_distance: float = 1.45, facing: bool = true) -> bool:
@@ -726,13 +728,15 @@ func shoot() -> void:
 	var direction: Vector3 = world.player.aim_direction.rotated(Vector3.UP, randf_range(-spread, spread))
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * 40.0, 1 | 4)
 	query.exclude = [world.player.get_rid()]
+	query.hit_from_inside = true
 	var hit: Dictionary = world.get_world_3d().direct_space_state.intersect_ray(query)
 	_show_shot_trail(origin, hit.position if not hit.is_empty() else query.to)
-	if not hit.is_empty() and hit.collider is CharacterBody3D and hit.collider in world.enemies:
+	if not hit.is_empty() and hit.collider is CharacterBody3D and hit.collider in world.enemies and hit.collider.active:
+		var target: CharacterBody3D = hit.collider
 		contact_audio = _play_cue(contact_audio, "ShotContactAudio", SFX_SHOT_FLESH, hit.position, -12.0)
 		_show_impact(hit.position + hit.normal * 0.025, Color(1.0, 0.92, 0.65), 0.28, 0.14)
-		world.damage_enemy(hit.collider, 35)
-		_feedback("Disparo • Acerto")
+		world.damage_enemy(target, 35)
+		_feedback("Disparo • Abate" if not is_instance_valid(target) or not target.active else "Disparo • Acerto")
 	elif not hit.is_empty():
 		contact_audio = _play_cue(contact_audio, "ShotContactAudio", SFX_SHOT_SURFACE, hit.position, -12.0)
 		_show_impact(hit.position + hit.normal * 0.025, Color(0.8, 0.85, 0.9), 0.22, 0.12)
