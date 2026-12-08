@@ -352,3 +352,127 @@ novo formato de persistência nem gerador de eventos.
 - [Roteiro de revisão ambiental](CHECKLIST.md#roteiro-de-revisão-ambiental-task-024):
   selecionar locais existentes, capturar vistas comparáveis e avaliar a
   legibilidade antes de solicitar novos assets ou sistemas.
+
+
+## Sobreviventes, relações sociais e autonomia (TASK-024, rodada 4)
+
+Direção proposta: um aliado deve parecer uma pessoa tentando sobreviver,
+não um item de inventário nem uma extensão infalível dos comandos do
+jogador. Esta rodada não cria atributos de personalidade, reputação,
+fome de NPC, diálogos ou regras de deserção.
+
+### Contrato existente e diferenças entre revisões
+
+A base commitada `5d41b19` oferece registro de aliados existentes,
+identidade, nome, responsável, saúde inteira de 0 a 100, posição,
+destino, ordem e eventos persistentes. O limite de 32 aliados é uma
+proteção de validação/transporte, não uma decisão de tamanho ideal
+do grupo. O anfitrião executa a simulação e valida as ordens.
+
+O modelo distingue sete estados:
+
+| Estado | Significado na base | Transição de referência |
+|---|---|---|
+| `following` | Acompanha o responsável | Enviar ao abrigo |
+| `to_shelter` | Viaja fisicamente até a base | Chegada efetiva |
+| `waiting` | Aguarda na base | Chamado autorizado |
+| `returning` | Retorna ao grupo | Chegada efetiva ao destino atualizado |
+| `trapped` | Preso em encontro de perigo | Resgate verificado ou morte |
+| `kidnapped` | Capturado em encontro de perigo | Resgate verificado ou morte |
+| `dead` | Saúde zero, estado terminal | Nenhuma transição de recuperação na campanha |
+
+Fuga, desvio de infectados e bloqueios de rota são estados de movimento,
+não novos estados persistentes de relacionamento. A rota pode ficar
+bloqueada por ausência de responsável, abrigo ou passagem; ordem recebida
+não significa chegada. Na base, chamar exige estado de espera; o
+GDD Vivo registra ampliação posterior desse comportamento.
+
+Os encontros de perigo durante viagem solo existem, porém a configuração
+padrão está desabilitada e a taxa inicial é zero. Quando configurados,
+só iniciam após presença física de ameaças válidas, com posição
+aproximada e prazo; resgate exige verificação do mundo e encaminha o
+aliado ao abrigo. Os prazos padrão de 120 segundos de cada tipo e o
+raio aproximado de 30 m são parâmetros do modelo, não metas aprovadas
+de dificuldade. Não confundir tempo do evento com minutos do calendário.
+
+**Integração posterior relatada:** o [GDD Vivo](../GDD.md) da pasta
+principal, consultado em 2026-12-07, registra T18–T29: recrutamento de
+Lia por conversa e confirmação, pista no painel de Aliados, fuga e
+defesa, mudança de abrigo, reconexão, chamada durante a ida à base e
+replicação de saúde e animações. Esses itens não estão todos na base
+commitada desta branch. Validá-los no código efetivamente integrado
+antes de tratá-los como contratos de uma versão entregue. A frente
+`multi-ia/aliados-npc` também tem trabalho próprio e não foi alterada.
+
+### Dimensões de personalidade propostas
+
+| Dimensão | Manifestação observável | Limite de design |
+|---|---|---|
+| Prudência | Prefere evitar contato e procurar uma rota alternativa | Não detectar perigo atrás de obstáculos sem evidência |
+| Coragem | Tolera exposição necessária para cumprir um objetivo | Não equivale a invulnerabilidade ou agressão automática |
+| Sociabilidade | Inicia ou responde a interações coerentes com o contexto | Não obrigar conversa durante urgência |
+| Competência | Favorece tarefas que sabe executar | Não conceder recursos ou habilidades inexistentes |
+| Confiabilidade | Mantém compromissos e comunica impedimentos | Não confundir indisponibilidade física com deslealdade |
+
+Estas dimensões são vocabulário para avaliação de personagens, não
+campos de save, escalas numéricas ou árvores de habilidade. Não
+atribuir traços específicos a Lia sem revisão do usuário.
+
+### Recrutamento e relações: fluxo proposto
+
+1. **Encontrar:** perceber uma presença humana por pistas legítimas,
+   sem revelar o mundo inteiro.
+2. **Conversar:** compreender o que a pessoa precisa ou oferece e
+   distinguir conversa de aceitação de convite.
+3. **Convidar:** confirmar explicitamente a intenção; em coop, resolver
+   concorrência no anfitrião, sem duplicar NPC ou responsável.
+4. **Cooperar:** emitir ordens compreensíveis, observar deslocamento,
+   saúde, bloqueio e chegada; deixar decisões de autopreservação
+   perceptíveis.
+5. **Reavaliar:** responder a mudanças de abrigo, ausência do responsável,
+   perigo e perda. Não inventar traição, abandono definitivo ou
+   transferências automáticas de responsabilidade.
+
+Confiança, se futuramente aprovada, deve resultar de acontecimentos
+observáveis, não de bônus invisíveis por repetição de conversa. Uma
+promessa cumprida, ajuda recebida ou exposição recorrente a risco são
+candidatos a eventos relevantes; uma ordem impedida por colisão ou
+desconexão não é evidência de quebra de confiança. Primeiro avaliar
+a autonomia e a legibilidade existentes, depois decidir se um sistema
+de confiança acrescentaria decisões reais.
+
+### Conflitos e dilemas de sobrevivência
+
+| Situação | Escolha interessante proposta | Proteção contra arbitrariedade |
+|---|---|---|
+| Aliado ferido e objetivo distante | Interromper a expedição ou aceitar a exposição restante | Saúde e impedimento visíveis conforme conhecimento disponível |
+| Base mudou durante o trajeto | Redefinir o destino ou manter o grupo reunido | Deslocamento contínuo, sem teleporte |
+| Pedido de resgate | Comparar provisões, prazo e chance de alcançar a pessoa | Ameaça real e condição de resgate verificável |
+| Dois humanos convidam a mesma pessoa | Resolver uma única relação de responsabilidade | Resultado autoritativo, sem corrida de criação de registros |
+| Recursos comuns escassos | Negociar prioridades de uso e retorno | Estoque real; não fabricar consumo de NPC ainda inexistente |
+
+Nenhuma dessas escolhas implica uma mecânica de moralidade. Evitar
+reputação global, facções, romances, traições aleatórias e punições
+sociais automáticas antes de definir sua utilidade. Hostilidade dos
+guardas em encontros configurados não prova existência de facções.
+
+### Critérios de autonomia e continuidade
+
+A intenção da ordem, o motivo de interrupção e o resultado devem poder
+ser distinguidos. Uma decisão de autopreservação não deve apagar o
+destino original silenciosamente; a retomada precisa respeitar a situação
+real. A apresentação do cliente coop não toma decisões autoritativas.
+Mudanças de persistência, novos campos sociais, consumo, combate ou
+transferência de responsável pertencem à implementação futura e exigem
+contrato de migração, validação de identidade e revisão da informação
+exposta a cada jogador.
+
+Referências da base: [modelo](../../codigo/sistema/ally_travel_state.gd),
+[runtime](../../codigo/sistema/ally_travel_runtime.gd),
+[ator](../../codigo/jogador/ally_travel_actor.gd),
+[integração na campanha](../../codigo/sistema/expedition_campaign.gd),
+[teste de modelo](../../testes/ally_travel_model_checks.gd),
+[percepção](../../testes/ally_travel_perception_checks.gd),
+[resgate](../../testes/ally_travel_rescue_checks.gd) e
+[coop](../../testes/ally_travel_coop_checks.gd).
+Ver [roteiro de revisão social](CHECKLIST.md#roteiro-de-revisão-social-task-024).

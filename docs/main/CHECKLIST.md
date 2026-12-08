@@ -179,3 +179,47 @@ evidência técnica, sem revelar coordenadas desconhecidas no HUD.
 Não estabelecer nota visual mínima arbitrária. A prioridade inicial é
 detectar incoerências que prejudicam a decisão do jogador; avaliação de
 estilo e cânone permanece dependente do usuário.
+
+
+## Roteiro de revisão social (TASK-024)
+
+**Estado: proposto; sem execução de gameplay nesta rodada documental.**
+Separar a base `5d41b19`, que suporta o registro de aliados existentes,
+das mudanças de recrutamento relatadas no GDD Vivo. Usar campanha normal
+quando o recurso estiver integrado; marcar registro de aliado e eventos
+forçados como fixtures. Não habilitar encontros aleatórios de perigo
+para provar que fazem parte da experiência padrão.
+
+| ID | Cenário | Resultado esperado ou hipótese | Contrato de referência |
+|---|---|---|---|
+| SOC-01 | Encontrar Lia, conversar e confirmar convite | Um único recrutamento explícito, sem duplicar NPC | Revisão da integração posterior T18; não disponível na base |
+| SOC-02 | Enviar aliado, observar percurso e chegada | Ordem não teleporta; espera só após chegada real | `ally_travel_model_checks.gd`, `ally_travel_motion_checks.gd` |
+| SOC-03 | Observar ameaça visível e obstáculo durante percurso | Fuga ou desvio físico; saúde e destino coerentes com estado | `ally_travel_perception_checks.gd` |
+| SOC-04 | Chamar aliado em espera, testar rádio inativo e ativo | Ações obedecem permissões e retorno ocorre fisicamente | `ally_travel_coop_checks.gd` |
+| SOC-05 | Configurar encontro de perigo em fixture descartável | Resgate exige condições reais; expiração não ressuscita aliado | `ally_travel_rescue_checks.gd`, `ally_travel_model_checks.gd` |
+| SOC-06 | Deslocar aliado para fora do foco do jogador e recarregar | Colisão, posição e identidade persistem conforme contrato | `ally_travel_residency_checks.gd`, `ally_travel_rescue_checks.gd` |
+| SOC-07 | Tentar ordenar NPC de outro responsável em coop | Recusa autoritativa, sem alteração de estado alheio | `ally_travel_coop_checks.gd` |
+| SOC-08 | Apresentar bloqueio, fuga, chegada e morte a avaliador | Distingue intenção, impedimento e consequência; não interpreta bloqueio físico como deslealdade | Revisão humana; nenhum teste de personalidade existente |
+
+### Registro social
+
+Identificar revisão e modo, NPC, responsável, ordem inicial, estado
+persistente e estado de movimento antes/depois, posição, saúde,
+ameaça conhecida, mensagem apresentada e resultado no host/cliente.
+Para encontros, registrar configuração, ID e prazo real. Para SOC-01,
+identificar a revisão integrada que contém o recrutamento; para SOC-08,
+registrar interpretação espontânea do avaliador, sem induzir resposta.
+
+### Portas de decisão para evolução social
+
+- Autonomia atual compreensível e consistente? Se não, priorizar a
+  correção de movimento, feedback ou autoridade na frente correspondente.
+- Há escolha de jogo que confiança, personalidade ou conflito acrescenta
+  sem substituir decisões já existentes? Documentar um caso concreto.
+- O jogador consegue observar causa e consequência? Se não, não
+  introduzir punição social persistente.
+- Se aprovado um novo estado, definir autoridade, privacidade,
+  migração, reset, reconexão e teste antes de implementar.
+
+Personalidades, confiança e conflitos são hipóteses de design, não
+mecânicas implementadas ou aprovadas por este roteiro.
