@@ -233,6 +233,10 @@ func _player_motion() -> Vector3:
 	return desired * speed
 
 func _try_step(delta: float) -> void:
+	# Infected can wait for a physical contact before attempting a step.
+	# The player's immediate step response remains unchanged.
+	if not is_player and not is_on_wall():
+		return
 	var motion := Vector3(velocity.x, 0, velocity.z) * delta
 	if not is_on_floor() or velocity.y > 0.1 or motion.length_squared() < 0.000001 or not test_move(global_transform, motion):
 		return

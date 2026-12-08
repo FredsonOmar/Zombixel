@@ -25,15 +25,21 @@ static func for_target(target: CharacterBody3D):
 func _live(actor) -> bool:
 	return is_instance_valid(actor) and actor.active and not actor.is_queued_for_deletion()
 
-func _prune(target: CharacterBody3D) -> void:
+func _prune_slots(target: CharacterBody3D) -> void:
 	for id in slots.keys():
 		var actor = slots[id].get_ref()
 		if not _live(actor) or not actor.attack_pending or actor.attack_target != target:
 			slots.erase(id)
+
+func _prune(target: CharacterBody3D) -> void:
+	_prune_slots(target)
 	for id in waiting.keys():
 		var actor = waiting[id].actor.get_ref()
 		if not _live(actor) or actor.home.player != target or clock - float(waiting[id].seen) > WAIT_TIMEOUT:
 			waiting.erase(id)
+	_prune_participants(target)
+
+func _prune_participants(target: CharacterBody3D) -> void:
 	for id in participants.keys():
 		var actor = participants[id].get_ref()
 		if not _live(actor) or actor.home.player != target:
@@ -72,19 +78,37 @@ func tick(target: CharacterBody3D, delta: float) -> void:
 		quiet = 0.0
 
 func request(actor: CharacterBody3D, target: CharacterBody3D) -> bool:
-	_prune(target)
+	# tick() prunes the full queue once per physics frame. Only the two
+	# active slots and the head of the queue can affect admission now.
 	var id := actor.get_instance_id()
-	participants[id] = weakref(actor)
+	if not participants.has(id):
+		participants[id] = weakref(actor)
 	if not waiting.has(id):
 		waiting[id] = {"actor": weakref(actor), "seen": clock}
 	else:
 		waiting[id].seen = clock
-	if phase != "build" or slots.size() >= MAX_SIMULTANEOUS or waiting.keys()[0] != id:
+	if phase != "build":
+		return false
+	_prune_slots(target)
+	if slots.size() >= MAX_SIMULTANEOUS:
+		return false
+	# An earlier actor may have died or switched targets in this same frame.
+	while not waiting.is_empty():
+		var first = waiting.keys()[0]
+		var candidate = waiting[first].actor.get_ref()
+		if _live(candidate) and candidate.home.player == target:
+			if first != id:
+				return false
+			break
+		waiting.erase(first)
+	if not waiting.has(id):
 		return false
 	waiting.erase(id)
 	slots[id] = weakref(actor)
 	quiet = 0.0
 	starts += 1
+	if starts >= BURST_SIZE:
+		_prune_participants(target)
 	if starts >= BURST_SIZE and participants.size() >= 2:
 		# Existing windups resolve normally; only new attacks are delayed.
 		phase = "peak"
