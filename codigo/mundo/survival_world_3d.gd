@@ -786,6 +786,10 @@ func consume(kind: String) -> void:
 		_show_notice("Comida/água: só caminhando ou parado, fora do combate.")
 		return
 	_sync_health_from_actor()
+	if (kind == "food" and session.hunger >= 100.0) or (kind == "water" and session.thirst >= 100.0) or (kind == "medicine" and session.health >= 100.0):
+		_show_notice("Necessidade já satisfeita. Recurso preservado.")
+		_update_hud()
+		return
 	if session.consume(kind):
 		player.health = _display_health()
 		_show_notice("Consumido manualmente. Saúde e necessidades atualizadas.")

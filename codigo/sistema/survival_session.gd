@@ -38,6 +38,8 @@ func deposit() -> void:
 		inventory[kind] = 0
 
 func begin_outing() -> void:
+	if not in_shelter:
+		return
 	in_shelter = false
 	resting = false
 	expedition += 1
@@ -50,6 +52,8 @@ func return_home() -> void:
 
 func consume(kind: String) -> bool:
 	if kind not in ["food", "water", "medicine"]:
+		return false
+	if (kind == "food" and hunger >= 100.0) or (kind == "water" and thirst >= 100.0) or (kind == "medicine" and health >= 100.0):
 		return false
 	var source: Dictionary = stash if in_shelter else inventory
 	if source[kind] <= 0:

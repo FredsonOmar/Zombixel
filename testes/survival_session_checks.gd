@@ -33,9 +33,31 @@ func _run() -> void:
 	check(not session.collect("first-food", "food"), "deposited pickup remains collected")
 	_test_survival(script)
 	_test_crafting(script)
+	_test_inventory_guards(script)
 	_test_persistence(script)
 	_test_dictionary_checkpoint(script)
 	_finish()
+
+func _test_inventory_guards(script) -> void:
+	for model in [script, load("res://codigo/sistema/campaign_session.gd")]:
+		var session = model.new()
+		var label: String = model.resource_path.get_file()
+		var before: Dictionary = session.to_dict()
+		check(not session.consume("food") and not session.consume("water") and not session.consume("medicine") and session.to_dict() == before, label + " full vitals do not spend shelter resources")
+		session.begin_outing()
+		before = session.to_dict()
+		session.begin_outing()
+		check(session.to_dict() == before, label + " repeated departure cannot advance expedition conditions")
+		for kind in ["food", "water", "medicine"]:
+			session.collect("guard_" + kind, kind)
+		before = session.to_dict()
+		check(not session.consume("food") and not session.consume("water") and not session.consume("medicine") and session.to_dict() == before, label + " full vitals preserve carried provisions")
+		session.hunger = 99.0
+		check(session.consume("food") and session.hunger == 100.0 and session.inventory.food == 0, label + " partial need still consumes exactly one provision")
+		session.return_home()
+		before = session.to_dict()
+		session.return_home()
+		check(session.to_dict() == before and session.bag_count() == 0, label + " duplicate return cannot duplicate deposited items")
 
 func _test_dictionary_checkpoint(script) -> void:
 	var session = script.new()
