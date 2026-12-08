@@ -67,13 +67,35 @@ func run() -> void:
 	camera.size = 1.7
 	var material := materials[1].duplicate() as ShaderMaterial
 	control.material_override = material
-	var phases := ["paint","paint_corrosion","damaged","damaged_rust","bare","bare_rust","no_relief","reset"]
+	var phases := ["paint","paint_corrosion","damaged","damaged_rust","bare","bare_rust","no_relief","reset","v10","legacy","no_scratch","brushed","unbrushed","edge_mask","edge_off","near_rust","near_no_relief","near_scratch","black_mask"]
 	var images: Array[Image] = []
+	var original_mesh := control.mesh
+	var arrays := original_mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var colors := PackedColorArray()
+	var black := PackedColorArray()
+	for v in vertices:
+		colors.append(Color(smoothstep(0.12, 0.44, v.y), 0, 0, 1))
+		black.append(Color(0,0,0,1))
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var masked_mesh := ArrayMesh.new()
+	masked_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	arrays[Mesh.ARRAY_COLOR] = black
+	var black_mesh := ArrayMesh.new()
+	black_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	for k in range(phases.size()):
-		material.set_shader_parameter("paint_coverage", 0.0 if k in [4,5] else 1.0)
-		material.set_shader_parameter("paint_damage", 0.88 if k in [2,3,6] else 0.0)
-		material.set_shader_parameter("corrosion", 0.9 if k in [1,3,5,6] else 0.0)
-		material.set_shader_parameter("relief", 0.0 if k == 6 else 0.002)
+		control.mesh = masked_mesh if k in [13,14] else (black_mesh if k == 18 else original_mesh)
+		camera.size = 0.65 if k in [10,11,12,15,16,17] else 1.7
+		material.shader = load("res://legacy.gdshader") if k == 8 else load("res://assets/shaders/efeitos_visuais/weathered_steel.gdshader")
+		material.set_shader_parameter("paint_coverage", 0.0 if k in [4,5,11,12] else 1.0)
+		material.set_shader_parameter("paint_damage", 0.88 if k in [2,3,6,8,9,10,15,16,17] else 0.0)
+		material.set_shader_parameter("corrosion", 0.9 if k in [1,3,5,6,8,9,10,15,16,17] else 0.0)
+		material.set_shader_parameter("relief", 0.0 if k in [6,16] else 0.002)
+		if k != 8:
+			material.set_shader_parameter("finish_detail", 0.0 if k == 9 else 0.85)
+			material.set_shader_parameter("scratch_amount", 0.0 if k in [9,10] else 0.30)
+			material.set_shader_parameter("brushed_amount", 1.0 if k == 11 else 0.0)
+			material.set_shader_parameter("edge_wear", 0.7 if k in [13,18] else 0.0)
 		images.append(await capture(phases[k]))
 	var checks := [
 		["intact paint shields steel",0,1,0.0,0.0001],
@@ -82,9 +104,23 @@ func run() -> void:
 		["bare steel",0,4,0.001,1.0],
 		["bare corrosion",4,5,0.001,1.0],
 		["relief toggle",3,6,0.000001,1.0],
-		["reset",0,7,0.0,0.0001]
+		["reset",0,7,0.0,0.0001],
+		["V10 legacy identity",8,9,0.0,0.0001],
+		["V11 finish",8,3,0.001,1.0],
+		["brushed finish",11,12,0.000001,1.0],
+		["authored wear toggle",13,14,0.001,1.0],
+		["close relief",15,16,0.000001,1.0],
+		["scratch toggle",10,17,0.000001,1.0],
+		["black wear mask",14,18,0.0,0.0001]
 	]
 	var passed := 0
+	var upper := region_distance(images[13], images[14], 135, 250)
+	var lower := region_distance(images[13], images[14], 295, 390)
+	print("masked upper/lower ", upper, "/", lower)
+	if upper > 0.001 and lower <= 0.0001:
+		passed += 1
+	else:
+		push_error("Vertex mask region isolation failed")
 	for c in checks:
 		var d := distance(images[c[1]],images[c[2]])
 		print(c[0], " = ", d)
@@ -92,8 +128,8 @@ func run() -> void:
 			passed += 1
 		else:
 			push_error("Comparison failed: " + str(c[0]))
-	print("STEEL_RESULT ", "PASS" if passed == checks.size() else "FAIL", " ", passed, "/", checks.size())
-	quit(0 if passed == checks.size() else 1)
+	print("STEEL_RESULT ", "PASS" if passed == checks.size() + 1 else "FAIL", " ", passed, "/", checks.size() + 1)
+	quit(0 if passed == checks.size() + 1 else 1)
 
 func capture(label: String) -> Image:
 	for frame in range(24):
@@ -109,6 +145,18 @@ func distance(a: Image,b: Image) -> float:
 	var count := 0
 	for y in range(100,440,2):
 		for x in range(290,670,2):
+			var c := a.get_pixel(x,y)
+			var d := b.get_pixel(x,y)
+			total += absf(c.r-d.r)+absf(c.g-d.g)+absf(c.b-d.b)
+			count += 3
+	return total/count
+
+
+func region_distance(a: Image, b: Image, top: int, bottom: int) -> float:
+	var total := 0.0
+	var count := 0
+	for y in range(top, bottom, 2):
+		for x in range(400, 560, 2):
 			var c := a.get_pixel(x,y)
 			var d := b.get_pixel(x,y)
 			total += absf(c.r-d.r)+absf(c.g-d.g)+absf(c.b-d.b)
