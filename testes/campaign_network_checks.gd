@@ -77,6 +77,7 @@ func run() -> void:
 	await adaptive_schedule_checks()
 	await input_stream_checks()
 	await connection_quality_checks()
+	await bandwidth_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
 	await entity_delta_checks()
@@ -523,6 +524,85 @@ func connection_quality_checks() -> void:
 		while host.peers.has(id) and Time.get_ticks_msec() < deadline:
 			await process_frame
 		check(not host.peers.has(id) and host.get_connection_quality(id).is_empty() and not host._snapshot_next_send.has(id) and not host._quality.has(id), "disconnect clears quality and pacing state")
+	client.queue_free()
+	host.queue_free()
+	await process_frame
+
+func bandwidth_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	root.add_child(host)
+	if not host.has_method("get_snapshot_bandwidth"):
+		check(false, "per-peer snapshot bandwidth pacing exists")
+		host.queue_free()
+		await process_frame
+		return
+	host.peers[21] = "first"
+	host.peers[22] = "second"
+	var now := Time.get_ticks_msec()
+	host._record_snapshot_bandwidth(21, 32768, now)
+	check(host._snapshot_interval(21) == 250 and host._snapshot_next_send[21] == now + 250, "healthy large packet paced by actual application bytes")
+	host._record_snapshot_bandwidth(22, 512, now)
+	check(host._snapshot_interval(22) == 0 and host.get_snapshot_bandwidth(22).bytes == 512, "small recipient retains ordinary cadence independently")
+	host._record_quality(21, 160.0, 5.0, 0.0, true, 0)
+	check(host._snapshot_interval(21) == 667 and host._snapshot_next_send[21] == now + 667, "degraded tier reprices existing pacing deadline")
+	host._record_quality(21, 350.0, 5.0, 0.0, true, 0)
+	check(host._snapshot_interval(21) == 1334 and host._snapshot_next_send[21] == now + 1334, "poor tier reduces byte target further")
+	host._record_snapshot_bandwidth(21, 100000, now)
+	check(host._snapshot_interval(21) == 1500, "large snapshot delay capped for freshness")
+	for i in range(3):
+		host._record_quality(21, 30.0, 5.0, 0.0, true, 0)
+	check(host._snapshot_interval(21) == 763 and host._snapshot_next_send[21] == now + 763, "quality recovery reprices deadline without losing byte history")
+	host._record_snapshot_bandwidth(21, 512, now)
+	check(host._snapshot_interval(21) == 0 and host.get_snapshot_bandwidth(21).packets == 3 and host.get_snapshot_bandwidth(21).bytes == 133280, "small subsequent update restores normal cadence and preserves accounting")
+	var detached: Dictionary = host.get_snapshot_bandwidth(21)
+	detached.bytes = -1
+	check(host.get_snapshot_bandwidth(21).bytes == 133280, "bandwidth telemetry is detached")
+	host._snapshot_next_send.erase(21)
+	host._record_quality(21, 350.0, 5.0, 0.0, true, 0)
+	check(not host._snapshot_next_send.has(21), "quality transition cannot rearm a cleared repair deadline")
+	host._disconnected(21)
+	check(host.get_snapshot_bandwidth(21).is_empty() and not host._snapshot_bandwidth.has(21) and host.get_snapshot_bandwidth(22).bytes == 512, "disconnect clears only departing recipient pacing history")
+	host._teardown()
+	check(host._snapshot_bandwidth.is_empty(), "teardown clears bandwidth accounting")
+	var client = script.new()
+	root.add_child(client)
+	var port := 44000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "bandwidth-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "bandwidth-fixture") == OK, "bandwidth fixture opens real ENet session")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "bandwidth fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var id: int = client._enet.get_unique_id()
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		host._record_quality(id, 30.0, 5.0, 0.0, true, 0)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 16034
+		var blob := PackedByteArray()
+		blob.resize(32768)
+		for i in range(blob.size()):
+			blob[i] = rng.randi_range(0, 255)
+		var states: Array = []
+		var commands: Array = []
+		client.snapshot_received.connect(func(value): states.append(value.duplicate(true)))
+		host.command_received.connect(func(_id, value): commands.append(value))
+		host.send_snapshot(id, {"revision": 1, "blob": blob})
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.is_empty() or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		var first: Dictionary = host.get_snapshot_bandwidth(id)
+		check(states.size() == 1 and states.back().blob == blob and first.bytes == host.get_snapshot_traffic(id).bytes and first.interval_ms >= 250, "actual ENet payload charged at selected wire size")
+		host.send_snapshot(id, {"revision": 2})
+		host.send_snapshot(id, {"revision": 3})
+		client.submit({"op": "bandwidth_fixture"})
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 2 or commands.is_empty() or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		var final_stats: Dictionary = host.get_snapshot_bandwidth(id)
+		check(states.size() == 2 and states.back().revision == 3 and commands.size() == 1, "byte pacing coalesces newest state while reliable commands remain independent")
+		check(final_stats.bytes == host.get_snapshot_traffic(id).bytes and final_stats.packets == 2 and final_stats.interval_ms == 0, "small live update releases byte pacing and accounting remains exact")
+		print("BANDWIDTH_PACING ", JSON.stringify({"large_wire_bytes": first.last_wire_bytes, "large_interval_ms": first.interval_ms, "small_wire_bytes": final_stats.last_wire_bytes, "small_interval_ms": final_stats.interval_ms}))
 	client.queue_free()
 	host.queue_free()
 	await process_frame

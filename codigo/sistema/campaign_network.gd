@@ -102,6 +102,10 @@ const INPUT_RATE := 60
 const QUALITY_SAMPLE_MS := 500
 const SNAPSHOT_SLOW_MS := 250
 const SNAPSHOT_POOR_MS := 500
+# Application payload targets, not estimates of physical link capacity.
+const SNAPSHOT_BYTE_TARGETS := [131072, 49152, 24576]
+const SNAPSHOT_CAMPAIGN_MS := 150
+const SNAPSHOT_BYTE_MAX_MS := 1500
 const SNAPSHOT_STALL_MS := 1500
 const QUALITY_RECOVERY_SAMPLES := 3
 const RECONNECT_DELAYS_MS := [500, 1000, 2000, 4000]
@@ -169,6 +173,7 @@ var _snapshot_pose_refresh: Dictionary = {}
 var _snapshot_exact_inflight: Dictionary = {}
 var _snapshot_sent_at: Dictionary = {}
 var _snapshot_next_send: Dictionary = {}
+var _snapshot_bandwidth: Dictionary = {}
 var _quality: Dictionary = {}
 var _quality_next_sample := 0
 var _input_sequence := 0
@@ -472,6 +477,7 @@ func _disconnected(id: int) -> void:
 	_snapshot_pose_refresh.erase(id)
 	_snapshot_exact_inflight.erase(id)
 	_snapshot_next_send.erase(id)
+	_snapshot_bandwidth.erase(id)
 	_quality.erase(id)
 	_input_received.erase(id)
 	_input_pending.erase(id)
@@ -680,6 +686,7 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 			stats.compressed += 1
 		stats.equivalent_full_bytes += full_bytes
 		_snapshot_wire_stats[peer_id] = stats
+		_record_snapshot_bandwidth(peer_id, wire.size(), now)
 	if source == _api:
 		var cost := Time.get_ticks_usec() - started
 		_host_snapshot_usec += cost
@@ -1935,12 +1942,51 @@ func _record_quality(id: int, rtt: float, variation: float, loss: float, loss_re
 	record.merge({"rtt_ms": rtt, "rtt_variation_ms": variation, "reliable_loss_percent": loss if loss_ready else null,
 		"tier": target, "status": ["good", "degraded", "poor"][target], "recovery_samples": recovery}, true)
 	_quality[id] = record
+	# Reprice the last successful publication when the link tier changes.
+	# A pending repair has no deadline and must remain immediately eligible.
+	if target != previous and _snapshot_bandwidth.has(id) and _snapshot_next_send.has(id):
+		_refresh_snapshot_bandwidth(id)
 
-func _snapshot_interval(id: int) -> int:
+func _snapshot_quality_interval(id: int) -> int:
 	match int(_quality.get(id, {}).get("tier", 0)):
 		2: return SNAPSHOT_POOR_MS
 		1: return SNAPSHOT_SLOW_MS
-	return 0 # Healthy peers retain the campaign's existing 150 ms cadence.
+	return 0
+
+func _snapshot_target_bytes(id: int) -> int:
+	return SNAPSHOT_BYTE_TARGETS[clampi(int(_quality.get(id, {}).get("tier", 0)), 0, 2)]
+
+func _snapshot_byte_interval(id: int, wire_bytes: int) -> int:
+	var required := ceili(float(wire_bytes) * 1000.0 / float(_snapshot_target_bytes(id)))
+	# The campaign already publishes at 150 ms. Avoid delaying ordinary
+	# small updates on healthy links; cap large-packet pauses for freshness.
+	return 0 if required <= SNAPSHOT_CAMPAIGN_MS else mini(required, SNAPSHOT_BYTE_MAX_MS)
+
+func _snapshot_interval(id: int) -> int:
+	return maxi(_snapshot_quality_interval(id), _snapshot_byte_interval(id, int(_snapshot_bandwidth.get(id, {}).get("last_wire_bytes", 0))))
+
+func _record_snapshot_bandwidth(id: int, wire_bytes: int, sent_at: int) -> void:
+	if wire_bytes <= 0 or wire_bytes > MAX_SNAPSHOT_PACKET_BYTES:
+		return
+	var stats: Dictionary = _snapshot_bandwidth.get(id, {"packets": 0, "bytes": 0})
+	stats.packets += 1
+	stats.bytes += wire_bytes
+	stats.last_wire_bytes = wire_bytes
+	stats.sent_at = sent_at
+	_snapshot_bandwidth[id] = stats
+	_refresh_snapshot_bandwidth(id)
+
+func _refresh_snapshot_bandwidth(id: int) -> void:
+	var stats: Dictionary = _snapshot_bandwidth[id]
+	stats.target_bytes_per_second = _snapshot_target_bytes(id)
+	stats.byte_interval_ms = _snapshot_byte_interval(id, stats.last_wire_bytes)
+	stats.interval_ms = _snapshot_interval(id)
+	_snapshot_next_send[id] = int(stats.sent_at) + int(stats.interval_ms)
+
+func get_snapshot_bandwidth(id: int) -> Dictionary:
+	if id == 1 or not peers.has(id):
+		return {}
+	return _snapshot_bandwidth.get(id, {}).duplicate(true)
 
 func broadcast_snapshot(state: Dictionary) -> Error:
 	if not active or not is_host or _closing:
@@ -2237,6 +2283,7 @@ func _teardown() -> void:
 	_snapshot_exact_inflight.clear()
 	_snapshot_sent_at.clear()
 	_snapshot_next_send.clear()
+	_snapshot_bandwidth.clear()
 	_quality.clear()
 	_quality_next_sample = 0
 	_input_sequence = 0
