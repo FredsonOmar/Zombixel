@@ -451,11 +451,13 @@ func _can_target(candidate, max_distance: float = 1.45, facing: bool = true) -> 
 func _can_counter(candidate) -> bool:
 	return is_instance_valid(candidate) and candidate in world.enemies and _can_target(candidate)
 
-func _target(max_distance: float = 1.45, facing: bool = true):
+func _target(max_distance: float = 1.45, facing: bool = true, context_only: bool = false):
 	var selected: CharacterBody3D = null
 	var best_score: float = INF
 	for candidate in world.enemies:
 		if not _can_target(candidate, max_distance, facing):
+			continue
+		if context_only and (candidate.infected_type == "special" or (candidate.knockdown_time <= 0.0 and not _can_stealth(candidate))):
 			continue
 		var offset: Vector3 = candidate.global_position - world.player.global_position
 		var flat := Vector3(offset.x, 0.0, offset.z)
@@ -665,8 +667,9 @@ func contextual() -> void:
 		return
 	if mode != "idle" or swing_remaining > 0.0 or melee_cooldown > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
 		return
-	var target = _target()
-	if not is_instance_valid(target) or target.infected_type == "special":
+	# Context input searches eligible executions; ordinary attacks retain aim priority.
+	var target = _target(1.45, true, true)
+	if not is_instance_valid(target):
 		return
 	if target.knockdown_time > 0.0:
 		_begin_execution(target, "finish")
@@ -955,8 +958,8 @@ func prompt() -> String:
 	if heavy_recovery:
 		return (feedback_text + " • " if feedback_remaining > 0.0 else "") + "Recuperando golpe pesado"
 	if is_instance_valid(world) and is_instance_valid(world.player) and world.authoritative:
-		var target = _target()
-		if is_instance_valid(target) and target.infected_type != "special":
+		var target = _target(1.45, true, true)
+		if is_instance_valid(target):
 			var downed: bool = target.knockdown_time > 0.0
 			if downed or _can_stealth(target):
 				var prefix: String = feedback_text + " • " if feedback_remaining > 0.0 else ""
@@ -969,7 +972,10 @@ func prompt() -> String:
 					return prefix + action + " indisponível • recuperando golpe"
 				if world.session.stamina < world.session.effort_cost("execution"):
 					return prefix + action + " indisponível • sem vigor"
-				return prefix + ("[Espaço/E] Finalizar infectado caído" if downed else "[E] Executar furtivamente")
+				# Space only finishes if the normal aim selection is also this target.
+				if downed:
+					return prefix + ("[Espaço/E] Finalizar infectado caído" if _target() == target else "[E] Finalizar infectado caído")
+				return prefix + "[E] Executar furtivamente"
 	if feedback_remaining > 0.0:
 		return feedback_text
 	var controls: String = "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"

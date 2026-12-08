@@ -2262,3 +2262,61 @@ func fractional_wear_checks() -> void:
 	game.combat.tick(0.6)
 	check(game.session.has_weapon("melee") and is_equal_approx(game.session.weapon_durability("melee"), 0.001), "genuine positive durability survives fractional wear")
 	game.combat.reset()
+	crowd_context_checks()
+
+func crowd_context_checks() -> void:
+	for old in game.enemies:
+		if is_instance_valid(old):
+			old.position = Vector3(20, 0, 0)
+	game.enemies.clear()
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.network_input = {"crouch": false}
+	var standing = enemy(Vector3(0.7, 0, 0))
+	var downed = enemy(Vector3(1.1, 0, 0.35))
+	downed.knockdown_time = 3.5
+	check(game.combat._target() == standing, "crowd retains ordinary aimed target")
+	check(game.combat.prompt().contains("[E] Finalizar") and not game.combat.prompt().contains("[Espaço/E]"), "crowd advertises contextual finish without misleading space shortcut")
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(standing.health == standing.max_health - 25 and downed.health == downed.max_health and game.combat.mode == "idle", "space still strikes aimed standing infected")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	standing.position = Vector3(0.7, 0, 0)
+	standing.knockdown_time = 0.0
+	game.combat.contextual()
+	check(game.combat.mode == "finish" and game.combat.action_target == downed, "context input selects eligible downed enemy despite standing neighbor")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	standing.position = Vector3(20, 0, 0)
+	check(game.combat.prompt().contains("[Espaço/E] Finalizar"), "both shortcuts return when aimed target is downed")
+	var special = enemy(Vector3(0.65, 0, 0), "special")
+	special.knockdown_time = 0.3
+	game.combat.contextual()
+	check(game.combat.mode == "finish" and game.combat.action_target == downed, "special cannot mask an eligible contextual target")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	downed.position = Vector3(1.46, 0, 0)
+	game.combat.contextual()
+	check(game.combat.mode == "idle" and not game.combat.prompt().contains("Finalizar"), "context selection does not extend reach")
+	downed.position = Vector3(-0.8, 0, 0)
+	game.combat.contextual()
+	check(game.combat.mode == "idle" and not game.combat.prompt().contains("Finalizar"), "context selection rejects targets behind player")
+	downed.position = Vector3(1.1, 0, 0.35)
+	downed.knockdown_time = 0.0
+	downed.aim_direction = Vector3.RIGHT
+	downed.alert_state = "idle"
+	standing.position = Vector3(0.7, 0, 0)
+	standing.alert_state = "chase"
+	game.player.network_input = {"crouch": true}
+	check(game.combat.prompt().contains("[E] Executar furtivamente"), "alerted and special neighbors do not mask eligible stealth target")
+	game.combat.contextual()
+	check(game.combat.mode == "stealth" and game.combat.action_target == downed, "stealth context follows eligible target in crowd")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	downed.alert_state = "confirm"
+	game.combat.contextual()
+	check(game.combat.mode == "idle" and not game.combat.prompt().contains("[E] Executar furtivamente"), "no stealth action when every nearby target is ineligible")
+	game.player.network_input = {}
+	game.combat.reset()
