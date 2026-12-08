@@ -116,7 +116,7 @@ static func build(parent: Node3D, materials: Dictionary, include_interior: bool 
 	home.set_meta("garage_footprint", Rect2(8, 2, 7, 7))
 	home.set_meta("main_door_clearance", AABB(Vector3(4.38, 0.3, 1.78), Vector3(1.24, 2.35, 0.44)))
 	if include_interior:
-		load("res://codigo/mundo/residencial/residential_house_interior.gd").build(home)
+		load("res://codigo/mundo/residencial/residential_house_interior.gd").build(home, materials)
 		load("res://codigo/mundo/residencial/residential_interior_furniture.gd").build(home)
 	return home
 

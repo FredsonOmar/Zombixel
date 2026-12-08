@@ -20,7 +20,7 @@ static func material(color: String, roughness: float = 0.86, metal: float = 0.0)
 static func group(parent: Node3D, label: String) -> Node3D:
 	var result := Node3D.new()
 	result.name = label
-	parent.add_child(result)
+	parent.add_child(result, label in ["FloorFinish", "LightSwitch", "WallOutlet"])
 	return result
 
 static func box(parent: Node3D, label: String, size: Vector3, center: Vector3, surface: Material, solid: bool = true) -> MeshInstance3D:
@@ -31,7 +31,7 @@ static func box(parent: Node3D, label: String, size: Vector3, center: Vector3, s
 	visual.name = label
 	visual.mesh = mesh
 	visual.position = center
-	parent.add_child(visual)
+	parent.add_child(visual, label in ["Skirting", "SkirtingCap", "DoorCasing", "DoorCasingHead", "FinishThreshold"])
 	if solid:
 		var body := StaticBody3D.new()
 		body.name = "SolidSurface"
@@ -55,7 +55,7 @@ static func build_upper_slab(shell: Node3D, surface: Material) -> Node3D:
 	slab.set_meta("stair_opening_local", STAIR_RECT)
 	return slab
 
-static func build(house: Node3D) -> Node3D:
+static func build(house: Node3D, palette: Dictionary = {}) -> Node3D:
 	var existing: Node3D = house.get_node_or_null("Interior")
 	if existing != null:
 		return existing
@@ -69,15 +69,27 @@ static func build(house: Node3D) -> Node3D:
 	var wood: StandardMaterial3D = material("a68762", 0.71)
 	var stone: StandardMaterial3D = material("bdb9a5")
 	var metal: StandardMaterial3D = material("5f6c69", 0.45, 0.65)
+	# Reuse the residential scans for subtle surface relief, without repeating
+	# the exterior plank joints in the already modelled interior boards.
+	apply_microfinish(walls, palette.get("siding"), 0.13)
+	apply_microfinish(wood, palette.get("wood"), 0.24)
+	apply_microfinish(stone, palette.get("foundation"), 0.12)
+	var bath_tile: StandardMaterial3D = material("aebcba", 0.54)
+	var laundry_tile: StandardMaterial3D = material("b5b0a4", 0.72)
+	apply_microfinish(bath_tile, palette.get("foundation"), 0.08)
+	apply_microfinish(laundry_tile, palette.get("foundation"), 0.12)
 	# Room floor finish is separate from structural support/collision.
 	floor_finish(ground, GROUND_Y, Rect2(0.24, 0.24, 5.30, 4.0), stone, true)
 	floor_finish(ground, GROUND_Y, Rect2(5.66, 0.24, 5.08, 4.0), wood)
 	floor_finish(ground, GROUND_Y, Rect2(0.24, 4.36, 4.10, 6.38), wood)
 	floor_finish(ground, GROUND_Y, Rect2(4.46, 4.36, 3.48, 6.38), wood)
-	floor_finish(ground, GROUND_Y, Rect2(8.06, 4.36, 2.68, 3.0), stone, true)
-	floor_finish(ground, GROUND_Y, Rect2(8.06, 7.46, 2.68, 3.28), stone, true)
+	floor_finish(ground, GROUND_Y, Rect2(8.06, 4.36, 2.68, 3.0), bath_tile, true)
+	floor_finish(ground, GROUND_Y, Rect2(8.06, 7.46, 2.68, 3.28), laundry_tile, true)
 	floor_finish(garage, 0.25, Rect2(6.25, 11.25, 6.50, 6.50), material("aaa99b"), true)
-	floor_finish(upper, UPPER_Y, Rect2(0.24, 0.24, 10.50, 10.50), wood, false, true)
+	var upper_bath := Rect2(8.06, 4.36, 2.68, 3.0)
+	for area: Rect2 in cut_rect(Rect2(0.24, 0.24, 10.50, 10.50), upper_bath):
+		floor_finish(upper, UPPER_Y, area, wood, false, true)
+	floor_finish(upper, UPPER_Y, upper_bath, bath_tile, true)
 	# Inner plaster skins meet original shell surfaces, keeping every original
 	# window/door aperture. No artificial new exterior opening except workshop.
 	liner(ground, GROUND_Y, walls)
@@ -105,11 +117,14 @@ static func build(house: Node3D) -> Node3D:
 	partition(upper_walls, at(6.1, UPPER_Y, 4.3), Vector3.RIGHT, 4.68, [], walls, trim)
 	partition(upper_walls, at(8, UPPER_Y, 4.3), Vector3.BACK, 6.48, [Vector2(1.9,2.8),Vector2(5.5,6.4)], walls, trim)
 	partition(upper_walls, at(8, UPPER_Y, 7.4), Vector3.RIGHT, 2.78, [], walls, trim)
+	# Authored electrical fittings stay on solid wall faces, not on apertures.
+	# These are visible fittings only; electrical gameplay belongs to a later system.
+	electrical_fittings(ground, upper, garage)
 	# Match the plan's outward leaves into rooms; never cross corridor widths.
 	for row: Array in [[ground,GROUND_Y,5.6,1.7,1.0], [ground,GROUND_Y,8.0,6.2,1.0], [ground,GROUND_Y,8.0,8.0,1.0], [upper,UPPER_Y,4.4,2.4,-1.0], [upper,UPPER_Y,6.1,2.4,1.0], [upper,UPPER_Y,4.4,4.6,-1.0], [upper,UPPER_Y,8.0,6.2,1.0], [upper,UPPER_Y,8.0,9.8,1.0]]:
 		open_door(row[0], at(float(row[2]), float(row[1]), float(row[3])), float(row[4]), trim, metal)
 	# Door at the real shared boundary, opening into the garage.
-	frame(garage, at(7.05, 0.30, 11), Vector3.RIGHT, 0.90, trim)
+	frame(garage, at(7.05, 0.30, 11), Vector3.RIGHT, 0.90, trim, false)
 	build_door(garage, at(7.05, 0.30, 11), 0.0, -PI * 0.5, trim, metal)
 	# The two floor levels differ by 5cm in the accepted shell.
 	box(garage, "SharedThreshold", Vector3(0.90,0.05,0.35), at(7.5,0.275,11.04), stone)
@@ -135,8 +150,72 @@ static func build(house: Node3D) -> Node3D:
 	interior.set_meta("stair_collision", "Convex inclined support under authored treads; capsule traversal tested separately")
 	return interior
 
+static func electrical_fittings(ground: Node3D, upper: Node3D, garage: Node3D) -> void:
+	var ivory: StandardMaterial3D = material("dfdace", 0.57)
+	var inset: StandardMaterial3D = material("ada99e", 0.72)
+	var dark: StandardMaterial3D = material("494b47", 0.85)
+	var ground_fittings: Node3D = group(ground, "ElectricalFittings")
+	var upper_fittings: Node3D = group(upper, "ElectricalFittings")
+	var garage_fittings: Node3D = group(garage, "ElectricalFittings")
+	for row: Array in [
+		[ground_fittings, at(2.55, GROUND_Y+1.10,4.36), Vector3.BACK],
+		[ground_fittings, at(5.53, GROUND_Y+1.10,4.36), Vector3.BACK],
+		[ground_fittings, at(7.94, GROUND_Y+1.10,5.94), Vector3.LEFT],
+		[ground_fittings, at(7.94, GROUND_Y+1.10,7.76), Vector3.LEFT],
+		[upper_fittings, at(4.46, UPPER_Y+1.10,3.56), Vector3.RIGHT],
+		[upper_fittings, at(6.04, UPPER_Y+1.10,3.56), Vector3.LEFT],
+		[upper_fittings, at(4.46, UPPER_Y+1.10,4.42), Vector3.RIGHT],
+		[upper_fittings, at(7.94, UPPER_Y+1.10,5.94), Vector3.LEFT],
+		[upper_fittings, at(7.94, UPPER_Y+1.10,9.57), Vector3.LEFT],
+		[garage_fittings, at(6.25,0.25+1.10,12.30), Vector3.RIGHT],
+	]:
+		wall_fitting(row[0], row[1], row[2], true, ivory, inset, dark)
+	for row: Array in [
+		[ground_fittings, at(3.20,GROUND_Y+0.32,4.36),Vector3.BACK],
+		[ground_fittings, at(5.66,GROUND_Y+0.32,3.46),Vector3.RIGHT],
+		[ground_fittings, at(8.06,GROUND_Y+0.32,9.05),Vector3.RIGHT],
+		[upper_fittings, at(4.34,UPPER_Y+0.32,3.72),Vector3.LEFT],
+		[upper_fittings, at(6.16,UPPER_Y+0.32,3.73),Vector3.RIGHT],
+		[upper_fittings, at(4.34,UPPER_Y+0.32,9.30),Vector3.LEFT],
+		[garage_fittings, at(12.75,0.25+1.10,13.0),Vector3.LEFT],
+	]:
+		wall_fitting(row[0], row[1], row[2], false, ivory, inset, dark)
+
+static func wall_fitting(parent: Node3D, origin: Vector3, normal: Vector3, switch: bool, surface: Material, inset: Material, dark: Material) -> void:
+	var fixture: Node3D = group(parent, "LightSwitch" if switch else "WallOutlet")
+	fixture.position = origin
+	fixture.basis = Basis(Vector3.UP, atan2(normal.x, normal.z))
+	box(fixture, "Backplate", Vector3(0.080,0.115,0.009), Vector3(0,0,0.0045), surface, false)
+	if switch:
+		box(fixture, "Rocker", Vector3(0.044,0.061,0.009), Vector3(0,0,0.013), inset, false)
+	else:
+		box(fixture, "SocketInset", Vector3(0.055,0.050,0.004), Vector3(0,0,0.010), inset, false)
+		for x: float in [-0.014,0.014]:
+			box(fixture, "SocketContact", Vector3(0.007,0.017,0.001), Vector3(x,0.006,0.0125), dark, false)
+		box(fixture, "SocketGround", Vector3(0.007,0.007,0.001), Vector3(0,-0.012,0.0125), dark, false)
+
+static func apply_microfinish(target: StandardMaterial3D, source: Material, relief: float) -> void:
+	if source is StandardMaterial3D and source.normal_texture != null:
+		target.normal_enabled = true
+		target.normal_texture = source.normal_texture
+		target.normal_scale = relief
+		target.uv1_triplanar = true
+		target.uv1_world_triplanar = true
+		target.uv1_scale = Vector3.ONE * 1.8
+		target.roughness_texture = source.roughness_texture
+		target.roughness_texture_channel = source.roughness_texture_channel
+
 static func floor_finish(parent: Node3D, y: float, area: Rect2, surface: Material, tiles: bool = false, clip_stair: bool = false) -> void:
 	var floors: Node3D = group(parent, "FloorFinish")
+	floors.set_meta("area", area)
+	floors.set_meta("tiles", tiles)
+	var finishes: Array[Material] = [surface]
+	if surface is StandardMaterial3D:
+		for shade: float in [0.94, 0.97, 1.03, 1.06]:
+			var variant: StandardMaterial3D = surface.duplicate()
+			variant.albedo_color = surface.albedo_color * Color(shade, shade, shade, 1)
+			variant.roughness = clampf(surface.roughness + (1.0 - shade) * 0.6, 0.0, 1.0)
+			finishes.append(variant)
 	var step_x: float = 0.58 if tiles else 0.18
 	var step_z: float = 0.58 if tiles else 2.1
 	var x: float = area.position.x
@@ -153,7 +232,8 @@ static func floor_finish(parent: Node3D, y: float, area: Rect2, surface: Materia
 				pieces = cut_rect(rect, STAIR_RECT)
 			for piece in pieces:
 				if piece.size.x>0.006 and piece.size.y>0.006:
-					box(floors,"FloorBoard",Vector3(piece.size.x-0.004,0.012,piece.size.y-0.004),at(piece.get_center().x,y+0.007,piece.get_center().y),surface,false)
+					var index: int = posmod(roundi(piece.position.x * 100) * 37 + roundi(piece.position.y * 100) * 19, finishes.size())
+					box(floors,"FloorBoard",Vector3(piece.size.x-0.004,0.012,piece.size.y-0.004),at(piece.get_center().x,y+0.007,piece.get_center().y),finishes[index],false)
 			z=end_z
 			first=false
 		x=minf(x+step_x,area.end.x)
@@ -187,16 +267,33 @@ static func partition(parent: Node3D, start: Vector3, axis: Vector3, length: flo
 		var size := Vector3(b-a,h,0.12) if absf(axis.x)>0.5 else Vector3(0.12,h,b-a)
 		box(parent,"Partition",size,start+axis*(a+b)*0.5+Vector3.UP*(bottom+h*0.5),surface)
 		if not in_door:
-			var base_size := Vector3(b-a,0.09,0.145) if absf(axis.x)>0.5 else Vector3(0.145,0.09,b-a)
-			box(parent,"Skirting",base_size,start+axis*(a+b)*0.5+Vector3.UP*0.065,trim,false)
-	for opening in doors:frame(parent,start+axis*opening.x,axis,opening.y-opening.x,trim)
+			skirting(parent, start + axis * (a+b)*0.5, axis, b-a, 0.12, trim)
+	for opening in doors:
+		frame(parent,start+axis*opening.x,axis,opening.y-opening.x,trim)
 
-static func frame(parent: Node3D, origin: Vector3, axis: Vector3, width: float, surface: Material) -> void:
+static func skirting(parent: Node3D, center: Vector3, axis: Vector3, length: float, depth: float, surface: Material) -> void:
+	var base_size := Vector3(length,0.09,depth+0.025) if absf(axis.x)>0.5 else Vector3(depth+0.025,0.09,length)
+	var cap_size := Vector3(length,0.018,depth+0.035) if absf(axis.x)>0.5 else Vector3(depth+0.035,0.018,length)
+	box(parent,"Skirting",base_size,center+Vector3.UP*0.058,surface,false)
+	box(parent,"SkirtingCap",cap_size,center+Vector3.UP*0.112,surface,false)
+
+static func frame(parent: Node3D, origin: Vector3, axis: Vector3, width: float, surface: Material, add_threshold: bool = true) -> void:
 	for side: float in [-0.035,width+0.035]:
 		var size := Vector3(0.06,2.18,0.16) if absf(axis.x)>0.5 else Vector3(0.16,2.18,0.06)
 		box(parent,"DoorJamb",size,origin+axis*side+Vector3.UP*1.10,surface,false)
 	var size := Vector3(width+0.13,0.07,0.16) if absf(axis.x)>0.5 else Vector3(0.16,0.07,width+0.13)
 	box(parent,"DoorHeader",size,origin+axis*width*0.5+Vector3.UP*2.17,surface,false)
+	var normal: Vector3 = axis.cross(Vector3.UP)
+	# Casing overlaps the wall face, never the clear opening.
+	for face: float in [-1.0, 1.0]:
+		for edge: float in [-0.045,width+0.045]:
+			var casing := Vector3(0.085,2.20,0.025) if absf(axis.x)>0.5 else Vector3(0.025,2.20,0.085)
+			box(parent,"DoorCasing",casing,origin+axis*edge+normal*face*0.082+Vector3.UP*1.10,surface,false)
+		var lintel := Vector3(width+0.175,0.085,0.025) if absf(axis.x)>0.5 else Vector3(0.025,0.085,width+0.175)
+		box(parent,"DoorCasingHead",lintel,origin+axis*width*0.5+normal*face*0.082+Vector3.UP*2.20,surface,false)
+	if add_threshold:
+		var threshold := Vector3(width,0.008,0.15) if absf(axis.x)>0.5 else Vector3(0.15,0.008,width)
+		box(parent,"FinishThreshold",threshold,origin+axis*width*0.5+Vector3.UP*0.012,surface,false)
 
 static func open_door(parent: Node3D, origin: Vector3, direction: float, surface: Material, metal: Material) -> void:
 	build_door(parent, origin, -PI * 0.5, 0.0 if direction > 0.0 else -PI, surface, metal)
@@ -248,6 +345,7 @@ static func liner(parent: Node3D, floor_y: float, surface: Material, upper: bool
 
 static func panel_wall(parent: Node3D, origin: Vector3, axis: Vector3, length: float, holes: Array[Rect2], surface: Material, offset: float) -> void:
 	var window_trim: StandardMaterial3D = material("ded9ca",0.70)
+	var base_trim: StandardMaterial3D = material("c2ad88",0.79)
 	for hole: Rect2 in holes:
 		if hole.position.y<=0.001:
 			continue
@@ -279,6 +377,8 @@ static func panel_wall(parent: Node3D, origin: Vector3, axis: Vector3, length: f
 				intervals=keep
 		for interval in intervals:
 			if interval.y-interval.x<0.001:continue
+			if interval.x <= 0.016 and interval.y > 0.13:
+				skirting(parent, origin+axis*(a+b)*0.5, axis, b-a, 0.025, base_trim)
 			var size := Vector3(b-a,interval.y-interval.x,0.025) if absf(axis.x)>0.5 else Vector3(0.025,interval.y-interval.x,b-a)
 			box(parent,"InnerPlaster",size,origin+axis*(a+b)*0.5+Vector3.UP*(interval.x+interval.y)*0.5,surface,false)
 

@@ -41,6 +41,47 @@ func run() -> void:
 	await physics_frame
 	var space: PhysicsDirectSpaceState3D = root.world_3d.direct_space_state
 	check(interior.get_node_or_null("GroundFloor") != null and interior.get_node_or_null("UpperFloor") != null and interior.get_node_or_null("Stairs") != null, "ground floor upper floor and connected U stair are authored")
+	# Finish geometry must remain decorative and respect existing collision apertures.
+	var switches: Array[Node] = interior.find_children("LightSwitch*", "Node3D", true, false)
+	var outlets: Array[Node] = interior.find_children("WallOutlet*", "Node3D", true, false)
+	check(switches.size() == 10 and outlets.size() == 7, "authored switches and outlets are distributed across floors")
+	for fixture in switches + outlets:
+		var normal: Vector3 = fixture.global_basis.z
+		var center: Vector3 = fixture.global_position
+		check(not ray(space, center + normal * 0.04, center - normal * 0.16).is_empty(), "electrical fitting is backed by a solid wall: %s" % fixture.get_path())
+		check(fixture.find_children("*", "CollisionShape3D", true, false).is_empty(), "electrical fitting does not obstruct navigation: %s" % fixture.get_path())
+	var threshold_count: int = interior.find_children("FinishThreshold*", "MeshInstance3D", true, false).size()
+	check(threshold_count == 10, "all ten partition openings receive flush finish strips")
+	check(interior.find_children("DoorCasing*", "MeshInstance3D", true, false).size() == 66, "eleven framed openings have two-sided casing")
+	for floor_name: String in ["GroundFloor", "UpperFloor", "Garage"]:
+		var envelope: Node = interior.get_node(floor_name + "/Envelope")
+		check(not envelope.find_children("SkirtingCap*", "MeshInstance3D", true, false).is_empty(), "perimeter walls have profiled skirting: " + floor_name)
+	var upper_finishes: Array[Node] = interior.get_node("UpperFloor").find_children("FloorFinish*", "Node3D", false, false)
+	var bathroom_count: int = 0
+	var no_stair_overlap: bool = true
+	var floor_shades: Dictionary = {}
+	for finish_group in upper_finishes:
+		if finish_group.get_meta("tiles", false):
+			bathroom_count += 1
+			check(finish_group.get_meta("area") == Rect2(8.06, 4.36, 2.68, 3.0), "upper bathroom uses dedicated ceramic floor finish")
+		for board in finish_group.get_children():
+			var rect := Rect2(Vector2(board.position.x-2.0,board.position.z+9.0)-Vector2(board.mesh.size.x,board.mesh.size.z)*0.5,Vector2(board.mesh.size.x,board.mesh.size.z))
+			no_stair_overlap = no_stair_overlap and not rect.intersects(Rect2(4.35,5.55,2.70,4.85))
+			floor_shades[board.mesh.material.albedo_color] = true
+			no_stair_overlap = no_stair_overlap and board.get_child_count() == 0
+	check(bathroom_count == 1 and no_stair_overlap, "decorative floor remains outside stair opening with no collision")
+	check(floor_shades.size() >= 6, "upper floors have restrained deterministic material variation")
+	var textured_boards: bool = true
+	for finish_group in upper_finishes:
+		for board in finish_group.get_children():
+			var finish_material: StandardMaterial3D = board.mesh.material
+			textured_boards = textured_boards and finish_material.normal_enabled and finish_material.normal_texture != null and finish_material.roughness_texture != null
+	check(textured_boards, "interior boards and tiles reuse the real scan normal and roughness maps")
+	var decorative_only: bool = true
+	for pattern: String in ["DoorCasing*", "FinishThreshold*", "SkirtingCap*"]:
+		for detail in interior.find_children(pattern, "MeshInstance3D", true, false):
+			decorative_only = decorative_only and detail.get_child_count() == 0
+	check(decorative_only, "added casings thresholds and skirting caps do not create invisible collision")
 	check(interior.get_node_or_null("Ceilings/UpperCeiling") != null and interior.get_node_or_null("Ceilings/GarageCeiling") != null and interior.get_node_or_null("Garage/Envelope") != null, "occupied rooms and workshop include actual ceilings and internal wall finish")
 	check(house.get_node_or_null("Furniture/GroundFloor/Kitchen") != null and house.get_node_or_null("Furniture/GroundFloor/LivingRoom") != null and house.get_node_or_null("Furniture/Garage/Workbench") != null, "kitchen living room and relocated workshop bench are populated")
 	check(house.get_node_or_null("Furniture/UpperFloor/BedroomMain") != null and house.get_node_or_null("Furniture/UpperFloor/Bedroom2") != null and house.get_node_or_null("Furniture/UpperFloor/Bedroom3") != null, "all three approved bedrooms have actual furniture")
