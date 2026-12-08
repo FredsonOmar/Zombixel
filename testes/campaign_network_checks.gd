@@ -88,6 +88,7 @@ func run() -> void:
 	await compact_integer_checks()
 	await slot_run_checks()
 	await differential_vector_checks()
+	await wire_selection_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -1371,6 +1372,85 @@ func differential_vector_checks() -> void:
 	var new_wire: PackedByteArray = host._pack_snapshot_bytes(new_raw)
 	check(new_raw.size() < old_raw.size(), "differential vectors reduce serialized bytes")
 	print("VECTOR_DIFF_BYTES ", JSON.stringify({"entities": 180, "v29_raw": old_raw.size(), "v30_raw": new_raw.size(), "v29_wire": old_wire.size(), "v30_wire": new_wire.size()}))
+	host.queue_free()
+	await process_frame
+
+func wire_selection_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_choose_snapshot_wire"):
+		check(false, "bounded final wire selection exists")
+		host.queue_free()
+		await process_frame
+		return
+	# A short delta below the compression threshold may be larger on the
+	# wire than a highly compressible complete state.
+	var state := {"revision": 2, "stable": "a".repeat(16000), "changed": "a".repeat(640)}
+	var full := var_to_bytes({"type": "snapshot", "sequence": 2, "data": state})
+	var delta := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": {"revision": 2, "changed": state.changed}, "removed": []})
+	var raw_wire: PackedByteArray = host._pack_snapshot_bytes(delta)
+	var full_wire: PackedByteArray = host._pack_snapshot_bytes(full)
+	check(delta.size() < full.size() and raw_wire.size() > full_wire.size() + 64, "fixture reverses raw and final wire size ranking")
+	host._host_frame_ms = 16.0
+	var selection: Dictionary = host._choose_snapshot_wire(full, delta, Time.get_ticks_usec())
+	check(not selection.delta and selection.wire == full_wire and host.get_snapshot_selection_stats().wins == 1, "wire comparison chooses larger raw full state when compressed envelope is smaller")
+	check(host.get_snapshot_selection_stats().bytes_saved == raw_wire.size() - full_wire.size(), "wire savings counter measures actual selected envelope")
+	print("WIRE_SELECTION_BYTES ", JSON.stringify({"v30_wire": raw_wire.size(), "v31_wire": selection.wire.size(), "full_raw": full.size(), "delta_raw": delta.size()}))
+	selection = host._choose_snapshot_wire(full, delta, Time.get_ticks_usec())
+	check(selection.delta and selection.wire == raw_wire and host.get_snapshot_selection_stats().comparisons == 1, "only one additional compression per process frame")
+	await process_frame
+	await process_frame
+	host._host_frame_ms = 40.0
+	selection = host._choose_snapshot_wire(full, delta, Time.get_ticks_usec())
+	check(selection.delta and host.get_snapshot_selection_stats().comparisons == 1, "slow frame skips optional compression")
+	host._host_frame_ms = 16.0
+	selection = host._choose_snapshot_wire(full, delta, Time.get_ticks_usec() - 10000)
+	check(selection.delta and host.get_snapshot_selection_stats().comparisons == 1, "elapsed build budget skips alternate compression")
+	var oversized := var_to_bytes({"type": "snapshot", "sequence": 2, "data": {"blob": "a".repeat(70000)}})
+	selection = host._choose_snapshot_wire(oversized, delta, Time.get_ticks_usec())
+	check(selection.delta and host.get_snapshot_selection_stats().comparisons == 1, "large alternate payload exceeds comparison budget")
+	var tiny := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": {}, "removed": []})
+	selection = host._choose_snapshot_wire(full, tiny, Time.get_ticks_usec())
+	check(selection.delta and selection.wire == tiny and host.get_snapshot_selection_stats().comparisons == 1, "small primary packet skips needless extra compression")
+	selection = host._choose_snapshot_wire(full, PackedByteArray(), Time.get_ticks_usec())
+	check(not selection.delta and selection.wire == full_wire and host.get_snapshot_selection_stats().comparisons == 1, "mandatory full snapshots bypass selection")
+	var detached: Dictionary = host.get_snapshot_selection_stats()
+	detached.wins = -1
+	check(host.get_snapshot_selection_stats().wins == 1, "selection telemetry is detached")
+	host._teardown()
+	check(host.get_snapshot_selection_stats().comparisons == 0 and not host._host_snapshot_compared, "teardown clears comparison budget and telemetry")
+	var client = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(client)
+	var port := 43000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "wire-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "wire-fixture") == OK, "wire selection fixture connects real ENet peers")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "wire selection fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var id: int = client._enet.get_unique_id()
+		var states: Array = []
+		client.snapshot_received.connect(func(value): states.append(value.duplicate(true)))
+		var initial := {"revision": 1, "stable": state.stable, "changed": ""}
+		host.send_snapshot(id, initial)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 1 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 1 and host._snapshot_baseline.get(id) == initial, "initial state establishes acknowledged base")
+		host._host_frame_ms = 16.0
+		host._host_snapshot_usec = 0
+		host._snapshot_next_send.erase(id)
+		host._host_snapshot_compared = false
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 2 or host._snapshot_inflight.has(id) or host._snapshot_pending.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 2 and states.back() == state and host._snapshot_baseline.get(id) == state and client._snapshot_received_state == state, "wire selection publishes exact state and confirms matching base over ENet")
+		var traffic: Dictionary = host.get_snapshot_traffic(id)
+		var selected_stats: Dictionary = host.get_snapshot_selection_stats()
+		check((selected_stats.wins == 1 and traffic.full == 2 and traffic.delta == 0) or (selected_stats.wins == 0 and traffic.full == 1 and traffic.delta == 1), "acknowledged packet type matches adaptive selection even under load")
+		print("WIRE_SELECTION_LIVE ", JSON.stringify({"full": traffic.full, "delta": traffic.delta, "selection": selected_stats}))
+	client.queue_free()
 	host.queue_free()
 	await process_frame
 

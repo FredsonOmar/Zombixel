@@ -76,6 +76,10 @@ const MAX_ENTITY_PATCH_RECORDS := 4096
 const FULL_SNAPSHOT_INTERVAL_MS := 5000
 const HOST_SNAPSHOT_FRAME_LIMIT := 2
 const HOST_SNAPSHOT_SOFT_USEC := 2500
+const SNAPSHOT_COMPARE_MAX_BYTES := 65536
+const SNAPSHOT_COMPARE_MIN_WIRE := 512
+const SNAPSHOT_COMPARE_SOFT_USEC := 1500
+const SNAPSHOT_COMPARE_MIN_SAVINGS := 64
 const HOST_SNAPSHOT_SLOW_FRAME_MS := 25.0
 const PRESENTATION_NEAR_RADIUS := 35.0
 const PRESENTATION_FAR_RADIUS := 80.0
@@ -131,6 +135,8 @@ var _host_snapshot_count := 0
 var _host_snapshot_usec := 0
 var _host_frame_ms := 16.667
 var _host_snapshot_peak := 0
+var _host_snapshot_compared := false
+var _snapshot_selection_stats := {"comparisons": 0, "skipped": 0, "wins": 0, "bytes_saved": 0, "extra_usec": 0, "alternate_raw_bytes": 0}
 var _snapshot_sequence := 0
 var _snapshot_received_sequence := 0
 var _snapshot_baseline: Dictionary = {}
@@ -566,6 +572,7 @@ func _refresh_host_snapshot_budget() -> void:
 		_host_snapshot_frame = frame
 		_host_snapshot_count = 0
 		_host_snapshot_usec = 0
+		_host_snapshot_compared = false
 
 func _host_snapshot_limit() -> int:
 	return 1 if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS else HOST_SNAPSHOT_FRAME_LIMIT
@@ -604,23 +611,28 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 	var full_bytes := raw.size()
 	var delivered := state
 	var held := 0
+	var delta_raw := PackedByteArray()
+	var projected := {"state": state, "held": 0}
 	var refresh: Dictionary = _snapshot_pose_refresh.get(peer_id, {}).duplicate()
 	var moving_due := now >= int(refresh.get("moving", 0))
 	var idle_due := now >= int(refresh.get("idle", 0))
 	if _snapshot_baseline.has(peer_id) and now - int(_snapshot_full_at.get(peer_id, 0)) < FULL_SNAPSHOT_INTERVAL_MS:
-		var projected := _project_infected_presentation(_snapshot_baseline[peer_id], state, moving_due, idle_due)
+		projected = _project_infected_presentation(_snapshot_baseline[peer_id], state, moving_due, idle_due)
 		var delta := _build_snapshot_delta(_snapshot_baseline[peer_id], projected.state)
 		var candidate := {"type": "snapshot_delta", "sequence": sequence, "base": _snapshot_baseline_sequence[peer_id], "changes": delta.changes, "removed": delta.removed}
 		if not delta.entities.is_empty():
 			candidate["entities"] = delta.entities
 		if _valid(candidate):
 			var encoded := var_to_bytes(candidate)
-			if encoded.size() < full_bytes:
-				packet = candidate
-				raw = encoded
-				delivered = projected.state
-				held = projected.held
-	var wire := _pack_snapshot_bytes(raw)
+			if encoded.size() <= MAX_SNAPSHOT_PACKET_BYTES:
+				delta_raw = encoded
+	var selection := _choose_snapshot_wire(raw, delta_raw, started)
+	var wire: PackedByteArray = selection.wire
+	if selection.delta:
+		packet = {"type": "snapshot_delta"}
+		raw = delta_raw
+		delivered = projected.state
+		held = projected.held
 	_snapshot_sent_state[peer_id] = delivered.duplicate(true)
 	if held > 0:
 		_snapshot_exact_inflight[peer_id] = state.duplicate(true)
@@ -705,6 +717,37 @@ func _project_infected_presentation(baseline: Dictionary, state: Dictionary, mov
 		return {"state": state, "held": 0}
 	projected.infected = infected
 	return {"state": projected, "held": held}
+
+# Prefer the smaller raw representation as before. A bounded optional
+# second compression compares the actual application wire envelopes.
+# Keyframes/repairs provide no delta candidate and stay full.
+func _choose_snapshot_wire(full_raw: PackedByteArray, delta_raw: PackedByteArray, started_usec: int) -> Dictionary:
+	var use_delta := not delta_raw.is_empty() and delta_raw.size() < full_raw.size()
+	var primary := delta_raw if use_delta else full_raw
+	var wire := _pack_snapshot_bytes(primary)
+	if delta_raw.is_empty():
+		return {"wire": wire, "delta": use_delta}
+	var alternate := full_raw if use_delta else delta_raw
+	_refresh_host_snapshot_budget()
+	var elapsed := maxi(0, Time.get_ticks_usec() - started_usec)
+	if _host_snapshot_compared or _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS or _host_snapshot_usec + elapsed >= SNAPSHOT_COMPARE_SOFT_USEC or wire.size() < SNAPSHOT_COMPARE_MIN_WIRE or alternate.size() < SNAPSHOT_COMPRESS_MIN_BYTES or alternate.size() > SNAPSHOT_COMPARE_MAX_BYTES:
+		_snapshot_selection_stats.skipped += 1
+		return {"wire": wire, "delta": use_delta}
+	_host_snapshot_compared = true
+	var started := Time.get_ticks_usec()
+	var alternate_wire := _pack_snapshot_bytes(alternate)
+	_snapshot_selection_stats.comparisons += 1
+	_snapshot_selection_stats.extra_usec += Time.get_ticks_usec() - started
+	_snapshot_selection_stats.alternate_raw_bytes += alternate.size()
+	var savings := wire.size() - alternate_wire.size()
+	if savings >= SNAPSHOT_COMPARE_MIN_SAVINGS and alternate_wire.size() <= wire.size() * 0.9:
+		_snapshot_selection_stats.wins += 1
+		_snapshot_selection_stats.bytes_saved += savings
+		return {"wire": alternate_wire, "delta": not use_delta}
+	return {"wire": wire, "delta": use_delta}
+
+func get_snapshot_selection_stats() -> Dictionary:
+	return _snapshot_selection_stats.duplicate()
 
 # Compress only large snapshots when the entire envelope actually saves bytes.
 # No quantization: Godot Variant types and exact values survive the round trip.
@@ -2048,6 +2091,8 @@ func _teardown() -> void:
 	_host_snapshot_count = 0
 	_host_snapshot_usec = 0
 	_host_snapshot_peak = 0
+	_host_snapshot_compared = false
+	_snapshot_selection_stats = {"comparisons": 0, "skipped": 0, "wins": 0, "bytes_saved": 0, "extra_usec": 0, "alternate_raw_bytes": 0}
 	_host_frame_ms = 16.667
 	_snapshot_sequence = 0
 	_snapshot_received_sequence = 0
