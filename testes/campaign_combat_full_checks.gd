@@ -1104,6 +1104,7 @@ func impact_fx_checks() -> void:
 	victim.position = Vector3.RIGHT
 	game.combat.push()
 	check(burst_visible(), "successful push creates contact feedback")
+	check(sound_is("push_contact"), "successful push selects dedicated contact cue")
 	game.combat.reset()
 	victim.queue_free()
 	game.enemies.clear()
@@ -1112,10 +1113,15 @@ func impact_fx_checks() -> void:
 	game.session.stamina = 100
 	game.combat.push()
 	check(not burst_visible(), "resisted push does not show a successful contact burst")
+	check(not sound_is("push_contact"), "resisted push has no false contact cue")
 	game.combat.reset()
 	special.queue_free()
 	game.enemies.clear()
 	await frames(2)
+	game.session.stamina = 100
+	game.combat.push()
+	check(sound_is("melee_miss") and not burst_visible(), "missed push plays air cue without contact burst")
+	game.combat.reset()
 	game.combat.magazine = 4
 	var wall := box(Vector3(1.5, 0.5, 0), Vector3(0.3, 1, 3))
 	await frames(2)
@@ -1557,12 +1563,18 @@ func defense_window_checks() -> void:
 	var second = enemy(Vector3(0, 0, 1.0))
 	game.combat.dodge()
 	check(game.combat.prompt().contains("Esquivando") and game.combat.dodge_direction == Vector3.LEFT, "dodge announces movement and keeps backward fallback")
+	check(not burst_visible() and not sound_is("dodge_perfect"), "dodge attempt alone has no success cue")
 	check(game.combat.receive_attack(first, 12) and game.combat.prompt().contains("prepare o contra-ataque"), "perfect dodge announces preparation before attack is available")
+	check(sound_is("dodge_perfect") and burst_visible() and game.combat.impact_fx.global_position.distance_to(Vector3.UP * 0.5) < 0.02, "perfect dodge confirms at survivor position")
+	game.combat._process(0.05)
+	var fx_remaining: float = game.combat.impact_fx_remaining
 	game.combat.tick(0.08)
 	var remaining: float = game.combat.counter_remaining
 	check(game.combat.receive_attack(second, 12) and game.combat.counter_target == first and is_equal_approx(game.combat.counter_remaining, remaining), "second avoided attacker cannot steal or extend counter window")
+	check(sound_is("dodge_perfect") and is_equal_approx(game.combat.impact_fx_remaining, fx_remaining), "crowd cannot replay or refresh perfect dodge cue")
 	game.combat.tick(0.1)
 	check(game.combat.receive_attack(second, 12) and game.combat.counter_target == first, "late dodge still avoids damage without changing counter owner")
+	check(sound_is("dodge_perfect") and not sound_is("dodge_evade"), "late avoided hit does not replace perfect cue")
 	game.combat.tick(0.13)
 	check(game.combat.prompt().contains("[Espaço] Contra-atacar"), "counter becomes available after dodge recovery")
 	game.player.aim_direction = Vector3.LEFT
@@ -1594,6 +1606,7 @@ func defense_window_checks() -> void:
 	game.session.skills = {}
 	game.combat.dodge()
 	check(game.combat.receive_attack(second, 12) and game.combat.counter_remaining == 0.0 and game.combat.prompt().contains("Ataque evitado"), "untrained dodge gives avoidance feedback without counter perk")
+	check(sound_is("dodge_evade") and burst_visible() and is_equal_approx(game.combat.impact_fx_size, 0.26), "ordinary dodge uses smaller distinct confirmation")
 	game.combat.reset()
 	game.authoritative = false
 	game.combat.dodge()
@@ -1616,10 +1629,12 @@ func execution_outcome_checks() -> void:
 	game.combat.contextual()
 	game.combat.tick(0.4)
 	check(victim.active and game.combat.mode == "stealth", "stealth remains pending before completion")
+	check(not sound_is("execution_finish") and not burst_visible(), "pending execution has no completion cue")
 	victim.position = Vector3(4, 0, 0)
 	game.combat.tick(0.1)
 	check(game.combat.mode == "idle" and victim.active and game.combat.action_target == null and game.combat.prompt().contains("interrompida"), "out of reach stealth cannot create phantom struggle")
 	check(game.session.weapon_durability("melee") == 100.0 and game.player.attack_time == 0.0, "cancelled execution clears pose without weapon wear")
+	check(not sound_is("execution_finish") and not burst_visible(), "cancelled execution has no false completion cue")
 	game.combat.reset()
 	game.session.stamina = 100.0
 	victim.position = Vector3(1, 0, 0)
@@ -1633,6 +1648,7 @@ func execution_outcome_checks() -> void:
 	victim.knock_down(3.5)
 	for _i in range(4): game.combat.contextual()
 	check(game.combat.mode == "idle" and game.player.attack_time == 0.0 and game.combat.struggle_presses == 0 and victim.knockdown_time >= 3.5 and game.combat.prompt().contains("Disputa vencida"), "winning struggle clears pose and preserves longer knockdown")
+	check(sound_is("push_contact") and burst_visible(), "winning struggle confirms knockdown contact")
 	game.combat.reset()
 	game.session.stamina = 100.0
 	victim.knockdown_time = 0.0
@@ -1650,6 +1666,7 @@ func execution_outcome_checks() -> void:
 	game.combat.interrupt()
 	game.combat.tick(3.1)
 	check(game.combat.mode == "idle" and game.combat.melee_cooldown == 1.5 and game.combat.prompt().contains("Disputa perdida"), "timeout retains recovery penalty and reports loss")
+	check(not sound_is("push_contact") and not burst_visible(), "lost struggle has no success cue")
 	game.combat.reset()
 	game.session.stamina = 100.0
 	victim.knock_down(3.5)
@@ -1657,6 +1674,7 @@ func execution_outcome_checks() -> void:
 	game.combat.tick(1.1)
 	check(not victim.active and game.combat.prompt().contains("Finalização") and game.combat.prompt().contains("Abate") and game.session.weapon_durability("melee") == 92.0 and game.last_noise_radius == 1.8, "confirmed finish reports kill with unchanged wear and noise")
 	check(game.combat.melee_weapon_id.is_empty() and game.combat.action_target == null and game.player.attack_time == 0.0, "completed execution releases action binding and pose")
+	check(sound_is("execution_finish") and burst_visible(), "confirmed finish plays contact sound")
 	game.combat.reset()
 	game.session.stamina = 100.0
 	victim = enemy(Vector3(1, 0, 0))
@@ -1664,6 +1682,7 @@ func execution_outcome_checks() -> void:
 	game.combat.contextual()
 	game.combat.tick(1.2)
 	check(not victim.active and game.combat.prompt().contains("Execução furtiva") and game.last_noise_radius == 1.8, "confirmed stealth reports distinct quiet kill")
+	check(sound_is("execution_finish") and burst_visible() and game.combat.impact_fx.material_override.albedo_color.g > game.combat.impact_fx.material_override.albedo_color.r, "stealth finish has distinct visual confirmation")
 	game.combat.reset()
 	integration_guard_checks()
 

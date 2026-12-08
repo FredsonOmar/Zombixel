@@ -21,6 +21,7 @@ var melee_pose_owned: bool = false
 var counter_target: CharacterBody3D
 var swing_target: CharacterBody3D
 var dodge_elapsed: float = 0.0
+var dodge_feedback_shown: bool = false
 var action_target: CharacterBody3D
 var action_remaining: float = 0.0
 var struggle_presses: int = 0
@@ -50,6 +51,10 @@ const SFX_RELOAD = preload("res://assets/weapons/sfx/reload_click.wav")
 const SFX_SHOT_FLESH = preload("res://assets/weapons/sfx/shot_impact_flesh.wav")
 const SFX_SHOT_SURFACE = preload("res://assets/weapons/sfx/shot_impact_surface.wav")
 const SFX_RELOAD_OPEN = preload("res://assets/weapons/sfx/reload_open.wav")
+const SFX_DODGE = preload("res://assets/weapons/sfx/dodge_evade.wav")
+const SFX_PERFECT = preload("res://assets/weapons/sfx/dodge_perfect.wav")
+const SFX_PUSH = preload("res://assets/weapons/sfx/push_contact.wav")
+const SFX_EXECUTION = preload("res://assets/weapons/sfx/execution_finish.wav")
 var combat_audio: AudioStreamPlayer3D
 var contact_audio: AudioStreamPlayer3D
 var handling_audio: AudioStreamPlayer3D
@@ -601,6 +606,9 @@ func contextual() -> void:
 			return
 		struggle_presses += 1
 		if struggle_presses >= 5:
+			var contact := _contact_point(action_target)
+			_play_sound(SFX_PUSH, contact)
+			_show_impact(contact, Color(0.8, 0.9, 1.0), 0.30, 0.14)
 			_down_at_least(action_target, 2.5)
 			_end_execution()
 			melee_cooldown = 0.5
@@ -675,7 +683,9 @@ func _tick_execution(delta: float) -> void:
 	var kind: String = mode
 	_end_execution()
 	if is_instance_valid(target) and target.active and target.infected_type != "special" and world.session.has_weapon("melee"):
-		_show_impact(_contact_point(target), Color(1.0, 0.85, 0.65), 0.42, 0.20)
+		var contact := _contact_point(target)
+		_play_sound(SFX_EXECUTION, contact)
+		_show_impact(contact, Color(0.65, 0.9, 0.75) if kind == "stealth" else Color(1.0, 0.85, 0.65), 0.42, 0.20)
 		_wear("melee", 8.0)
 		world.damage_enemy(target, target.health)
 		world.emit_noise(world.player.global_position, 1.8)
@@ -746,6 +756,7 @@ func dodge() -> void:
 	_release_firearm_pose()
 	_clear_feedback()
 	dodge_elapsed = 0.0
+	dodge_feedback_shown = false
 	dodge_remaining = 0.28
 	var moving: Vector3 = Vector3(world.player.velocity.x, 0.0, world.player.velocity.z)
 	dodge_direction = moving.normalized() if moving.length() > 0.1 else -world.player.aim_direction
@@ -762,10 +773,21 @@ func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
 		if counter_remaining <= 0.0:
 			counter_remaining = 0.85
 			counter_target = enemy
+			_confirm_dodge(true)
 			world._show_notice("Esquiva perfeita • [Espaço] Contra-atacar")
 	else:
+		_confirm_dodge(false)
 		_feedback("Esquiva • Ataque evitado")
 	return true
+
+func _confirm_dodge(perfect: bool) -> void:
+	# One cue per dodge, not one per incoming attack in a crowd.
+	if dodge_feedback_shown:
+		return
+	dodge_feedback_shown = true
+	var point: Vector3 = world.player.global_position + Vector3.UP * 0.5
+	_play_sound(SFX_PERFECT if perfect else SFX_DODGE, point)
+	_show_impact(point, Color(0.4, 0.95, 1.0) if perfect else Color(0.85, 0.9, 1.0), 0.44 if perfect else 0.26, 0.22 if perfect else 0.14)
 
 func push() -> void:
 	if not _available() or mode != "idle" or melee_cooldown > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0:
@@ -778,6 +800,7 @@ func push() -> void:
 	_emit_action_noise(4.0)
 	var target = _target(1.6)
 	if not is_instance_valid(target):
+		_play_sound(SFX_MISS, world.player.global_position + Vector3.UP * 0.4)
 		_feedback("Empurrão • Errou")
 		return
 	var successful: bool = target.infected_type != "special" or (target.attack_pending and target.attack_time > 0.24)
@@ -794,7 +817,9 @@ func push() -> void:
 	if target.infected_type != "special":
 		_feedback("Empurrão • Acerto")
 	if successful:
-		_show_impact(_contact_point(target), Color(0.8, 0.9, 1.0), 0.30, 0.14)
+		var contact := _contact_point(target)
+		_play_sound(SFX_PUSH, contact)
+		_show_impact(contact, Color(0.8, 0.9, 1.0), 0.30, 0.14)
 	_recoil(target, 0.32)
 
 func interrupt() -> void:
