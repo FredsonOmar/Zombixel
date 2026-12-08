@@ -1155,8 +1155,10 @@ func impact_fx_checks() -> void:
 	check(is_instance_valid(trail) and trail.visible and absf(trail.scale.z - 40.0) < 0.02 and not burst_visible(), "miss displays full resolved ray without false contact")
 	game.paused = true
 	game.combat._process(0.11)
-	check(is_instance_valid(trail) and not trail.visible and not game.combat.is_processing(), "miss trail expires even during pause")
+	check(is_instance_valid(trail) and not trail.visible, "miss trail expires even during pause")
 	game.paused = false
+	game.combat.tick(0.12)
+	check(not game.combat.is_processing(), "presentation processing stops after trail and recoil expire")
 	game.combat.shoot()
 	check(is_instance_valid(trail) and not trail.visible and game.combat.magazine == 3, "cooldown rejection cannot display another trail")
 	game.combat.tick(0.4)
@@ -1356,11 +1358,70 @@ func melee_pose_checks() -> void:
 	game.combat.attack_pressed()
 	check(sprite.is_playing() and game.combat.mode == "idle", "replica does not acquire melee pose")
 	game.authoritative = true
+	firearm_pose_checks()
 	aim_stability_checks()
+
+func firearm_pose_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.combat.reset()
+	game.player.aim_at(Vector3.RIGHT)
+	var sprite: AnimatedSprite3D = game.player.sprite
+	var original: Vector3 = sprite.position
+	var body: Vector3 = game.player.position
+	game.combat.magazine = 4
+	game.combat.shoot()
+	check(is_equal_approx(sprite.position.x, original.x - 0.085) and game.player.position == body and game.player.attack_time == 0.0, "shot recoils visual sprite without moving body or starting melee animation")
+	game.combat.tick(0.06)
+	check(sprite.position.x > original.x - 0.085 and sprite.position.x < original.x, "shot recoil eases toward original pose")
+	game.paused = true
+	var held: Vector3 = sprite.position
+	game.combat.tick(1.0)
+	check(sprite.position == held, "global pause freezes firearm pose")
+	game.paused = false
+	game.combat.tick(0.07)
+	check(sprite.position.is_equal_approx(original), "recoil restores original pose before next shot")
+	game.combat.reset()
+	game.combat.magazine = 0
+	game.session.inventory.ammo = 12
+	game.combat.reload()
+	var duration: float = game.combat.reload_remaining
+	game.combat.tick(duration * 0.5)
+	check(is_equal_approx(sprite.position.y, original.y - 0.065) and game.combat.magazine == 0 and game.player.position == body, "reload midpoint dips sprite without early transfer or physical movement")
+	game.combat.tick(duration * 0.5 + 0.01)
+	check(sprite.position.is_equal_approx(original) and game.combat.magazine == 4 and game.session.inventory.ammo == 8, "completed reload restores pose and transfers rounds once")
+	game.combat.magazine = 0
+	game.combat.reload()
+	game.combat.tick(0.5)
+	game.session.replace_weapon("firearm")
+	game.combat.tick(0.01)
+	check(sprite.position.is_equal_approx(original) and game.combat.reload_remaining == 0.0 and game.session.inventory.ammo == 8, "weapon replacement restores reload pose without transfer")
+	game.combat.reload()
+	game.combat.tick(0.5)
+	game.combat.interrupt()
+	check(sprite.position.is_equal_approx(original) and game.combat.magazine == 0, "interrupt restores reload pose")
+	game.combat.magazine = 4
+	game.combat.shoot()
+	game.combat.attack_pressed()
+	check(sprite.position.is_equal_approx(original) and game.combat.swing_pending, "melee action immediately releases firearm recoil")
+	game.combat.reset()
+	game.combat.shoot()
+	game.authoritative = false
+	game.combat._process(0.01)
+	check(sprite.position.is_equal_approx(original) and not game.combat.is_processing(), "authority loss releases firearm pose and effects")
+	game.combat.reset()
+	game.combat.shoot()
+	check(sprite.position.is_equal_approx(original), "replica cannot acquire firearm pose")
+	game.authoritative = true
+	game.combat.reset()
+	game.combat.magazine = 0
+	game.combat.shoot()
+	check(sprite.position.is_equal_approx(original), "empty shot never acquires recoil pose")
+	game.combat.reset()
 
 func aim_stability_checks() -> void:
 	game.session = load("res://codigo/sistema/full_session.gd").new()
 	game.combat.reset()
+	game.combat.magazine = 4
 	game.player.velocity = Vector3.ZERO
 	game.player.sprinting = false
 	game.combat.tick(0.016)

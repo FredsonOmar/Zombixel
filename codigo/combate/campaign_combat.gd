@@ -35,6 +35,12 @@ var impact_fx_size: float = 0.0
 var shot_trail: MeshInstance3D
 var shot_trail_remaining: float = 0.0
 const SHOT_TRAIL_DURATION: float = 0.10
+const SHOT_POSE_DURATION: float = 0.12
+var shot_pose_remaining: float = 0.0
+var shot_pose_direction: Vector3 = Vector3.ZERO
+var reload_pose_duration: float = 0.0
+var firearm_pose_sprite: AnimatedSprite3D
+var firearm_pose_origin: Vector3 = Vector3.ZERO
 const SFX_LIGHT = preload("res://assets/weapons/sfx/melee_light.wav")
 const SFX_HEAVY = preload("res://assets/weapons/sfx/melee_heavy.wav")
 const SFX_COUNTER = preload("res://assets/weapons/sfx/melee_counter.wav")
@@ -108,7 +114,7 @@ func _hide_impact() -> void:
 	impact_fx_remaining = 0.0
 	if is_instance_valid(impact_fx):
 		impact_fx.hide()
-	set_process(shot_trail_remaining > 0.0)
+	set_process(shot_trail_remaining > 0.0 or is_instance_valid(firearm_pose_sprite))
 
 ## A cosmetic trace of the resolved ray, never a second projectile or collision query.
 func _show_shot_trail(origin: Vector3, endpoint: Vector3) -> void:
@@ -144,13 +150,46 @@ func _hide_shot_trail() -> void:
 	shot_trail_remaining = 0.0
 	if is_instance_valid(shot_trail):
 		shot_trail.hide()
-	set_process(impact_fx_remaining > 0.0)
+	set_process(impact_fx_remaining > 0.0 or is_instance_valid(firearm_pose_sprite))
+
+## The atlas has no firearm clips. Offset only the visual sprite, never the body.
+func _release_firearm_pose() -> void:
+	if is_instance_valid(firearm_pose_sprite):
+		firearm_pose_sprite.position = firearm_pose_origin
+	firearm_pose_sprite = null
+	shot_pose_remaining = 0.0
+	reload_pose_duration = 0.0
+	set_process(impact_fx_remaining > 0.0 or shot_trail_remaining > 0.0)
+
+func _sync_firearm_pose() -> void:
+	if not _available() or mode != "idle" or swing_remaining > 0.0 or dodge_remaining > 0.0 or not is_instance_valid(world.player.sprite):
+		_release_firearm_pose()
+		return
+	var offset := Vector3.ZERO
+	if reload_remaining > 0.0 and reload_pose_duration > 0.0:
+		var progress: float = clampf(1.0 - reload_remaining / reload_pose_duration, 0.0, 1.0)
+		offset.y = -0.065 * sin(progress * PI)
+	elif shot_pose_remaining > 0.0:
+		offset = -shot_pose_direction * 0.085 * pow(shot_pose_remaining / SHOT_POSE_DURATION, 2.0)
+	else:
+		_release_firearm_pose()
+		return
+	if firearm_pose_sprite != world.player.sprite:
+		if is_instance_valid(firearm_pose_sprite):
+			firearm_pose_sprite.position = firearm_pose_origin
+		firearm_pose_sprite = world.player.sprite
+		firearm_pose_origin = firearm_pose_sprite.position
+	firearm_pose_sprite.position = firearm_pose_origin + offset
+	set_process(true)
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(world) or not world.authoritative:
 		_hide_impact()
 		_hide_shot_trail()
+		_release_firearm_pose()
 		return
+	if is_instance_valid(firearm_pose_sprite) and (not is_instance_valid(world.player) or not world.player.active):
+		_release_firearm_pose()
 	# Presentation expires even if the owner dies or the simulation pauses.
 	impact_fx_remaining = maxf(0.0, impact_fx_remaining - delta)
 	if impact_fx_remaining <= 0.0 or not is_instance_valid(impact_fx):
@@ -179,6 +218,8 @@ func _contact_point(target: CharacterBody3D) -> Vector3:
 ## The existing six-frame atlas has anticipation at frame 1 and contact at 2–3.
 ## Drive only melee poses from the authoritative action clock, not sprite playback.
 func _set_melee_pose(frame_index: int) -> void:
+	if is_instance_valid(firearm_pose_sprite):
+		_release_firearm_pose()
 	var actor = world.player
 	if not actor.active or actor.stun_time > 0.0 or not is_instance_valid(actor.sprite):
 		_release_melee_pose()
@@ -207,6 +248,7 @@ func _sync_swing_pose() -> void:
 		_set_melee_pose(clampi(2 + int((0.20 - swing_remaining) / 0.05), 2, 5))
 
 func reset() -> void:
+	_release_firearm_pose()
 	_release_melee_pose()
 	mode = "idle"
 	reload_remaining = 0.0
@@ -494,6 +536,7 @@ func tick(delta: float) -> void:
 			_set_melee_pose(1 if charge_elapsed >= 0.10 else 0)
 	effort_remaining = maxf(0.0, effort_remaining - delta)
 	shot_cooldown = maxf(0.0, shot_cooldown - delta)
+	shot_pose_remaining = maxf(0.0, shot_pose_remaining - delta)
 	var recovery: float = 0.3 * world.session.stability_recovery_scale() if world.session.has_method("stability_recovery_scale") else (0.65 if world.session.has_skill("combat_recover") else 0.3)
 	var base_spread: float = _base_spread()
 	# Movement worsens accuracy immediately; settling takes time.
@@ -524,6 +567,8 @@ func tick(delta: float) -> void:
 			_impact()
 		_sync_swing_pose()
 	_tick_execution(delta)
+	if is_instance_valid(firearm_pose_sprite):
+		_sync_firearm_pose()
 
 func _crouched() -> bool:
 	return Input.is_key_pressed(KEY_CTRL) if world.player.controlled_locally else world.player.network_input.get("crouch", false) == true
@@ -559,6 +604,7 @@ func contextual() -> void:
 func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	if not _pay("execution"):
 		return
+	_release_firearm_pose()
 	_clear_feedback()
 	mode = kind
 	melee_weapon_id = _weapon_id("melee")
@@ -626,6 +672,9 @@ func shoot() -> void:
 		return
 	magazine -= 1
 	shot_cooldown = 0.4
+	shot_pose_remaining = SHOT_POSE_DURATION
+	shot_pose_direction = Vector3(world.player.aim_direction.x, 0.0, world.player.aim_direction.z).normalized()
+	_sync_firearm_pose()
 	effort_remaining = 0.6
 	var origin: Vector3 = world.player.global_position + Vector3(0.0, 0.4, 0.0)
 	_play_sound(SFX_SHOT, origin)
@@ -663,12 +712,16 @@ func reload() -> void:
 	_clear_feedback()
 	reload_weapon_id = _weapon_id("firearm")
 	reload_remaining = world.session.reload_duration()
+	reload_pose_duration = reload_remaining
+	shot_pose_remaining = 0.0
+	_sync_firearm_pose()
 
 func dodge() -> void:
 	if not _available() or mode != "idle" or dodge_remaining > 0.0 or swing_remaining > 0.0 or reload_remaining > 0.0 or melee_cooldown > 0.0:
 		return
 	if not _pay("dodge"):
 		return
+	_release_firearm_pose()
 	_clear_feedback()
 	dodge_elapsed = 0.0
 	dodge_remaining = 0.28
@@ -697,6 +750,7 @@ func push() -> void:
 		return
 	if not _pay("push"):
 		return
+	_release_firearm_pose()
 	_clear_feedback()
 	melee_cooldown = 0.55
 	_emit_action_noise(4.0)
@@ -722,6 +776,7 @@ func push() -> void:
 	_recoil(target, 0.32)
 
 func interrupt() -> void:
+	_release_firearm_pose()
 	charge_light_refund = 0.0
 	_release_melee_pose()
 	_clear_feedback()
