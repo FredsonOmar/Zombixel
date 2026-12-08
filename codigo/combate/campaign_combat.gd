@@ -32,6 +32,9 @@ var impact_fx: MeshInstance3D
 var impact_fx_remaining: float = 0.0
 var impact_fx_duration: float = 0.0
 var impact_fx_size: float = 0.0
+var shot_trail: MeshInstance3D
+var shot_trail_remaining: float = 0.0
+const SHOT_TRAIL_DURATION: float = 0.10
 const SFX_LIGHT = preload("res://assets/weapons/sfx/melee_light.wav")
 const SFX_HEAVY = preload("res://assets/weapons/sfx/melee_heavy.wav")
 const SFX_COUNTER = preload("res://assets/weapons/sfx/melee_counter.wav")
@@ -105,22 +108,66 @@ func _hide_impact() -> void:
 	impact_fx_remaining = 0.0
 	if is_instance_valid(impact_fx):
 		impact_fx.hide()
-	set_process(false)
+	set_process(shot_trail_remaining > 0.0)
+
+## A cosmetic trace of the resolved ray, never a second projectile or collision query.
+func _show_shot_trail(origin: Vector3, endpoint: Vector3) -> void:
+	if not world.authoritative:
+		return
+	var length_value: float = origin.distance_to(endpoint)
+	if length_value <= 0.001:
+		_hide_shot_trail()
+		return
+	if not is_instance_valid(shot_trail):
+		shot_trail = MeshInstance3D.new()
+		shot_trail.name = "ShotTrail"
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3.ONE
+		shot_trail.mesh = mesh
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		shot_trail.material_override = material
+		shot_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shot_trail.top_level = true
+		add_child(shot_trail)
+	shot_trail.global_position = (origin + endpoint) * 0.5
+	shot_trail.scale = Vector3.ONE
+	shot_trail.look_at(endpoint)
+	shot_trail.scale = Vector3(0.022, 0.022, length_value)
+	shot_trail.material_override.albedo_color = Color(1.0, 0.84, 0.38, 0.85)
+	shot_trail_remaining = SHOT_TRAIL_DURATION
+	shot_trail.show()
+	set_process(true)
+
+func _hide_shot_trail() -> void:
+	shot_trail_remaining = 0.0
+	if is_instance_valid(shot_trail):
+		shot_trail.hide()
+	set_process(impact_fx_remaining > 0.0)
 
 func _process(delta: float) -> void:
-	if not is_instance_valid(world) or not world.authoritative or not is_instance_valid(impact_fx):
+	if not is_instance_valid(world) or not world.authoritative:
 		_hide_impact()
+		_hide_shot_trail()
 		return
 	# Presentation expires even if the owner dies or the simulation pauses.
 	impact_fx_remaining = maxf(0.0, impact_fx_remaining - delta)
-	if impact_fx_remaining <= 0.0:
+	if impact_fx_remaining <= 0.0 or not is_instance_valid(impact_fx):
 		_hide_impact()
-		return
-	var progress: float = 1.0 - impact_fx_remaining / impact_fx_duration
-	impact_fx.scale = Vector3.ONE * impact_fx_size * (1.0 + 0.35 * progress)
-	var color: Color = impact_fx.material_override.albedo_color
-	color.a = 1.0 - progress
-	impact_fx.material_override.albedo_color = color
+	else:
+		var progress: float = 1.0 - impact_fx_remaining / impact_fx_duration
+		impact_fx.scale = Vector3.ONE * impact_fx_size * (1.0 + 0.35 * progress)
+		var color: Color = impact_fx.material_override.albedo_color
+		color.a = 1.0 - progress
+		impact_fx.material_override.albedo_color = color
+	shot_trail_remaining = maxf(0.0, shot_trail_remaining - delta)
+	if shot_trail_remaining <= 0.0 or not is_instance_valid(shot_trail):
+		_hide_shot_trail()
+	else:
+		var trail_color: Color = shot_trail.material_override.albedo_color
+		trail_color.a = 0.85 * shot_trail_remaining / SHOT_TRAIL_DURATION
+		shot_trail.material_override.albedo_color = trail_color
 
 func _contact_point(target: CharacterBody3D) -> Vector3:
 	var point: Vector3 = target.global_position + Vector3.UP * 0.5
@@ -185,6 +232,7 @@ func reset() -> void:
 	reload_weapon_id = ""
 	_clear_feedback()
 	_hide_impact()
+	_hide_shot_trail()
 	_stop_sound()
 	if is_instance_valid(world) and is_instance_valid(world.player):
 		world.player.attack_pending = false
@@ -586,6 +634,7 @@ func shoot() -> void:
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * 40.0, 1 | 4)
 	query.exclude = [world.player.get_rid()]
 	var hit: Dictionary = world.get_world_3d().direct_space_state.intersect_ray(query)
+	_show_shot_trail(origin, hit.position if not hit.is_empty() else query.to)
 	if not hit.is_empty() and hit.collider is CharacterBody3D and hit.collider in world.enemies:
 		_show_impact(hit.position + hit.normal * 0.025, Color(1.0, 0.92, 0.65), 0.28, 0.14)
 		world.damage_enemy(hit.collider, 35)
@@ -677,6 +726,7 @@ func interrupt() -> void:
 	_release_melee_pose()
 	_clear_feedback()
 	_hide_impact()
+	_hide_shot_trail()
 	_stop_sound()
 	if mode == "stealth" and _execution_target_valid() and world.player.active:
 		mode = "struggle"

@@ -1121,6 +1121,14 @@ func impact_fx_checks() -> void:
 	await frames(2)
 	game.combat.shoot()
 	check(burst_visible() and absf(burst.global_position.x - 1.325) < 0.06, "blocked shot shows a burst at the actual wall intersection")
+	var trail = game.combat.get_node_or_null("ShotTrail")
+	check(is_instance_valid(trail) and trail.visible and absf(trail.to_global(Vector3(0, 0, -0.5)).x - 1.35) < 0.02, "shot trail ends at actual wall intersection")
+	check(is_instance_valid(trail) and trail.to_global(Vector3(0, 0, 0.5)).distance_to(Vector3(0, 0.4, 0)) < 0.02, "shot trail starts at actual ray origin")
+	check(is_instance_valid(trail) and trail is MeshInstance3D and trail.get_child_count() == 0, "shot trail has no physical projectile or collider")
+	game.combat._process(0.05)
+	check(is_instance_valid(trail) and trail.visible and trail.material_override.albedo_color.a < 0.6, "shot trail fades independently of gameplay tick")
+	game.combat._process(0.06)
+	check(is_instance_valid(trail) and not trail.visible and burst_visible() and game.combat.is_processing(), "short trail expires before contact burst")
 	game.combat.reset()
 	wall.queue_free()
 	await frames(2)
@@ -1128,14 +1136,37 @@ func impact_fx_checks() -> void:
 	await frames(2)
 	game.combat.shoot()
 	check(burst_visible() and shot_target.health == shot_target.max_health - 35, "confirmed shot creates a burst without changing firearm damage")
+	check(is_instance_valid(trail) and trail == game.combat.get_node_or_null("ShotTrail") and trail.visible and trail.to_global(Vector3(0, 0, -0.5)).distance_to(burst.global_position) < 0.04, "enemy shot reuses trail and matches contact point")
 	game.authoritative = false
 	if is_instance_valid(burst):
 		game.combat._process(0.01)
 	check(not burst_visible(), "loss of authority hides an existing burst")
+	check(is_instance_valid(trail) and not trail.visible and not game.combat.is_processing(), "loss of authority clears trail and presentation processing")
 	game.combat.reset()
 	game.combat.shoot()
 	check(not burst_visible(), "replica cannot generate contact visuals")
+	check(is_instance_valid(trail) and not trail.visible, "replica cannot create a shot trail")
 	game.authoritative = true
+	shot_target.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.combat.magazine = 4
+	game.combat.shoot()
+	check(is_instance_valid(trail) and trail.visible and absf(trail.scale.z - 40.0) < 0.02 and not burst_visible(), "miss displays full resolved ray without false contact")
+	game.paused = true
+	game.combat._process(0.11)
+	check(is_instance_valid(trail) and not trail.visible and not game.combat.is_processing(), "miss trail expires even during pause")
+	game.paused = false
+	game.combat.shoot()
+	check(is_instance_valid(trail) and not trail.visible and game.combat.magazine == 3, "cooldown rejection cannot display another trail")
+	game.combat.tick(0.4)
+	game.combat.shoot()
+	game.combat.interrupt()
+	check(is_instance_valid(trail) and not trail.visible, "interrupt clears shot trail")
+	game.combat.reset()
+	game.combat.magazine = 0
+	game.combat.shoot()
+	check(is_instance_valid(trail) and not trail.visible, "empty magazine never displays shot trail")
 	await heavy_recovery_checks()
 
 func heavy_recovery_checks() -> void:
