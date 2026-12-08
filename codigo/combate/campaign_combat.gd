@@ -342,7 +342,7 @@ func provisions_blocked() -> bool:
 	return mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
 
 func attack_pressed() -> void:
-	if not _available() or mode != "idle" or melee_cooldown > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
+	if not _available() or mode != "idle" or melee_cooldown > 0.0 or swing_remaining > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
 		return
 	if counter_remaining > 0.0 and _can_counter(counter_target):
 		if _pay("attack"):
@@ -855,7 +855,8 @@ func interrupt() -> void:
 	_hide_impact()
 	_hide_shot_trail()
 	_stop_sound()
-	if mode == "stealth" and _execution_target_valid() and world.player.active:
+	# An invalid equipment binding cancels the execution; it cannot create a struggle.
+	if mode == "stealth" and _same_weapon("melee", melee_weapon_id) and _execution_target_valid() and world.player.active:
 		mode = "struggle"
 		action_remaining = 3.0
 		struggle_presses = 0

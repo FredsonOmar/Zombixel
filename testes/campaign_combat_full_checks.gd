@@ -1722,6 +1722,49 @@ func execution_outcome_checks() -> void:
 	game.session.stamina = 100.0
 	victim.position = Vector3(1, 0, 0)
 	victim.alert_state = "idle"
+	var original_weapon: Dictionary = game.session.weapons.melee.duplicate(true)
+	game.combat.contextual()
+	game.session.weapons.melee = {"id": "replacement-stealth", "durability": 100.0, "handling": 0}
+	game.combat.tick(0.1)
+	check(game.combat.mode == "idle" and game.combat.action_target == null and game.combat.action_remaining == 0.0, "stealth weapon replacement cancels without phantom struggle")
+	check(victim.active and game.session.weapon_durability("melee") == 100.0 and game.player.attack_time == 0.0 and game.combat.feedback_text.contains("interrompida"), "stealth replacement preserves target and replacement durability")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.session.weapons.melee = original_weapon.duplicate(true)
+	victim.alert_state = "idle"
+	game.combat.contextual()
+	game.session.weapons.melee = {}
+	game.combat.interrupt()
+	check(game.combat.mode == "idle" and game.combat.action_target == null and victim.active, "removed melee weapon cannot initiate struggle on interrupt")
+	game.session.weapons.melee = original_weapon.duplicate(true)
+	game.combat.reset()
+	game.session.stamina = 100.0
+	victim.alert_state = "idle"
+	game.combat.contextual()
+	game.combat.interrupt()
+	game.combat.tick(0.4)
+	game.combat.contextual()
+	game.session.weapons.melee = {}
+	game.combat.interrupt()
+	check(game.combat.mode == "struggle" and is_equal_approx(game.combat.action_remaining, 2.6) and game.combat.struggle_presses == 1, "equipment removal cannot escape an already active struggle")
+	game.session.weapons.melee = original_weapon.duplicate(true)
+	game.combat.reset()
+	game.session.stamina = 100.0
+	victim.alert_state = "idle"
+	game.player.network_input = {"crouch": false}
+	game.combat.attack_pressed()
+	game.combat.tick(0.1)
+	var paid_stamina: float = game.session.stamina
+	var remaining: float = game.combat.swing_remaining
+	# Exercise the independent action guard even if recovery was already cleared.
+	game.combat.melee_cooldown = 0.0
+	game.combat.attack_pressed()
+	check(is_equal_approx(game.session.stamina, paid_stamina) and is_equal_approx(game.combat.swing_remaining, remaining) and game.combat.swing_pending, "duplicate attack cannot replace an active swing even without cooldown")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.player.network_input = {"crouch": true}
+	victim.position = Vector3(1, 0, 0)
+	victim.alert_state = "idle"
 	game.combat.contextual()
 	game.combat.interrupt()
 	check(game.combat.mode == "struggle" and game.player.attack_time == 3.0 and game.combat.prompt().contains("3.0s"), "struggle begins with pose and visible deadline")
