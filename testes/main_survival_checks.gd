@@ -66,6 +66,7 @@ func _check_fractional_health(passed: Array[String], failed: Array[String]) -> v
 	_check(world.session.health == 42.0, "external integer damage remains authoritative on mismatch", passed, failed)
 	_check_checkpoint_guards(world, passed, failed)
 	await _check_exploration(world, passed, failed)
+	await _check_dynamic_finds(world, passed, failed)
 	_check_action_transitions(world, passed, failed)
 	world.queue_free()
 	await process_frame
@@ -148,6 +149,69 @@ func _check_exploration(world, passed: Array[String], failed: Array[String]) -> 
 	_check(world.session.xp == discovered_xp, "revisiting known terrain does not duplicate discovery experience", passed, failed)
 	world.player.position = world.BASE + Vector3(0, 0, 0.6)
 	world.interact_nearest()
+
+func _find_pickup(world, id: String) -> Node3D:
+	for item in world.pickups:
+		if item.get_meta("id") == id:
+			return item
+	return null
+
+func _collect_find(world, id: String) -> bool:
+	var item := _find_pickup(world, id)
+	if item == null:
+		return false
+	world.player.position = item.position + Vector3(0, 0, -0.5)
+	world.interact_nearest()
+	return world.session.collected.has(id)
+
+func _check_dynamic_finds(world, passed: Array[String], failed: Array[String]) -> void:
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	await physics_frame
+	var static_count: int = world.pickups.size()
+	for i in range(4):
+		world._add_new_find()
+	_check(world.generated_finds == 3 and world.pickups.size() == static_count + 3, "dynamic finds stop at three outstanding pickups", passed, failed)
+	var accessible := _collect_find(world, "find_1") and _collect_find(world, "find_2")
+	_check(accessible, "generated clinic and industrial finds are accessible", passed, failed)
+	await process_frame
+	_check(_find_pickup(world, "find_1") == null and _find_pickup(world, "find_2") == null, "collected dynamic nodes are removed from live pickup registry", passed, failed)
+	world._add_new_find()
+	_check(world.generated_finds == 3 and _find_pickup(world, "find_3") == null, "next find defers when its deterministic slot overlaps outstanding loot", passed, failed)
+	_check(_collect_find(world, "find_0"), "residential dynamic find is accessible", passed, failed)
+	if world.generated_finds == 3:
+		world._add_new_find()
+	_check(world.generated_finds == 4 and _find_pickup(world, "find_3") != null, "blocked find resumes when its slot is clear", passed, failed)
+	var all_accessible := true
+	for i in range(3, 12):
+		if i > 3:
+			world._add_new_find()
+		all_accessible = _collect_find(world, "find_%d" % i) and all_accessible
+		world.session.deposit()
+	_check(all_accessible and world.generated_finds == 12, "all nine deterministic positions support collection across repeated cycles", passed, failed)
+	await process_frame
+	_check(world.pickups.size() == static_count and world.session.collected.has("find_11"), "long-run generated history persists without accumulating pickup nodes", passed, failed)
+	world._add_new_find()
+	var remaining := _find_pickup(world, "find_12")
+	if remaining == null:
+		_check(false, "checkpoint has an outstanding generated find", passed, failed)
+		world.session.return_home()
+		return
+	var position_before := remaining.position
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.interact_nearest()
+	var path := "res://output/validation/task23-finds-fixture.json"
+	if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".tmp"):
+		_check(false, "generated find test refuses existing fixture", passed, failed)
+		return
+	var restored: bool = world.save_game(path) == OK and world.load_game(path) == OK
+	var restored_pickup := _find_pickup(world, "find_12")
+	_check(restored and restored_pickup != null and restored_pickup.position == position_before and world.generated_finds == 13 and world.pickups.size() == static_count + 1 and world.session.collected.has("find_11"), "checkpoint restores outstanding find at same position without resurrecting collected nodes", passed, failed)
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
 
 func _check_action_transitions(world, passed: Array[String], failed: Array[String]) -> void:
 	var session = world.session

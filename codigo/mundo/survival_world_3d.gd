@@ -335,6 +335,10 @@ func interact_nearest() -> void:
 	item.set_meta("collected", true)
 	item.visible = false
 	_show_notice("Recolhido: %s • Mochila %d/%d" % [item.get_meta("label"), session.bag_count(), session.capacity])
+	# Dynamic finds persist through collected IDs, not hidden scene nodes.
+	if str(item.get_meta("id")).begins_with("find_"):
+		pickups.erase(item)
+		item.queue_free()
 
 func _physics_process(delta: float) -> void:
 	if simulation_paused():
@@ -691,15 +695,23 @@ func _add_new_find() -> void:
 			available += 1
 	if available >= 3:
 		return
+	# Keep the original ID-to-position mapping for existing checkpoints. Wait for
+	# the slot to clear rather than overlapping markers or relocating saved finds.
+	var at := _find_position(generated_finds)
+	for item in pickups:
+		if is_instance_valid(item) and item.visible and item.position.distance_to(at) < 0.6:
+			return
 	_spawn_find(generated_finds)
 	generated_finds += 1
 	_show_notice("Pequenos achados surgiram na região. Os locais saqueados continuam vazios.")
 
-func _spawn_find(index: int) -> void:
+func _find_position(index: int) -> Vector3:
 	var positions := [Vector3(-10, 0, 8), Vector3(1, 0, 7), Vector3(13, 0, 11)]
+	return positions[index % 3] + Vector3((index / 3) % 3 * 0.45, 0, 0)
+
+func _spawn_find(index: int) -> void:
 	var kinds := ["water", "medicine", "scrap"]
-	var lane := index % 3
-	_add_resource("find_%d" % index, kinds[lane], positions[lane] + Vector3((index / 3) % 3 * 0.45, 0, 0))
+	_add_resource("find_%d" % index, kinds[index % 3], _find_position(index))
 
 func consume(kind: String) -> void:
 	if finished or simulation_paused() or map_open:
