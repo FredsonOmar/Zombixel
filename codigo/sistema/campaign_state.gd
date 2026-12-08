@@ -710,6 +710,81 @@ func _construction_space(position: Vector3, building: Dictionary, size: Vector2)
 		return "reserved_passage"
 	return "ready"
 
+## Sample bed-sized construction positions within each authored room on a
+## selected floor. Keep circulation halls out of the suggestions. A sample
+## count describes alternatives for ONE bed, not a furniture packing capacity.
+## Existing placement authority still checks range, inventory and occupancy.
+func shelter_space_status(identity: String, building_id: String, floor_index: int) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_building", "floor": floor_index, "rooms": [], "sampled": 0, "candidate_count": 0, "bed_exists": false, "bed_position": null, "existing_bed_space": "none", "recommended_position": null, "can_place_now": false}
+	if layout == null or not players.has(identity):
+		result.reason = "invalid_actor"
+		return result
+	var building: Dictionary = _building(building_id)
+	if building.is_empty():
+		return result
+	if floor_index < 0 or floor_index >= int(building.floors):
+		result.reason = "invalid_floor"
+		return result
+	result.valid = true
+	result.reason = "no_candidate"
+	var origin: Vector3 = building.position
+	var actor_position: Vector3 = players[identity].position
+	var size := Vector2(1.0, 2.0)
+	var best_distance := INF
+	if beds.has(building_id):
+		result.bed_exists = true
+		result.bed_position = beds[building_id].position
+		result.existing_bed_space = _construction_space(result.bed_position, building, size)
+	for room: Dictionary in building.rooms:
+		if int(room.floor) != floor_index:
+			continue
+		var entry := {"id": str(room.id), "rect": room.rect, "sampled": 0, "candidate_count": 0, "rejected": {}, "suggestion": null, "reason": "no_candidate"}
+		result.rooms.append(entry)
+		if str(room.id).begins_with("hall"):
+			entry.reason = "circulation_reserved"
+			continue
+		var rect: Rect2 = room.rect
+		# Half extents plus a modest room-boundary clearance. The existing
+		# geometry checks still reject actual walls, stairs and doorways.
+		var margin := size * 0.5 + Vector2(0.25, 0.25)
+		var points: Array[Vector2] = [rect.get_center()]
+		var x: float = rect.position.x + margin.x
+		while x <= rect.end.x - margin.x:
+			var z: float = rect.position.y + margin.y
+			while z <= rect.end.y - margin.y:
+				var point := Vector2(x, z)
+				if not point.is_equal_approx(points[0]):
+					points.append(point)
+				z += 2.0
+			x += 2.0
+		var room_best := INF
+		for local: Vector2 in points:
+			entry.sampled += 1
+			result.sampled += 1
+			var footprint := Rect2(local - size * 0.5, size)
+			var reason := "outside_room"
+			var position := origin + Vector3(local.x, floor_index * 3.2, local.y)
+			if rect.encloses(footprint.grow(0.25)):
+				reason = _construction_space(position, building, size)
+			if reason != "ready":
+				entry.rejected[reason] = int(entry.rejected.get(reason, 0)) + 1
+				continue
+			entry.candidate_count += 1
+			result.candidate_count += 1
+			var distance: float = actor_position.distance_squared_to(position)
+			if distance < room_best:
+				room_best = distance
+				entry.suggestion = position
+			if distance < best_distance:
+				best_distance = distance
+				result.recommended_position = position
+		if entry.candidate_count > 0:
+			entry.reason = "ready"
+	if result.recommended_position != null:
+		result.reason = bed_placement_status(identity, result.recommended_position)
+		result.can_place_now = result.reason == "ready"
+	return result
+
 ## Read-only preview and authoritative placement share one validation path.
 func bed_placement_status(identity: String, position: Vector3) -> String:
 	if not _actor_ready(identity):

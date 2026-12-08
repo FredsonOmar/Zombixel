@@ -49,6 +49,7 @@ func _run() -> void:
 			_test_emergency_report(c)
 			_test_recovery_plan(c)
 			_test_site_comparison(c)
+			_test_space_planning(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1231,6 +1232,70 @@ func _test_site_comparison(c) -> void:
 	check(not c.shelter_compare_sites("a", [id, id]).valid and not c.shelter_compare_sites("a", [id], "arbitrary").valid and not c.shelter_compare_sites("missing", [id]).valid, "malformed comparison requests are rejected")
 	var restored = c.get_script().new()
 	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_site_profile("a", id).storage_capacity == 40 and restored.shelter_site_profile("a", id).unchecked_rooms == home.rooms.size(), "site comparison reconstructs paid upgrades and inspection state after checkpoint")
+
+func _test_space_planning(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var centre: Vector3 = c.layout.room_position(building, building.rooms[0])
+	c.set_position("a", centre)
+	var before: Dictionary = c.to_dict()
+	var report: Dictionary = c.shelter_space_status("a", id, 0)
+	check(report.valid and report.rooms.size() == building.rooms.size() and report.candidate_count > building.rooms.size(), "room space planner samples alternatives beyond room centres")
+	check(report.sampled >= report.candidate_count and report.can_place_now and report.recommended_position == centre, "space planner recommends nearest valid point")
+	var all_valid := true
+	var accepted := 0
+	var sampled := 0
+	for room: Dictionary in report.rooms:
+		accepted += int(room.candidate_count)
+		sampled += int(room.sampled)
+		var rejected := 0
+		for count: int in room.rejected.values():
+			rejected += count
+		all_valid = all_valid and rejected + room.candidate_count == room.sampled
+		if room.suggestion != null:
+			var local := Vector2(room.suggestion.x - building.position.x, room.suggestion.z - building.position.z)
+			all_valid = all_valid and room.rect.encloses(Rect2(local - Vector2(0.5, 1.0), Vector2(1, 2)).grow(0.25))
+			all_valid = all_valid and c._construction_space(room.suggestion, building, Vector2(1, 2)) == "ready"
+	check(all_valid and accepted == report.candidate_count and sampled == report.sampled, "every room recommendation and rejection count agrees with spatial validation")
+	report.rooms.clear()
+	check(c.to_dict() == before and not c.shelter_space_status("a", id, 0).rooms.is_empty(), "space plan is detached and never places or reserves furniture")
+	var fixture_walls: Array = building.walls.duplicate(true)
+	var local_centre := Vector2(centre.x - building.position.x, centre.z - building.position.z)
+	building.walls.append({"floor": 0, "rect": Rect2(local_centre - Vector2(0.2, 0.2), Vector2(0.4, 0.4))})
+	report = c.shelter_space_status("a", id, 0)
+	check(report.rooms[0].candidate_count > 0 and report.rooms[0].suggestion != centre and report.rooms[0].rejected.get("obstructed", 0) > 0, "blocked room centre still permits alternative positions")
+	building.walls = fixture_walls
+	var hospital: Dictionary = c.layout.hospital
+	report = c.shelter_space_status("a", hospital.id, 1)
+	var upper_valid := true
+	var hall_reserved := false
+	for room: Dictionary in report.rooms:
+		if room.id.begins_with("hall"):
+			hall_reserved = room.reason == "circulation_reserved" and room.suggestion == null and room.sampled == 0
+		elif room.suggestion != null:
+			upper_valid = upper_valid and is_equal_approx(room.suggestion.y, hospital.position.y + 3.2)
+			upper_valid = upper_valid and c._construction_space(room.suggestion, hospital, Vector2(1, 2)) == "ready"
+	check(report.valid and report.rooms.size() == 5 and report.candidate_count > 0 and upper_valid and hall_reserved, "upper floor planning preserves hospital circulation and stair support")
+	check(not report.can_place_now and report.reason == "too_far", "remote geometry suggestions do not authorize construction")
+	check(not c.shelter_space_status("a", id, -1).valid and not c.shelter_space_status("a", hospital.id, 3).valid and not c.shelter_space_status("a", "missing", 0).valid and not c.shelter_space_status("missing", id, 0).valid, "invalid building actor and floor requests are rejected")
+	a.session.inventory.bed = 0
+	check(c.shelter_space_status("a", id, 0).reason == "bed_required", "valid geometry alone cannot bypass inventory requirements")
+	a.session.inventory.bed = 1
+	report = c.shelter_space_status("a", id, 0)
+	check(c.place_bed("a", report.recommended_position) and a.session.inventory.bed == 0, "authoritative placement accepts the recommended nearby position")
+	report = c.shelter_space_status("a", id, 0)
+	check(report.bed_exists and report.bed_position == centre and report.existing_bed_space == "ready" and not report.can_place_now and report.reason == "bed_exists", "existing bed remains visible without allowing duplicate construction")
+	var restored = c.get_script().new()
+	var document: Dictionary = c.to_dict()
+	check(restored.apply_dict(document) == OK and restored.shelter_space_status("a", id, 0) == report, "space plan derives identically from saved geometry and occupancy")
+	var old_entry: Vector3 = building.entrance - Vector3(0, 0, 1.3)
+	document.beds[id].position = [old_entry.x, old_entry.y, old_entry.z]
+	check(restored.apply_dict(document) == OK and restored.shelter_space_status("a", id, 0).existing_bed_space == "reserved_passage", "legacy bed remains loadable but spatial plan identifies obstructed circulation")
+	check(c.pickup_bed("a", id) and c.shelter_space_status("a", id, 0).can_place_now, "pickup restores valid placement alternatives")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
