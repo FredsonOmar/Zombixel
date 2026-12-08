@@ -86,6 +86,7 @@ func run() -> void:
 	await grouped_delta_checks()
 	await numeric_delta_checks()
 	await compact_integer_checks()
+	await slot_run_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -1110,7 +1111,7 @@ func grouped_delta_checks() -> void:
 		record.position.x += 0.15
 		record.frame = 1
 	var previous: Dictionary = host._build_snapshot_delta(before, after, true, true, true, false)
-	var delta: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, false) if host.has_method("_pack_numeric_values") else host._build_snapshot_delta(before, after)
+	var delta: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, false, false) if host.has_method("_pack_slot_runs") else host._build_snapshot_delta(before, after, true, true, true, true, false)
 	var patch: Dictionary = delta.entities.infected
 	check(patch.slots is Array and patch.slots[0].size() == 180 * 6 and patch.slots[1].size() == 360, "grouped headers and typed values encode 180 records")
 	check(host._unpack_slot_batch(patch.slots, 180) == previous.entities.infected.slots, "grouped decoder reconstructs original slot map")
@@ -1178,8 +1179,8 @@ func numeric_delta_checks() -> void:
 	for record in after.infected:
 		record.position.x += 0.15
 		record.frame = 1
-	var previous: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, false)
-	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	var previous: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, false, false) if host.has_method("_pack_slot_runs") else host._build_snapshot_delta(before, after, true, true, true, true, false)
+	var delta: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, true, false) if host.has_method("_pack_slot_runs") else host._build_snapshot_delta(before, after)
 	var patch: Dictionary = delta.entities.infected
 	check(patch.slots is Array and patch.slots[1] is PackedByteArray, "numeric specialization selected for dense movement")
 	check(var_to_bytes(host._apply_entity_patch(before.infected, patch, "id").get("value")) == var_to_bytes(after.infected), "numeric entity patch reconstructs exact records")
@@ -1238,7 +1239,7 @@ func compact_integer_checks() -> void:
 	for record in after.infected:
 		record.position.x += 0.15
 		record.frame = 1
-	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	var delta: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, true, false) if host.has_method("_pack_slot_runs") else host._build_snapshot_delta(before, after)
 	var patch: Dictionary = delta.entities.infected
 	check(patch.slots is Array and patch.slots[1] is PackedByteArray, "compact stream selected for moving horde")
 	var flat: Array = []
@@ -1252,6 +1253,62 @@ func compact_integer_checks() -> void:
 	var new_wire: PackedByteArray = host._pack_snapshot_bytes(new_raw)
 	check(new_raw.size() < old_raw.size() and var_to_bytes(host._apply_entity_patch(before.infected, patch, "id").get("value")) == var_to_bytes(after.infected), "variable integer horde patch is smaller and exact")
 	print("VARINT_DELTA_BYTES ", JSON.stringify({"entities": 180, "v27_raw": old_raw.size(), "v28_raw": new_raw.size(), "v27_wire": old_wire.size(), "v28_wire": new_wire.size()}))
+	host.queue_free()
+	await process_frame
+
+func slot_run_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_pack_slot_runs"):
+		check(false, "slot run codec exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"infected": [], "revision": 1}
+	for i in range(180):
+		before.infected.append(_pose_fixture("persistent_infected_%032x" % i, float(i), true))
+	var after := before.duplicate(true)
+	after.revision = 2
+	for record in after.infected:
+		record.position.x += 0.15
+		record.frame = 1
+	var previous: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, true, false)
+	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	var patch: Dictionary = delta.entities.infected
+	check(patch.slots is Array and patch.slots.size() == 3 and patch.slots[0].size() == 8 and patch.slots[0].decode_u16(2) == 180, "180 identical consecutive masks collapse to one run")
+	check(host._expand_slot_runs(patch.slots[0], 180) == previous.entities.infected.slots[0], "run expansion reproduces fixed headers")
+	check(var_to_bytes(host._apply_entity_patch(before.infected, patch, "id").get("value")) == var_to_bytes(after.infected), "run-coded delta reconstructs exact records")
+	var old_raw := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": previous.changes, "removed": previous.removed, "entities": previous.entities})
+	var new_raw := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": delta.changes, "removed": delta.removed, "entities": delta.entities})
+	var old_wire: PackedByteArray = host._pack_snapshot_bytes(old_raw)
+	var new_wire: PackedByteArray = host._pack_snapshot_bytes(new_raw)
+	check(new_raw.size() < old_raw.size(), "run headers reduce raw snapshot bytes")
+	print("SLOT_RUN_BYTES ", JSON.stringify({"entities": 180, "v28_raw": old_raw.size(), "v29_raw": new_raw.size(), "v28_wire": old_wire.size(), "v29_wire": new_wire.size()}))
+	var slots := {0: [1, [Vector3.ZERO]], 1: [1, [Vector3.RIGHT]], 2: [2, [10]], 4: [2, [20]], 5: [2, [30]]}
+	var grouped: Array = host._pack_slot_batch(slots)
+	var runs: PackedByteArray = host._pack_slot_runs(grouped[0])
+	check(runs.size() == 24 and host._unpack_slot_batch([runs, grouped[1], 1], 6) == slots, "gaps and differing masks split runs without changing value order")
+	for mode in range(5):
+		var invalid := runs.duplicate()
+		match mode:
+			0: invalid.encode_u16(2, 0)
+			1: invalid.encode_u16(2, 65535)
+			2: invalid.encode_u16(8, 1)
+			3: invalid.encode_u32(4, 0)
+			4: invalid.encode_u32(4, 1 << 20)
+		check(host._unpack_slot_batch([invalid, grouped[1], 1], 6).is_empty(), "invalid count overlap or mask rejected")
+	check(host._unpack_slot_batch([runs.slice(0, runs.size() - 1), grouped[1], 1], 6).is_empty(), "truncated run header rejected")
+	check(host._unpack_slot_batch([runs, grouped[1], 2], 6).is_empty(), "unknown run format rejected")
+	var huge := PackedByteArray()
+	huge.resize(8)
+	huge.encode_u16(2, 4096)
+	huge.encode_u32(4, 7)
+	check(host._expand_slot_runs(huge, 4096).is_empty(), "run expansion respects value budget before allocation")
+	var sparse := before.duplicate(true)
+	for i in range(0, 180, 3):
+		sparse.infected[i].health -= 1
+	var sparse_patch: Dictionary = host._build_entity_patch(before.infected, sparse.infected, "id")
+	check(sparse_patch.slots is Array and sparse_patch.slots.size() == 2 and host._apply_entity_patch(before.infected, sparse_patch, "id").get("value") == sparse.infected, "nonconsecutive changes retain smaller fixed headers")
 	host.queue_free()
 	await process_frame
 

@@ -43,7 +43,9 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 12 # Bounded variable integers and scalar runs.
+const PROTOCOL := 13 # Consecutive baseline slot runs.
+const SLOT_RUN_BYTES := 8 # uint16 start, uint16 count, uint32 mask.
+const SLOT_RUN_FORMAT := 1
 # Value tags are protocol constants. Float32 is used only when lossless.
 const SLOT_FALSE := 0
 const SLOT_TRUE := 1
@@ -753,7 +755,7 @@ func _delta_value_equal(before: Variant, after: Variant) -> bool:
 
 # Other fields remain top-level replacements. Only explicitly identified entity
 # collections get granular patches, preserving exact order and membership.
-func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true, numeric_fields: bool = true) -> Dictionary:
+func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true, numeric_fields: bool = true, run_headers: bool = true) -> Dictionary:
 	_delta_build_stats.builds += 1
 	var changes: Dictionary = {}
 	var removed: Array = []
@@ -767,7 +769,7 @@ func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_pat
 				var encoded := _encode_delta_value(state[key])
 				if _encode_delta_value(baseline[key]) == encoded:
 					continue
-				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields, indexed_fields, binary_fields, numeric_fields)
+				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields, indexed_fields, binary_fields, numeric_fields, run_headers)
 				if not patch.is_empty():
 					_delta_build_stats.reused_sizes += 1
 					if _encode_delta_value(patch).size() < encoded.size():
@@ -870,7 +872,7 @@ func _apply_record_fields(before: Dictionary, patch: Variant, id_field: String) 
 		result[key] = patch.changes[key]
 	return result
 
-func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true, numeric_fields: bool = true) -> Dictionary:
+func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true, numeric_fields: bool = true, run_headers: bool = true) -> Dictionary:
 	var old := _entity_index(before, id_field)
 	var current := _entity_index(after, id_field)
 	if old.is_empty() or current.is_empty():
@@ -925,6 +927,15 @@ func _build_entity_patch(before: Variant, after: Variant, id_field: String, prop
 								if specialized_size < packed_size:
 									packed = specialized
 									packed_size = specialized_size
+						if run_headers:
+							var runs := _pack_slot_runs(grouped[0])
+							if not runs.is_empty():
+								var run_candidate := packed.duplicate()
+								run_candidate.slots = [runs, packed.slots[1], SLOT_RUN_FORMAT]
+								var run_size := _encode_delta_value(run_candidate).size()
+								if run_size < packed_size:
+									packed = run_candidate
+									packed_size = run_size
 						if packed_size < indexed_size:
 							indexed = packed
 							indexed_size = packed_size
@@ -984,6 +995,62 @@ func _pack_slot_batch(slots: Dictionary) -> Array:
 		previous_slot = slot
 		values.append_array(entry[1])
 	return [header, values]
+
+# Runs refer to the same acknowledged ordering as fixed slot headers.
+# Split on gaps or mask changes; preserve flat value ordering.
+func _pack_slot_runs(header: PackedByteArray) -> PackedByteArray:
+	if header.is_empty() or header.size() % SLOT_HEADER_BYTES != 0 or header.size() > MAX_ENTITY_PATCH_RECORDS * SLOT_HEADER_BYTES:
+		return PackedByteArray()
+	var runs := PackedByteArray()
+	runs.resize((header.size() / SLOT_HEADER_BYTES) * SLOT_RUN_BYTES)
+	var cursor := 0
+	var last := -1
+	for offset in range(0, header.size(), SLOT_HEADER_BYTES):
+		var slot := header.decode_u16(offset)
+		var mask := header.decode_u32(offset + 2)
+		if slot <= last or slot >= MAX_ENTITY_PATCH_RECORDS or mask <= 0 or mask >= (1 << MASK_FIELDS.size()):
+			return PackedByteArray()
+		if cursor > 0 and slot == last + 1 and runs.decode_u32(cursor - 4) == mask:
+			runs.encode_u16(cursor - 6, runs.decode_u16(cursor - 6) + 1)
+		else:
+			runs.encode_u16(cursor, slot)
+			runs.encode_u16(cursor + 2, 1)
+			runs.encode_u32(cursor + 4, mask)
+			cursor += SLOT_RUN_BYTES
+		last = slot
+	runs.resize(cursor)
+	return runs
+
+func _expand_slot_runs(runs: PackedByteArray, base_count: int) -> PackedByteArray:
+	if base_count <= 0 or base_count > MAX_ENTITY_PATCH_RECORDS or runs.is_empty() or runs.size() % SLOT_RUN_BYTES != 0 or runs.size() > base_count * SLOT_RUN_BYTES:
+		return PackedByteArray()
+	var total := 0
+	var expected := 0
+	var last := -1
+	# Validate the entire header before allocating expansion storage.
+	for offset in range(0, runs.size(), SLOT_RUN_BYTES):
+		var start := runs.decode_u16(offset)
+		var count := runs.decode_u16(offset + 2)
+		var mask := runs.decode_u32(offset + 4)
+		if start <= last or count == 0 or start + count > base_count or mask <= 0 or mask >= (1 << MASK_FIELDS.size()):
+			return PackedByteArray()
+		total += count
+		expected += count * _mask_value_count(mask)
+		if total > base_count or expected > SLOT_BATCH_MAX_VALUES:
+			return PackedByteArray()
+		last = start + count - 1
+	var header := PackedByteArray()
+	header.resize(total * SLOT_HEADER_BYTES)
+	var cursor := 0
+	for offset in range(0, runs.size(), SLOT_RUN_BYTES):
+		var start := runs.decode_u16(offset)
+		var count := runs.decode_u16(offset + 2)
+		var mask := runs.decode_u32(offset + 4)
+		for slot in range(start, start + count):
+			header.encode_u16(cursor, slot)
+			header.encode_u32(cursor + 2, mask)
+			cursor += SLOT_HEADER_BYTES
+	return header
 
 func _mask_value_count(mask: int) -> int:
 	var count := 0
@@ -1155,9 +1222,13 @@ func _unpack_numeric_values(bytes: PackedByteArray, expected: int) -> Dictionary
 	return {"values": values}
 
 func _unpack_slot_batch(batch: Array, base_count: int) -> Dictionary:
-	if batch.size() != 2 or not batch[0] is PackedByteArray:
+	if (batch.size() != 2 and batch.size() != 3) or not batch[0] is PackedByteArray:
 		return {}
 	var header: PackedByteArray = batch[0]
+	if batch.size() == 3:
+		if not batch[2] is int or batch[2] != SLOT_RUN_FORMAT:
+			return {}
+		header = _expand_slot_runs(header, base_count)
 	if header.is_empty() or header.size() % SLOT_HEADER_BYTES != 0 or header.size() > mini(base_count, MAX_ENTITY_PATCH_RECORDS) * SLOT_HEADER_BYTES:
 		return {}
 	var values: Array
