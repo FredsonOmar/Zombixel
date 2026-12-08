@@ -20,6 +20,13 @@ uniform float wet_roughness : hint_range(0.08, 0.5, 0.01) = 0.19;
 // 0 = sealed surface, 1 = highly absorbent soil. Controls film onset.
 uniform float wet_porosity : hint_range(0.0, 1.0, 0.01) = 0.4;
 uniform float wet_film_strength : hint_range(0.0, 1.0, 0.01) = 0.85;
+group_uniforms Ageing;
+// Optional surface weathering, independent of the weather system.
+uniform float ageing : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float grime_strength : hint_range(0.0, 1.0, 0.01) = 0.65;
+uniform vec4 grime_tint : source_color = vec4(0.66, 0.59, 0.48, 1.0);
+uniform float crack_strength : hint_range(0.0, 1.0, 0.01) = 0.6;
+uniform float crack_scale : hint_range(0.3, 3.0, 0.05) = 1.1;
 group_uniforms;
 varying vec3 world_at;
 
@@ -85,6 +92,36 @@ void fragment() {
 	NORMAL_MAP_DEPTH = clamp(normal_strength, 0.0, 1.0);
 	ROUGHNESS = clamp(irregular_sample(rough_map, uv, dx, dy, cell, weight).r, 0.65, 1.0);
 	SPECULAR = 0.25;
+	float age = clamp(ageing, 0.0, 1.0);
+	if (age > 0.0) {
+		// Broad stains with a broken edge, not repeating decals or uniform tint.
+		float stain = filtered_noise(at * 0.31 + vec2(91.4, 13.7), footprint * 0.31) * 0.72
+			+ filtered_noise(at * 2.4 + vec2(19.1, 52.3), footprint * 2.4) * 0.28;
+		float grime = smoothstep(0.43, 0.77, stain) * age * clamp(grime_strength, 0.0, 1.0);
+		ALBEDO *= mix(vec3(1.0), grime_tint.rgb, grime);
+		ROUGHNESS = mix(ROUGHNESS, 0.98, grime * 0.7);
+		// Exposed grains: use the existing PBR scan instead of inventing a new texture.
+		float wear = smoothstep(0.57, 0.85, noise) * age * (1.0 - grime);
+		ALBEDO *= 1.0 + wear * 0.12;
+		if (crack_strength > 0.0) {
+			// Sparse warped contour fissures, in world space. Width is filtered by
+			// pixel footprint and fades below resolvable scale to avoid distant moire.
+			float scale_c = clamp(crack_scale, 0.3, 3.0);
+			vec2 p = at * scale_c;
+			float fp = footprint * scale_c;
+			vec2 warp = vec2(filtered_noise(p * 2.7 + vec2(11.2), fp * 2.7),
+				filtered_noise(p * 2.7 + vec2(39.7), fp * 2.7));
+			float contour = abs(value_noise(p + (warp - 0.5) * 0.24) - 0.5);
+			float width = mix(0.006, 0.018, age);
+			float aa = clamp(fp * 0.7, 0.002, 0.06);
+			float fissure = 1.0 - smoothstep(max(width - aa, 0.0), width + aa, contour);
+			float gate = smoothstep(0.50, 0.72, filtered_noise(p * 0.38 + vec2(83.1), fp * 0.38));
+			float crack = fissure * gate * age * clamp(crack_strength, 0.0, 1.0) * (1.0 - smoothstep(0.035, 0.16, fp));
+			ALBEDO *= 1.0 - crack * 0.65;
+			ROUGHNESS = mix(ROUGHNESS, 0.96, crack);
+		}
+	}
+	// Apply moisture after weathering so the film responds to the aged substrate.
 	if (wetness > 0.0) {
 		// Stable world-space retention: broad drainage variation plus smaller patches.
 		// No artificial water depth or geometric puddles; those belong to hydrology.
