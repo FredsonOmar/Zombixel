@@ -1905,11 +1905,66 @@ func shelter_contingency_redistribution_status(identities: Array, building_id: S
 	result.reason = "ready" if result.covered else "stay_shortfall" if result.return_covered else "travel_reserve_shortfall"
 	return result
 
-## Explicit guarded entry into ordinary camping. No special persistent mode,
-## inventory withdrawal, base activation or automatic movement.
+## Cheap live guard for an explicitly selected refuge. The authored route
+## geometry is static; entry state and infection can change during sleep.
+## Do not run a full path search on every accelerated simulation step.
+func _contingency_rest_reason(identity: String, building_id: String) -> String:
+	if layout == null or not _active(identity):
+		return "invalid_actor"
+	var record: Dictionary = players[identity]
+	if not record.connected or record.session.health <= 0.0 or not record.carried_by.is_empty():
+		return "invalid_actor"
+	if shelter.is_empty() or shelter.get("legacy", false) or shelter.get("building", "") == building_id or record.session.in_shelter:
+		return "refuge_context_changed"
+	if _building(building_id).is_empty():
+		return "invalid_building"
+	var point: Vector3 = record.position
+	var room: Dictionary = layout.room_at(point)
+	if layout.building_at(Vector2(point.x, point.z)).get("id", "") != building_id or room.is_empty() or str(room.id).begins_with("hall") or not _floor_free(point):
+		return "invalid_rest_point"
+	var security: Dictionary = shelter_security(building_id)
+	if security.alert != "clear":
+		return "security_" + str(security.alert)
+	if barricades.get(building_id, {}).get("reinforced", false):
+		return "reinforced_exit"
+	if not shelter_room_status(identity, building_id).complete:
+		return "rooms_unchecked"
+	var observed: Variant = threat_at.call(point) if threat_at.is_valid() else null
+	if not observed is bool:
+		return "threat_unknown"
+	return "local_threat" if observed else "ready"
+
+## On-demand evacuation assessment, including a route from the actual
+## position even when security has deteriorated. Geometry is not live
+## navigation; no movement or door action is performed.
+func shelter_contingency_rest_status(identity: String, building_id: String) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_actor", "id": building_id, "guarded": false, "sleeping": false, "safe_to_rest": false, "must_wake": false, "route": {}, "can_exit_now": false}
+	if layout == null or not players.has(identity):
+		return result
+	var record: Dictionary = players[identity]
+	result.guarded = record.get("contingency_sleep", "") == building_id and not building_id.is_empty()
+	result.sleeping = record.sleeping
+	result.reason = _contingency_rest_reason(identity, building_id)
+	if not _building(building_id).is_empty():
+		result.route = shelter_egress_status(building_id, record.position)
+		result.valid = result.route.valid
+		var observed: Variant = threat_at.call(record.position) if threat_at.is_valid() else null
+		result.can_exit_now = result.route.can_exit_now and _actor_ready(identity) and observed is bool and not observed
+		if result.reason == "ready" and not result.route.geometry_reachable:
+			result.reason = "no_escape_route"
+	result.safe_to_rest = result.reason == "ready"
+	result.must_wake = result.guarded and result.sleeping and not result.safe_to_rest
+	return result
+
+## Explicit guarded entry into ordinary camping. The live guard is transient:
+## a checkpoint resumes awake, requiring fresh threat evidence and consent.
+## No inventory withdrawal, base activation or automatic movement.
 func start_contingency_sleep(identity: String, building_id: String) -> bool:
 	var status: Dictionary = shelter_contingency_site_status(identity, building_id)
-	return status.can_rest_now and start_sleep(identity)
+	if not status.can_rest_now or not start_sleep(identity):
+		return false
+	players[identity].contingency_sleep = building_id
+	return true
 
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
@@ -2061,6 +2116,7 @@ func stop_sleep(identity: String) -> void:
 	if players.has(identity):
 		players[identity].sleeping = false
 		players[identity].sleep_target = 0.0
+		players[identity].erase("contingency_sleep")
 
 func _sleep_scale() -> float:
 	var sleepers := 0
@@ -2073,8 +2129,11 @@ func _sleep_scale() -> float:
 		if at_shelter and not alert_checked:
 			shelter_alert = _shelter_rest_alert()
 			alert_checked = true
-		if record.sleeping and (_threat(record.position) or (at_shelter and shelter_alert) or elapsed_minutes + 0.0000001 >= record.sleep_target or record.status != "active"):
-			stop_sleep(identity)
+		if record.sleeping:
+			var refuge: String = str(record.get("contingency_sleep", ""))
+			var danger: bool = _contingency_rest_reason(identity, refuge) != "ready" if not refuge.is_empty() else _threat(record.position)
+			if danger or (at_shelter and shelter_alert) or elapsed_minutes + 0.0000001 >= record.sleep_target or record.status != "active":
+				stop_sleep(identity)
 		if record.connected and record.status == "active":
 			if not record.sleeping:
 				all_asleep = false
@@ -2444,10 +2503,10 @@ func damage_barricade(id: String, amount: float) -> void:
 		if barricades[id].health < ENTRY_MIN_INTEGRITY:
 			barricades.erase(id)
 			_invalidate_building_inspections(id)
-			if shelter.get("building", "") == id:
-				for identity: String in players:
-					if players[identity].sleeping and _shelter_contains(players[identity].position):
-						stop_sleep(identity)
+			for identity: String in players:
+				var record: Dictionary = players[identity]
+				if record.sleeping and (record.get("contingency_sleep", "") == id or (shelter.get("building", "") == id and _shelter_contains(record.position))):
+					stop_sleep(identity)
 
 func _near(a: Vector3, b: Vector3, reach: float = 2.5) -> bool:
 	return absf(a.y - b.y) <= 1.0 and Vector2(a.x, a.z).distance_to(Vector2(b.x, b.z)) <= reach
@@ -2632,6 +2691,11 @@ func to_dict() -> Dictionary:
 	for identity in players:
 		var record: Dictionary = players[identity]
 		records[identity] = {"session": record.session.to_dict(), "map": record.map.to_dict(), "loot": record.loot.duplicate(true), "position": _vector(record.position), "connected": record.connected, "status": record.status, "return_index": record.return_index, "down_remaining": record.down_remaining, "sleeping": record.sleeping, "sleep_target": record.sleep_target, "revive_target": record.revive_target, "revive_progress": record.revive_progress, "carried_by": record.carried_by, "input": _pack(record.input)}
+		# Keep v6's strict schema. Explicitly guarded sleep must be reauthorized
+		# against live callbacks after load; ordinary camping remains resumable.
+		if not str(record.get("contingency_sleep", "")).is_empty():
+			records[identity].sleeping = false
+			records[identity].sleep_target = 0.0
 		records[identity].inspected_rooms = record.inspected_rooms.duplicate(true)
 	var boxes: Dictionary = {}
 	for id in containers:

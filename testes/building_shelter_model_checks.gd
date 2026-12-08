@@ -71,6 +71,7 @@ func _run_late_checks(c) -> void:
 	_test_contingency(c)
 	_test_contingency_provisions(c)
 	_test_contingency_redistribution(c)
+	_test_contingency_rest_guard(c)
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -1798,7 +1799,7 @@ func _test_contingency(c) -> void:
 	check(c.start_contingency_sleep("b", aid) and b.sleeping and not b.session.in_shelter, "guarded contingency starts ordinary indoor camping")
 	check(c.shelter.get("building", "") == id and c.shelter.position == p and c.shelter.stash.food == 5 and c.beds.size() == 1 and c.sleep_exposure("b") == 0.35, "temporary rest preserves primary depot bed and return anchor")
 	var restored = c.get_script().new()
-	check(restored.apply_dict(c.to_dict()) == OK and restored.players.b.sleeping and restored.shelter.position == p and restored.shelter.stash.food == 5, "ordinary camping persists without new refuge save state")
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.players.b.sleeping and b.sleeping and restored.shelter.position == p and restored.shelter.stash.food == 5, "guarded refuge checkpoint resumes awake without new save state or base changes")
 	threats.local = true
 	c.tick(0.1)
 	check(not b.sleeping, "local threat wakes temporary camper through existing sleep rules")
@@ -1953,6 +1954,96 @@ func _test_contingency_redistribution(c) -> void:
 	scout.session.inventory.water = 2
 	var scarce: Dictionary = c.shelter_contingency_redistribution_status(["a", "b", "scout"], aid, 60, 300, 90, 30)
 	check(scarce.steps.is_empty() and scarce.shortfall.water == 2 and not scarce.return_covered, "redistribution reports scarcity rather than consuming donor reserve")
+
+func _test_contingency_rest_guard(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternate: Dictionary = c.layout.buildings[1]
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternate, alternate.rooms[0])
+	var threats := {"primary": false, "refuge": false, "attack": false, "local": false}
+	c.building_threat = func(site: String) -> bool: return threats.refuge if site == aid else threats.primary
+	c.entry_under_attack = func(site: String) -> bool: return site == aid and threats.attack
+	c.threat_at = func(_p: Vector3) -> bool: return threats.local
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", primary.id)
+	_inspect(c, "b", alternate)
+	c.set_position("b", q)
+	var ready: Dictionary = c.shelter_contingency_rest_status("b", aid)
+	check(ready.valid and ready.safe_to_rest and ready.can_exit_now and not ready.guarded, "refuge rest assessment confirms actual clear route")
+	check(c.start_contingency_sleep("b", aid) and c.shelter_contingency_rest_status("b", aid).guarded, "refuge guard is enabled by explicit rest")
+	threats.primary = true
+	c.tick(0.1)
+	check(b.sleeping, "refuge guard is independent of primary invasion")
+	c.set_position("a", q)
+	check(c.start_sleep("a"), "refuge guard fixture starts ordinary camper")
+	threats.refuge = true
+	var unsafe: Dictionary = c.shelter_contingency_rest_status("b", aid)
+	check(unsafe.must_wake and unsafe.reason == "security_infected" and unsafe.route.geometry_reachable and not unsafe.can_exit_now, "refuge invasion reports evacuation geometry but no safe exit")
+	var before_time: float = c.elapsed_minutes
+	c.tick(0.1)
+	check(not b.sleeping and a.sleeping and is_equal_approx(c.elapsed_minutes - before_time, 0.15), "refuge invasion wakes guarded sleeper before acceleration without changing ordinary camping")
+	check(not b.has("contingency_sleep") and not c.start_contingency_sleep("b", aid), "refuge guard clears on wake and rejects unsafe restart")
+	threats.refuge = false
+	check(c.start_contingency_sleep("b", aid), "refuge guard allows fresh clearance")
+	var checkpoint: Dictionary = c.to_dict()
+	var restored = c.get_script().new()
+	check(checkpoint.version == 6 and restored.apply_dict(checkpoint) == OK and restored.players.a.sleeping and not restored.players.b.sleeping and b.sleeping, "refuge guard checkpoint wakes only guarded sleeper on reload")
+	check(not restored.start_contingency_sleep("b", aid), "refuge guard reload requires fresh callbacks")
+	restored.building_threat = func(_id: String) -> bool: return false
+	restored.threat_at = func(_p: Vector3) -> bool: return false
+	check(restored.start_contingency_sleep("b", aid), "refuge guard can be reauthorized after reload")
+	c.building_threat = Callable()
+	c.tick(0.1)
+	check(not b.sleeping and a.sleeping, "refuge guard wakes when building observation disappears")
+	c.building_threat = func(site: String) -> bool: return threats.refuge if site == aid else threats.primary
+	check(c.start_contingency_sleep("b", aid), "refuge guard restarts with known building state")
+	c.threat_at = Callable()
+	c.tick(0.1)
+	check(not b.sleeping and a.sleeping, "refuge guard wakes when local observation disappears")
+	c.threat_at = func(_p: Vector3) -> bool: return threats.local
+	c.stop_sleep("a")
+	c.set_position("a", alternate.entrance)
+	check(c.set_entry_closed("a", aid, alternate.entrance, true) and c.start_contingency_sleep("b", aid), "refuge guard permits ordinary closed door")
+	var closed: Dictionary = c.shelter_contingency_rest_status("b", aid)
+	check(closed.safe_to_rest and closed.route.entry_action == "open_door" and not closed.can_exit_now, "refuge evacuation identifies door opening requirement")
+	threats.attack = true
+	c.tick(0.1)
+	check(not b.sleeping and c.shelter_contingency_rest_status("b", aid).reason == "security_under_attack", "refuge guard wakes during entrance assault")
+	threats.attack = false
+	check(c.start_contingency_sleep("b", aid) and c.set_barricade("a", aid, alternate.entrance), "refuge guard fixture reinforces occupied exit")
+	c.tick(0.1)
+	check(not b.sleeping and c.shelter_contingency_rest_status("b", aid).route.entry_action == "remove_reinforcement", "refuge guard wakes if reinforcement blocks exit")
+	c.damage_barricade(aid, 100.0)
+	_inspect(c, "b", alternate)
+	c.set_position("b", q)
+	check(c.set_entry_closed("a", aid, alternate.entrance, true) and c.start_contingency_sleep("b", aid), "refuge guard fixture restores inspectable refuge")
+	c.damage_barricade(aid, 30.0)
+	check(not b.sleeping and not b.has("contingency_sleep") and c.shelter_contingency_rest_status("b", aid).reason == "rooms_unchecked", "refuge breach immediately wakes guarded sleeper and invalidates inspection")
+	_inspect(c, "b", alternate)
+	c.set_position("b", q)
+	check(c.start_contingency_sleep("b", aid), "refuge guard can resume after reinspection")
+	threats.local = true
+	var local: Dictionary = c.shelter_contingency_rest_status("b", aid)
+	c.tick(0.1)
+	check(local.must_wake and local.reason == "local_threat" and not local.can_exit_now and not b.sleeping, "refuge guard handles local threat without claiming safe escape")
+	threats.local = false
+	check(c.start_contingency_sleep("b", aid), "refuge guard starts for disconnect fixture")
+	c.set_connected("b", false)
+	check(not b.sleeping and not b.has("contingency_sleep"), "refuge guard clears on disconnect")
+	c.set_connected("b", true)
+	check(c.start_contingency_sleep("b", aid), "refuge guard starts for movement fixture")
+	c.set_position("b", p)
+	check(not b.sleeping and not b.has("contingency_sleep") and not c.shelter_contingency_rest_status("b", aid).valid, "refuge guard clears on movement and rejects remote route")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
