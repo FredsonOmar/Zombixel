@@ -90,6 +90,7 @@ func run() -> void:
 	await critical_spatial_strategy_checks()
 	await critical_strategy_reuse_checks()
 	await critical_rotation_checks()
+	await critical_adaptive_turn_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1479,6 +1480,72 @@ func critical_rotation_checks() -> void:
 	print("CRITICAL_ROTATION ", JSON.stringify({"small_turn": 7, "fifo_minimum_turn": 6 * 17 + 1, "service_order": serviced}))
 	host._teardown()
 	check(host.get_critical_scan_budget().turns == 0 and host.get_critical_scan_budget().last_turn == 0, "teardown resets rotation cursor")
+	host.queue_free()
+	await process_frame
+
+func critical_adaptive_turn_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_critical_turn_plan"):
+		check(false, "adaptive critical turn planner exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(160):
+		before.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+	var after := before.duplicate(true)
+	after.infected[159].health = 5.0
+	var job: Dictionary = host._new_critical_job(before, after)
+	var cache := {}
+	var now := Time.get_ticks_msec() + 1000
+	host.peers[21] = "21"
+	host._snapshot_bandwidth[21] = {"sent_at": now - 100}
+	host._snapshot_next_send[21] = now + 1000
+	check(host._critical_remaining_rows(job, cache) == 489, "cold large scan conservatively includes sampling index and possible second pass")
+	check(host._critical_turn_plan(21, job, cache, now) == "urgent", "imminent early-send opportunity receives urgent quantum")
+	check(host._critical_turn_limit("short") == 1 and host._critical_turn_limit("normal") == 2 and host._critical_turn_limit("urgent") == 3, "adaptive quanta remain bounded to one two or three slices")
+	host._snapshot_inflight[21] = 1
+	check(host._critical_turn_plan(21, job, cache, now) == "normal", "pending ACK prevents urgency boost")
+	host._snapshot_inflight.erase(21)
+	host._snapshot_critical_boost_at[21] = now + 100
+	check(host._critical_turn_plan(21, job, cache, now) == "normal", "critical cooldown prevents urgency boost")
+	host._snapshot_critical_boost_at.erase(21)
+	host._snapshot_next_send[21] = now
+	check(host._critical_turn_plan(21, job, cache, now) == "normal", "already due normal publication does not need urgent classification")
+	host._snapshot_next_send[21] = now + 40
+	check(host._critical_turn_plan(21, job, cache, now) == "normal", "normal deadline before minimum cadence prevents urgency boost")
+	host._snapshot_next_send[21] = now + 1000
+	host._snapshot_bandwidth[21].sent_at = now
+	check(host._critical_turn_plan(21, job, cache, now) == "normal", "early opportunity beyond 100 milliseconds remains normal")
+	host._snapshot_bandwidth[21].sent_at = now - 100
+	host._critical_step(job, cache, 64)
+	check(host._critical_remaining_rows(job, cache) < 489, "partial index reduces remaining work estimate")
+	while not job.done and not job.loaded:
+		host._critical_step(job, cache, 64)
+	while not job.done and int(job.cursor) < 110:
+		host._critical_step(job, cache, 16)
+	check(not job.done and host._critical_remaining_rows(job, cache) <= 64 and host._critical_turn_plan(21, job, cache, now) == "short", "small remaining tail finishes with short quantum")
+	var tiny := {"position": Vector3.ZERO, "infected": [{"id": "a", "position": Vector3.ZERO, "health": 10.0}]}
+	check(host._critical_remaining_rows(host._new_critical_job(tiny, tiny), {}) == 3, "small cold scan includes its index and first repeated visit")
+	# Exercise the production scheduler with an imminent deadline and a
+	# deterministic one-slice row budget; urgent work still cannot exceed it.
+	host._snapshot_baseline[21] = before
+	host._snapshot_bandwidth[21].sent_at = Time.get_ticks_msec() - 150
+	host._snapshot_next_send[21] = Time.get_ticks_msec() + 1000
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit() - 64
+	host._queue_snapshot(21, after)
+	var budget: Dictionary = host.get_critical_scan_budget()
+	check(budget.turn_modes.urgent == 1 and budget.rows == budget.limit and host._snapshot_critical_jobs.has(21), "urgent production turn obeys global row cap")
+	var modes: Dictionary = budget.turn_modes
+	modes.urgent = -1
+	check(host.get_critical_scan_budget().turn_modes.urgent == 1, "adaptive telemetry is detached")
+	finish_critical_fixture(host, 21)
+	check(host.get_peer_snapshot_schedule(21).critical and host._snapshot_critical_jobs.is_empty(), "adaptive turns complete exact critical result")
+	print("CRITICAL_TURNS ", JSON.stringify({"short_rows": 64, "normal_rows": 128, "urgent_rows": 192, "modes": host.get_critical_scan_budget().turn_modes}))
+	host._teardown()
+	check(host.get_critical_scan_budget().turn_modes == {"short": 0, "normal": 0, "urgent": 0}, "teardown resets adaptive turn telemetry")
 	host.queue_free()
 	await process_frame
 
