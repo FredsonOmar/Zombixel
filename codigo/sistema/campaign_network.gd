@@ -76,6 +76,10 @@ const MAX_ENTITY_PATCH_RECORDS := 4096
 const FULL_SNAPSHOT_INTERVAL_MS := 5000
 const HOST_SNAPSHOT_FRAME_LIMIT := 2
 const HOST_SNAPSHOT_SOFT_USEC := 2500
+const SNAPSHOT_MAX_BYPASSES := 2
+const SNAPSHOT_PRIORITY_WAIT_MS := 150
+const SNAPSHOT_PRIORITY_RTT_MS := 60
+const SNAPSHOT_PRIORITY_COST_MS := 60
 const SNAPSHOT_COMPARE_MAX_BYTES := 65536
 const SNAPSHOT_COMPARE_MIN_WIRE := 512
 const SNAPSHOT_COMPARE_SOFT_USEC := 1500
@@ -132,6 +136,9 @@ var _rates: Dictionary = {}
 var _snapshot_inflight: Dictionary = {}
 var _snapshot_pending: Dictionary = {}
 var _snapshot_queue_order: Dictionary = {}
+var _snapshot_queue_since: Dictionary = {}
+var _snapshot_queue_bypasses: Dictionary = {}
+var _snapshot_build_cost: Dictionary = {}
 var _snapshot_queue_serial := 0
 var _host_snapshot_frame := -1
 var _host_snapshot_count := 0
@@ -451,6 +458,9 @@ func _disconnected(id: int) -> void:
 	_snapshot_inflight.erase(id)
 	_snapshot_pending.erase(id)
 	_snapshot_queue_order.erase(id)
+	_snapshot_queue_since.erase(id)
+	_snapshot_queue_bypasses.erase(id)
+	_snapshot_build_cost.erase(id)
 	_snapshot_sent_at.erase(id)
 	_snapshot_baseline.erase(id)
 	_snapshot_baseline_sequence.erase(id)
@@ -569,6 +579,8 @@ func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
 	if not _snapshot_queue_order.has(peer_id):
 		_snapshot_queue_serial += 1
 		_snapshot_queue_order[peer_id] = _snapshot_queue_serial
+		_snapshot_queue_since[peer_id] = Time.get_ticks_msec()
+		_snapshot_queue_bypasses[peer_id] = 0
 	_snapshot_pending[peer_id] = owned_state
 
 func _refresh_host_snapshot_budget() -> void:
@@ -669,7 +681,11 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 		stats.equivalent_full_bytes += full_bytes
 		_snapshot_wire_stats[peer_id] = stats
 	if source == _api:
-		_host_snapshot_usec += Time.get_ticks_usec() - started
+		var cost := Time.get_ticks_usec() - started
+		_host_snapshot_usec += cost
+		if peers.has(peer_id):
+			var previous: float = _snapshot_build_cost.get(peer_id, float(cost))
+			_snapshot_build_cost[peer_id] = lerpf(previous, float(cost), 0.25)
 	return result
 
 # Presentation LOD never delays position, membership, health, AI or combat.
@@ -1805,18 +1821,69 @@ func _ack_snapshot(peer_id: int, sequence: int) -> void:
 	_snapshot_sent_at.erase(peer_id)
 	# The central scheduler drains after polling, never recursively in ACKs.
 
+# Only eligible recipients accrue bypass credit. Link pacing and in-flight
+# backpressure remain hard constraints. After two bypasses, or 150 ms of
+# eligible waiting, the oldest protected ticket takes precedence.
+func _snapshot_wait_ms(id: int, now: int) -> int:
+	return maxi(0, now - maxi(int(_snapshot_queue_since.get(id, now)), int(_snapshot_next_send.get(id, 0))))
+
+func _snapshot_priority(id: int, now: int) -> float:
+	var quality: Dictionary = _quality.get(id, {})
+	var latency_bonus := clampf(float(quality.get("rtt_ms", 0.0)) * 0.2, 0.0, SNAPSHOT_PRIORITY_RTT_MS)
+	var cost_penalty := clampf(float(_snapshot_build_cost.get(id, 0.0)) / 50.0, 0.0, SNAPSHOT_PRIORITY_COST_MS)
+	return float(_snapshot_wait_ms(id, now)) + latency_bonus - cost_penalty
+
+func _snapshot_protected(id: int, now: int) -> bool:
+	return int(_snapshot_queue_bypasses.get(id, 0)) >= SNAPSHOT_MAX_BYPASSES or _snapshot_wait_ms(id, now) >= SNAPSHOT_PRIORITY_WAIT_MS
+
+func _choose_queued_snapshot(now: int) -> int:
+	var ids := []
+	for id in _snapshot_pending:
+		if _snapshot_eligible(id, now):
+			ids.append(id)
+	ids.sort_custom(func(a, b):
+		var protected_a := _snapshot_protected(a, now)
+		var protected_b := _snapshot_protected(b, now)
+		if protected_a != protected_b:
+			return protected_a
+		if not protected_a:
+			var score_a := _snapshot_priority(a, now)
+			var score_b := _snapshot_priority(b, now)
+			if score_a != score_b:
+				return score_a > score_b
+		return int(_snapshot_queue_order.get(a, 0)) < int(_snapshot_queue_order.get(b, 0)))
+	var remaining := HOST_SNAPSHOT_SOFT_USEC - _host_snapshot_usec
+	for id in ids:
+		# Never exclude an expensive recipient from the first slot.
+		if _host_snapshot_count == 0 or float(_snapshot_build_cost.get(id, 0.0)) <= remaining:
+			return id
+		if _snapshot_protected(id, now):
+			return 0 # Reserve the next frame for protected expensive work.
+	return 0
+
+func _record_snapshot_dispatch(id: int, now: int) -> void:
+	for other in _snapshot_pending:
+		if other != id and _snapshot_eligible(other, now):
+			_snapshot_queue_bypasses[other] = mini(SNAPSHOT_MAX_BYPASSES, int(_snapshot_queue_bypasses.get(other, 0)) + 1)
+	_snapshot_queue_order.erase(id)
+	_snapshot_queue_since.erase(id)
+	_snapshot_queue_bypasses.erase(id)
+
+func get_peer_snapshot_schedule(id: int) -> Dictionary:
+	if id == 1 or not peers.has(id):
+		return {}
+	var now := Time.get_ticks_msec()
+	return {"estimated_build_usec": float(_snapshot_build_cost.get(id, 0.0)), "pending": _snapshot_pending.has(id), "eligible": _snapshot_eligible(id, now), "wait_ms": _snapshot_wait_ms(id, now) if _snapshot_pending.has(id) else 0, "bypasses": int(_snapshot_queue_bypasses.get(id, 0))}
+
 func _flush_snapshots(now: int) -> void:
 	var source := _api
-	var ids := _snapshot_pending.keys()
-	ids.sort_custom(func(a, b): return int(_snapshot_queue_order.get(a, 0)) < int(_snapshot_queue_order.get(b, 0)))
-	for id in ids:
-		if source != _api or not active or not is_host or _closing or not _host_snapshot_slot_available():
+	while source == _api and active and is_host and not _closing and _host_snapshot_slot_available():
+		var id := _choose_queued_snapshot(now)
+		if id == 0:
 			return
-		if not _snapshot_eligible(id, now):
-			continue
 		var latest: Dictionary = _snapshot_pending[id]
+		_record_snapshot_dispatch(id, now)
 		_snapshot_pending.erase(id)
-		_snapshot_queue_order.erase(id)
 		_send_snapshot_now(id, latest)
 
 # Local telemetry only; the client cannot report a forged quality tier.
@@ -2140,6 +2207,9 @@ func _teardown() -> void:
 	_snapshot_inflight.clear()
 	_snapshot_pending.clear()
 	_snapshot_queue_order.clear()
+	_snapshot_queue_since.clear()
+	_snapshot_queue_bypasses.clear()
+	_snapshot_build_cost.clear()
 	_snapshot_queue_serial = 0
 	_host_snapshot_frame = -1
 	_host_snapshot_count = 0

@@ -74,6 +74,7 @@ func run() -> void:
 	await reconnect_lifecycle_checks()
 	await snapshot_backpressure_checks()
 	await host_snapshot_schedule_checks()
+	await adaptive_schedule_checks()
 	await input_stream_checks()
 	await connection_quality_checks()
 	await automatic_reconnect_checks()
@@ -304,6 +305,66 @@ func host_snapshot_schedule_checks() -> void:
 		check(host.get_host_snapshot_schedule().peak_per_frame == 0 and host._snapshot_queue_order.is_empty(), "session teardown clears queue tickets and frame budget")
 	for guest in clients:
 		guest.queue_free()
+	host.queue_free()
+	await process_frame
+
+func adaptive_schedule_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_choose_queued_snapshot"):
+		check(false, "adaptive queued snapshot scheduler exists")
+		host.queue_free()
+		await process_frame
+		return
+	for id in range(21, 28):
+		host.peers[id] = str(id)
+		host._queue_snapshot(id, {"owner": id, "revision": 1})
+	var now := Time.get_ticks_msec()
+	for id in range(21, 28):
+		host._snapshot_queue_since[id] = now
+	host._snapshot_build_cost[21] = 5000.0
+	host._snapshot_build_cost[22] = 500.0
+	host._quality[22] = {"rtt_ms": 250.0, "tier": 1}
+	host._snapshot_next_send[23] = now + 500
+	host._snapshot_inflight[24] = 1
+	host._host_snapshot_count = 0
+	host._host_snapshot_usec = 0
+	check(host._choose_queued_snapshot(now) == 22, "eligible low-cost high-latency recipient gets bounded priority")
+	host._record_snapshot_dispatch(22, now)
+	host._snapshot_pending.erase(22)
+	check(host._snapshot_queue_bypasses[21] == 1 and host._snapshot_queue_bypasses[23] == 0 and host._snapshot_queue_bypasses[24] == 0, "ineligible recipients never accrue bypasses")
+	var ticket: int = host._snapshot_queue_order[21]
+	host._queue_snapshot(21, {"owner": 21, "revision": 2})
+	check(host._snapshot_queue_order[21] == ticket and host._snapshot_queue_since[21] == now and host._snapshot_queue_bypasses[21] == 1, "coalescing preserves waiting priority")
+	host._record_snapshot_dispatch(25, now)
+	host._snapshot_pending.erase(25)
+	check(host._choose_queued_snapshot(now) == 21, "expensive recipient receives protected first slot after two bypasses")
+	host._host_snapshot_count = 1
+	host._host_snapshot_usec = 2000
+	check(host._choose_queued_snapshot(now) == 0, "protected expensive recipient reserves next frame rather than overrunning remaining budget")
+	host._host_snapshot_count = 0
+	host._host_snapshot_usec = 0
+	host._record_snapshot_dispatch(21, now)
+	host._snapshot_pending.erase(21)
+	check(host._choose_queued_snapshot(now) == 26 and not host._snapshot_queue_since.has(21), "protected recipients drain in original ticket order")
+	host._snapshot_queue_bypasses[26] = 0
+	host._snapshot_queue_bypasses[27] = 0
+	host._snapshot_build_cost[26] = 5000.0
+	host._snapshot_build_cost[27] = 100.0
+	host._snapshot_queue_since[26] = now - 150
+	check(host._choose_queued_snapshot(now) == 26, "waiting threshold protects old eligible ticket independently of bypass count")
+	host._snapshot_queue_since[26] = now
+	host._quality[26] = {"rtt_ms": 300.0, "tier": 2}
+	host._host_snapshot_count = 1
+	host._host_snapshot_usec = 2300
+	check(host._choose_queued_snapshot(now) == 27, "second slot admits only work fitting estimated remaining budget")
+	var telemetry: Dictionary = host.get_peer_snapshot_schedule(26)
+	telemetry.estimated_build_usec = -1
+	check(host.get_peer_snapshot_schedule(26).estimated_build_usec == 5000.0, "schedule telemetry is detached")
+	host._disconnected(26)
+	check(not host._snapshot_build_cost.has(26) and not host._snapshot_queue_since.has(26) and host.get_peer_snapshot_schedule(26).is_empty(), "disconnect clears individual scheduling history")
+	host._teardown()
+	check(host._snapshot_build_cost.is_empty() and host._snapshot_queue_since.is_empty() and host._snapshot_queue_bypasses.is_empty(), "teardown clears scheduling history")
 	host.queue_free()
 	await process_frame
 
