@@ -1939,6 +1939,110 @@ func _contingency_rest_reason(identity: String, building_id: String) -> String:
 func _contingency_watcher_ready(identity: String, watcher: String, building_id: String) -> bool:
 	return watcher != identity and _actor_ready(watcher) and _contingency_rest_reason(watcher, building_id) == "ready"
 
+## Test a sight segment against authored ground-floor wall rectangles.
+## This is deliberately not a physics raycast or a test of enemy visibility.
+func _watch_sight_clear(building: Dictionary, from: Vector2, to: Vector2) -> bool:
+	for wall: Dictionary in building.walls:
+		if int(wall.floor) != 0:
+			continue
+		var r: Rect2 = wall.rect.grow(0.05)
+		if r.has_point(from) or r.has_point(to):
+			return false
+		var corners: Array[Vector2] = [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+		for i: int in range(4):
+			if Geometry2D.segment_intersects_segment(from, to, corners[i], corners[(i + 1) % 4]) != null:
+				return false
+	return true
+
+## Inspect one proposed observation point. Sight samples are just inside
+## the single authored entrance, never a claim of outdoor or 360-degree
+## coverage. Standing clearance, circulation and retreat are independent.
+func _watch_post_report(building: Dictionary, position: Vector3, security: Dictionary) -> Dictionary:
+	var result := {"position": position, "reason": "invalid_post", "visible_samples": 0, "sample_count": 3, "blind_samples": [], "route": {}, "recommended": false, "room": "", "distance_to_entry": null}
+	if not position.is_finite():
+		return result
+	var origin: Vector3 = building.position
+	var entry: Vector3 = building.entrance
+	var local := Vector2(position.x - origin.x, position.z - origin.z)
+	result.distance_to_entry = position.distance_to(entry)
+	if absf(position.y - origin.y) > 0.25 or float(result.distance_to_entry) > 8.0:
+		return result
+	var room: Dictionary = layout.room_at(position)
+	if layout.building_at(Vector2(position.x, position.z)).get("id", "") != building.id or room.is_empty() or str(room.id).begins_with("hall"):
+		return result
+	result.room = str(room.id)
+	if not _egress_segment_clear(building, 0, local, local):
+		result.reason = "obstructed"
+		return result
+	if _reserved_passage(Rect2(local - Vector2(0.4, 0.4), Vector2(0.8, 0.8)), building, 0):
+		result.reason = "reserved_passage"
+		return result
+	if beds.has(building.id):
+		var bed: Vector3 = beds[building.id].position
+		if absf(bed.y - position.y) <= 0.25 and absf(bed.x - position.x) <= 0.9 and absf(bed.z - position.z) <= 1.4:
+			result.reason = "bed_obstructed"
+			return result
+	for x: float in [-1.0, 0.0, 1.0]:
+		var sample := Vector2(entry.x - origin.x + x, entry.z - origin.z - 0.5)
+		if _watch_sight_clear(building, local, sample):
+			result.visible_samples += 1
+		else:
+			result.blind_samples.append(origin + Vector3(sample.x, 0.0, sample.y))
+	result.route = shelter_egress_status(str(building.id), position)
+	if not result.route.geometry_reachable:
+		result.reason = "no_escape_route"
+	elif security.alert != "clear":
+		result.reason = "security_" + str(security.alert)
+	elif result.route.entry_action == "remove_reinforcement":
+		result.reason = "reinforced_exit"
+	else:
+		var observed: Variant = threat_at.call(position) if threat_at.is_valid() else null
+		if not observed is bool or observed:
+			result.reason = "local_threat" if observed is bool else "threat_unknown"
+		elif result.visible_samples < result.sample_count:
+			result.reason = "partial_coverage" if result.visible_samples > 0 else "blind_post"
+		else:
+			result.reason = "ready"
+			result.recommended = true
+	return result
+
+## Bounded ground-floor observation survey for a personally inspected
+## alternate refuge. The existing watch action remains voluntary; this
+## report neither places the watcher nor reserves a position.
+func shelter_contingency_watch_posts(identity: String, building_id: String) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_actor", "id": building_id, "security": {}, "candidates": [], "current": {}, "recommended_index": -1, "point": null, "can_watch_here": false, "modeled_entries": 0, "exterior_assessed": false, "door_blocks_exterior": false}
+	if layout == null or not _actor_ready(identity):
+		return result
+	var building: Dictionary = _building(building_id)
+	if building.is_empty() or shelter.is_empty() or shelter.get("legacy", false) or shelter.get("building", "") == building_id:
+		result.reason = "invalid_refuge"
+		return result
+	result.valid = true
+	result.modeled_entries = 1
+	var security: Dictionary = shelter_security(building_id)
+	result.security = security
+	result.door_blocks_exterior = bool(barricades.get(building_id, {}).get("closed", false))
+	if not shelter_room_status(identity, building_id).complete:
+		result.reason = "rooms_unchecked"
+		return result
+	var actor: Vector3 = players[identity].position
+	result.current = _watch_post_report(building, actor, security)
+	result.can_watch_here = result.current.recommended and _contingency_rest_reason(identity, building_id) == "ready"
+	var offsets: Array[Vector3] = [Vector3(-3, 0, -3), Vector3(3, 0, -3), Vector3(0, 0, -3), Vector3(-3, 0, -5), Vector3(3, 0, -5), Vector3(0, 0, -5)]
+	var best_distance: float = INF
+	for index: int in range(offsets.size()):
+		var post: Dictionary = _watch_post_report(building, building.entrance + offsets[index], security)
+		post.index = index
+		result.candidates.append(post)
+		if post.recommended:
+			var distance: float = actor.distance_squared_to(post.position)
+			if distance < best_distance:
+				best_distance = distance
+				result.recommended_index = index
+				result.point = post.position
+	result.reason = "ready" if result.can_watch_here or result.recommended_index >= 0 else "no_clear_post"
+	return result
+
 ## One rotation gives each selected survivor one watch and equal scheduled
 ## rest. Every handoff needs fresh authorization; supplies are advisory.
 func shelter_contingency_watch_status(identities: Array, building_id: String, shift_minutes: float) -> Dictionary:

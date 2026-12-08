@@ -73,6 +73,7 @@ func _run_late_checks(c) -> void:
 	_test_contingency_redistribution(c)
 	_test_contingency_rest_guard(c)
 	_test_contingency_watch(c)
+	_test_contingency_watch_posts(c)
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -2127,6 +2128,94 @@ func _test_contingency_watch(c) -> void:
 	c.damage("b", 200.0)
 	c.tick(0.1)
 	check(not a.sleeping and b.status == "downed", "watch sleep wakes when watcher is downed")
+
+func _test_contingency_watch_posts(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternate: Dictionary = c.layout.buildings[1]
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternate, alternate.rooms[0])
+	var threats := {"refuge": false, "attack": false, "local": false}
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.refuge
+	c.entry_under_attack = func(site: String) -> bool: return site == aid and threats.attack
+	c.threat_at = func(_point: Vector3) -> bool: return threats.local
+	check(not c.shelter_contingency_watch_posts("b", aid).valid, "watch posts require alternate refuge context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", primary.id)
+	check(c.shelter_contingency_watch_posts("b", aid).reason == "rooms_unchecked", "watch posts require personal room inspection")
+	_inspect(c, "b", alternate)
+	c.set_position("b", p)
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_watch_posts("b", aid)
+	check(plan.valid and plan.reason == "ready" and plan.candidates.size() == 6 and plan.recommended_index >= 0, "watch posts survey six bounded entry positions")
+	if plan.recommended_index < 0:
+		return
+	var post: Dictionary = plan.candidates[plan.recommended_index]
+	var point: Vector3 = post.position
+	check(post.recommended and post.visible_samples == 3 and post.blind_samples.is_empty() and post.route.geometry_reachable, "watch post needs three clear interior samples and retreat geometry")
+	check(not plan.can_watch_here and plan.modeled_entries == 1 and not plan.exterior_assessed, "remote watch preview does not claim actual or exterior coverage")
+	check(c.to_dict() == before and c.shelter_contingency_watch_posts("b", aid) == plan, "watch posts deterministic and read-only")
+	check(not c.shelter_contingency_watch_posts("missing", aid).valid and not c.shelter_contingency_watch_posts("b", primary.id).valid and not c.shelter_contingency_watch_posts("b", "missing").valid, "watch posts reject invalid actor and site")
+	c.set_position("b", point)
+	var present: Dictionary = c.shelter_contingency_watch_posts("b", aid)
+	check(present.can_watch_here and present.current.position == point and present.point == point, "watch posts recognize actual position and nearest candidate")
+	threats.local = true
+	var local: Dictionary = c.shelter_contingency_watch_posts("b", aid)
+	check(not local.can_watch_here and local.current.reason == "local_threat" and local.recommended_index == -1, "watch posts reject live local threat")
+	threats.local = false
+	c.threat_at = Callable()
+	check(c.shelter_contingency_watch_posts("b", aid).current.reason == "threat_unknown", "watch posts require fresh local observation")
+	c.threat_at = func(_point: Vector3) -> bool: return threats.local
+	threats.refuge = true
+	check(c.shelter_contingency_watch_posts("b", aid).current.reason == "security_infected" and not c.shelter_contingency_watch_posts("b", aid).can_watch_here, "watch posts distinguish geometry from live infection")
+	threats.refuge = false
+	c.set_position("a", alternate.entrance)
+	check(c.set_entry_closed("a", aid, alternate.entrance, true), "watch posts fixture closes ordinary door")
+	var closed: Dictionary = c.shelter_contingency_watch_posts("b", aid)
+	check(closed.can_watch_here and closed.door_blocks_exterior and not closed.exterior_assessed and closed.current.route.entry_action == "open_door", "watch posts flag door obstruction and opening requirement")
+	threats.attack = true
+	check(c.shelter_contingency_watch_posts("b", aid).current.reason == "security_under_attack", "watch posts reject entrance under attack")
+	threats.attack = false
+	check(c.set_barricade("a", aid, alternate.entrance), "watch posts fixture reinforces entry")
+	check(c.shelter_contingency_watch_posts("b", aid).current.reason == "reinforced_exit", "watch posts reject exit requiring reinforcement removal")
+	c.damage_barricade(aid, 100.0)
+	_inspect(c, "b", alternate)
+	c.set_position("b", point)
+	var origin: Vector3 = alternate.position
+	var entry: Vector3 = alternate.entrance
+	var sample_z: float = entry.z - origin.z - 0.5
+	alternate.walls.append({"floor": 0, "rect": Rect2(-1.1, sample_z - 0.1, 0.2, 0.2)})
+	var blind: Dictionary = c.shelter_contingency_watch_posts("b", aid)
+	check(blind.current.visible_samples == 2 and blind.current.blind_samples.size() == 1 and blind.current.reason == "partial_coverage" and not blind.can_watch_here, "watch posts detect individual blind entrance sample")
+	alternate.walls.pop_back()
+	var local_point := Vector2(point.x - origin.x, point.z - origin.z)
+	alternate.walls.append({"floor": 0, "rect": Rect2(local_point - Vector2(0.1, 0.1), Vector2(0.2, 0.2))})
+	check(c.shelter_contingency_watch_posts("b", aid).current.reason == "obstructed", "watch posts reject occupied wall footprint")
+	alternate.walls.pop_back()
+	alternate.walls.append({"floor": 0, "rect": Rect2(-alternate.size.x * 0.5, sample_z - 1.0, alternate.size.x, 0.3)})
+	check(c.shelter_contingency_watch_posts("b", aid).current.reason == "no_escape_route", "watch posts reject disconnected retreat")
+	alternate.walls.pop_back()
+	b.session.inventory.bed = 1
+	check(c.place_bed("b", point), "watch posts fixture installs alternate bed")
+	check(c.shelter_contingency_watch_posts("b", aid).current.reason == "bed_obstructed", "watch posts do not occupy installed bed")
+	check(c.pickup_bed("b", aid), "watch posts fixture removes alternate bed")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK, "watch posts checkpoint restores")
+	restored.building_threat = func(_id: String) -> bool: return false
+	restored.threat_at = func(_point: Vector3) -> bool: return false
+	check(restored.shelter_contingency_watch_posts("b", aid) == c.shelter_contingency_watch_posts("b", aid), "watch posts reconstruct from checkpoint without new state")
+	c.set_position("b", q)
+	check(c.start_contingency_sleep("b", aid) and not c.shelter_contingency_watch_posts("b", aid).valid, "watch posts reject sleeping actor")
+	c.stop_sleep("b")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
