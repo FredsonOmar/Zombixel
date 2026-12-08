@@ -50,6 +50,10 @@ const MAX_SNAPSHOT_PACKET_BYTES := MAX_SNAPSHOT_BYTES + 1024
 const ENTITY_ID_FIELDS := {"infected": "id", "survivors": "identity", "weapon_finds": "id"}
 const MAX_ENTITY_PATCH_RECORDS := 4096
 const FULL_SNAPSHOT_INTERVAL_MS := 5000
+const PRESENTATION_NEAR_RADIUS := 35.0
+const PRESENTATION_FAR_RADIUS := 80.0
+const PRESENTATION_MOVING_MS := 300
+const PRESENTATION_IDLE_MS := 600
 const INPUT_CHANNEL := 3
 const INPUT_TIMEOUT_MS := 650
 const INPUT_RATE := 60
@@ -98,6 +102,8 @@ var _snapshot_sent_delta: Dictionary = {}
 var _snapshot_full_at: Dictionary = {}
 var _snapshot_received_state: Dictionary = {}
 var _snapshot_wire_stats: Dictionary = {}
+var _snapshot_pose_refresh: Dictionary = {}
+var _snapshot_exact_inflight: Dictionary = {}
 var _snapshot_sent_at: Dictionary = {}
 var _snapshot_next_send: Dictionary = {}
 var _quality: Dictionary = {}
@@ -390,6 +396,8 @@ func _disconnected(id: int) -> void:
 	_snapshot_sent_delta.erase(id)
 	_snapshot_full_at.erase(id)
 	_snapshot_wire_stats.erase(id)
+	_snapshot_pose_refresh.erase(id)
+	_snapshot_exact_inflight.erase(id)
 	_snapshot_next_send.erase(id)
 	_quality.erase(id)
 	_input_received.erase(id)
@@ -505,8 +513,14 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 	var packet := {"type": "snapshot", "sequence": sequence, "data": state}
 	var raw := var_to_bytes(packet)
 	var full_bytes := raw.size()
+	var delivered := state
+	var held := 0
+	var refresh: Dictionary = _snapshot_pose_refresh.get(peer_id, {}).duplicate()
+	var moving_due := now >= int(refresh.get("moving", 0))
+	var idle_due := now >= int(refresh.get("idle", 0))
 	if _snapshot_baseline.has(peer_id) and now - int(_snapshot_full_at.get(peer_id, 0)) < FULL_SNAPSHOT_INTERVAL_MS:
-		var delta := _build_snapshot_delta(_snapshot_baseline[peer_id], state)
+		var projected := _project_infected_presentation(_snapshot_baseline[peer_id], state, moving_due, idle_due)
+		var delta := _build_snapshot_delta(_snapshot_baseline[peer_id], projected.state)
 		var candidate := {"type": "snapshot_delta", "sequence": sequence, "base": _snapshot_baseline_sequence[peer_id], "changes": delta.changes, "removed": delta.removed}
 		if not delta.entities.is_empty():
 			candidate["entities"] = delta.entities
@@ -515,8 +529,14 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 			if encoded.size() < full_bytes:
 				packet = candidate
 				raw = encoded
+				delivered = projected.state
+				held = projected.held
 	var wire := _pack_snapshot_bytes(raw)
-	_snapshot_sent_state[peer_id] = state.duplicate(true)
+	_snapshot_sent_state[peer_id] = delivered.duplicate(true)
+	if held > 0:
+		_snapshot_exact_inflight[peer_id] = state.duplicate(true)
+	else:
+		_snapshot_exact_inflight.erase(peer_id)
 	_snapshot_sent_delta[peer_id] = packet.type == "snapshot_delta"
 	var result := _send_bytes(peer_id, wire, 2)
 	if result != OK and _snapshot_inflight.get(peer_id) == sequence:
@@ -524,10 +544,17 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 		_snapshot_sent_at.erase(peer_id)
 		_snapshot_sent_state.erase(peer_id)
 		_snapshot_sent_delta.erase(peer_id)
+		_snapshot_exact_inflight.erase(peer_id)
 	elif result == OK and _snapshot_inflight.get(peer_id) == sequence:
 		if packet.type == "snapshot":
 			_snapshot_full_at[peer_id] = now
-		var stats: Dictionary = _snapshot_wire_stats.get(peer_id, {"full": 0, "delta": 0, "bytes": 0, "equivalent_full_bytes": 0, "raw_selected_bytes": 0, "compressed": 0})
+		if moving_due or packet.type == "snapshot":
+			refresh["moving"] = now + PRESENTATION_MOVING_MS
+		if idle_due or packet.type == "snapshot":
+			refresh["idle"] = now + PRESENTATION_IDLE_MS
+		_snapshot_pose_refresh[peer_id] = refresh
+		var stats: Dictionary = _snapshot_wire_stats.get(peer_id, {"full": 0, "delta": 0, "bytes": 0, "equivalent_full_bytes": 0, "raw_selected_bytes": 0, "compressed": 0, "pose_samples_deferred": 0})
+		stats.pose_samples_deferred += held
 		stats["full" if packet.type == "snapshot" else "delta"] += 1
 		stats.bytes += wire.size()
 		stats.raw_selected_bytes += raw.size()
@@ -536,6 +563,57 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 		stats.equivalent_full_bytes += full_bytes
 		_snapshot_wire_stats[peer_id] = stats
 	return result
+
+# Presentation LOD never delays position, membership, health, AI or combat.
+# Only frame/progress of stable distant poses can reuse the acknowledged sample.
+func _presentation_tier(record: Dictionary, previous: Dictionary, observer: Vector3) -> int:
+	if not record.get("position") is Vector3 or not previous.get("position") is Vector3:
+		return 0
+	if not record.get("active") == true or not previous.get("active") == true:
+		return 0
+	for key in ["kind", "health", "alert_state", "animation", "facing", "status", "status_visible", "tint"]:
+		if not record.has(key) or not previous.has(key) or var_to_bytes(record[key]) != var_to_bytes(previous[key]):
+			return 0
+	if record.alert_state != "idle" or record.kind == "special":
+		return 0
+	for sample in [record, previous]:
+		if sample.get("attack_pending", true) or float(sample.get("attack_time", 1.0)) > 0.0 or float(sample.get("stun_time", 1.0)) > 0.0 or float(sample.get("knockdown_time", 1.0)) > 0.0:
+			return 0
+	var distance := minf(observer.distance_to(record.position), observer.distance_to(previous.position))
+	if distance < PRESENTATION_NEAR_RADIUS or record.position.distance_to(previous.position) > 1.25:
+		return 0
+	if not record.get("velocity") is Vector3 or not previous.get("velocity") is Vector3:
+		return 0
+	if distance < PRESENTATION_FAR_RADIUS or record.velocity.length_squared() > 0.01 or previous.velocity.length_squared() > 0.01:
+		return 1
+	return 2
+
+func _project_infected_presentation(baseline: Dictionary, state: Dictionary, moving_due: bool, idle_due: bool) -> Dictionary:
+	if (moving_due and idle_due) or not state.get("position") is Vector3:
+		return {"state": state, "held": 0}
+	var old := _entity_index(baseline.get("infected"), "id")
+	var current := _entity_index(state.get("infected"), "id")
+	if old.is_empty() or current.is_empty():
+		return {"state": state, "held": 0}
+	var projected := state.duplicate()
+	var infected: Array = []
+	var held := 0
+	for id in current.order:
+		var record: Dictionary = current.records[id]
+		if old.records.has(id):
+			var previous: Dictionary = old.records[id]
+			var tier := _presentation_tier(record, previous, state.position)
+			if (tier == 1 and not moving_due) or (tier == 2 and not idle_due):
+				if record.has("frame") and previous.has("frame") and record.has("frame_progress") and previous.has("frame_progress") and (record.frame != previous.frame or record.frame_progress != previous.frame_progress):
+					record = record.duplicate()
+					record.frame = previous.frame
+					record.frame_progress = previous.frame_progress
+					held += 1
+		infected.append(record)
+	if held == 0:
+		return {"state": state, "held": 0}
+	projected.infected = infected
+	return {"state": projected, "held": held}
 
 # Compress only large snapshots when the entire envelope actually saves bytes.
 # No quantization: Godot Variant types and exact values survive the round trip.
@@ -714,12 +792,14 @@ func _resync_snapshot(peer_id: int, sequence: int) -> void:
 	# Only a delta can lack a base. Never allow a full-packet resend loop.
 	if _snapshot_inflight.get(peer_id) != sequence or not _snapshot_sent_delta.get(peer_id, false):
 		return
-	var latest: Dictionary = _snapshot_pending.get(peer_id, _snapshot_sent_state.get(peer_id, {}))
+	var latest: Dictionary = _snapshot_pending.get(peer_id, _snapshot_exact_inflight.get(peer_id, _snapshot_sent_state.get(peer_id, {})))
 	_snapshot_pending.erase(peer_id)
 	_snapshot_inflight.erase(peer_id)
 	_snapshot_sent_at.erase(peer_id)
 	_snapshot_sent_state.erase(peer_id)
 	_snapshot_sent_delta.erase(peer_id)
+	_snapshot_exact_inflight.erase(peer_id)
+	_snapshot_pose_refresh.erase(peer_id)
 	_snapshot_baseline.erase(peer_id)
 	_snapshot_baseline_sequence.erase(peer_id)
 	_snapshot_full_at.erase(peer_id)
@@ -731,6 +811,7 @@ func _ack_snapshot(peer_id: int, sequence: int) -> void:
 		return
 	_snapshot_inflight.erase(peer_id)
 	_snapshot_sent_delta.erase(peer_id)
+	_snapshot_exact_inflight.erase(peer_id)
 	if _snapshot_sent_state.has(peer_id):
 		_snapshot_baseline[peer_id] = _snapshot_sent_state[peer_id]
 		_snapshot_baseline_sequence[peer_id] = sequence
@@ -1086,6 +1167,8 @@ func _teardown() -> void:
 	_snapshot_full_at.clear()
 	_snapshot_received_state.clear()
 	_snapshot_wire_stats.clear()
+	_snapshot_pose_refresh.clear()
+	_snapshot_exact_inflight.clear()
 	_snapshot_sent_at.clear()
 	_snapshot_next_send.clear()
 	_quality.clear()

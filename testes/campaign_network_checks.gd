@@ -79,6 +79,7 @@ func run() -> void:
 	await snapshot_delta_checks()
 	await entity_delta_checks()
 	await packed_snapshot_checks()
+	await presentation_priority_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -726,6 +727,122 @@ func packed_snapshot_checks() -> void:
 		check(client._snapshot_received_sequence == previous and states.size() == 3, "invalid compressed envelope never advances baseline")
 		host._packet(id, packed)
 		check(host.last_error == "Client cannot send packed snapshots", "host rejects compressed uplink before decoding")
+	host.queue_free()
+	client.queue_free()
+	await process_frame
+
+func _pose_fixture(id: String, distance: float, moving: bool = false) -> Dictionary:
+	return {"id": id, "position": Vector3(distance, 0, 0), "kind": "walker", "health": 100, "active": true, "knockdown_time": 0.0, "stun_time": 0.0, "attack_pending": false, "attack_time": 0.0, "alert_state": "idle", "aim_direction": Vector3.FORWARD, "facing": 1, "velocity": Vector3.RIGHT if moving else Vector3.ZERO, "animation": "walk_south" if moving else "idle_south", "frame": 0, "frame_progress": 0.1, "sprite_position": Vector3.UP, "sprite_rotation": 0.0, "tint": [1.0, 1.0, 1.0, 1.0], "status": "idle", "status_visible": false}
+
+func presentation_priority_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var client = script.new()
+	root.add_child(host)
+	root.add_child(client)
+	if not host.has_method("_project_infected_presentation"):
+		check(false, "presentation priority API exists")
+		host.queue_free()
+		client.queue_free()
+		await process_frame
+		return
+	var initial := {"position": Vector3.ZERO, "infected": [_pose_fixture("near", 10), _pose_fixture("medium", 50), _pose_fixture("far", 100), _pose_fixture("moving", 100, true), _pose_fixture("combat", 110), _pose_fixture("hurt", 110), _pose_fixture("teleport", 120), _pose_fixture("removed", 125)]}
+	var next := initial.duplicate(true)
+	for enemy in next.infected:
+		enemy.frame = 2
+		enemy.frame_progress = 0.5
+	next.infected[3].position.x += 0.5
+	next.infected[4].attack_pending = true
+	next.infected[5].health = 70
+	next.infected[6].position.x += 5.0
+	next.infected.pop_back()
+	next.infected.append(_pose_fixture("new", 130))
+	var projected: Dictionary = host._project_infected_presentation(initial, next, false, false)
+	var records: Array = projected.state.infected
+	check(projected.held == 3 and records[0].frame == 2 and records[1].frame == 0 and records[2].frame == 0 and records[3].frame == 0, "distance and activity determine cosmetic update priority")
+	check(records[3].position == next.infected[3].position and records[3].velocity == next.infected[3].velocity, "movement position and velocity never deferred")
+	check(records[4] == next.infected[4] and records[5] == next.infected[5] and records[6] == next.infected[6], "combat damage and teleport bypass cosmetic throttling")
+	check(records.size() == next.infected.size() and records.back().id == "new" and records.back() == next.infected.back(), "membership and new actors always exact")
+	check(next.infected[1].frame == 2 and initial.infected[1].frame == 0, "priority projection never mutates either input")
+	var moving: Dictionary = host._project_infected_presentation(initial, next, true, false)
+	check(moving.held == 1 and moving.state.infected[1].frame == 2 and moving.state.infected[3].frame == 2, "medium and moving distant poses refresh before idle distant poses")
+	check(host._project_infected_presentation(initial, next, true, true).state == next, "all due poses restore exact authoritative state")
+	var closer := next.duplicate(true)
+	closer.position = Vector3(95, 0, 0)
+	check(host._project_infected_presentation(initial, closer, false, false).state.infected[2] == closer.infected[2], "nearby observer immediately receives exact pose")
+	var danger: Dictionary = initial.infected[2].duplicate(true)
+	danger.alert_state = "chase"
+	check(host._presentation_tier(danger, danger, Vector3.ZERO) == 0, "alert infected always use full presentation priority")
+	danger.alert_state = "idle"
+	danger.kind = "special"
+	check(host._presentation_tier(danger, danger, Vector3.ZERO) == 0, "special infected never use reduced pose cadence")
+	var port := 39000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "pose-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "pose-fixture") == OK, "priority fixture opens real ENet peers")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "priority fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var id: int = client._enet.get_unique_id()
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		host._quality.clear()
+		var states: Array = []
+		client.snapshot_received.connect(func(value): states.append(value.duplicate(true)))
+		var state := {"position": Vector3.ZERO, "revision": 1, "infected": []}
+		for i in range(100):
+			state.infected.append(_pose_fixture("far_%03d" % i, 100 + i % 30))
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 1 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 1 and states.back() == state, "first full snapshot always sends exact poses")
+		var first: Dictionary = host.get_snapshot_traffic(id)
+		state.revision = 2
+		for enemy in state.infected:
+			enemy.frame = 1
+			enemy.frame_progress = 0.7
+		host._snapshot_pose_refresh[id] = {"moving": Time.get_ticks_msec() + 300, "idle": Time.get_ticks_msec() + 600}
+		var exact_delta: Dictionary = host._build_snapshot_delta(host._snapshot_baseline[id], state)
+		var exact_packet := {"type": "snapshot_delta", "sequence": host._snapshot_sequence + 1, "base": host._snapshot_baseline_sequence[id], "changes": exact_delta.changes, "removed": exact_delta.removed}
+		if not exact_delta.entities.is_empty():
+			exact_packet["entities"] = exact_delta.entities
+		var exact_raw := var_to_bytes(exact_packet)
+		var full_raw := var_to_bytes({"type": "snapshot", "sequence": host._snapshot_sequence + 1, "data": state})
+		if full_raw.size() <= exact_raw.size():
+			exact_raw = full_raw
+		var exact_wire: PackedByteArray = host._pack_snapshot_bytes(exact_raw)
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 2 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		var second: Dictionary = host.get_snapshot_traffic(id)
+		check(states.size() == 2 and states.back().revision == 2 and states.back().infected[0].frame == 0 and second.get("pose_samples_deferred") == 100, "live snapshot defers only distant idle animation samples")
+		check(host._snapshot_baseline.get(id) == client._snapshot_received_state, "acknowledged baseline reflects actual delivered pose")
+		var wire_bytes: int = second.get("bytes", 0) - first.get("bytes", 0)
+		print("POSE_TRAFFIC ", JSON.stringify({"deferred": second.get("pose_samples_deferred"), "wire_bytes": wire_bytes, "v9_bytes": exact_wire.size(), "full_bytes": second.get("equivalent_full_bytes", 0) - first.get("equivalent_full_bytes", 0)}))
+		check(wire_bytes > 0 and wire_bytes < exact_wire.size() * 0.5, "deferred distant poses save bytes even versus V9 compressed snapshots")
+		host._snapshot_pose_refresh[id] = {"moving": 0, "idle": 0}
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 3 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 3 and states.back() == state, "due presentation refresh converges to exact current pose")
+		state.revision = 3
+		for enemy in state.infected:
+			enemy.frame = 2
+		host._snapshot_pose_refresh[id] = {"moving": Time.get_ticks_msec() + 300, "idle": Time.get_ticks_msec() + 600}
+		client._snapshot_received_sequence = 0
+		client._snapshot_received_state.clear()
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 4 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 4 and states.back() == state, "resync recovers exact authoritative state even when cosmetic sample was deferred")
+		client.close_session()
+		deadline = Time.get_ticks_msec() + 1500
+		while host.peers.has(id) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(not host._snapshot_pose_refresh.has(id) and not host._snapshot_exact_inflight.has(id), "disconnect clears recipient presentation schedule")
 	host.queue_free()
 	client.queue_free()
 	await process_frame
