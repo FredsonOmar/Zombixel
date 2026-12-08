@@ -42,6 +42,7 @@ var ground_offsets: Array[float] = [0.0,0.0]
 var ground_normals: Array[Vector3] = [Vector3.UP,Vector3.UP]
 var foot_anchors: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
 var anchored: Array[bool] = [false,false]
+var stance_released: Array[bool] = [false,false]
 var contact_valid: Array[bool] = [false,false]
 var contact_targets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
 const JACKET := Color("#466873")
@@ -336,6 +337,7 @@ func _physics_process(delta: float) -> void:
 	last_actor_position = actor.global_position
 	if not actor.active or motion_delta.length() > 0.75 or not motion_initialized:
 		reset_secondary_motion()
+		reset_terrain_contact()
 		previous_yaw = yaw
 		motion_initialized = actor.active
 	else:
@@ -343,7 +345,7 @@ func _physics_process(delta: float) -> void:
 		_update_secondary_motion(velocity_sample,yaw,state,phase,delta)
 	apply_pose(state,phase,yaw,delta,actor.active)
 	if actor.active and actor.is_on_floor():
-		_apply_terrain_contact(delta,state)
+		_apply_terrain_contact(delta,state,true)
 	else:
 		reset_terrain_contact()
 	# The old sprite hid the separate rod while attacking. The articulated
@@ -465,6 +467,7 @@ func reset_terrain_contact() -> void:
 		ground_offsets[i] = 0.0
 		ground_normals[i] = Vector3.UP
 		anchored[i] = false
+		stance_released[i] = false
 		contact_valid[i] = false
 
 func _ground_probe(at: Vector3) -> Dictionary:
@@ -495,7 +498,7 @@ func _foot_basis(normal: Vector3) -> Basis:
 	var right := normal.cross(forward).normalized()
 	return Basis(right,normal,forward).orthonormalized()
 
-func _apply_terrain_contact(delta: float, state: String) -> void:
+func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = false) -> void:
 	var moving := state in ["walk","run","crouch_walk"]
 	var blend := 1.0-exp(-maxf(delta,0.0)*22.0)
 	var nominal_pelvis := pelvis.position.y
@@ -514,9 +517,21 @@ func _apply_terrain_contact(delta: float, state: String) -> void:
 		var support := 1.0-smoothstep(0.015,0.065,clearance)
 		# Keep a planted foot approximately still along the stride direction.
 		# Release before the short stylized legs would overextend.
-		at = _stride_anchor(i,at,sole_forward,body_forward,support,moving)
+		var nominal_at := at
+		if survivor_lock:
+			at = _survivor_stride_anchor(i,at,sole_forward,body_forward,support,moving)
+		else:
+			at = _stride_anchor(i,at,sole_forward,body_forward,support,moving)
 		var sole_at := at + sole_forward
 		var hit := _ground_probe(sole_at)
+		if survivor_lock and hit.is_empty():
+			# Never hold a planted foot over an unsupported ledge.
+			if anchored[i]:
+				anchored[i] = false
+				stance_released[i] = true
+			if not at.is_equal_approx(nominal_at):
+				at = nominal_at
+				hit = _ground_probe(at+sole_forward)
 		contact_valid[i] = not hit.is_empty()
 		var offset := 0.0
 		var normal := Vector3.UP
@@ -570,6 +585,36 @@ func _contact_ankle_pitch(_index: int,_support: float) -> float:
 func _contact_pelvis_drop() -> float:
 	return 0.0
 
+func _survivor_stride_anchor(i: int,at: Vector3,sole_forward: Vector3,body_forward: Vector3,support: float,moving: bool) -> Vector3:
+	# The two-link solver is sagittal: release sideways targets rather than
+	# asking the leg to reach positions it cannot solve. Terrain height is
+	# handled independently by the ground probe and pelvis adjustment.
+	if not moving or support < 0.45:
+		anchored[i] = false
+		stance_released[i] = false
+		return at
+	if stance_released[i]:
+		return at
+	var sole_at := at+sole_forward
+	if not anchored[i]:
+		if support < 0.85:
+			return at
+		foot_anchors[i] = sole_at
+		anchored[i] = true
+	var drift := foot_anchors[i]-sole_at
+	drift.y = 0.0
+	var forward := Vector3(body_forward.x,0,body_forward.z).normalized()
+	var longitudinal := drift.dot(forward)
+	var lateral := (drift-forward*longitudinal).length()
+	if absf(longitudinal) >= 0.24 or lateral >= 0.09:
+		anchored[i] = false
+		stance_released[i] = true
+		return at
+	var release := (1.0-smoothstep(0.12,0.24,absf(longitudinal)))*(1.0-smoothstep(0.04,0.09,lateral))
+	var weight := smoothstep(0.45,0.85,support)*release
+	return at+forward*clampf(longitudinal,-0.16,0.16)*weight
+
+# Legacy contact remains available for the infected rig and its override.
 func _stride_anchor(i: int,at: Vector3,sole_forward: Vector3,body_forward: Vector3,support: float,moving: bool) -> Vector3:
 	var sole_at := at+sole_forward
 	if moving and support>0.8:
