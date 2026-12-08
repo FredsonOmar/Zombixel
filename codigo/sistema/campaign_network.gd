@@ -91,6 +91,9 @@ const SNAPSHOT_CRITICAL_SLICE_ROWS := 64
 const SNAPSHOT_CRITICAL_TURN_SLICES := 2
 const SNAPSHOT_CRITICAL_URGENT_SLICES := 3
 const SNAPSHOT_CRITICAL_URGENT_WINDOW_MS := 100
+const SNAPSHOT_CRITICAL_ACK_PREPARE_LEAD_MS := 30
+const SNAPSHOT_CRITICAL_ACK_PREPARE_GRACE_MS := 15
+const SNAPSHOT_CRITICAL_ACK_PREPARE_MAX_MS := 300
 const SNAPSHOT_CRITICAL_NEAR_SQUARED := 100.0
 const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
 const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
@@ -189,6 +192,10 @@ var _critical_estimate_refreshes := 0
 var _critical_estimate_reuses := 0
 var _critical_direct_dispatches := 0
 var _critical_ack_pauses := 0
+var _critical_ack_prepared: Dictionary = {}
+var _critical_ack_prepare_frame := -1
+var _critical_ack_prepare_slices := 0
+var _critical_ack_prepare_rows := 0
 var _critical_frame := -1
 var _critical_rows := 0
 var _critical_usec := 0
@@ -534,6 +541,7 @@ func _disconnected(id: int) -> void:
 	_snapshot_critical_deferred.erase(id)
 	_snapshot_critical_jobs.erase(id)
 	_snapshot_critical_strategy.erase(id)
+	_critical_ack_prepared.erase(id)
 	_snapshot_build_cost.erase(id)
 	_snapshot_sent_at.erase(id)
 	_snapshot_baseline.erase(id)
@@ -773,25 +781,48 @@ func _critical_turn_limit(mode: String) -> int:
 		return 1
 	return SNAPSHOT_CRITICAL_URGENT_SLICES if mode == "urgent" else SNAPSHOT_CRITICAL_TURN_SLICES
 
+# A recent measured ACK is only an estimate, never permission to send.
+# Speculate once per in-flight sequence, and only on healthy idle scan
+# capacity in a narrow window around the last measured completion time.
+func _critical_ack_prepare_candidate(id: int, now: int) -> bool:
+	if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS or _critical_ack_prepare_frame == _critical_frame:
+		return false
+	if not _snapshot_inflight.has(id) or not _snapshot_sent_at.has(id) or not _snapshot_sent_state.has(id):
+		return false
+	if _critical_ack_prepared.get(id) == _snapshot_inflight[id]:
+		return false
+	var quality: Dictionary = _quality.get(id, {})
+	var measured_at := int(quality.get("snapshot_ack_at", -1))
+	var expected := int(quality.get("snapshot_ack_ms", 0))
+	if measured_at < 0 or now < measured_at or now - measured_at > HOST_WIRE_ACK_FRESH_MS or expected <= 0 or expected > SNAPSHOT_CRITICAL_ACK_PREPARE_MAX_MS or int(quality.get("tier", 0)) >= 2:
+		return false
+	var age := now - int(_snapshot_sent_at[id])
+	return age >= maxi(0, expected - SNAPSHOT_CRITICAL_ACK_PREPARE_LEAD_MS) and age <= expected + SNAPSHOT_CRITICAL_ACK_PREPARE_GRACE_MS
+
 func _drain_critical_scans() -> void:
 	_refresh_critical_budget()
 	var row_limit := _critical_row_limit()
 	var usec_limit := SNAPSHOT_CRITICAL_USEC_SLOW if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS else SNAPSHOT_CRITICAL_USEC_NORMAL
 	if _snapshot_critical_deferred.is_empty() or _critical_rows >= row_limit or (_critical_slices > 0 and _critical_usec >= usec_limit):
 		return
-	# An outstanding reliable snapshot prevents any further snapshot send.
-	# Park optional entity jobs without losing their ticket or partial
-	# immutable index. Exact ACK or repair makes them runnable again.
+	# Ready recipients always take precedence. When all are parked,
+	# a single bounded speculative slice may prepare a likely near ACK.
+	var now := Time.get_ticks_msec()
 	var ids := []
+	var candidates := []
 	for id in _snapshot_critical_deferred:
 		if _snapshot_inflight.has(id) and peers.has(id) and _snapshot_pending.has(id):
 			_critical_ack_pauses += 1
+			if _critical_ack_prepare_candidate(id, now):
+				candidates.append(id)
 			continue
 		ids.append(id)
+	var preparing := ids.is_empty()
+	if preparing:
+		ids = candidates
 	if ids.is_empty():
 		return
 	ids.sort_custom(func(a, b): return int(_snapshot_critical_deferred[a]) < int(_snapshot_critical_deferred[b]))
-	var now := Time.get_ticks_msec()
 	# Rotate after the last served ticket, even across frames and repeated
 	# publication calls. Coalescing keeps its ticket; completed work leaves.
 	var cursor := 0
@@ -833,8 +864,11 @@ func _drain_critical_scans() -> void:
 		var turn_slices := 0
 		var mode := "short" if job.done else _critical_turn_plan(id, job, cache, now, _critical_cached_turn_rows(job, cache))
 		_critical_turn_modes[mode] += 1
-		var turn_limit := _critical_turn_limit(mode)
+		var turn_limit := 1 if preparing else _critical_turn_limit(mode)
 		var rows_before := _critical_rows
+		if preparing:
+			_critical_ack_prepared[id] = _snapshot_inflight[id]
+			_critical_ack_prepare_frame = _critical_frame
 		while not job.done and turn_slices < turn_limit and _critical_rows < row_limit and (_critical_slices == 0 or _critical_usec < usec_limit):
 			var allowance := mini(SNAPSHOT_CRITICAL_SLICE_ROWS, row_limit - _critical_rows)
 			var started := Time.get_ticks_usec()
@@ -844,7 +878,12 @@ func _drain_critical_scans() -> void:
 			turn_slices += 1
 		if job.has("turn_remaining"):
 			job.turn_remaining = maxi(0, int(job.turn_remaining) - (_critical_rows - rows_before))
+		if preparing:
+			_critical_ack_prepare_slices += turn_slices
+			_critical_ack_prepare_rows += _critical_rows - rows_before
 		if not job.done:
+			if preparing:
+				break
 			cursor += 1
 			continue
 		_snapshot_queue_critical[id] = job.critical
@@ -852,10 +891,12 @@ func _drain_critical_scans() -> void:
 		_snapshot_critical_deferred.erase(id)
 		_snapshot_critical_jobs.erase(id)
 		ids.remove_at(cursor)
+		if preparing:
+			break
 
 func get_critical_scan_budget() -> Dictionary:
 	_refresh_critical_budget()
-	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size(), "turns": _critical_turns, "last_turn": _critical_last_turn, "turn_modes": _critical_turn_modes.duplicate(), "estimate_refreshes": _critical_estimate_refreshes, "estimate_reuses": _critical_estimate_reuses, "direct_dispatches": _critical_direct_dispatches, "ack_pause_observations": _critical_ack_pauses}
+	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size(), "turns": _critical_turns, "last_turn": _critical_last_turn, "turn_modes": _critical_turn_modes.duplicate(), "estimate_refreshes": _critical_estimate_refreshes, "estimate_reuses": _critical_estimate_reuses, "direct_dispatches": _critical_direct_dispatches, "ack_pause_observations": _critical_ack_pauses, "ack_prepare_slices": _critical_ack_prepare_slices, "ack_prepare_rows": _critical_ack_prepare_rows}
 
 func _critical_fields(before: Dictionary, after: Dictionary, fields: Array) -> bool:
 	for field in fields:
@@ -2338,6 +2379,7 @@ func _resync_snapshot(peer_id: int, sequence: int) -> void:
 	_snapshot_baseline.erase(peer_id)
 	_snapshot_critical_indexes.erase(peer_id)
 	_snapshot_critical_strategy.erase(peer_id)
+	_critical_ack_prepared.erase(peer_id)
 	_snapshot_baseline_sequence.erase(peer_id)
 	_snapshot_full_at.erase(peer_id)
 	# Repair respects the same frame budget, but not obsolete link pacing.
@@ -2350,6 +2392,7 @@ func _ack_snapshot(peer_id: int, sequence: int) -> void:
 	if _snapshot_inflight.get(peer_id) != sequence:
 		return
 	_snapshot_inflight.erase(peer_id)
+	_critical_ack_prepared.erase(peer_id)
 	_snapshot_sent_delta.erase(peer_id)
 	_snapshot_exact_inflight.erase(peer_id)
 	if _snapshot_sent_state.has(peer_id):
@@ -2997,6 +3040,10 @@ func _teardown() -> void:
 	_critical_estimate_reuses = 0
 	_critical_direct_dispatches = 0
 	_critical_ack_pauses = 0
+	_critical_ack_prepared.clear()
+	_critical_ack_prepare_frame = -1
+	_critical_ack_prepare_slices = 0
+	_critical_ack_prepare_rows = 0
 	_critical_frame = -1
 	_critical_rows = 0
 	_critical_usec = 0

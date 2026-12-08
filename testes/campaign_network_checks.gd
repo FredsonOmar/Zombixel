@@ -94,6 +94,7 @@ func run() -> void:
 	await critical_estimate_cache_checks()
 	await critical_direct_dispatch_checks()
 	await critical_ack_pause_checks()
+	await critical_ack_prepare_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1772,6 +1773,102 @@ func critical_ack_pause_checks() -> void:
 	print("CRITICAL_ACK_PAUSE ", JSON.stringify({"blocked_recipients": 6, "ready_index_rows": first.indexed_rows, "blocked_index_rows": 0, "pause_observations": host.get_critical_scan_budget().ack_pause_observations}))
 	host._teardown()
 	check(host.get_critical_scan_budget().ack_pause_observations == 0 and host._snapshot_critical_deferred.is_empty(), "teardown clears parked work and telemetry")
+	host.queue_free()
+	await process_frame
+
+func critical_ack_prepare_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_critical_ack_prepare_candidate"):
+		check(false, "bounded speculative ACK preparation exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+	var after := before.duplicate(true)
+	after.infected[511].health = 5.0
+	host._host_frame_ms = 16.0
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit()
+	for id in [21, 22]:
+		host.peers[id] = str(id)
+		host._snapshot_baseline[id] = before.duplicate(true)
+		host._snapshot_sent_state[id] = host._snapshot_baseline[id]
+		host._snapshot_inflight[id] = id + 100
+		host._queue_snapshot(id, after.duplicate(true))
+	var now := Time.get_ticks_msec() + 10000
+	host._quality[21] = {"snapshot_ack_at": now - 200, "snapshot_ack_ms": 100, "tier": 0}
+	host._snapshot_sent_at[21] = now - 69
+	check(not host._critical_ack_prepare_candidate(21, now), "too early for preparation")
+	host._snapshot_sent_at[21] = now - 70
+	check(host._critical_ack_prepare_candidate(21, now), "lead window admits recent healthy ACK estimate")
+	host._snapshot_sent_at[21] = now - 116
+	check(not host._critical_ack_prepare_candidate(21, now), "overdue ACK remains parked")
+	host._snapshot_sent_at[21] = now - 90
+	host._quality[21].snapshot_ack_at = now - 10000
+	check(not host._critical_ack_prepare_candidate(21, now), "stale estimate cannot admit preparation")
+	host._quality[21].snapshot_ack_at = now + 1
+	check(not host._critical_ack_prepare_candidate(21, now), "future estimate cannot admit preparation")
+	host._quality[21].snapshot_ack_at = now - 200
+	host._quality[21].tier = 2
+	check(not host._critical_ack_prepare_candidate(21, now), "poor link does not speculate")
+	host._quality[21].tier = 0
+	host._host_frame_ms = 35.0
+	check(not host._critical_ack_prepare_candidate(21, now), "slow host does not speculate")
+	host._host_frame_ms = 16.0
+	host._quality[21].snapshot_ack_ms = 301
+	check(not host._critical_ack_prepare_candidate(21, now), "long predicted ACK does not speculate")
+	var tiny := {"position": Vector3.ZERO, "infected": [{"id": "ready", "position": Vector3.ZERO, "health": 10.0}]}
+	host.peers[23] = "23"
+	host._snapshot_baseline[23] = tiny
+	var damaged := tiny.duplicate(true)
+	damaged.infected[0].health = 5.0
+	host._queue_snapshot(23, damaged)
+	for id in [21, 22]:
+		now = Time.get_ticks_msec()
+		host._quality[id] = {"snapshot_ack_at": now - 100, "snapshot_ack_ms": 100, "tier": 0}
+		host._snapshot_sent_at[id] = now - 90
+	host._critical_frame = -1
+	host._drain_critical_scans()
+	check(host.get_peer_snapshot_schedule(23).critical and host.get_critical_scan_budget().ack_prepare_slices == 0, "ready work takes precedence over speculative work")
+	for id in [21, 22]:
+		now = Time.get_ticks_msec()
+		host._quality[id].snapshot_ack_at = now - 100
+		host._snapshot_sent_at[id] = now - 90
+	host._critical_frame = -1
+	host._drain_critical_scans()
+	var stats: Dictionary = host.get_critical_scan_budget()
+	check(stats.ack_prepare_slices == 1 and stats.ack_prepare_rows == 64 and host._critical_ack_prepared.size() == 1, "idle healthy scheduler prepares one bounded slice")
+	var prepared_id: int = host._critical_ack_prepared.keys()[0]
+	var other: int = 22 if prepared_id == 21 else 21
+	var cursor: int = host._snapshot_critical_indexes[prepared_id].infected.cursor
+	host._drain_critical_scans()
+	check(host.get_critical_scan_budget().ack_prepare_slices == 1, "repeated scheduler call cannot prepare another slice in same frame")
+	await process_frame
+	now = Time.get_ticks_msec()
+	host._quality[other].snapshot_ack_at = now - 100
+	host._snapshot_sent_at[other] = now - 90
+	host._drain_critical_scans()
+	check(host.get_critical_scan_budget().ack_prepare_slices == 2 and host._critical_ack_prepared.size() == 2, "next frame can prepare different recipient")
+	check(host._snapshot_critical_indexes[prepared_id].infected.cursor == cursor, "one preparation per in-flight sequence")
+	var latest := before.duplicate(true)
+	latest.infected[511].health = 3.0
+	host._queue_snapshot(prepared_id, latest)
+	check(not host._snapshot_critical_jobs.has(prepared_id) and host._snapshot_critical_indexes[prepared_id].infected.cursor == cursor, "replacement keeps partial index but invalidates obsolete cursor")
+	host._ack_snapshot(prepared_id, -1)
+	check(host._critical_ack_prepared.has(prepared_id) and not host._snapshot_eligible(prepared_id, Time.get_ticks_msec()), "wrong ACK cannot release preparation or send")
+	host._ack_snapshot(prepared_id, prepared_id + 100)
+	check(not host._critical_ack_prepared.has(prepared_id) and not host._snapshot_inflight.has(prepared_id), "exact ACK clears speculative marker")
+	finish_critical_fixture(host, prepared_id)
+	check(host.get_peer_snapshot_schedule(prepared_id).critical and host._snapshot_pending[prepared_id].infected.back().health == 3.0, "post-ACK classification resumes with latest state")
+	check(host.get_snapshot_critical_stats().index_builds == 3, "prepared immutable index is not rebuilt after ACK")
+	host._disconnected(other)
+	check(not host._critical_ack_prepared.has(other), "disconnect clears speculative marker")
+	print("CRITICAL_ACK_PREPARE ", JSON.stringify({"prepared_slices": stats.ack_prepare_slices, "prepared_rows": stats.ack_prepare_rows, "partial_index_rows": cursor, "total_prepared": host.get_critical_scan_budget().ack_prepare_slices}))
+	host._teardown()
+	check(host.get_critical_scan_budget().ack_prepare_slices == 0 and host._critical_ack_prepared.is_empty(), "teardown clears speculative state")
 	host.queue_free()
 	await process_frame
 
