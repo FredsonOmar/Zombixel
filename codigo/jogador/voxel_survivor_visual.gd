@@ -361,7 +361,8 @@ func _physics_process(delta: float) -> void:
 	crowbar.visible = actor.active and actor.has_method("voxel_melee_equipped") and actor.voxel_melee_equipped()
 
 func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bool = true) -> void:
-	var blend := 1.0 if initial_pose else 1.0 - exp(-maxf(delta,0.0)*16.0)
+	var snap_pose := initial_pose
+	var blend := 1.0 if snap_pose else 1.0 - exp(-maxf(delta,0.0)*16.0)
 	initial_pose = false
 	var moving := state in ["walk","run","crouch_walk"]
 	var running := state == "run"
@@ -378,8 +379,16 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		var reference := 5.94 if running else 1.8 if crouched else 3.6
 		stride_weight = sqrt(clampf(filtered_velocity.length()/reference,0.0,1.0))
 	var support_height := 0.0
+	# On a large locomotion turn, shorten the stride while the visual body
+	# catches up with gameplay facing. Never rotate the collision capsule.
+	if moving and alive and not snap_pose:
+		var yaw_error := wrapf(yaw-body.rotation.y,-PI,PI)
+		stride_weight *= lerpf(1.0,0.25,smoothstep(deg_to_rad(20.0),deg_to_rad(110.0),absf(yaw_error)))
+		var max_step := 22.0*maxf(delta,0.0)
+		body.rotation.y += clampf(yaw_error*blend,-max_step,max_step)
+	else:
+		body.rotation.y = lerp_angle(body.rotation.y,yaw,blend)
 	# Solve pelvis height from the lowest boot after the joint interpolation.
-	body.rotation.y = lerp_angle(body.rotation.y,yaw,blend)
 	body.rotation.z = lerp_angle(body.rotation.z,-PI*0.5 if not alive else 0.0,blend)
 	body.position.y = lerpf(body.position.y,0.19 if not alive else 0.0,blend)
 	var lean := 0.32 if crouched else 0.17 if running else 0.06 if moving else 0.0
