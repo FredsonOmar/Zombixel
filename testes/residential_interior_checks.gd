@@ -215,6 +215,37 @@ func run() -> void:
 		for frame_index in range(60):
 			await physics_frame
 		check(absf(door.rotation.y - door.open_angle) < 0.01, "door returns to original open pose")
+	# Partial opening, lock semantics and handle animation on every hinge direction.
+	for door in doors:
+		var label: String = str(door.get_path())
+		check(not door.set_locked(true) and not door.locked, "open door rejects locking: " + label)
+		check(door.toggle_ajar(), "partial opening command accepted: " + label)
+		for frame_index in range(8):
+			await physics_frame
+		check(door.lever.rotation.z > 0.15 and door.openness() < 0.99 and door.openness() > 0.5, "lever moves during slow swing: " + label)
+		for frame_index in range(50):
+			await physics_frame
+		check(absf(door.openness() - 0.5) < 0.002 and absf(door.lever.rotation.z) < 0.002, "door settles at 45 degrees and handle returns: " + label)
+		var center: Vector3 = door.to_global(Vector3(0.425, 1.05, 0))
+		var normal: Vector3 = door.global_basis.z
+		check(ray(space, center - normal * 0.15, center + normal * 0.15).get("collider") == door, "partial leaf has physical collision: " + label)
+		door.request_open(false)
+		for frame_index in range(50):
+			await physics_frame
+		check(door.set_locked(true) and door.locked, "closed door accepts lock: " + label)
+		check(not door.request_open(true) and not door.toggle_ajar(), "locked door rejects open and ajar commands: " + label)
+		for frame_index in range(40):
+			await physics_frame
+		check(door.openness() < 0.002 and door.target_fraction == 0.0, "locked door remains physically closed: " + label)
+		door.set_locked(false)
+		door.request_fraction(1.0, 1.2)
+		for frame_index in range(12):
+			await physics_frame
+		check(door.openness() > 0.10 and door.openness() < 0.20, "slow opening uses requested angular speed: " + label)
+		door.request_fraction(1.0, 2.4)
+		for frame_index in range(60):
+			await physics_frame
+		check(door.openness() > 0.998 and not door.locked, "unlocked door returns to open pose: " + label)
 	actor.free()
 	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "interior does not replace campaign entry or player controller")
 	var hoop: Node3D = house.get_node("GarageBasketballHoop")

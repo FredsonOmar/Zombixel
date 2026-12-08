@@ -216,8 +216,15 @@ static func build_door(parent: Node3D, origin: Vector3, closed: float, opened: f
 	collision.position = Vector3(0.425, 1.05, 0)
 	door.add_child(collision)
 	box(door, "DoorPanel", Vector3(0.65, 1.46, 0.045), Vector3(0.425, 1.13, 0), surface, false)
-	box(door, "DoorLever", Vector3(0.12, 0.03, 0.10), Vector3(0.70, 1.0, 0), metal, false)
-	for y: float in [0.25, 1.82]:
+	# A shared spindle rotates both handles; their backplates remain fixed.
+	var spindle: Node3D = group(door, "LeverSpindle")
+	spindle.position = Vector3(0.75, 1.0, 0)
+	door.lever = spindle
+	for side: float in [-1.0, 1.0]:
+		box(door, "HandleBackplate", Vector3(0.065, 0.16, 0.012), Vector3(0.75, 1.0, side * 0.024), metal, false)
+		box(spindle, "HandleStem", Vector3(0.03, 0.03, 0.045), Vector3(0, 0, side * 0.045), metal, false)
+		box(spindle, "DoorLever", Vector3(0.12, 0.028, 0.028), Vector3(-0.045, 0, side * 0.065), metal, false)
+	for y: float in [0.25, 1.05, 1.82]:
 		box(door, "Hinge", Vector3(0.035, 0.12, 0.05), Vector3(0, y, 0), metal, false)
 
 static func liner(parent: Node3D, floor_y: float, surface: Material, upper: bool = false) -> void:

@@ -19,6 +19,8 @@ var elevation: float = 37.0
 var view_size: float = 20.6
 var dragging: bool = false
 var interior_view: String = "Exterior"
+var door_status: Label
+var selected_door: Node3D
 
 func _ready() -> void:
 	materials = load("res://codigo/mundo/residencial/residential_materials.gd").create()
@@ -124,6 +126,9 @@ func set_interior_view(mode: String) -> void:
 		push_error("Unknown residential floor view: " + mode)
 		return
 	interior_view = mode
+	selected_door = null
+	if is_instance_valid(door_status):
+		door_status.text = ""
 	# Inspection-only cutaway of the real assembly; collisions remain intact.
 	for child: Node in residence.get_children():
 		if child is Node3D and child.name not in ["Interior", "Furniture"]:
@@ -146,7 +151,7 @@ func set_interior_view(mode: String) -> void:
 
 # Inspect the visible leaf in the selected cutaway; hidden floor colliders
 # intentionally remain active, so selection uses screen-space geometry.
-func toggle_door_at_cursor() -> void:
+func toggle_door_at_cursor(action: String = "toggle") -> void:
 	if interior_view == "Exterior" or not is_instance_valid(camera):
 		return
 	var pointer: Vector2 = get_viewport().get_mouse_position()
@@ -161,8 +166,28 @@ func toggle_door_at_cursor() -> void:
 		if distance < best_distance:
 			best_distance = distance
 			best = door
-	if best != null:
-		best.call("toggle")
+	selected_door = best
+	if best == null:
+		door_status.text = "Nenhuma porta sob o cursor"
+		return
+	match action:
+		"lock":
+			if not best.call("set_locked", not best.get("locked")):
+				door_status.text = "Feche a porta antes de trancar"
+				selected_door = null
+		"ajar": best.call("toggle_ajar")
+		_: best.call("toggle")
+
+func _process(_delta: float) -> void:
+	if not is_instance_valid(door_status) or not is_instance_valid(selected_door):
+		return
+	if interior_view == "Exterior" or not selected_door.is_visible_in_tree():
+		selected_door = null
+		door_status.text = ""
+		return
+	var fraction: float = selected_door.call("openness")
+	var state: String = "Trancada" if selected_door.get("locked") else "Obstruída" if selected_door.get("obstructed") else "Destrancada"
+	door_status.text = "Porta: %d%% aberta | %s" % [roundi(fraction * 100.0), state]
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
@@ -176,7 +201,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		update_camera()
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
-			KEY_F: toggle_door_at_cursor()
+			KEY_F: toggle_door_at_cursor("ajar" if event.shift_pressed else "toggle")
+			KEY_L: toggle_door_at_cursor("lock")
 			KEY_R: set_interior_view("Exterior")
 			KEY_I:
 				var next: String = "GroundFloor" if interior_view == "Exterior" else "UpperFloor" if interior_view == "GroundFloor" else "Exterior"
@@ -205,7 +231,7 @@ func _build_controls() -> void:
 	controls.add_child(label)
 	var door_hint := Label.new()
 	door_hint.position = Vector2(10, 320)
-	door_hint.text = "F: abrir / fechar porta sob o cursor (vista interna)"
+	door_hint.text = "Portas: cursor + F abrir/fechar | Shift+F entreabrir | L trancar/destrancar"
 	door_hint.add_theme_font_size_override("font_size", 11)
 	door_hint.add_theme_color_override("font_color", Color("e5e7de"))
 	door_hint.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
@@ -213,3 +239,12 @@ func _build_controls() -> void:
 	door_hint.add_theme_constant_override("shadow_offset_y", 1)
 	door_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	controls.add_child(door_hint)
+	door_status = Label.new()
+	door_status.position = Vector2(10, 302)
+	door_status.add_theme_font_size_override("font_size", 11)
+	door_status.add_theme_color_override("font_color", Color("e5e7de"))
+	door_status.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	door_status.add_theme_constant_override("shadow_offset_x", 1)
+	door_status.add_theme_constant_override("shadow_offset_y", 1)
+	door_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls.add_child(door_status)
