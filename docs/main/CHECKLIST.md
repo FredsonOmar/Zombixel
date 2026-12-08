@@ -223,3 +223,41 @@ registrar interpretação espontânea do avaliador, sem induzir resposta.
 
 Personalidades, confiança e conflitos são hipóteses de design, não
 mecânicas implementadas ou aprovadas por este roteiro.
+
+
+## Roteiro de revisão dos infectados (TASK-024)
+
+**Estado: proposto; nenhuma execução de IA ou medição de desempenho
+foi realizada nesta rodada.** Usar a campanha 3D real e registrar
+revisão, semente, modo, quantidade de atores, geometria e configuração.
+Cenários forçados não equivalem a frequência de encontros naturais.
+
+| ID | Cenário | Resultado esperado ou hipótese | Contrato de referência |
+|---|---|---|---|
+| INF-01 | Comparar quatro tipos com ataque iniciado e evitado | Preparação e impacto distinguíveis; janela de resposta legível | `campaign_combat_full_checks.gd` |
+| INF-02 | Emitir ruído dentro e fora do alcance e ocultar o emissor | Investiga a origem audível sem aquisição onisciente do alvo | `campaign_noise_travel_checks.gd` |
+| INF-03 | Testar alvo visível, parede, diferença de piso e perda de visão | Oclusão e memória limitada; ataque sem atravessar geometria | `campaign_noise_travel_checks.gd`, `campaign_combat_full_checks.gd` (cobertura parcial) |
+| INF-04 | Atrair vários atores com estímulo comum e observar passagem estreita | Convergência física e ataques legíveis; medir aglomeração | Revisão coletiva nova, sem suíte de horda equivalente |
+| INF-05 | Perder linha de visão e tentar sair da zona de ameaça | O jogador pode distinguir perseguição, investigação e busca encerrada | `campaign_noise_travel_checks.gd` |
+| INF-06 | Sair da zona de streaming e retornar; recarregar checkpoint | Registro de identidade, posição, tipo, saúde e morte coerente | `campaign_checkpoint_checks.gd`, `campaign_snapshot_codec_checks.gd` (cobertura parcial) |
+| INF-07 | Atrair ameaça para entrada reforçada e observar aliado próximo | Dano real à barricada e percepção individual do NPC | `building_shelter_runtime_checks.gd`, `ally_travel_perception_checks.gd` |
+| INF-08 | Repetir encontro em host/convidado com atores crescentes | Autoridade única, efeitos consistentes e custo medido | `campaign_coop_runtime_checks.gd`; desempenho coletivo requer medição nova |
+
+### Protocolo de comparação
+
+- Fixar cenário, semente, revisão e estímulo; comparar primeiro um ator,
+  depois grupos candidatos com 4 e 8 atores em fixture identificada.
+  Os tamanhos são amostras experimentais, não limites nem metas.
+- Registrar tempos e distâncias, identidades, estados de alerta, dano,
+  linha de visão, posição antes/depois e recursos gastos pelo jogador.
+- Repetir cada configuração ao menos três vezes; documentar variação,
+  falhas e condição da máquina. Medir frame p50/p95 quando aplicável.
+- Considerar a cobertura das suítes existentes como referência, não
+  aprovação automática de toda a linha. Cenários novos exigem prova
+  específica da frente de IA, incluindo aceite visual.
+- Não adicionar migração, diretor de dificuldade, novos tipos ou
+  respawn coletivo enquanto sua contribuição e compatibilidade com
+  saves, streaming e coop não estiverem definidas.
+
+A V5 é uma especificação e roteiro de avaliação, sem alteração do
+runtime, da configuração de IA ou do balanceamento.

@@ -476,3 +476,123 @@ Referências da base: [modelo](../../codigo/sistema/ally_travel_state.gd),
 [resgate](../../testes/ally_travel_rescue_checks.gd) e
 [coop](../../testes/ally_travel_coop_checks.gd).
 Ver [roteiro de revisão social](CHECKLIST.md#roteiro-de-revisão-social-task-024).
+
+
+## Ecossistema de infectados e pressão dinâmica (TASK-024, rodada 5)
+
+Proposta de design baseada na campanha 3D da revisão `5d41b19`.
+O comportamento dos protótipos 2D não é evidência do runtime principal.
+A frente `multi-ia/infectados-ia`, inspecionada em `64a6dfb`, possui
+alterações próprias de antecipação de golpes e oclusão em 2D; não foi
+modificada nesta rodada.
+
+### Contrato atual da campanha 3D
+
+A campanha instancia `campaign_actor.gd`, derivado de
+`survival_actor_3d.gd`. Existem quatro tipos de infectados. Os tempos
+abaixo são a preparação nominal do ataque no ator da campanha, não
+a duração total de uma luta nem garantia de dano.
+
+| Tipo | Preparação | Dano nominal por impacto | Papel de experiência proposto |
+|---|---:|---:|---|
+| Andarilho | 0,70 s | 12 | Pressão persistente; exige administração de distância |
+| Corredor | 0,60 s | 12 | Reduz tempo disponível para reorganizar a rota |
+| Rastejante | 0,85 s | 12 | Ameaça baixa que exige leitura do chão e do entorno |
+| Especial | 0,75 s | 20 | Risco elevado, carga e possibilidade de infecção |
+
+O corredor confirma visualmente o alvo por 0,55 s antes de iniciar
+a perseguição. O especial tem janela de ataque mais longa em alcance,
+resistência diferenciada à interrupção e tentativa de infecção após
+golpe humano não evitado; o modelo rejeita a infecção se já houver
+doença ou imunidade e aceita rolagem válida inferior a 0,35.
+
+O ator usa quatro estados de alerta: `idle`, `investigate`,
+`confirm` e `chase`. Visão depende de distância, diferença de altura,
+postura e oclusão por geometria. O ruído audível pode iniciar viagem
+até sua origem, sem fornecer automaticamente visão atual do emissor.
+Na campanha, o orçamento de investigação sonora é limitado entre
+6 e 90 segundos, conforme distância horizontal e margem de desvio;
+ao chegar sem alvo visível, resta uma busca de até 6 segundos.
+A memória de alvo visível é atualizada para 4 segundos. Não tratar
+esses parâmetros como dificuldade já validada.
+
+### População e continuidade
+
+Na base, a campanha considera focos dos sobreviventes e aliados
+vivos ao manter infectados no mundo. Edificações relevantes a até
+160 m podem originar um guardião com ID derivado da edificação.
+Novos aparecimentos evitam proximidade inferior a 18 m de sobrevivente;
+registros persistidos não usam essa regra para apagar ameaças existentes.
+A criação é limitada a 16 novos registros por passagem da rotina,
+não a 16 infectados simultâneos no mundo. Fora de 200 m de todos os
+focos, o ator é removido e seu registro conserva posição, tipo e saúde.
+Morte registra identidade terminal e impede nova criação daquele guardião.
+Não se infere daí uma população global em migração.
+
+A pressão coletiva pode surgir de vários atores reagindo ao mesmo
+ruído. Isso não comprova coordenação de horda, contágio de alerta entre
+infectados, separação física coletiva ou simulação de migração fora dos
+chunks. Esses comportamentos precisam de validação própria se forem
+propostos pela frente de IA.
+
+### Hordas: direção proposta em etapas
+
+O objetivo é criar pressão espacial compreensível sem fabricar
+ameaças invisíveis ou punir o jogador por informação que nunca teve.
+Uma horda é, para fins de design, uma aglomeração de infectados
+convergindo fisicamente para um estímulo ou área, não um novo tipo
+de inimigo com saúde compartilhada.
+
+| Etapa candidata | Comportamento desejado | Critério de proteção |
+|---|---|---|
+| 1. Convergência | Vários atores investigam uma origem audível | Cada ator tem evidência local; sem teleporte |
+| 2. Circulação | Aglomeração contorna obstáculos e disputa passagem | Sem sobreposição que esconda ataques ou atravesse paredes |
+| 3. Dispersão | Após perder estímulo, atores retomam busca limitada ou se afastam | Não rastrear alvo oculto indefinidamente |
+| 4. Persistência | Pressão já existente mantém consequências ao sair e voltar | Identidades, morte e ferimentos não são recriados arbitrariamente |
+| 5. Migração | Se aprovada, movimento entre zonas altera risco local ao longo do tempo | Exige contrato de população, autoridade, custo e persistência antes de implementar |
+
+Nenhuma etapa obriga criar um gestor global, um diretor de dificuldade
+ou novos campos de save. A primeira prova deve usar o menor cenário
+possível com atores existentes. Só introduzir uma estrutura coletiva
+quando a observação demonstrar um problema que a IA individual não resolve.
+
+### Pressão e contrajogo
+
+- **Ruído:** disparos e ações ruidosas podem atrair ameaças; o jogador
+  deve perceber o benefício imediato e o risco posterior. Furtividade
+  não elimina automaticamente o ruído de um disparo.
+- **Noite e visibilidade:** alterações de percepção e iluminação
+  devem ser distinguíveis. Atmosfera não justifica ataque sem pista
+  ou aquisição de alvo através de geometria.
+- **Abrigo:** pressão em uma entrada deve ter causa física; barricadas
+  danificadas não devem voltar intactas por mudança de chunk.
+- **Fuga:** saída lateral, quebra de linha de visão e silêncio são
+  hipóteses de contrajogo a observar; abandonar a luta é opção legítima.
+- **Coop:** host resolve aquisição de alvo, movimento, impactos e morte.
+  Cliente representa o estado recebido, sem criar sua própria população.
+
+Não fixar frequência, tamanho ideal de horda, população por distrito,
+tempo de recuperação entre encontros ou escalonamento conforme progresso
+sem medir as condições atuais. Danger nominal do distrito não é
+probabilidade de ataque; evitar convertê-lo diretamente em multiplicador.
+
+### Métricas para comparar alternativas
+
+Registrar origem do estímulo, atores elegíveis, tempo até investigação,
+tempo até chegada, distância percorrida, concentração máxima, bloqueios,
+contatos e impactos; distinguir causa de alerta e consequência. Para
+uma expedição, registrar duração ativa, recursos gastos, dano recebido,
+possibilidade de fuga e motivo do encontro. Para desempenho, anotar
+número de atores ativos, custo de simulação e tempo de frame p50/p95,
+na mesma máquina, revisão e resolução. Não estabelecer um orçamento
+de desempenho sem referência da frente responsável.
+
+Fontes da base: [ator da campanha](../../codigo/jogador/campaign_actor.gd),
+[ator 3D](../../codigo/jogador/survival_actor_3d.gd),
+[contexto autoritativo](../../codigo/sistema/campaign_avatar_context.gd),
+[campanha](../../codigo/sistema/expedition_campaign.gd),
+[modelo de infecção](../../codigo/sistema/full_session.gd),
+[ruído](../../testes/campaign_noise_travel_checks.gd),
+[combate](../../testes/campaign_combat_full_checks.gd),
+[percepção de aliados](../../testes/ally_travel_perception_checks.gd).
+Ver [roteiro de revisão dos infectados](CHECKLIST.md#roteiro-de-revisão-dos-infectados-task-024).
