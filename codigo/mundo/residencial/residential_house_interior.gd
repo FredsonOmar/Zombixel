@@ -355,9 +355,7 @@ static func panel_wall(parent: Node3D, origin: Vector3, axis: Vector3, length: f
 		for direction: float in [-1.0,1.0]:
 			box(parent,"InnerWindowJamb",upright,center+axis*direction*(hole.size.x*0.5+0.02),window_trim,false)
 			box(parent,"InnerWindowSill",crossbar,center+Vector3.UP*direction*(hole.size.y*0.5+0.02),window_trim,false)
-		box(parent,"InnerWindowMullion",Vector3(0.028,hole.size.y,0.028),center,window_trim,false)
-		var middle := Vector3(hole.size.x,0.028,0.028) if absf(axis.x)>0.5 else Vector3(0.028,0.028,hole.size.x)
-		box(parent,"InnerWindowTransom",middle,center,window_trim,false)
+		# The movable sash owns its mullion and transom, not the lining.
 	var cuts: Array[float] = [0.0,length]
 	for hole in holes:
 		cuts.append(clampf(hole.position.x-offset,0,length))

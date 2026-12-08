@@ -20,6 +20,11 @@ static func build(parent: Node3D, materials: Dictionary, include_interior: bool 
 		group.name = label
 		home.add_child(group)
 		groups[label] = group
+	if include_interior:
+		var windows := Node3D.new()
+		windows.name = "WindowAssemblies"
+		home.add_child(windows)
+		groups["WindowAssemblies"] = windows
 	var weather := FastNoiseLite.new()
 	weather.seed = 3711
 	weather.frequency = 0.8
@@ -218,7 +223,17 @@ static func _window(state: Dictionary, origin: Vector3, u: Vector3, n: Vector3, 
 	var w := hole.size.x
 	var h := hole.size.y
 	var axes := Basis(u, Vector3.UP, n)
-	_solid(state.groups.Joinery, "RecessedWindowGlass", Vector3(w - 0.14, h - 0.14, 0.014), center - n * 0.125, state.materials.glass, axes)
+	if state.groups.has("WindowAssemblies"):
+		var window = preload("res://codigo/mundo/residencial/residential_window.gd").new()
+		window.name = "OperableWindow"
+		window.transform = Transform3D(axes,center - n * 0.125)
+		state.groups.WindowAssemblies.add_child(window,true)
+		var storey: String = "UpperFloor" if center.y > 3.22 else "GroundFloor"
+		if center.x > 13.0:
+			storey = "GroundFloor"
+		window.build(w,h,state.materials.glass,state.materials.trim,storey)
+	else:
+		_solid(state.groups.Joinery, "RecessedWindowGlass", Vector3(w - 0.14, h - 0.14, 0.014), center - n * 0.125, state.materials.glass, axes)
 	for side in [-1.0, 1.0]:
 		_box(state, "Joinery", "wood", Vector3(0.055, h, 0.20), Transform3D(axes, center + u * side * (w * 0.5 - 0.0275) - n * 0.095))
 		_beveled_box(state, "Joinery", "trim", Vector3(0.105, h + 0.20, 0.105), Transform3D(axes, center + u * side * (w * 0.5 + 0.025) + n * 0.052), 0.012)
@@ -227,8 +242,9 @@ static func _window(state: Dictionary, origin: Vector3, u: Vector3, n: Vector3, 
 	for sign_y in [-1.0, 1.0]:
 		_box(state, "Joinery", "wood", Vector3(w, 0.05, 0.19), Transform3D(axes, center + Vector3.UP * sign_y * (h * 0.5 - 0.025) - n * 0.10))
 		_beveled_box(state, "Joinery", "trim", Vector3(w + 0.18, 0.10, 0.11), Transform3D(axes, center + Vector3.UP * sign_y * (h * 0.5 + 0.025) + n * 0.055), 0.01)
-	_box(state, "Joinery", "trim", Vector3(w - 0.08, 0.055, 0.05), Transform3D(axes, center - n * 0.055))
-	_box(state, "Joinery", "trim", Vector3(0.032, h - 0.10, 0.032), Transform3D(axes, center - n * 0.07))
+	if not state.groups.has("WindowAssemblies"):
+		_box(state, "Joinery", "trim", Vector3(w - 0.08, 0.055, 0.05), Transform3D(axes, center - n * 0.055))
+		_box(state, "Joinery", "trim", Vector3(0.032, h - 0.10, 0.032), Transform3D(axes, center - n * 0.07))
 	_box(state, "Joinery", "trim", Vector3(w + 0.27, 0.07, 0.24), Transform3D(axes.rotated(u, -0.07), center - Vector3.UP * (h * 0.5 + 0.085) + n * 0.07))
 	_box(state, "Joinery", "metal", Vector3(w + 0.23, 0.015, 0.04), Transform3D(axes, center - Vector3.UP * (h * 0.5 + 0.12) + n * 0.17))
 	_box(state, "Joinery", "trim", Vector3(w + 0.27, 0.035, 0.15), Transform3D(axes, center + Vector3.UP * (h * 0.5 + 0.10) + n * 0.065))

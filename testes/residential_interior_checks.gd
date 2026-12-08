@@ -287,6 +287,72 @@ func run() -> void:
 		for frame_index in range(60):
 			await physics_frame
 		check(door.openness() > 0.998 and not door.locked, "unlocked door returns to open pose: " + label)
+	actor.position = Vector3(-20,5,-20)
+	var windows: Array[Node] = house.get_node("WindowAssemblies").get_children()
+	check(windows.size() == 18, "all eighteen original facade apertures have operable sashes")
+	var floors: Dictionary = {"GroundFloor":0,"UpperFloor":0}
+	for window in windows:
+		floors[window.floor_name] += 1
+		var center: Vector3 = window.to_global(Vector3(window.width*0.25,-window.height*0.25,0))
+		var normal: Vector3 = window.global_basis.z
+		check(ray(space,center-normal*0.23,center+normal*0.23).get("collider") == window.sash, "closed pane blocks lower aperture: "+str(window.get_path()))
+		window.toggle()
+		window.toggle_curtain()
+	for i in range(65):
+		await physics_frame
+	check(floors["GroundFloor"] == 9 and floors["UpperFloor"] == 9, "windows classified by their actual floor")
+	for window in windows:
+		var center: Vector3 = window.to_global(Vector3(window.width*0.25,-window.height*0.25,0))
+		var normal: Vector3 = window.global_basis.z
+		check(absf(window.sash.rotation.x+1.05)<0.01 and ray(space,center-normal*0.23,center+normal*0.23).is_empty(), "open sash clears lower aperture: "+str(window.get_path()))
+		check(window.curtain_fraction > 0.99 and window.curtain_panels[0].scale.x > 0.99, "curtain deploys: "+str(window.get_path()))
+		window.toggle()
+		window.toggle_curtain()
+	for i in range(65):
+		await physics_frame
+	for window in windows:
+		window.set_broken(true)
+	await physics_frame
+	await physics_frame
+	for window in windows:
+		var center: Vector3 = window.to_global(Vector3(window.width*0.25,-window.height*0.25,0))
+		var normal: Vector3 = window.global_basis.z
+		check(window.broken and window.glass_shape.disabled and window.shards.visible and not window.pane.visible and ray(space,center-normal*0.23,center+normal*0.23).is_empty(), "broken pane removes only glass collision: "+str(window.get_path()))
+		check(not ray(space,window.global_position-normal*0.20,window.global_position+normal*0.20).is_empty(), "sash mullion remains solid after glass breaks")
+		window.set_wear(1.0)
+		check(window.trim_material.albedo_color != window.original_trim and window.curtain_fraction < 0.01, "local weathering and retracted curtain: "+str(window.get_path()))
+		window.set_wear(0.0)
+		window.set_broken(false)
+	await physics_frame
+	await physics_frame
+	for window in windows:
+		var center: Vector3 = window.to_global(Vector3(window.width*0.25,-window.height*0.25,0))
+		var normal: Vector3 = window.global_basis.z
+		check(not window.glass_shape.disabled and window.pane.visible and ray(space,center-normal*0.23,center+normal*0.23).get("collider") == window.sash, "restored pane regains collision")
+	if not windows.is_empty():
+		var window = windows[0]
+		var sample: Vector3 = window.to_global(Vector3(window.width*0.25,-window.height*0.25,0))
+		actor.position = sample
+		await physics_frame
+		window.toggle()
+		for i in range(12):
+			await physics_frame
+		check(window.obstructed and absf(window.sash.rotation.x)<0.01, "window motion pauses when actor occupies sash sweep")
+		window.set_broken(true)
+		await physics_frame
+		await physics_frame
+		check(not window.set_broken(false) and window.broken, "glass cannot be restored through an occupying actor")
+		actor.position = Vector3(-20,5,-20)
+		await physics_frame
+		for i in range(65):
+			await physics_frame
+		check(not window.obstructed and absf(window.sash.rotation.x+1.05)<0.01, "window resumes after actor clears sweep")
+		window.toggle()
+		for i in range(65):
+			await physics_frame
+		check(window.set_broken(false), "restoration succeeds after actor leaves")
+		await physics_frame
+		await physics_frame
 	actor.free()
 	# Explicit opt-in: the default architectural model owns no runtime lights.
 	check(house.find_children("*", "Light3D", true, false).is_empty(), "architecture stays light-free before inspection controller is installed")
