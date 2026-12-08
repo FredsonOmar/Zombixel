@@ -110,6 +110,7 @@ func _run() -> void:
 	_check_prediction(restored, snapshot)
 	await _check_obstacle_prediction(restored, snapshot, floor)
 	await _check_visual_budget(restored, snapshot)
+	await _check_visual_admission(restored, snapshot)
 	enemy.free()
 	restored.free()
 	print("RESULT ", JSON.stringify({"failed": failed, "passed": passed}))
@@ -412,6 +413,46 @@ func _check_visual_budget(replica: Enemy, initial: Dictionary) -> void:
 	await physics_frame
 	check(not codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "fallback capsule dimensions restore after actor shape removal")
 	wall.free()
+	floor.free()
+
+func _check_visual_admission(replica: Enemy, initial: Dictionary) -> void:
+	var codec = load("res://codigo/sistema/campaign_snapshot_codec.gd")
+	if not codec.has_method("push_visual_admission"):
+		check(false, "scoped visual admission API exists")
+		return
+	var state := initial.duplicate(true)
+	state.velocity = Vector3.RIGHT * 2
+	state.alert_state = "investigate"
+	state.attack_pending = false
+	state.attack_time = 0.0
+	state.knockdown_time = 0.0
+	state.stun_time = 0.0
+	codec.apply_enemy_snapshot(replica, state, 40000)
+	var floor := _test_world_box(state.position + Vector3(0, -0.25, 0), Vector3(8, 0.5, 8))
+	await physics_frame
+	await physics_frame
+	await process_frame
+	await process_frame
+	var previous: Dictionary = codec.push_visual_admission({"correction": {}, "prediction": {}})
+	state.position.x += 0.3
+	codec.apply_enemy_snapshot(replica, state, 40150)
+	check(replica.position == state.position and replica.sprite.position == state.sprite_position and codec.get_visual_query_stats().physics_queries == 0, "unselected actor receives exact state without collision queries")
+	var outer: Dictionary = codec.push_visual_admission({"correction": {state.id: true}, "prediction": {}})
+	state.position.x += 0.3
+	codec.apply_enemy_snapshot(replica, state, 40300)
+	check(replica.has_meta("coop_visual_blend") and not replica.has_meta("coop_visual_prediction") and codec.get_visual_query_stats().prediction_paths == 0, "correction-only actor cannot spend prediction quota")
+	codec.restore_visual_admission(outer)
+	check(not codec._visual_admitted(state, false), "nested admission restores outer dispatch scope")
+	codec.restore_visual_admission(previous)
+	check(codec._visual_admitted(state, false) and codec._visual_admitted(state, true), "standalone application is unaffected after scope restoration")
+	var inner: Dictionary = codec.push_visual_admission({"correction": {state.id: true}, "prediction": {state.id: true}})
+	if replica.has_meta("coop_visual_blend"):
+		var tween: Tween = replica.get_meta("coop_visual_blend")
+		tween.custom_step(0.5)
+	state.position.x += 0.3
+	codec.apply_enemy_snapshot(replica, state, 40450)
+	check(replica.has_meta("coop_visual_prediction") and codec.get_visual_query_stats().prediction_paths == 2, "selected actor spends exactly two prediction path reservations")
+	codec.restore_visual_admission(inner)
 	floor.free()
 
 func _check_recipient_projection() -> void:

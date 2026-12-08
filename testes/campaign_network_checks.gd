@@ -80,6 +80,7 @@ func run() -> void:
 	await entity_delta_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
+	await visual_admission_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -843,6 +844,88 @@ func presentation_priority_checks() -> void:
 		while host.peers.has(id) and Time.get_ticks_msec() < deadline:
 			await process_frame
 		check(not host._snapshot_pose_refresh.has(id) and not host._snapshot_exact_inflight.has(id), "disconnect clears recipient presentation schedule")
+	host.queue_free()
+	client.queue_free()
+	await process_frame
+
+func visual_admission_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var codec = load("res://codigo/sistema/campaign_snapshot_codec.gd")
+	var host = script.new()
+	var client = script.new()
+	root.add_child(host)
+	root.add_child(client)
+	if not client.has_method("_plan_visual_admission"):
+		check(false, "fair visual scheduling API exists")
+		host.queue_free()
+		client.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "seed": 12, "infected": []}
+	# Deliberately place distant actors first in the authoritative array.
+	for i in range(80):
+		before.infected.append(_pose_fixture("actor_%03d" % i, 110.0 if i < 40 else 10.0, true))
+	var after := before.duplicate(true)
+	for enemy in after.infected:
+		enemy.position.x += 0.15
+	var first: Dictionary = client._plan_visual_admission(before, after)
+	check(first.correction.size() == 32 and first.prediction.size() == 8, "admission respects independent path quotas")
+	var near_count := 0
+	for id in first.correction:
+		if int(str(id).substr(6)) >= 40:
+			near_count += 1
+	check(near_count == 32, "nearby actors get first priority regardless of wire order")
+	var corrections_seen: Dictionary = first.correction.duplicate()
+	var predictions_seen: Dictionary = first.prediction.duplicate()
+	for i in range(29):
+		var plan: Dictionary = client._plan_visual_admission(before, after)
+		corrections_seen.merge(plan.correction)
+		predictions_seen.merge(plan.prediction)
+	check(corrections_seen.size() == 80, "waiting age rotates correction admission across all continuously eligible actors")
+	check(predictions_seen.size() == 80, "independent waiting age rotates prediction admission across all eligible actors")
+	print("VISUAL_FAIRNESS ", JSON.stringify({"actors": 80, "rounds": 30, "corrections_seen": corrections_seen.size(), "predictions_seen": predictions_seen.size(), "initial_near": near_count}))
+	var changed := after.duplicate(true)
+	changed.infected[0].attack_pending = true
+	changed.infected[1].health -= 5
+	changed.infected[2].position.x += 10
+	changed.infected.remove_at(3)
+	var filtered: Dictionary = client._plan_visual_admission(before, changed)
+	check(not filtered.correction.has("actor_000") and not filtered.correction.has("actor_001") and not filtered.correction.has("actor_002") and not client._visual_correction_age.has("actor_003"), "combat damage teleport and removal bypass correction scheduling")
+	changed.seed = 13
+	var reset: Dictionary = client._plan_visual_admission(before, changed)
+	check(reset.correction.is_empty() and client._visual_correction_age.is_empty() and client._visual_prediction_age.is_empty(), "world change clears scheduling history")
+	var port := 40000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "admission-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "admission-fixture") == OK, "admission fixture opens real ENet peers")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "admission fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var id: int = client._enet.get_unique_id()
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		host._quality.clear()
+		var received: Array = []
+		var schedules: Array = []
+		client.snapshot_received.connect(func(value):
+			received.append(value.duplicate(true))
+			var allowed: Array = []
+			for actor in value.infected:
+				if codec._visual_admitted(actor, false):
+					allowed.append(actor.id)
+			schedules.append(allowed))
+		host.send_snapshot(id, before)
+		deadline = Time.get_ticks_msec() + 1500
+		while (received.size() < 1 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		host.send_snapshot(id, after)
+		deadline = Time.get_ticks_msec() + 1500
+		while (received.size() < 2 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(received.size() == 2 and received.back() == after and client._snapshot_received_state == after, "live ENet preserves original snapshot order and full state")
+		check(schedules.size() == 2 and schedules[0].is_empty() and schedules[1].size() == 32 and schedules[1][0] == "actor_040", "synchronous dispatch uses local admission plan without reordering")
+		check(codec._visual_admitted(after.infected[0], false), "admission scope restores standalone codec behavior after signal")
+		client.close_session()
+		check(client._visual_correction_age.is_empty() and client._visual_prediction_age.is_empty(), "session closure discards fairness history")
 	host.queue_free()
 	client.queue_free()
 	await process_frame

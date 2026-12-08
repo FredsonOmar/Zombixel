@@ -22,6 +22,8 @@ const REMOTE_CORRECTION_PATHS_PER_FRAME := 32
 const REMOTE_PREDICTION_PATHS_PER_FRAME := 16
 static var _visual_budget_frame := -1
 static var _visual_budget: Dictionary = {}
+# Synchronous snapshot dispatch scope; empty means standalone application.
+static var _visual_admission: Dictionary = {}
 # Main-thread scratch resources only; never cache a collision result.
 static var _visual_capsule: CapsuleShape3D
 static var _visual_shape_query: PhysicsShapeQueryParameters3D
@@ -131,6 +133,20 @@ static func get_visual_query_stats() -> Dictionary:
 	var result := _visual_budget.duplicate()
 	result["frame"] = _visual_budget_frame
 	return result
+
+static func push_visual_admission(plan: Dictionary) -> Dictionary:
+	var previous := _visual_admission
+	_visual_admission = plan
+	return previous
+
+static func restore_visual_admission(previous: Dictionary) -> void:
+	_visual_admission = previous
+
+static func _visual_admitted(incoming: Dictionary, prediction: bool) -> bool:
+	if _visual_admission.is_empty():
+		return true
+	var selected: Dictionary = _visual_admission.get("prediction" if prediction else "correction", {})
+	return selected.has(incoming.get("id"))
 
 static func _prepare_visual_queries() -> void:
 	if _visual_capsule == null:
@@ -269,8 +285,9 @@ static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, a
 	var stable_pose: bool = previous_alert == enemy.alert_state and enemy.alert_state in ["idle", "investigate"] and previous_animation == animation
 	var lead := Vector3.ZERO
 	if can_blend:
-		can_blend = _visual_path_clear(enemy, offset, Vector3.ZERO)
-	if can_blend and stable_pose:
+		can_blend = _visual_admitted(incoming, false) and _visual_path_clear(enemy, offset, Vector3.ZERO)
+	var allow_prediction := _visual_admitted(incoming, true)
+	if can_blend and stable_pose and allow_prediction:
 		lead = _remote_prediction(-step, previous_velocity, enemy.velocity, timing)
 		if not lead.is_zero_approx():
 			# The tween follows a direct chord, not two separate segments.
@@ -279,7 +296,7 @@ static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, a
 	# Do not extend an existing prediction on duplicate arrivals; a stop,
 	# direction change or danger cancels any pending predicted displacement.
 	if can_blend and previous_tween != null and previous_tween.is_running() and step.is_zero_approx() and sprite_target.is_equal_approx(previous_target):
-		var keep_prediction: bool = previous_prediction.is_zero_approx() or (stable_pose and previous_velocity.is_equal_approx(enemy.velocity) and _visual_path_clear(enemy, offset, previous_prediction, true) and _visual_path_clear(enemy, Vector3.ZERO, previous_prediction, true))
+		var keep_prediction: bool = previous_prediction.is_zero_approx() or (allow_prediction and stable_pose and previous_velocity.is_equal_approx(enemy.velocity) and _visual_path_clear(enemy, offset, previous_prediction, true) and _visual_path_clear(enemy, Vector3.ZERO, previous_prediction, true))
 		if keep_prediction:
 			enemy.sprite.position = previous_target + visual_offset
 			return

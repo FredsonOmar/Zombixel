@@ -35,6 +35,7 @@ signal reconnecting(attempt: int, delay_ms: int)
 signal reconnected(identity: String)
 
 const Identity = preload("res://codigo/sistema/campaign_identity.gd")
+const SnapshotCodec = preload("res://codigo/sistema/campaign_snapshot_codec.gd")
 const MAX_PLAYERS := 8
 const MAX_COMMAND_BYTES := 4096
 const MAX_SNAPSHOT_BYTES := 196608
@@ -101,6 +102,8 @@ var _snapshot_sent_state: Dictionary = {}
 var _snapshot_sent_delta: Dictionary = {}
 var _snapshot_full_at: Dictionary = {}
 var _snapshot_received_state: Dictionary = {}
+var _visual_correction_age: Dictionary = {}
+var _visual_prediction_age: Dictionary = {}
 var _snapshot_wire_stats: Dictionary = {}
 var _snapshot_pose_refresh: Dictionary = {}
 var _snapshot_exact_inflight: Dictionary = {}
@@ -728,6 +731,107 @@ func get_snapshot_traffic(peer_id: int) -> Dictionary:
 		return {}
 	return _snapshot_wire_stats.get(peer_id, {}).duplicate(true)
 
+# Local visual admission only. Never reorder or change the snapshot itself.
+# Waiting age outranks finite distance bonuses, so continuously eligible
+# entities eventually rotate through the available slots.
+func _visual_candidate(record: Dictionary, previous: Dictionary) -> bool:
+	if not record.get("position") is Vector3 or not previous.get("position") is Vector3:
+		return false
+	if not record.position.is_finite() or not previous.position.is_finite():
+		return false
+	if not record.get("active") == true or not previous.get("active") == true or record.get("health") != previous.get("health"):
+		return false
+	for sample in [record, previous]:
+		if sample.get("attack_pending", true):
+			return false
+		for key in ["attack_time", "stun_time", "knockdown_time"]:
+			var value: Variant = sample.get(key)
+			if not (value is float or value is int) or not is_finite(float(value)) or value > 0:
+				return false
+	var step: Vector3 = record.position - previous.position
+	if absf(step.y) > SnapshotCodec.REMOTE_BLEND_MAX_HEIGHT or Vector2(step.x, step.z).length() > SnapshotCodec.REMOTE_BLEND_MAX_DISTANCE:
+		return false
+	# Keep moving actors eligible even on repeated position samples.
+	for sample in [record, previous]:
+		if sample.get("velocity") is Vector3 and sample.velocity.is_finite() and sample.velocity.length_squared() > 0.0001:
+			return true
+	return not step.is_zero_approx()
+
+func _rank_visual_candidates(candidates: Array, ages: Dictionary, available: int) -> Dictionary:
+	var ranked: Array = []
+	for item in candidates:
+		var entry: Dictionary = item.duplicate()
+		entry.score = int(ages.get(item.id, 0)) + int(item.bonus)
+		ranked.append(entry)
+	ranked.sort_custom(func(a, b):
+		if a.score != b.score:
+			return a.score > b.score
+		if a.distance != b.distance:
+			return a.distance < b.distance
+		return str(a.id) < str(b.id))
+	var admitted: Dictionary = {}
+	var next_age: Dictionary = {}
+	for item in ranked:
+		if admitted.size() < available:
+			admitted[item.id] = true
+			next_age[item.id] = 0
+		else:
+			next_age[item.id] = int(ages.get(item.id, 0)) + 1
+	ages.clear()
+	ages.merge(next_age)
+	return admitted
+
+func _plan_visual_admission(previous: Dictionary, state: Dictionary) -> Dictionary:
+	var plan := {"correction": {}, "prediction": {}}
+	if not state.get("position") is Vector3 or not state.position.is_finite() or not state.get("infected") is Array:
+		_visual_correction_age.clear()
+		_visual_prediction_age.clear()
+		return {}
+	if previous.is_empty() or previous.get("identity") != state.get("identity") or previous.get("seed") != state.get("seed") or previous.get("generation_version") != state.get("generation_version"):
+		_visual_correction_age.clear()
+		_visual_prediction_age.clear()
+		return plan
+	var old := _entity_index(previous.get("infected"), "id")
+	var current := _entity_index(state.infected, "id")
+	if old.is_empty() or current.is_empty():
+		_visual_correction_age.clear()
+		_visual_prediction_age.clear()
+		return plan
+	var candidates: Array = []
+	var predictions: Array = []
+	for id in current.order:
+		if not old.records.has(id):
+			continue
+		var record: Dictionary = current.records[id]
+		var before: Dictionary = old.records[id]
+		if not _visual_candidate(record, before):
+			continue
+		var distance: float = state.position.distance_to(record.position)
+		var bonus := 4 if distance < PRESENTATION_NEAR_RADIUS else (2 if distance < PRESENTATION_FAR_RADIUS else 0)
+		if record.get("alert_state") in ["chase", "confirm"] or record.get("kind") == "special":
+			bonus += 2
+		var item := {"id": id, "distance": distance, "bonus": bonus}
+		candidates.append(item)
+		if record.get("alert_state") in ["idle", "investigate"] and record.get("alert_state") == before.get("alert_state") and record.get("animation") == before.get("animation") and record.get("velocity") is Vector3 and before.get("velocity") is Vector3 and record.velocity.length_squared() > 0.04 and before.velocity.length_squared() > 0.04:
+			predictions.append(item)
+	var stats := SnapshotCodec.get_visual_query_stats()
+	var corrections_left := maxi(0, SnapshotCodec.REMOTE_CORRECTION_PATHS_PER_FRAME - int(stats.correction_paths))
+	plan.correction = _rank_visual_candidates(candidates, _visual_correction_age, corrections_left)
+	# Preserve prediction waiting age even if the correction slot was denied.
+	var eligible_predictions: Array = []
+	var prediction_ages: Dictionary = {}
+	for item in predictions:
+		prediction_ages[item.id] = int(_visual_prediction_age.get(item.id, 0)) + 1
+		if plan.correction.has(item.id):
+			eligible_predictions.append(item)
+	var prediction_left := maxi(0, SnapshotCodec.REMOTE_PREDICTION_PATHS_PER_FRAME - int(stats.prediction_paths)) / 2
+	var ranked_ages := prediction_ages.duplicate()
+	plan.prediction = _rank_visual_candidates(eligible_predictions, ranked_ages, prediction_left)
+	for id in plan.prediction:
+		prediction_ages[id] = 0
+	_visual_prediction_age = prediction_ages
+	return plan
+
 func _receive_snapshot(packet: Dictionary) -> void:
 	var sequence: Variant = packet.get("sequence")
 	if not sequence is int or sequence <= 0:
@@ -775,10 +879,14 @@ func _receive_snapshot(packet: Dictionary) -> void:
 		_fail(ERR_INVALID_DATA, "Reconstructed snapshot exceeds bound")
 		_send(1, {"type": "snapshot_resync", "sequence": sequence}, 2)
 		return
+	var admission := _plan_visual_admission(_snapshot_received_state, state)
 	_snapshot_received_sequence = sequence
 	_snapshot_received_state = state.duplicate(true)
-	# Listeners may mutate the delivered state, never the reconstruction base.
+	# Scope the local schedule to synchronous scene application, without
+	# changing any field or array order in the decoded authoritative state.
+	var previous_admission := SnapshotCodec.push_visual_admission(admission)
 	snapshot_received.emit(state)
+	SnapshotCodec.restore_visual_admission(previous_admission)
 	if source == _api and active and not _closing:
 		_send(1, {"type": "snapshot_ack", "sequence": sequence}, 2)
 
@@ -1166,6 +1274,8 @@ func _teardown() -> void:
 	_snapshot_sent_delta.clear()
 	_snapshot_full_at.clear()
 	_snapshot_received_state.clear()
+	_visual_correction_age.clear()
+	_visual_prediction_age.clear()
 	_snapshot_wire_stats.clear()
 	_snapshot_pose_refresh.clear()
 	_snapshot_exact_inflight.clear()
