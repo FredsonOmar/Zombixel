@@ -23,6 +23,8 @@ var action_remaining: float = 0.0
 var struggle_presses: int = 0
 var melee_weapon_id: String = ""
 var reload_weapon_id: String = ""
+var feedback_text: String = ""
+var feedback_remaining: float = 0.0
 
 func reset() -> void:
 	mode = "idle"
@@ -45,9 +47,18 @@ func reset() -> void:
 	struggle_presses = 0
 	melee_weapon_id = ""
 	reload_weapon_id = ""
+	_clear_feedback()
 	if is_instance_valid(world) and is_instance_valid(world.player):
 		world.player.attack_pending = false
 		world.player.attack_time = 0.0
+
+func _clear_feedback() -> void:
+	feedback_text = ""
+	feedback_remaining = 0.0
+
+func _feedback(message: String) -> void:
+	feedback_text = message
+	feedback_remaining = 0.75
 
 func _available() -> bool:
 	return is_instance_valid(world) and is_instance_valid(world.player) and world.player.active and world.authoritative and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
@@ -88,6 +99,7 @@ func attack_pressed() -> void:
 		return
 	if world.session.has_skill("combat_heavy"):
 		if _pay("heavy"):
+			_clear_feedback()
 			mode = "charge"
 			melee_weapon_id = _weapon_id("melee")
 			charge_elapsed = 0.0
@@ -111,7 +123,9 @@ func _start_swing(kind: String) -> void:
 	swing_kind = kind
 	swing_remaining = 0.38
 	swing_pending = true
-	melee_cooldown = 0.85 if kind == "heavy" else 0.55
+	_clear_feedback()
+	var base_recovery: float = world.session.melee_recovery_duration() if world.session.has_method("melee_recovery_duration") else 0.55
+	melee_cooldown = base_recovery + (0.30 if kind == "heavy" else 0.0)
 	if kind == "heavy":
 		effort_remaining = maxf(effort_remaining, melee_cooldown)
 	world.player.attack_time = swing_remaining
@@ -199,6 +213,8 @@ func _impact() -> void:
 		target = swing_target if _can_counter(swing_target) else null
 	else:
 		target = _target()
+	var label: String = "Golpe pesado" if swing_kind == "heavy" else "Contra-ataque" if swing_kind == "counter" else "Golpe leve"
+	_feedback(label + (" • Acerto" if is_instance_valid(target) else " • Errou"))
 	if swing_kind != "heavy" or is_instance_valid(target):
 		_wear("melee", 9.0 if swing_kind == "heavy" else 4.0, swing_kind)
 	if is_instance_valid(target):
@@ -217,6 +233,7 @@ func _impact() -> void:
 		if target.active:
 			_recoil(target, 0.30 if swing_kind == "heavy" else 0.18 if swing_kind == "counter" else 0.10)
 		else:
+			_feedback(label + " • Abate")
 			world.damage_enemy(target, 0)
 	swing_target = null
 
@@ -233,6 +250,9 @@ func _base_spread() -> float:
 func tick(delta: float) -> void:
 	if world.simulation_paused() or not world.authoritative:
 		return
+	feedback_remaining = maxf(0.0, feedback_remaining - delta)
+	if feedback_remaining == 0.0:
+		_clear_feedback()
 	melee_cooldown = maxf(0.0, melee_cooldown - delta)
 	counter_remaining = maxf(0.0, counter_remaining - delta)
 	dodge_remaining = maxf(0.0, dodge_remaining - delta)
@@ -299,6 +319,7 @@ func contextual() -> void:
 func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	if not _pay("execution"):
 		return
+	_clear_feedback()
 	mode = kind
 	melee_weapon_id = _weapon_id("melee")
 	action_target = target
@@ -353,6 +374,11 @@ func shoot() -> void:
 	var hit: Dictionary = world.get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty() and hit.collider is CharacterBody3D and hit.collider in world.enemies:
 		world.damage_enemy(hit.collider, 35)
+		_feedback("Disparo • Acerto")
+	elif not hit.is_empty():
+		_feedback("Disparo • Obstáculo")
+	else:
+		_feedback("Disparo • Errou")
 	spread = minf(0.75, spread + 0.18)
 	_wear("firearm", 2.0)
 	world.emit_noise(world.player.global_position, 32.0)
@@ -360,6 +386,7 @@ func shoot() -> void:
 func reload() -> void:
 	if not _available() or mode != "idle" or reload_remaining > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or magazine >= 4 or not world.session.has_weapon("firearm") or int(world.session.inventory.get("ammo", 0)) <= 0:
 		return
+	_clear_feedback()
 	reload_weapon_id = _weapon_id("firearm")
 	reload_remaining = world.session.reload_duration()
 
@@ -368,6 +395,7 @@ func dodge() -> void:
 		return
 	if not _pay("dodge"):
 		return
+	_clear_feedback()
 	dodge_elapsed = 0.0
 	dodge_remaining = 0.28
 	var moving: Vector3 = Vector3(world.player.velocity.x, 0.0, world.player.velocity.z)
@@ -391,21 +419,29 @@ func push() -> void:
 		return
 	if not _pay("push"):
 		return
+	_clear_feedback()
 	melee_cooldown = 0.55
 	_emit_action_noise(4.0)
 	var target = _target(1.6)
 	if not is_instance_valid(target):
+		_feedback("Empurrão • Errou")
 		return
 	if target.infected_type == "special":
 		if target.attack_pending and target.attack_time > 0.24:
 			_down_at_least(target, 0.3)
+			_feedback("Empurrão • Acerto")
+		else:
+			_feedback("Empurrão • Resistiu")
 	elif target.infected_type == "walker":
 		_down_at_least(target, 3.5)
 	else:
 		_down_at_least(target, 0.7)
+	if target.infected_type != "special":
+		_feedback("Empurrão • Acerto")
 	_recoil(target, 0.32)
 
 func interrupt() -> void:
+	_clear_feedback()
 	if mode == "stealth" and is_instance_valid(action_target) and action_target.active and world.player.active:
 		mode = "struggle"
 		action_remaining = 3.0
@@ -431,7 +467,8 @@ func interrupt() -> void:
 
 func prompt() -> String:
 	match mode:
-		"charge": return "Solte [Espaço] para golpear • vulnerável durante a preparação"
+		"charge":
+			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if charge_elapsed >= 0.4 else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
 		"finish": return "Finalizando • %.1fs • dano interrompe" % action_remaining
 		"stealth": return "Execução furtiva • %.1fs • não faça barulho" % action_remaining
 		"struggle": return "Disputa • pressione [E] repetidamente (%d/5)" % struggle_presses
@@ -439,8 +476,12 @@ func prompt() -> String:
 		return "Recarregando • %.1fs • vulnerável" % reload_remaining
 	if counter_remaining > 0.0:
 		return "[Espaço] Contra-atacar • janela breve"
+	if swing_pending:
+		return "Golpe pesado • preparando impacto" if swing_kind == "heavy" else "Golpe • preparando impacto"
 	if is_instance_valid(world) and is_instance_valid(world.player):
 		var target = _target()
 		if is_instance_valid(target) and target.infected_type != "special" and target.knockdown_time > 0.0:
-			return "[Espaço/E] Finalizar infectado caído"
+			return (feedback_text + " • " if feedback_remaining > 0.0 else "") + "[Espaço/E] Finalizar infectado caído"
+	if feedback_remaining > 0.0:
+		return feedback_text
 	return "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"

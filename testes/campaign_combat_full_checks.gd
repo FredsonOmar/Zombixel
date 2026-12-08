@@ -948,3 +948,82 @@ func full_session_checks() -> void:
 	game.session.in_shelter = true
 	game.player.take_damage(5)
 	check(is_equal_approx(game.session.health, home_health - 5), "shelter or return point never grants actor invulnerability")
+	await feedback_checks()
+
+func feedback_checks() -> void:
+	for actor in game.get_node("Actors").get_children():
+		if actor != game.player:
+			actor.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.player.position = Vector3.ZERO
+	game.player.stun_time = 0
+	game.player.network_input = {}
+	game.player.aim_at(Vector3.RIGHT)
+	game.combat.reset()
+	var victim = enemy(Vector3.RIGHT)
+	game.combat.attack_pressed()
+	check(game.combat.prompt().contains("preparando impacto") and not game.combat.prompt().contains("Acerto"), "feedback distinguishes windup from confirmed impact")
+	game.combat.tick(0.2)
+	check(game.combat.prompt().contains("Golpe leve") and game.combat.prompt().contains("Acerto"), "normal contact reports actual hit")
+	game.paused = true
+	game.combat.tick(1.0)
+	check(game.combat.prompt().contains("Acerto"), "paused simulation preserves combat feedback")
+	game.paused = false
+	game.combat.tick(0.8)
+	check(not game.combat.prompt().contains("Acerto"), "contact feedback expires without repeating")
+	game.combat.reset()
+	victim.position = Vector3(8, 0, 0)
+	game.session.stamina = 100
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(game.combat.prompt().contains("Errou"), "missed swing reports miss rather than hit")
+	game.combat.interrupt()
+	check(not game.combat.prompt().contains("Errou"), "interruption clears previous combat feedback")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills.combat_heavy = true
+	game.session.weapons.melee.handling = 1
+	game.combat.attack_pressed()
+	check(not game.combat.prompt().contains("pronto"), "heavy charge does not announce readiness early")
+	game.combat.tick(0.4)
+	check(game.combat.prompt().contains("pronto"), "heavy charge announces readiness at threshold")
+	game.combat.attack_released()
+	check(is_equal_approx(game.combat.melee_cooldown, game.session.melee_recovery_duration() + 0.30), "real melee handling upgrade shortens heavy recovery while preserving penalty")
+	victim.position = Vector3.RIGHT
+	victim.health = 10
+	game.combat.tick(0.2)
+	check(game.combat.prompt().contains("Golpe pesado") and game.combat.prompt().contains("Abate"), "heavy lethal contact reports kill")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {}
+	game.combat.attack_pressed()
+	check(is_equal_approx(game.combat.melee_cooldown, game.session.melee_recovery_duration()), "real melee handling upgrade shortens normal recovery")
+	game.combat.tick(0.2)
+	game.combat.reset()
+	check(not game.combat.prompt().contains("Errou"), "reset removes prior feedback")
+	game.session.stamina = 100
+	var special = enemy(Vector3.RIGHT, "special")
+	game.combat.push()
+	check(game.combat.prompt().contains("Resistiu"), "special resistance is distinguished from successful push")
+	special.queue_free()
+	game.enemies.clear()
+	victim.queue_free()
+	await frames(2)
+	game.combat.reset()
+	game.combat.magazine = 4
+	var wall := box(Vector3(1.5, 0.5, 0), Vector3(0.3, 1, 3))
+	await frames(2)
+	game.combat.shoot()
+	check(game.combat.prompt().contains("Disparo") and game.combat.prompt().contains("Obst"), "shot blocked by wall reports obstruction")
+	game.session.inventory.ammo = 12
+	game.combat.reload()
+	check(game.combat.prompt().contains("Recarregando") and not game.combat.prompt().contains("Obst"), "reload cue replaces old shot feedback")
+	wall.queue_free()
+	await frames(2)
+	game.combat.reset()
+	game.authoritative = false
+	game.combat.shoot()
+	check(not game.combat.prompt().contains("Disparo"), "replica cannot generate authoritative hit feedback")
+	game.authoritative = true
