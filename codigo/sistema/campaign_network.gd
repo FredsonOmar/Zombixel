@@ -102,6 +102,7 @@ const SNAPSHOT_CRITICAL_ACK_SKIP_OPPORTUNITIES := 4
 const SNAPSHOT_CRITICAL_ACK_BACKOFF_MAX_LEVEL := 4
 const SNAPSHOT_CRITICAL_ACK_RECOVERY_STREAK := 2
 const SNAPSHOT_CRITICAL_ACK_MIN_PREPARE_ROWS := 8
+const SNAPSHOT_CRITICAL_ACK_INDEX_FIRST_ROWS := 16
 const SNAPSHOT_CRITICAL_NEAR_SQUARED := 100.0
 const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
 const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
@@ -988,7 +989,7 @@ func _drain_critical_scans() -> void:
 		while not job.done and turn_slices < turn_limit and _critical_rows < row_limit and (_critical_slices == 0 or _critical_usec < usec_limit):
 			var allowance := mini(slice_rows, row_limit - _critical_rows)
 			var started := Time.get_ticks_usec()
-			_critical_rows += _critical_step(job, cache, allowance)
+			_critical_rows += _critical_step(job, cache, allowance, preparing and slice_rows <= SNAPSHOT_CRITICAL_ACK_INDEX_FIRST_ROWS)
 			_critical_usec += Time.get_ticks_usec() - started
 			_critical_slices += 1
 			turn_slices += 1
@@ -1116,7 +1117,7 @@ func _remember_critical_strategy(job: Dictionary, count: int) -> void:
 
 # Each step consumes at most the supplied number of actual record visits.
 # Partial indexes are validated completely before any match can be used.
-func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
+func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_first: bool = false) -> int:
 	var visits := 0
 	while not job.done and visits < allowance:
 		var collection: String = ["survivors", "infected"][job.collection]
@@ -1131,6 +1132,14 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 		if not job.strategy_ready:
 			if collection != "infected" or current.size() < SNAPSHOT_CRITICAL_NEAR_FIRST_MIN:
 				job.strategy_ready = true
+			elif index_first and job.sample_cursor == 0:
+				# Tiny speculative slices should reach a real nearby actor
+				# before spending their budget on ordering samples. Direct
+				# order is exact; never overwrite the learned spatial hint.
+				job.strategy_ready = true
+				job.near_first = false
+				job.erase("turn_remaining")
+				_snapshot_critical_stats.direct_scans += 1
 			elif job.sample_cursor == 0 and _reuse_critical_strategy(job, current.size()):
 				job.erase("turn_remaining")
 				_snapshot_critical_stats["near_first_scans" if job.near_first else "direct_scans"] += 1

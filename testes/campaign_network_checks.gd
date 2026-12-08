@@ -99,6 +99,7 @@ func run() -> void:
 	await critical_ack_efficiency_checks()
 	await critical_ack_backoff_checks()
 	await critical_ack_quantum_checks()
+	await critical_ack_index_first_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -2169,6 +2170,92 @@ func critical_ack_quantum_checks() -> void:
 	print("CRITICAL_ACK_QUANTUM ", JSON.stringify({"prepared_rows": measured, "recovery_rows": recovered, "normal_rows": 64}))
 	host._teardown()
 	check(host._critical_ack_prepare_limit(21) == 64, "teardown restores default speculative quantum")
+	host.queue_free()
+	await process_frame
+
+func critical_ack_index_first_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+	var after := before.duplicate(true)
+	after.infected[511].health = 5.0
+	host._host_frame_ms = 16.0
+	host.peers[21] = "21"
+	var measured := []
+	for level in [2, 3]:
+		await process_frame
+		var state: Dictionary = host._critical_ack_efficiency_for(21)
+		state.backoff_level = level
+		state.skip_remaining = 0
+		state.recovery_streak = 0
+		host._snapshot_critical_strategy.erase(21)
+		host._snapshot_sent_state[21] = before.duplicate(true)
+		host._snapshot_inflight[21] = 300 + level
+		var now := Time.get_ticks_msec()
+		seed_critical_ack_fixture(host, 21, now - 100, 100)
+		host._snapshot_sent_at[21] = now - 90
+		host._critical_frame = -1
+		var initial: Dictionary = host.get_snapshot_critical_stats()
+		host._queue_snapshot(21, after.duplicate(true))
+		var stats: Dictionary = host.get_snapshot_critical_stats()
+		var index_rows: int = stats.indexed_rows - initial.indexed_rows
+		measured.append(index_rows)
+		var expected: int = 15 if level == 2 else 7
+		check(index_rows == expected and stats.spatial_samples == initial.spatial_samples, "tiny preparation spends budget on real nearby actor and reusable index")
+		check(not host._snapshot_critical_strategy.has(21), "tiny direct scan does not overwrite learned spatial strategy")
+		var replacement := after.duplicate(true)
+		replacement.infected[511].health = 3.0
+		host._queue_snapshot(21, replacement)
+		host._ack_snapshot(21, 300 + level)
+		var useful_before: int = host.get_critical_ack_efficiency(21).useful_rows
+		finish_critical_fixture(host, 21)
+		check(host.get_critical_ack_efficiency(21).useful_rows - useful_before == expected, "replacement receives credit for tiny prepared index rows")
+		check(host.get_peer_snapshot_schedule(21).critical and host._snapshot_pending[21].infected[511].health == 3.0, "replacement still detects last actor damage")
+		host._record_snapshot_dispatch(21, Time.get_ticks_msec())
+		host._snapshot_pending.erase(21)
+	# A far-only horde must not cause eager indexing.
+	await process_frame
+	var distant := before.duplicate(true)
+	for actor in distant.infected:
+		actor.position = Vector3(80, 0, 0)
+	var state: Dictionary = host._critical_ack_efficiency_for(21)
+	state.backoff_level = 3
+	state.skip_remaining = 0
+	host._snapshot_sent_state[21] = distant.duplicate(true)
+	host._snapshot_inflight[21] = 400
+	var now := Time.get_ticks_msec()
+	seed_critical_ack_fixture(host, 21, now - 100, 100)
+	host._snapshot_sent_at[21] = now - 90
+	host._critical_frame = -1
+	var initial: Dictionary = host.get_snapshot_critical_stats()
+	host._queue_snapshot(21, distant.duplicate(true))
+	check(host.get_snapshot_critical_stats().indexed_rows == initial.indexed_rows, "tiny preparation never eagerly indexes distant-only horde")
+	host._ack_snapshot(21, 400)
+	finish_critical_fixture(host, 21)
+	check(not host.get_peer_snapshot_schedule(21).critical, "distant-only classification remains ordinary")
+	# Even a partially prepared baseline must reject duplicate IDs.
+	await process_frame
+	var malformed := before.duplicate(true)
+	malformed.infected[511].id = malformed.infected[0].id
+	host._snapshot_sent_state[21] = malformed
+	host._snapshot_inflight[21] = 401
+	state.backoff_level = 3
+	state.skip_remaining = 0
+	now = Time.get_ticks_msec()
+	seed_critical_ack_fixture(host, 21, now - 100, 100)
+	host._snapshot_sent_at[21] = now - 90
+	host._critical_frame = -1
+	host._queue_snapshot(21, after.duplicate(true))
+	host._queue_snapshot(21, after.duplicate(true))
+	host._ack_snapshot(21, 401)
+	var useful_before: int = host.get_critical_ack_efficiency(21).useful_rows
+	finish_critical_fixture(host, 21)
+	check(not host.get_peer_snapshot_schedule(21).critical, "partial index still validates final duplicate before classification")
+	check(host.get_critical_ack_efficiency(21).useful_rows == useful_before, "invalid prepared index receives no reuse credit")
+	print("CRITICAL_ACK_INDEX_FIRST ", JSON.stringify({"limits": [16, 8], "index_rows": measured, "old_index_rows": [7, 0]}))
+	host._teardown()
 	host.queue_free()
 	await process_frame
 
