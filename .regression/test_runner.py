@@ -82,6 +82,60 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_telemetria_processo_real_e_ausencia_explicita(self):
+        import tempfile
+        import sys
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory)
+            proc = runner.executar_processo([sys.executable, "-c", "x=bytearray(32*1024*1024); sum(range(3000000))"],
+                                           root, 10, root / "processo.log")
+            self.assertEqual(proc["codigo"], 0)
+            metrica = proc["telemetria"]
+            self.assertEqual(metrica["escopo"], "processo_principal")
+            if os.name == "nt":
+                self.assertEqual(metrica["status"], "disponivel", metrica)
+                self.assertGreaterEqual(metrica["pico_ram_bytes"], 32*1024*1024)
+                self.assertGreater(metrica["cpu_segundos"], 0)
+            else:
+                self.assertEqual(metrica["status"], "indisponivel")
+            ausente = runner.executar_processo([str(root/"ausente.exe")], root, 10, root/"ausente.log")
+            self.assertEqual(ausente["codigo"], 2)
+            self.assertIsNone(ausente["telemetria"]["pico_ram_bytes"])
+            self.assertEqual(ausente["telemetria"]["status"], "indisponivel")
+            with patch.object(runner, "medir_processo", side_effect=OSError("fixture")):
+                proc = runner.executar_processo([sys.executable, "-c", "print('ok')"], root, 10, root/"erro.log")
+            self.assertEqual(proc["codigo"], 0)
+            self.assertIn("fixture", proc["telemetria"]["motivo"])
+
+    def test_telemetria_agrega_etapas_sem_duplicar_tentativas(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        def t(ram, cpu):
+            return {"status": "disponivel", "pico_ram_bytes": ram, "cpu_segundos": cpu}
+        a = {"nome": "a", "status": "aprovado", "segundos": 2, "telemetria": t(100, 1),
+             "tentativas": [{"telemetria": t(100, 1)}, {"telemetria": t(200, 2)}]}
+        b = {"nome": "b", "status": "bloqueado", "verificacoes": 0}
+        resumo = {"suites": [a, b], "importacao": {"telemetria": t(300, 3)}}
+        m = runner.resumir_telemetria(resumo)
+        self.assertEqual(m["suites"]["pico_ram_bytes"], 100)
+        self.assertEqual(m["suites"]["cpu_segundos"], 1)
+        self.assertEqual(m["suites"]["medidos"], 1)
+        self.assertEqual(m["repeticoes"]["cpu_segundos"], 2)
+        self.assertEqual(m["importacoes"]["pico_ram_bytes"], 300)
+        self.assertEqual(m["importacoes"]["cpu_segundos"], 3)
+        self.assertIsNone(runner.resumir_telemetria({"suites": [b]})["suites"]["pico_ram_bytes"])
+        paralelo = {"suites": [{**a, "importacao": {"telemetria": t(300, 3)}},
+                                {**b, "importacao": {"telemetria": t(400, 4)}}],
+                    "importacao": {"modo": "por_suite"}}
+        m = runner.resumir_telemetria(paralelo)
+        self.assertEqual(m["importacoes"]["pico_ram_bytes"], 400)
+        self.assertEqual(m["importacoes"]["cpu_segundos"], 7)
+
     def test_adaptativo_limites_de_ram_cpu_disco_e_dados_ausentes(self):
         spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
         runner = importlib.util.module_from_spec(spec)

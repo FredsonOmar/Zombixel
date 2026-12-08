@@ -114,6 +114,12 @@ A opção exige de 2 a 4 jobs solicitados e mantém a elegibilidade headless da 
 
 Os relatórios registram configuração, amostras, limites, decisões e fatores limitantes em `paralelismo.lotes`. Comparações entre revisões e desempenho exigem a mesma configuração e sequência de larguras de lote quando adaptativas; continuam sendo observacionais. O orçamento é heurístico, não uma reserva efetiva de recursos: importação, alocação interna dos motores e outros processos podem exceder estimativas. Não altera processos em execução, não suspende outros programas, não espera indefinidamente e não garante aceleração. A modalidade fixa da V10 e o contrato sequencial padrão são preservados.
 
+## Telemetria individual de processos
+
+O Windows registra, após o término de cada processo de importação e tentativa, o pico do working set em bytes (`pico_ram_bytes`) e o tempo acumulado de CPU em segundos (`cpu_segundos`), usando o handle do processo, sem instalar bibliotecas externas. A média de CPU (`cpu_media_percentual_um_nucleo`) corresponde ao tempo de CPU dividido pela duração de parede; pode superar 100% em processos multithread. Não representa FPS nem ocupação total do sistema. A coleta também é tentada após timeout. Em plataformas sem implementação individual ou quando a consulta falha, o status fica indisponível ou parcial, com motivo e campos nulos, sem transformar ausência de dados em zero nem mudar o resultado do teste.
+
+A seção `desempenho.telemetria` dos relatórios parciais, finais e consolidados separa primeiras tentativas, repetições diagnósticas e importações. Registra quantidade de medições válidas, maior pico individual e soma dos tempos de CPU disponíveis; não soma picos como se fossem consumo simultâneo, nem duplica a primeira tentativa. Os tempos de cópia, importação, suíte e rodada permanecem nos campos anteriores. As métricas cobrem somente o processo principal, não a árvore de subprocessos, memória de GPU ou todos os processos concorrentes. Os orçamentos adaptativos permanecem configuráveis e não são recalibrados automaticamente por estas medições.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

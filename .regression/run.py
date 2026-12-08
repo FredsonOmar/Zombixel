@@ -64,6 +64,26 @@ def tempo_valido(valor):
     return type(valor) in (int, float) and math.isfinite(valor) and valor >= 0
 
 
+def resumir_telemetria(resumo):
+    """Máximo individual e soma de CPU; nunca soma picos como RAM simultânea."""
+    def agregar(itens):
+        ram = [t["pico_ram_bytes"] for t in itens if tempo_valido(t.get("pico_ram_bytes"))]
+        cpu = [t["cpu_segundos"] for t in itens if tempo_valido(t.get("cpu_segundos"))]
+        return {"medidos": sum(t.get("status") == "disponivel" for t in itens),
+                "medidos_ram": len(ram), "medidos_cpu": len(cpu),
+                "pico_ram_bytes": max(ram) if ram else None,
+                "cpu_segundos": round(sum(cpu), 6) if cpu else None}
+    suites = resumo["suites"]
+    primeiras = [s.get("telemetria") or {} for s in suites]
+    extras = [t.get("telemetria") or {} for s in suites for t in s.get("tentativas", [])[1:]]
+    importacao = resumo.get("importacao") or {}
+    imports = ([((s.get("importacao") or {}).get("telemetria") or {}) for s in suites]
+               if importacao.get("modo") == "por_suite" or modo_execucao(resumo)[0] == "copia_por_suite"
+               else [importacao.get("telemetria") or {}])
+    return {"escopo": "processo_principal", "suites": agregar(primeiras),
+            "repeticoes": agregar(extras), "importacoes": agregar(imports)}
+
+
 def resumir_desempenho(resumo):
     """Tempos de processo, não FPS; repetições ficam fora da medição principal."""
     medidos = [{"nome": item["nome"], "segundos": item["segundos"],
@@ -77,7 +97,7 @@ def resumir_desempenho(resumo):
             "segundos_repeticoes": round(sum(extras), 3),
             "segundos_importacao": importacao if tempo_valido(importacao) else None,
             "segundos_copia": resumo.get("segundos_copia"),
-            "mais_lentas": medidos[:10]}
+            "mais_lentas": medidos[:10], "telemetria": resumir_telemetria(resumo)}
 
 
 def modo_execucao(relatorio):
@@ -520,7 +540,8 @@ def executar_tentativa(comando, copia, resultados, suite, numero, ambiente=None)
     elif execucao["codigo"] == 2 and "DEPENDÊNCIA INDISPONÍVEL" in execucao["texto"]:
         validacao["status"] = "bloqueado"
     item = {**validacao, "numero": numero, "comando": comando, "log": str(log),
-            "timeout": execucao["timeout"], "segundos": execucao["segundos"]}
+            "timeout": execucao["timeout"], "segundos": execucao["segundos"],
+            "telemetria": execucao.get("telemetria")}
     # ERROR: FAIL e push_error("FAIL ...") são mensagens de assertions,
     # mas qualquer outro erro do motor torna a tentativa inconclusiva.
     erros_motor = [erro for erro in item["erros"] if not re.match(r"^\s*ERROR: FAIL(?::| )", erro)]
@@ -634,7 +655,8 @@ def executar_suite_paralela(raiz, estado, resultados, suite, godot, limite_impor
             erros = re.findall(r"(?mi)^\s*(?:SCRIPT ERROR:|ERROR:|Parse Error:).*$", proc["texto"])
             ok = proc["codigo"] == 0 and not proc["timeout"] and not erros
             importacao = {"status": "aprovado" if ok else "falhou", "segundos": proc["segundos"],
-                          "codigo_processo": proc["codigo"], "timeout": proc["timeout"], "erros": erros, "log": str(log)}
+                          "codigo_processo": proc["codigo"], "timeout": proc["timeout"], "erros": erros, "log": str(log),
+                          "telemetria": proc.get("telemetria")}
             if not ok:
                 item["motivo"] = "Importação Godot da suíte falhou"
                 problema = {"status": "falhou", "fase": fase, "suite": suite["nome"], "motivo": item["motivo"]}
@@ -846,6 +868,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
                         "codigo_processo": importacao["codigo"], "timeout": importacao["timeout"],
                         "segundos": importacao["segundos"], "erros": erros_importacao,
                         "log": str(resultados / "import.log"),
+                        "telemetria": importacao.get("telemetria"),
                     }
                     if not importacao_ok:
                         resumo["problemas"].append({"status": "falhou", "motivo": "Importação Godot falhou", "erros": erros_importacao})
@@ -962,10 +985,58 @@ def preparar_copia(origem, destino):
     return destino
 
 
+def telemetria_indisponivel(motivo):
+    return {"status": "indisponivel", "escopo": "processo_principal",
+            "pico_ram_bytes": None, "cpu_segundos": None, "motivo": motivo}
+
+
+def medir_processo(processo):
+    """Windows: consulta o handle do filho, ainda válido após wait()."""
+    if os.name != "nt":
+        return telemetria_indisponivel("Coleta individual nativa implementada apenas no Windows")
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+            (nome, ctypes.c_size_t) for nome in
+            ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+             "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage",
+             "PagefileUsage", "PeakPagefileUsage")]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel.GetProcessTimes.restype = wintypes.BOOL
+    psapi.GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+    handle = wintypes.HANDLE(int(processo._handle))
+    contadores = Counters()
+    contadores.cb = ctypes.sizeof(contadores)
+    tempos = [wintypes.FILETIME() for _ in range(4)]
+    ram = cpu = None
+    motivos = []
+    if psapi.GetProcessMemoryInfo(handle, ctypes.byref(contadores), contadores.cb):
+        ram = contadores.PeakWorkingSetSize or None
+        if ram is None:
+            motivos.append("Pico de memória não registrado")
+    else:
+        motivos.append(f"GetProcessMemoryInfo: {ctypes.get_last_error()}")
+    if kernel.GetProcessTimes(handle, *[ctypes.byref(t) for t in tempos]):
+        cpu = round(sum((t.dwHighDateTime << 32) | t.dwLowDateTime for t in tempos[2:]) / 10000000, 6)
+    else:
+        motivos.append(f"GetProcessTimes: {ctypes.get_last_error()}")
+    return {"status": "disponivel" if ram is not None and cpu is not None else
+            "parcial" if ram is not None or cpu is not None else "indisponivel",
+            "escopo": "processo_principal", "pico_ram_bytes": ram, "cpu_segundos": cpu,
+            "motivo": "; ".join(motivos) if motivos else None}
+
+
 def executar_processo(comando, cwd, limite, log, ambiente=None):
     """Captura stdout/stderr juntos; mata somente a árvore filha no timeout."""
     inicio = time.monotonic()
-    resultado = {"codigo": 1, "timeout": False, "comando": list(comando)}
+    resultado = {"codigo": 1, "timeout": False, "comando": list(comando),
+                 "telemetria": telemetria_indisponivel("Processo não iniciado")}
     with Path(log).open("w", encoding="utf-8") as arquivo:
         try:
             processo = subprocess.Popen(comando, cwd=cwd, stdout=arquivo, stderr=subprocess.STDOUT,
@@ -980,11 +1051,19 @@ def executar_processo(comando, cwd, limite, log, ambiente=None):
                 processo.wait(timeout=10)
                 resultado["timeout"] = True
                 arquivo.write("\nTEMPO ESGOTADO: processo encerrado pelo runner.\n")
+            try:
+                resultado["telemetria"] = medir_processo(processo)
+            except (OSError, ValueError, AttributeError) as erro:
+                resultado["telemetria"] = telemetria_indisponivel(str(erro))
         except OSError as erro:
             resultado["codigo"] = 2
             arquivo.write(f"DEPENDÊNCIA INDISPONÍVEL: {erro}\n")
     resultado["texto"] = Path(log).read_text(encoding="utf-8", errors="replace")
-    resultado["segundos"] = round(time.monotonic() - inicio, 3)
+    duracao = time.monotonic() - inicio
+    resultado["segundos"] = round(duracao, 3)
+    telemetria = resultado["telemetria"]
+    cpu = telemetria.get("cpu_segundos")
+    telemetria["cpu_media_percentual_um_nucleo"] = round(100 * cpu / duracao, 2) if cpu is not None and duracao > 0 else None
     return resultado
 
 
