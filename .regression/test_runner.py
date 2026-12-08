@@ -305,6 +305,51 @@ class TesteValidacao(unittest.TestCase):
             self.assertEqual(report["importacao"]["status"], "incompleta")
             self.assertEqual(report["paralelismo"]["em_andamento"], [])
 
+    def test_adaptativo_aprende_pico_de_importacao_entre_lotes(self):
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            (root / "tests").mkdir()
+            for nome in ("a_checks", "b_checks", "c_checks", "d_checks", "e_checks"):
+                (root / "tests" / (nome + ".gd")).write_text("extends SceneTree", encoding="utf-8")
+            mib = 1024*1024
+            amostra = {"ram_livre": 6144*mib, "cpu_logicas": 16, "cpu_ocupacao": 0.1,
+                       "disco_livre": 16384*mib}
+            def execute(command, cwd, limit, log):
+                return {"codigo": 0, "texto": "4.7.2.stable", "timeout": False, "segundos": 0.01}
+            def worker(raiz, estado, resultados, suite, godot, limite, repeticoes):
+                nome = suite["nome"]
+                pico = {"a_checks": 2000, "b_checks": 9000, "c_checks": 1000,
+                        "d_checks": 9000, "e_checks": 3000}[nome]
+                telemetria = {"status": "disponivel", "escopo": "launcher_console" if nome == "b_checks"
+                              else "processo_principal", "pico_ram_bytes": pico*mib}
+                falhou = nome == "d_checks"
+                return {**suite, "status": "bloqueado" if falhou else "aprovado",
+                        "verificacoes": 0 if falhou else 1,
+                        "telemetria": None if falhou else {"status": "disponivel", "escopo": "processo_principal",
+                                       "pico_ram_bytes": 12000*mib},
+                        "copia": {"status": "aprovado", "segundos": 0.1},
+                        "importacao": {"status": "falhou" if nome == "d_checks" else "aprovado",
+                                       "segundos": 0.2, "telemetria": telemetria}}, (
+                            {"status": "falhou", "fase": "importacao", "suite": nome} if falhou else None)
+            with patch.object(runner, "executar_processo", side_effect=execute), \
+                 patch.object(runner, "medir_recursos", return_value=amostra), \
+                 patch.object(runner, "executar_suite_paralela", side_effect=worker):
+                code, report = runner.executar_regressao(root, "fixture-godot.exe", jobs=2, adaptativo=True)
+            self.assertEqual(code, 1)
+            paralelo = report["paralelismo"]
+            self.assertEqual([l["jobs"] for l in paralelo["lotes"]], [2, 1, 1, 1])
+            self.assertEqual([l["ram_importacao_observada_mib"] for l in paralelo["lotes"]], [0, 3000, 3000, 3000])
+            self.assertEqual(paralelo["aprendizado_ram"]["importacao_mib"], 4500)
+            self.assertEqual(paralelo["aprendizado_ram"]["amostras"], 3)
+            self.assertEqual(report["verificacoes"], 4)
+            legado = {**report, "paralelismo": {k: v for k, v in paralelo.items() if k != "aprendizado_ram"}}
+            self.assertNotEqual(runner.modo_execucao(report), runner.modo_execucao(legado))
+
     def test_paralelo_isola_copias_perfis_e_preserva_falha(self):
         import tempfile
         import threading

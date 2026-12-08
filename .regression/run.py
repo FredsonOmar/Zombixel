@@ -106,7 +106,8 @@ def modo_execucao(relatorio):
     paralelo = relatorio.get("paralelismo") or {}
     assinatura = None
     if paralelo.get("adaptativo"):
-        assinatura = (paralelo.get("config_recursos"), [l["jobs"] for l in paralelo.get("lotes", [])])
+        assinatura = (paralelo.get("config_recursos"), [l["jobs"] for l in paralelo.get("lotes", [])],
+                      "aprendizado_ram" in paralelo)
     return paralelo.get("modo", "sequencial"), paralelo.get("jobs", 1), assinatura
 
 
@@ -615,6 +616,17 @@ def medir_recursos(estado):
     return amostra
 
 
+def pico_ram_processo(telemetria):
+    if not isinstance(telemetria, dict):
+        return None
+    valor = telemetria.get("pico_ram_bytes")
+    if (telemetria.get("escopo") == "processo_principal"
+            and telemetria.get("status") in ("disponivel", "parcial")
+            and type(valor) is int and 0 < valor <= 1048576 * MIB):
+        return valor
+    return None
+
+
 def calibrar_ram(raiz, godot, versao, suites, relatorios, piso_mib):
     """Eleva o piso a partir de picos observados, sem inferir capacidade garantida."""
     margem = 1.5
@@ -634,12 +646,7 @@ def calibrar_ram(raiz, godot, versao, suites, relatorios, piso_mib):
             raise ValueError(f"Campo {campo} invalido no historico de memoria")
         return valor
     def pico(item):
-        t = objeto_opcional(item, "telemetria")
-        valor = t.get("pico_ram_bytes")
-        if (t.get("escopo") == "processo_principal" and t.get("status") in ("disponivel", "parcial")
-                and type(valor) is int and 0 < valor <= 1048576 * MIB):
-            return valor
-        return None
+        return pico_ram_processo(objeto_opcional(item, "telemetria"))
     for rel in relatorios:
         if (not isinstance(rel, dict) or type(rel.get("versao")) is not int
                 or rel["versao"] != 1 or rel.get("completo") is not True
@@ -856,6 +863,9 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
               "paralelismo": {"jobs": jobs_efetivos, "solicitados": jobs, "modo": "copia_por_suite" if jobs > 1 else "sequencial",
                               "em_andamento": [], "adaptativo": adaptativo,
                               "config_recursos": config_recursos if adaptativo else None, "lotes": []}}
+    if adaptativo:
+        resumo["paralelismo"]["aprendizado_ram"] = {
+            "margem": 1.5, "importacao_mib": 0, "amostras": 0, "pico_ram_bytes": None}
     parcial = resultados / "partial.json"
     resumo.update(completo=False, status="em_andamento", codigo=None,
                   escopo="seletivo" if seletivo else "integral",
@@ -914,10 +924,13 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
                 maximo = min(jobs_efetivos, len(suites) - inicio)
                 if adaptativo:
                     amostra = medir_recursos(estado)
-                    custos = [custos_por_suite.get(s["nome"], ram_por_job_mib) for s in suites[inicio:inicio + maximo]]
+                    observado = resumo["paralelismo"]["aprendizado_ram"]["importacao_mib"]
+                    custos = [max(observado, custos_por_suite.get(s["nome"], ram_por_job_mib))
+                              for s in suites[inicio:inicio + maximo]]
                     decisao = decidir_jobs(amostra, maximo, resumo["copia"]["bytes"], config_recursos, custos_ram_mib=custos)
                     largura = decisao["jobs"]
-                    resumo["paralelismo"]["lotes"].append({"inicio": inicio, **decisao, "amostra": amostra})
+                    resumo["paralelismo"]["lotes"].append({"inicio": inicio, **decisao, "amostra": amostra,
+                                                           "ram_importacao_observada_mib": observado})
                     checkpoint("recursos")
                 else:
                     largura = maximo
@@ -942,6 +955,15 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
                         problema = {"status": "falhou", "fase": "worker", "suite": suite["nome"],
                                     "motivo": f"{type(erro).__name__}: {erro}"}
                     resumo["suites"].append(item)
+                    if adaptativo and escopo_processo([godot]) == "processo_principal":
+                        imp = item.get("importacao") or {}
+                        pico = pico_ram_processo(imp.get("telemetria"))
+                        if imp.get("status") == "aprovado" and not imp.get("timeout") and pico is not None:
+                            aprendizado = resumo["paralelismo"]["aprendizado_ram"]
+                            aprendizado["amostras"] += 1
+                            aprendizado["pico_ram_bytes"] = max(aprendizado["pico_ram_bytes"] or 0, pico)
+                            aprendizado["importacao_mib"] = math.ceil(
+                                aprendizado["pico_ram_bytes"] * aprendizado["margem"] / MIB)
                     resumo["suites"].sort(key=lambda s: ordem[s["nome"]])
                     if problema:
                         resumo["problemas"].append(problema)
