@@ -63,6 +63,20 @@ def engine_fingerprint(root):
     return digest.hexdigest()
 
 
+def godot_reference_specs(slug):
+    """Only explicit associations from the capture driver, never name similarity."""
+    if slug in preview.MODEL_PREVIEWS:
+        return [(f"/godot-reference/{slug}/{i:02d}.png",
+                 f"asset-preview-model-frames/{slug}-{i:02d}.png",f"Giro Godot: {i*30} graus")
+                for i in range(preview.MODEL_TURN_FRAMES)]
+    if slug=="campaign-hospital":
+        return [("/campaign-scene/campaign-hospital-exterior.png",None,"Hospital: exterior"),
+                ("/campaign-scene/campaign-hospital-corridor.png",None,"Hospital: corredor")]
+    if slug=="residential-house":
+        return [("/campaign-scene/residential-quality.png",None,"Cena residencial")]
+    return []
+
+
 def inspect_exports(root, export_root, inventory):
     """Reconcile IDs, GLB integrity, images, source categories and hashes."""
     entries=inventory.get('models',[])
@@ -89,6 +103,23 @@ def inspect_exports(root, export_root, inventory):
         path=export_root/relative
         with Image.open(path) as image: image.verify()
         images.append({'source':source,'category':'cena','path':path.relative_to(root).as_posix(),'url':url,'sha256':sha(path)})
+    captures={item["url"]:item for item in images if item["category"]=="cena"}
+    for model in models:
+        references=[]
+        for url,relative,label in godot_reference_specs(model["slug"]):
+            if relative is None:
+                if url in captures:
+                    references.append({"url":url,"label":label,"kind":"scene"})
+                continue
+            path=export_root/relative
+            if not path.is_file():
+                continue
+            with Image.open(path) as image:
+                if image.format!="PNG":raise ValueError("Godot reference must be PNG")
+                image.verify()
+            references.append({"url":url,"label":label,"kind":"turntable",
+                               "path":path.relative_to(root).as_posix(),"sha256":sha(path)})
+        model["godot_references"]=references
     return {'models':models,'images':images,'image_categories':categories,'export_root':export_root.relative_to(root).as_posix(),'source_hashes':source_hashes(root),'unit':inventory.get('unit','runtime prop / campaign kind')}
 
 
@@ -122,6 +153,24 @@ def asset_routes(root,manifest):
         if sha(path)!=item['sha256']: raise ValueError('Asset alterado: '+str(path))
         if path.suffix.lower()=='.svg': preview.validate_svg(path.read_bytes())
         routes[item['url']]=path
+    for model in manifest["models"]:
+        allowed={url:(relative,label) for url,relative,label in godot_reference_specs(model["slug"])}
+        seen=set()
+        for ref in model.get("godot_references",[]):
+            url=ref["url"]
+            if url not in allowed or url in seen:raise ValueError("Unexpected Godot reference")
+            seen.add(url)
+            relative,label=allowed[url]
+            if ref["label"]!=label:raise ValueError("Invalid Godot reference label")
+            if relative is None:
+                if ref["kind"]!="scene" or url not in routes:raise ValueError("Missing scene reference")
+                continue
+            path=root/ref["path"]
+            expected=export_root/relative
+            if (ref["kind"]!="turntable" or path.is_symlink() or path.resolve()!=expected
+                    or not path.is_file() or sha(path)!=ref["sha256"]):
+                raise ValueError("Invalid Godot turntable reference")
+            routes[url]=expected
     return routes
 
 

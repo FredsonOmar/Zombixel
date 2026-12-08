@@ -266,6 +266,8 @@ func _capture() -> void:
             captures = [i for i in manifest['images'] if i['category'] == 'cena']
             self.assertEqual(len(captures), 4)
             residential = next(i for i in captures if i['url'] == '/campaign-scene/residential-quality.png')
+            residence=next(m for m in manifest['models'] if m['slug']=='residential-house')
+            self.assertEqual(residence['godot_references'],[{'url':residential['url'],'label':'Cena residencial','kind':'scene'}])
             state.viewer_models = {m['slug']: m for m in manifest['models']}
             page = preview.make_light_page(state)
             light.validate_light_page(page, manifest)

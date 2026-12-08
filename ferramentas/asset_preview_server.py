@@ -648,6 +648,7 @@ def glb_image(payload: bytes, index: int):
 def _interactive_model_card(template: str, slug: str, label: str, model: dict[str, str]) -> str:
     if not template:
         comparison = json.dumps({"slug":slug,"label":label,"statistics":model.get("statistics",{}),
+                                 "references":[{"url":r["url"],"label":r["label"],"kind":r["kind"]} for r in model.get("godot_references",[])],
                                  "materials":[{"name":m["name"],"metallic":m["metallic"],"roughness":m["roughness"]}
                                               for m in model.get("materials",[])]},ensure_ascii=False)
         return (f'<figure data-comparison="{html.escape(comparison)}" class="model-card interactive-model-card" data-search="{html.escape(label + ' ' + slug + ' ' + model.get('source', ''))}"><div class="model-stage">'
@@ -1017,6 +1018,69 @@ if(galleryCards.length){
 """
 
 
+REFERENCE_STYLE = """
+<style>
+.reference-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.reference-layout.with-reference{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#godot-reference[hidden]{display:none!important}
+#godot-reference{min-width:0;border:1px solid var(--border);padding:10px}
+#godot-reference h3{margin:0 0 8px;font-size:1rem}
+#godot-reference select{max-width:100%;margin-bottom:8px}
+#godot-reference-image{display:grid;place-items:center;background:#f2f4f5;min-height:120px}
+#godot-reference-image img{display:block;width:100%;max-height:48vh;object-fit:contain}
+#godot-reference-toggle{margin-bottom:8px}
+@media(max-width:740px){.reference-layout.with-reference{grid-template-columns:1fr}}
+</style>
+"""
+
+REFERENCE_SCRIPT = r"""
+const referenceToggle=document.getElementById('godot-reference-toggle');
+const referencePanel=document.getElementById('godot-reference');
+const referenceSelect=document.getElementById('godot-reference-select');
+const referenceImage=document.getElementById('godot-reference-image');
+const referenceNote=document.getElementById('godot-reference-note');
+const referenceAvailability=document.getElementById('godot-reference-availability');
+const referenceLayout=referencePanel.closest('.reference-layout');
+let currentReferences=[];
+function resetGodotReference(){
+  currentReferences=[];referenceSelect.replaceChildren();referenceImage.replaceChildren();
+  referencePanel.hidden=true;referenceToggle.hidden=true;referenceToggle.setAttribute('aria-expanded','false');
+  referenceLayout.classList.remove('with-reference');referenceAvailability.textContent='';
+}
+function prepareGodotReference(card){
+  resetGodotReference();
+  currentReferences=JSON.parse(card.dataset.comparison).references||[];
+  referenceToggle.hidden=!currentReferences.length;
+  if(!currentReferences.length){
+    referenceAvailability.textContent='Sem captura Godot associada a este modelo nesta gera\u00e7\u00e3o.';
+    return;
+  }
+  currentReferences.forEach((ref,index)=>{
+    const option=document.createElement('option');option.value=String(index);option.textContent=ref.label;referenceSelect.append(option);
+  });
+  referenceAvailability.textContent=currentReferences.length+' captura(s) Godot dispon\u00edvel(is) nesta gera\u00e7\u00e3o.';
+}
+function showGodotReference(){
+  if(referencePanel.hidden)return;
+  const ref=currentReferences[Number(referenceSelect.value)];
+  if(!ref)return;
+  const img=document.createElement('img');img.alt=ref.label;
+  img.addEventListener('error',()=>{if(img.isConnected)referenceNote.textContent='Captura indispon\u00edvel.';});
+  img.src=ref.url;referenceImage.replaceChildren(img);
+  referenceNote.textContent=ref.kind==='turntable'?
+    'Mesmo tipo de objeto, captura ortogr\u00e1fica com luz de est\u00fadio Godot; c\u00e2mera, escala e luz n\u00e3o equivalentes ao navegador. Compare qualitativamente.':
+    'Refer\u00eancia contextual da cena no Godot; n\u00e3o \u00e9 uma captura isolada do GLB. C\u00e2mera, ambiente e luz diferentes.';
+}
+referenceToggle.addEventListener('click',()=>{
+  referencePanel.hidden=!referencePanel.hidden;
+  referenceToggle.setAttribute('aria-expanded',String(!referencePanel.hidden));
+  referenceLayout.classList.toggle('with-reference',!referencePanel.hidden);
+  if(referencePanel.hidden)referenceImage.replaceChildren();else showGodotReference();
+});
+referenceSelect.addEventListener('change',showGodotReference);
+"""
+
+
 def make_page(state: PreviewState, lightweight: bool = True) -> str:
     ASSETS = state.project_root / "assets"
     image_inventory = classify_images(state.project_root)
@@ -1186,12 +1250,20 @@ body{{--foreground:#eaf2ff;--muted-foreground:#aec2d9;--accent:#82c5ff;--border:
 <dialog id="model-inspector" aria-labelledby="inspector-title">
 <div class="inspector-header"><h2 id="inspector-title">Modelo 3D</h2><button type="button" class="inspector-close" autofocus>Fechar</button></div>
 <p>Arraste para girar, use a roda do mouse para aproximar e os controles para mudar o ponto de vista.</p>
-<div class="inspector-stage"></div>
+<button type="button" id="godot-reference-toggle" class="compare-button" aria-expanded="false" aria-controls="godot-reference" hidden>Refer&#234;ncia Godot</button>
+<div class="reference-layout"><div class="inspector-stage"></div>
+<section id="godot-reference" hidden aria-label="Captura de refer&#234;ncia Godot">
+<h3>Godot &#8212; captura original</h3>
+<label>Captura <select id="godot-reference-select"></select></label>
+<div id="godot-reference-image"></div><p id="godot-reference-note"></p>
+</section></div>
+<p id="godot-reference-availability" role="status"></p>
 <p>Visualização no navegador; a iluminação do jogo pode ser diferente.</p>
 </dialog>
 {COMPARISON_MARKUP}
 {ANIMATION_STYLE}
 {GALLERY_STYLE}
+{REFERENCE_STYLE}
 </main><script>
 const clips={animation_json};let previous="";let busy=false;
 const search=document.getElementById('catalog-search');
@@ -1250,10 +1322,12 @@ document.querySelectorAll('.inspect-model').forEach(button=>button.addEventListe
   document.getElementById('inspector-title').textContent=button.getAttribute('aria-label').replace('Inspecionar ','');
   releaseGallery();
   inspectorStage.replaceChildren(frame);
+  prepareGodotReference(button.closest(".model-card"));
   inspector.showModal();
 }}));
 inspectorClose.addEventListener('click',()=>inspector.close());
 inspector.addEventListener('close',()=>{{
+  resetGodotReference();
   inspectorStage.querySelectorAll('iframe').forEach(disposeViewer);
   inspectorStage.replaceChildren();
   if(inspectorTrigger)inspectorTrigger.focus();
@@ -1261,6 +1335,7 @@ inspector.addEventListener('close',()=>{{
   scheduleGallery();
 }});
 {COMPARISON_SCRIPT}
+{REFERENCE_SCRIPT}
 const atlasWidth={frame_w},atlasHeight={frame_h},previewSlowdown={PREVIEW_SLOWDOWN};
 {ANIMATION_SCRIPT}
 {GALLERY_SCRIPT}

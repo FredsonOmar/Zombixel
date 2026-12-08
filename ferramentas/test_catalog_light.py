@@ -504,6 +504,88 @@ class LightCatalogTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_godot_reference_manifest_and_inspector(self):
+        try:
+            from playwright.sync_api import sync_playwright, Error, expect
+        except ImportError:
+            self.skipTest("Playwright not installed")
+        from PIL import Image
+        import copy,threading
+        import light_asset_catalog as light
+        root,state,manifest=self.exported_fixture()
+        for index,color in ((0,"red"),(3,"blue")):
+            Image.new("RGB",(16,16),color).save(state.model_frames/f"sedan-{index:02d}.png")
+        manifest=light.inspect_exports(root,state.scene_image.parent,manifest)
+        state.inventory=manifest
+        state.viewer_models={m["slug"]:m for m in manifest["models"]}
+        sedan=state.viewer_models["sedan"]
+        self.assertEqual([r["label"] for r in sedan["godot_references"]],["Giro Godot: 0 graus","Giro Godot: 90 graus"])
+        self.assertEqual(state.viewer_models["tree"]["godot_references"],[])
+        routes=light.asset_routes(root,manifest)
+        ref=sedan["godot_references"][0]
+        self.assertEqual(routes[ref["url"]],(root/ref["path"]).resolve())
+        bad=copy.deepcopy(manifest)
+        next(m for m in bad["models"] if m["slug"]=="tree")["godot_references"]=[ref]
+        with self.assertRaises(ValueError):light.asset_routes(root,bad)
+        bad=copy.deepcopy(manifest)
+        next(m for m in bad["models"] if m["slug"]=="sedan")["godot_references"][0]["sha256"]="bad"
+        with self.assertRaises(ValueError):light.asset_routes(root,bad)
+        page_html=preview.make_light_page(state)
+        light.validate_light_page(page_html,manifest)
+        server=light.create_server(root,page_html,manifest)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join,3)
+        self.addCleanup(server.shutdown)
+        with sync_playwright() as api:
+            try:
+                browser=api.chromium.launch(channel='msedge',headless=True,args=['--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+            except Error:
+                try:
+                    browser=api.chromium.launch(headless=True,args=['--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+                except Error:
+                    self.skipTest('Chromium browser not installed')
+            try:
+                page=browser.new_page(viewport={'width':1300,'height':900})
+                errors=[];requests=[]
+                page.on('pageerror',lambda e:errors.append(str(e)))
+                page.on('request',lambda req:requests.append(req.url) if '/godot-reference/' in req.url else None)
+                page.route('**/viewer/*',lambda route:route.continue_() if 'inspect=1' in route.request.url else route.fulfill(body='<html></html>'))
+                base='http://127.0.0.1:'+str(server.server_address[1])
+                page.goto(base+'/?session='+server.session_token)
+                search=page.get_by_label('Buscar assets')
+                search.fill('sedan')
+                page.get_by_role('button',name='Inspecionar sedan').click()
+                dialog=page.locator('#model-inspector')
+                toggle=dialog.locator('#godot-reference-toggle')
+                expect(toggle).to_be_visible()
+                self.assertEqual(requests,[])
+                toggle.click()
+                expect(dialog.locator('#godot-reference')).to_be_visible()
+                image=dialog.locator('#godot-reference-image img')
+                expect(image).to_have_attribute('src',ref["url"])
+                expect(image).to_be_visible()
+                self.assertEqual(page.request.get(base+ref["url"]).body(),(root/ref["path"]).read_bytes())
+                expect(dialog.locator('#godot-reference-note')).to_contain_text('Compare qualitativamente')
+                dialog.locator('#godot-reference-select').select_option('1')
+                expect(image).to_have_attribute('src','/godot-reference/sedan/03.png')
+                self.assertEqual(page.request.get(base+'/godot-reference/tree/00.png').status,404)
+                unauthorized=api.request.new_context()
+                try:
+                    self.assertEqual(unauthorized.get(base+ref["url"]).status,403)
+                finally:
+                    unauthorized.dispose()
+                dialog.get_by_role('button',name='Fechar').click()
+                expect(dialog.locator('#godot-reference-image img')).to_have_count(0)
+                search.fill('tree')
+                page.get_by_role('button',name='Inspecionar tree').click()
+                expect(toggle).to_be_hidden()
+                expect(dialog.locator('#godot-reference-availability')).to_contain_text('Sem captura Godot')
+                self.assertEqual(errors,[])
+            finally:
+                browser.close()
+
     def test_allowlist_serves_only_manifest_assets_and_local_ui(self):
         import importlib.util
         self.assertIsNotNone(importlib.util.find_spec('light_asset_catalog'),'window-scoped server is missing')
