@@ -86,6 +86,59 @@ def resumir_telemetria(resumo):
             "repeticoes": agregar(extras), "importacoes": agregar(imports)}
 
 
+def resumir_gargalos(resumo):
+    """Resume decisões do escalonador, não mede saturação contínua dos recursos."""
+    paralelo = resumo.get("paralelismo") or {}
+    if not paralelo.get("adaptativo"):
+        return {"status": "nao_aplicavel"}
+    lotes = paralelo.get("lotes")
+    if not isinstance(lotes, list):
+        return {"status": "indisponivel", "motivo": "Decisoes de lote ausentes ou invalidas"}
+    if not lotes:
+        return {"status": "sem_decisoes"}
+    recursos = ("ram", "cpu", "disco")
+    contagens = dict.fromkeys(recursos, 0)
+    ausentes = dict.fromkeys(recursos, 0)
+    limitacoes_sem_telemetria = dict.fromkeys(recursos, 0)
+    reduzidas = bloqueadas = livres = empates = 0
+    for lote in lotes:
+        limites = lote.get("limites") if isinstance(lote, dict) else None
+        amostra = lote.get("amostra") if isinstance(lote, dict) else None
+        if (not isinstance(limites, dict) or not isinstance(amostra, dict)
+                or any(type(limites.get(k)) is not int or limites[k] < 0
+                       for k in (*recursos, "solicitado"))
+                or not 1 <= limites["solicitado"] <= 4
+                or type(lote.get("jobs")) is not int
+                or lote["jobs"] != min(limites[k] for k in (*recursos, "solicitado"))):
+            return {"status": "indisponivel", "motivo": "Decisao de lote incompleta ou inconsistente"}
+        jobs = lote["jobs"]
+        ram, disco = amostra.get("ram_livre"), amostra.get("disco_livre")
+        cpus, carga = amostra.get("cpu_logicas"), amostra.get("cpu_ocupacao")
+        sem_medicao = {"ram": type(ram) is not int or ram < 0,
+                       "disco": type(disco) is not int or disco < 0,
+                       "cpu": not (type(cpus) is int and cpus > 0 and tempo_valido(carga) and carga <= 1)}
+        for k in recursos:
+            ausentes[k] += int(sem_medicao[k])
+        if jobs == limites["solicitado"]:
+            livres += 1
+            continue
+        if jobs == 0:
+            bloqueadas += 1
+        else:
+            reduzidas += 1
+        limitantes = [k for k in recursos if limites[k] == jobs]
+        for k in limitantes:
+            contagens[k] += 1
+            limitacoes_sem_telemetria[k] += int(sem_medicao[k])
+        empates += int(len(limitantes) > 1)
+    maior = max(contagens.values())
+    return {"status": "disponivel", "decisoes": len(lotes), "reduzidas": reduzidas,
+            "bloqueadas": bloqueadas, "sem_restricao": livres, "empates": empates,
+            "limitacoes_por_recurso": contagens, "sem_telemetria": ausentes,
+            "limitacoes_sem_telemetria": limitacoes_sem_telemetria,
+            "predominantes": [k for k in recursos if maior and contagens[k] == maior]}
+
+
 def resumir_desempenho(resumo):
     """Tempos de processo, não FPS; repetições ficam fora da medição principal."""
     medidos = [{"nome": item["nome"], "segundos": item["segundos"],
@@ -99,7 +152,8 @@ def resumir_desempenho(resumo):
             "segundos_repeticoes": round(sum(extras), 3),
             "segundos_importacao": importacao if tempo_valido(importacao) else None,
             "segundos_copia": resumo.get("segundos_copia"),
-            "mais_lentas": medidos[:10], "telemetria": resumir_telemetria(resumo)}
+            "mais_lentas": medidos[:10], "telemetria": resumir_telemetria(resumo),
+            "gargalos_recursos": resumir_gargalos(resumo)}
 
 
 def modo_execucao(relatorio):

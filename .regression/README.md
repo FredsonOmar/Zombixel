@@ -134,6 +134,12 @@ Para cada suíte, usa o maior entre o piso configurado, 150% do maior pico hist�
 
 Históricos compatíveis com estruturas inválidas de importação ou telemetria, contagens negativas/não inteiras, timeout não booleano ou versão/código booleanos são rejeitados com diagnóstico de entrada inválida. Campos opcionais ausentes ou nulos continuam sem fornecer amostras, preservando o piso configurado.
 
+## Diagnóstico agregado dos gargalos
+
+`desempenho.gargalos_recursos` nos relatórios parciais, finais e de qualidade resume as decisões adaptativas registradas: quantidade sem restrição, reduzida ou bloqueada, empates e frequência de cada recurso limitante (RAM, CPU e disco). Um recurso só conta quando seu limite iguala a largura escolhida e esta é menor que a solicitada para aquele lote. Empates contam para cada recurso envolvido, portanto a soma das frequências pode superar o número de decisões restritas. `predominantes` lista os recursos empatados na maior frequência positiva. `sem_telemetria` contabiliza amostras ausentes ou inválidas e `limitacoes_sem_telemetria` identifica quais limitações incluíram essa condição, sem confundir ausência de medição com saturação comprovada.
+
+O diagnóstico é recalculado dos lotes, inclusive em relatórios históricos compatíveis; não altera os resultados de testes nem a política de escalonamento. O modo não adaptativo retorna `nao_aplicavel`, a ausência de decisões retorna `sem_decisoes` e registros incompletos ou inconsistentes retornam `indisponivel`. As contagens representam decisões de orçamento, não tempo perdido, utilização contínua, lotes efetivamente iniciados ou bloqueios posteriores ao cálculo (por exemplo, falta de espaço na segunda checagem de disco).
+
 ## Aprendizado de memória durante a rodada
 
 No modo `--adaptive-jobs`, mesmo sem `--ram-history`, o executor registra o maior pico válido do processo principal nas importações aprovadas já concluídas. O próximo lote usa o maior entre o piso configurado, o orçamento histórico individual (quando fornecido) e 150% desse pico observado, arredondado para cima em MiB. O piso observado nunca diminui dentro da rodada. Medições de launchers, timeouts, importações reprovadas e dados indisponíveis são ignorados; o pico de uma suíte de gameplay não é generalizado para outras suítes. Nenhum processo em andamento é interrompido por esse ajuste.

@@ -272,6 +272,38 @@ class TesteValidacao(unittest.TestCase):
         self.assertEqual(decidir(cpu_ocupacao=None)["jobs"], 1)
         self.assertEqual(decidir(disco_livre=1500*mib)["jobs"], 0)
 
+    def test_resumo_gargalos_distingue_empates_e_telemetria_ausente(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        mib = 1024*1024
+        amostra = {"ram_livre": 8192*mib, "cpu_logicas": 16, "cpu_ocupacao": 0.1,
+                   "disco_livre": 8192*mib}
+        config = {"ram_reserva_mib": 1024, "ram_por_job_mib": 1536, "disco_reserva_mib": 1024}
+        def lote(maximo, **mudancas):
+            dados = {**amostra, **mudancas}
+            return {**runner.decidir_jobs(dados, maximo, 1024*mib, config), "amostra": dados}
+        lotes = [lote(4), lote(4, ram_livre=4096*mib, disco_livre=3072*mib),
+                 lote(2, cpu_ocupacao=None), lote(1, cpu_ocupacao=0.99),
+                 lote(2, ram_livre=None), lote(2, disco_livre=1024*mib)]
+        paralelo = {"adaptativo": True, "lotes": lotes}
+        dados = runner.resumir_gargalos({"paralelismo": paralelo})
+        self.assertEqual(dados["status"], "disponivel")
+        self.assertEqual(dados["decisoes"], 6)
+        self.assertEqual(dados["reduzidas"], 2)
+        self.assertEqual(dados["bloqueadas"], 2)
+        self.assertEqual(dados["sem_restricao"], 2)
+        self.assertEqual(dados["limitacoes_por_recurso"], {"ram": 2, "cpu": 1, "disco": 2})
+        self.assertEqual(dados["sem_telemetria"], {"ram": 1, "cpu": 1, "disco": 0})
+        self.assertEqual(dados["limitacoes_sem_telemetria"], {"ram": 1, "cpu": 1, "disco": 0})
+        self.assertEqual(dados["predominantes"], ["ram", "disco"])
+        self.assertEqual(dados["empates"], 1)
+        self.assertEqual(runner.resumir_gargalos({})["status"], "nao_aplicavel")
+        self.assertEqual(runner.resumir_gargalos({"paralelismo": {"adaptativo": True, "lotes": []}})["status"],
+                         "sem_decisoes")
+        self.assertEqual(runner.resumir_gargalos({"paralelismo": {"adaptativo": True,
+                         "lotes": [{"jobs": 1}]}})["status"], "indisponivel")
+
     def test_adaptativo_reavalia_lotes_e_bloqueia_restante_sem_ocultar_resultados(self):
         import tempfile
         from unittest.mock import patch
@@ -304,6 +336,12 @@ class TesteValidacao(unittest.TestCase):
             self.assertEqual([s["status"] for s in report["suites"]], ["aprovado"]*3+["bloqueado"])
             self.assertEqual(report["importacao"]["status"], "incompleta")
             self.assertEqual(report["paralelismo"]["em_andamento"], [])
+            gargalos = report["desempenho"]["gargalos_recursos"]
+            self.assertEqual(gargalos["decisoes"], 3)
+            self.assertEqual(gargalos["reduzidas"], 2)
+            self.assertEqual(gargalos["bloqueadas"], 1)
+            self.assertEqual(gargalos["limitacoes_por_recurso"], {"ram": 2, "cpu": 1, "disco": 0})
+            self.assertEqual(runner.consolidar_qualidade(report)["desempenho"]["gargalos_recursos"], gargalos)
 
     def test_adaptativo_aprende_pico_de_importacao_entre_lotes(self):
         import tempfile
