@@ -4,6 +4,11 @@ const Identity = preload("res://codigo/sistema/campaign_identity.gd")
 const MAX_MAP_SNAPSHOT_BYTES: int = 16777216
 # Presentation-only correction; authoritative collision never interpolates.
 const REMOTE_BLEND_SECONDS := 0.12
+const REMOTE_BLEND_MIN_SECONDS := 0.08
+const REMOTE_BLEND_MAX_SECONDS := 0.30
+const REMOTE_SAMPLE_MIN_MS := 30
+const REMOTE_SAMPLE_RESET_MS := 750
+const REMOTE_TIMING_META := &"coop_snapshot_timing"
 const REMOTE_BLEND_MAX_DISTANCE := 1.25
 const REMOTE_BLEND_MAX_HEIGHT := 0.25
 const REMOTE_BLEND_META := &"coop_visual_blend"
@@ -42,18 +47,36 @@ static func enemy_snapshot(enemy: CharacterBody3D) -> Dictionary:
 		"sprite_position": enemy.sprite.position, "sprite_rotation": enemy.sprite.rotation.z, "tint": [tint.r, tint.g, tint.b, tint.a],
 		"status": enemy.status.text, "status_visible": enemy.status.visible}
 
-static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary) -> void:
+# Local monotonic arrival time; never compare clocks across machines.
+# Optional explicit timestamp keeps headless tests deterministic.
+static func _remote_timing(enemy: CharacterBody3D, arrival_ms: int) -> Dictionary:
+	var previous: Dictionary = enemy.get_meta(REMOTE_TIMING_META, {})
+	var interval: float = previous.get("interval", 150.0)
+	var variation: float = previous.get("variation", 0.0)
+	var gap := arrival_ms - int(previous.get("arrival", arrival_ms))
+	var reset := not previous.is_empty() and (gap < 0 or gap >= REMOTE_SAMPLE_RESET_MS)
+	if reset:
+		interval = 150.0
+		variation = 0.0
+	elif gap >= REMOTE_SAMPLE_MIN_MS:
+		# Ignore same-frame/coalesced arrivals; smooth real arrival variation.
+		variation = lerpf(variation, absf(float(gap) - interval), 0.25)
+		interval = lerpf(interval, float(gap), 0.35)
+	var seconds := clampf((interval * 0.8 + variation * 0.5) / 1000.0, REMOTE_BLEND_MIN_SECONDS, REMOTE_BLEND_MAX_SECONDS)
+	var timing := {"arrival": arrival_ms, "interval": interval, "variation": variation, "seconds": seconds, "reset": reset}
+	enemy.set_meta(REMOTE_TIMING_META, timing)
+	return timing
+
+static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, arrival_ms: int = -1) -> void:
+	var timing := _remote_timing(enemy, Time.get_ticks_msec() if arrival_ms < 0 else arrival_ms)
 	var previous_position: Vector3 = enemy.position
+	var previous_health: float = enemy.health
 	var was_active: bool = enemy.active
 	var was_busy: bool = enemy.attack_pending or enemy.attack_time > 0.0 or enemy.knockdown_time > 0.0 or enemy.stun_time > 0.0
 	var had_snapshot := enemy.has_meta(REMOTE_SPRITE_TARGET)
 	var previous_target: Vector3 = enemy.get_meta(REMOTE_SPRITE_TARGET, enemy.sprite.position)
 	var visual_offset: Vector3 = enemy.sprite.position - previous_target
 	var previous_tween: Tween = enemy.get_meta(REMOTE_BLEND_META, null) if enemy.has_meta(REMOTE_BLEND_META) else null
-	if previous_tween != null and previous_tween.is_valid():
-		previous_tween.kill()
-	if enemy.has_meta(REMOTE_BLEND_META):
-		enemy.remove_meta(REMOTE_BLEND_META)
 	enemy.set_physics_process(false)
 	enemy.position = incoming.position
 	enemy.health = int(incoming.health)
@@ -84,10 +107,19 @@ static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary) -
 	var offset := Vector3(step.x + visual_offset.x, 0.0, step.z + visual_offset.z)
 	var is_busy: bool = enemy.attack_pending or enemy.attack_time > 0.0 or enemy.knockdown_time > 0.0 or enemy.stun_time > 0.0
 	var small_step := absf(step.y) <= REMOTE_BLEND_MAX_HEIGHT and Vector2(step.x, step.z).length() <= REMOTE_BLEND_MAX_DISTANCE
-	var can_blend: bool = had_snapshot and enemy.is_inside_tree() and was_active and enemy.active and not was_busy and not is_busy and small_step and offset.length() <= REMOTE_BLEND_MAX_DISTANCE and offset.length_squared() > 0.000001
-	_blend_enemy_visuals(enemy, sprite_target, offset if can_blend else Vector3.ZERO)
+	var can_blend: bool = had_snapshot and enemy.is_inside_tree() and was_active and enemy.active and not was_busy and not is_busy and previous_health == float(enemy.health) and not timing.reset and small_step and offset.length() <= REMOTE_BLEND_MAX_DISTANCE and offset.length_squared() > 0.000001
+	# A repeated position (e.g. another player's state changed) must not
+	# restart the current correction or extend its convergence deadline.
+	if can_blend and previous_tween != null and previous_tween.is_running() and step.is_zero_approx() and sprite_target.is_equal_approx(previous_target):
+		enemy.sprite.position = previous_target + visual_offset
+		return
+	if previous_tween != null and previous_tween.is_valid():
+		previous_tween.kill()
+	if enemy.has_meta(REMOTE_BLEND_META):
+		enemy.remove_meta(REMOTE_BLEND_META)
+	_blend_enemy_visuals(enemy, sprite_target, offset if can_blend else Vector3.ZERO, timing.seconds)
 
-static func _blend_enemy_visuals(enemy: CharacterBody3D, sprite_target: Vector3, offset: Vector3) -> void:
+static func _blend_enemy_visuals(enemy: CharacterBody3D, sprite_target: Vector3, offset: Vector3, duration: float) -> void:
 	# Keep the shadow and awareness label attached to the same rendered silhouette.
 	var targets: Dictionary = {enemy.sprite: sprite_target}
 	var attachments: Array = [enemy.get_node_or_null("GroundingShadow"), enemy.status]
@@ -108,7 +140,7 @@ static func _blend_enemy_visuals(enemy: CharacterBody3D, sprite_target: Vector3,
 		var target: Vector3 = targets[node]
 		node.position = target + offset
 		if tween != null:
-			tween.tween_property(node, "position", target, REMOTE_BLEND_SECONDS).set_trans(Tween.TRANS_LINEAR)
+			tween.tween_property(node, "position", target, duration).set_trans(Tween.TRANS_LINEAR)
 
 static func credential_data_valid(data: Variant) -> bool:
 	return Identity.credential_data_valid(data)

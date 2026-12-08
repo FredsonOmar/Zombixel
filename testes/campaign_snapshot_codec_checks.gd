@@ -103,6 +103,7 @@ func _run() -> void:
 	check(not Codec.credential_data_valid({"127.0.0.1:7777": {"identity": "ab", "token": record.token}}), "short credential identities are rejected")
 	_check_recipient_projection()
 	_check_remote_blend(restored, snapshot)
+	_check_adaptive_blend(restored, snapshot)
 	enemy.free()
 	restored.free()
 	print("RESULT ", JSON.stringify({"failed": failed, "passed": passed}))
@@ -155,6 +156,57 @@ func _check_remote_blend(replica: Enemy, initial: Dictionary) -> void:
 	state.attack_time = 0.2
 	Codec.apply_enemy_snapshot(replica, state)
 	check(replica.sprite.position == state.sprite_position and not replica.has_meta("coop_visual_blend"), "attack recovery never delays combat presentation")
+
+func _check_adaptive_blend(replica: Enemy, initial: Dictionary) -> void:
+	if replica.has_meta("coop_snapshot_timing"):
+		replica.remove_meta("coop_snapshot_timing")
+	var state := initial.duplicate(true)
+	# Keep the older codec test runnable for a meaningful red result.
+	if not replica.has_meta("coop_visual_blend"):
+		pass
+	var codec_script = load("res://codigo/sistema/campaign_snapshot_codec.gd")
+	if not codec_script.has_method("_remote_timing"):
+		check(false, "adaptive arrival timing API exists")
+		return
+	codec_script.apply_enemy_snapshot(replica, state, 1000)
+	codec_script.apply_enemy_snapshot(replica, state, 1150)
+	check(is_equal_approx(replica.get_meta("coop_snapshot_timing").seconds, 0.12), "regular 150ms cadence retains default interpolation")
+	var start := replica.sprite.global_position
+	state.position += Vector3(0.6, 0, 0)
+	codec_script.apply_enemy_snapshot(replica, state, 1550)
+	var timing: Dictionary = replica.get_meta("coop_snapshot_timing")
+	var duration: float = timing.seconds
+	check(duration > 0.12 and duration <= 0.30 and timing.variation > 0.0, "irregular arrival increases bounded presentation correction duration")
+	check(replica.position == state.position and replica.sprite.global_position.is_equal_approx(start), "adaptive correction preserves immediate authoritative body and continuous render")
+	if replica.has_meta("coop_visual_blend"):
+		var tween: Tween = replica.get_meta("coop_visual_blend")
+		tween.custom_step(duration * 0.5)
+		check(is_equal_approx(replica.sprite.global_position.x, start.x + 0.3), "adaptive tween reaches half correction at half measured duration")
+		var midway := replica.sprite.global_position
+		codec_script.apply_enemy_snapshot(replica, state, 1555)
+		check(replica.get_meta("coop_visual_blend") == tween and replica.sprite.global_position.is_equal_approx(midway), "duplicate position keeps existing correction instead of restarting")
+		check(is_equal_approx(replica.get_meta("coop_snapshot_timing").seconds, duration), "coalesced arrivals do not distort timing estimator")
+		tween.custom_step(duration)
+		check(replica.sprite.position.is_equal_approx(state.sprite_position), "retained tween converges without extending correction")
+	else:
+		check(false, "adaptive presentation tween exists")
+	state.position += Vector3(0.4, 0, 0)
+	codec_script.apply_enemy_snapshot(replica, state, 2500)
+	check(replica.get_meta("coop_snapshot_timing").reset and not replica.has_meta("coop_visual_blend") and replica.sprite.position == state.sprite_position, "long interruption resets estimator and snaps to fresh state")
+	var t := 2500
+	for i in range(8):
+		t += 40
+		codec_script.apply_enemy_snapshot(replica, state, t)
+	var fast_duration: float = replica.get_meta("coop_snapshot_timing").seconds
+	check(fast_duration >= 0.08 and fast_duration < 0.12, "rapid stable arrivals shorten correction with minimum floor")
+	for i in range(8):
+		t += 500
+		codec_script.apply_enemy_snapshot(replica, state, t)
+	check(is_equal_approx(replica.get_meta("coop_snapshot_timing").seconds, 0.30), "slow stable arrivals respect maximum correction duration")
+	state.position += Vector3(0.3, 0, 0)
+	state.health -= 5
+	codec_script.apply_enemy_snapshot(replica, state, t + 150)
+	check(not replica.has_meta("coop_visual_blend") and replica.health == state.health and replica.sprite.position == state.sprite_position, "damage transition bypasses adaptive interpolation")
 
 func _check_recipient_projection() -> void:
 	var campaign = load("res://codigo/sistema/campaign_state.gd").new()
