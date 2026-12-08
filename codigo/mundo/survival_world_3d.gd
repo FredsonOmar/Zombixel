@@ -683,6 +683,8 @@ func _build_district_signs() -> void:
 		add_child(label)
 
 func _add_new_find() -> void:
+	if generated_finds >= 4096:
+		return
 	var available := 0
 	for item in pickups:
 		if item.visible and str(item.get_meta("id")).begins_with("find_"):
@@ -741,6 +743,8 @@ func manual_load(legacy := false) -> void:
 	_show_notice("Checkpoint do abrigo carregado." if error == OK else "Não foi possível carregar: %s. Nada foi alterado." % error_string(error))
 
 func save_game(path: String) -> Error:
+	if path.is_empty():
+		return ERR_INVALID_PARAMETER
 	if simulation_paused() or (not session.permadead and (not is_home() or finished)):
 		return ERR_UNAUTHORIZED
 	if not session.permadead:
@@ -753,17 +757,20 @@ func save_game(path: String) -> Error:
 		"world": {"magazine": magazine, "dead": dead_infected, "living": living,
 			"generated_finds": generated_finds, "find_progress": find_progress,
 			"special_spawned": special_spawned, "exploration": exploration.to_dict()}}
+	# Reject a checkpoint our own reader could not restore before touching the destination.
+	if not session._valid_document(document.session) or not exploration._valid_document(document.world.exploration) or not _valid_world_checkpoint(document.world) or not _valid_find_history(document.world, session.collected):
+		return ERR_INVALID_DATA
 	if FileAccess.file_exists(path):
 		var old := JSON.new()
-		if old.parse(FileAccess.get_file_as_string(path)) != OK or not old.data is Dictionary or old.data.get("format") != "santa-luz-survival":
+		if old.parse(FileAccess.get_file_as_string(path)) != OK or not old.data is Dictionary or old.data.get("format") != "santa-luz-survival" or not session._whole_between(old.data.get("version"), 1, 2):
 			return ERR_ALREADY_EXISTS
 	var temporary := path + ".tmp"
-	if FileAccess.file_exists(temporary):
+	if FileAccess.file_exists(temporary) or DirAccess.dir_exists_absolute(temporary):
 		return ERR_ALREADY_EXISTS
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
-	file.store_string(JSON.stringify(document))
+	file.store_string(JSON.stringify(document, "", true, true))
 	file.flush()
 	var error := file.get_error()
 	file.close()
@@ -776,6 +783,8 @@ func save_game(path: String) -> Error:
 	return error
 
 func load_game(path: String) -> Error:
+	if path.is_empty():
+		return ERR_INVALID_PARAMETER
 	if not is_home() or finished or simulation_paused() or session.permadead:
 		return ERR_UNAUTHORIZED
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -803,7 +812,7 @@ func load_game(path: String) -> Error:
 		state.exploration = mapped.to_dict()
 	if not state.get("exploration") is Dictionary or mapped.apply_dict(state.exploration) != OK:
 		return ERR_INVALID_DATA
-	if not _valid_world_checkpoint(state):
+	if not _valid_world_checkpoint(state) or not _valid_find_history(state, candidate.collected):
 		return ERR_INVALID_DATA
 	# All validation precedes all mutation: a bad file cannot half-load a run.
 	session = candidate
@@ -840,6 +849,22 @@ func load_game(path: String) -> Error:
 		recover_at_home()
 	_update_hud()
 	return OK
+
+## Generated pickups have sequential stable IDs and at most three outstanding finds.
+func _valid_find_history(state: Dictionary, collected: Dictionary) -> bool:
+	var count: int = int(state.generated_finds)
+	var taken := 0
+	for id in collected:
+		if not str(id).begins_with("find_"):
+			continue
+		var suffix: String = id.trim_prefix("find_")
+		if not suffix.is_valid_int():
+			return false
+		var index := int(suffix)
+		if index < 0 or index >= count or suffix != str(index):
+			return false
+		taken += 1
+	return count - taken <= 3
 
 func _valid_world_checkpoint(state: Dictionary) -> bool:
 	if state.size() != 7 or typeof(state.get("special_spawned")) != TYPE_BOOL:

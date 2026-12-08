@@ -64,9 +64,55 @@ func _check_fractional_health(passed: Array[String], failed: Array[String]) -> v
 	world.player.health = 42
 	world.consume("water")
 	_check(world.session.health == 42.0, "external integer damage remains authoritative on mismatch", passed, failed)
+	_check_checkpoint_guards(world, passed, failed)
 	_check_action_transitions(world, passed, failed)
 	world.queue_free()
 	await process_frame
+
+func _write_checkpoint_fixture(path: String, document: Dictionary) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(document, "", true, true))
+	file.close()
+
+func _check_checkpoint_guards(world, passed: Array[String], failed: Array[String]) -> void:
+	var path := "res://output/validation/task23-checkpoint-guards.json"
+	if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".tmp") or DirAccess.dir_exists_absolute(path + ".tmp"):
+		_check(false, "checkpoint guard test refuses existing fixtures", passed, failed)
+		return
+	if world.save_game(path) != OK:
+		_check(false, "checkpoint guard fixture can be saved", passed, failed)
+		return
+	var original := FileAccess.get_file_as_string(path)
+	var document: Dictionary = JSON.parse_string(original)
+	world.magazine = 5
+	_check(world.save_game(path) == ERR_INVALID_DATA and FileAccess.get_file_as_string(path) == original, "invalid live magazine cannot overwrite checkpoint", passed, failed)
+	world.magazine = int(document.world.magazine)
+	_write_checkpoint_fixture(path, document)
+	original = FileAccess.get_file_as_string(path)
+	world.session.stash.scrap = -1
+	_check(world.save_game(path) == ERR_INVALID_DATA and FileAccess.get_file_as_string(path) == original, "invalid live session cannot overwrite checkpoint", passed, failed)
+	world.session.stash.scrap = int(document.session.base.state.stash.scrap)
+	var future := document.duplicate(true)
+	future.version = 99
+	_write_checkpoint_fixture(path, future)
+	var foreign := FileAccess.get_file_as_string(path)
+	_check(world.save_game(path) == ERR_ALREADY_EXISTS and FileAccess.get_file_as_string(path) == foreign, "future checkpoint version is never overwritten", passed, failed)
+	var before: Dictionary = world.session.to_dict()
+	var first_enemy = world.enemies[0]
+	var invalid := document.duplicate(true)
+	invalid.world.generated_finds = 4
+	_write_checkpoint_fixture(path, invalid)
+	_check(world.load_game(path) == ERR_INVALID_DATA and world.session.to_dict() == before and world.enemies[0] == first_enemy, "excess generated loot is rejected before replacing actors", passed, failed)
+	invalid = document.duplicate(true)
+	invalid.session.base.state.collected.find_99 = true
+	_write_checkpoint_fixture(path, invalid)
+	_check(world.load_game(path) == ERR_INVALID_DATA and world.session.to_dict() == before, "unspawned find cannot be recorded as collected", passed, failed)
+	_write_checkpoint_fixture(path, document)
+	var precise := 42.123456789012345
+	world.session.health = precise
+	world.player.health = int(precise)
+	_check(world.save_game(path) == OK and world.load_game(path) == OK and world.session.health == precise, "checkpoint round trip preserves full floating point precision", passed, failed)
+	_check(DirAccess.remove_absolute(path) == OK, "checkpoint guard test removes its owned fixture", passed, failed)
 
 func _check_action_transitions(world, passed: Array[String], failed: Array[String]) -> void:
 	var session = world.session
