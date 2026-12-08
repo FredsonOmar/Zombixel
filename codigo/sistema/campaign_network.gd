@@ -106,6 +106,7 @@ var _snapshot_sent_state: Dictionary = {}
 var _snapshot_sent_delta: Dictionary = {}
 var _snapshot_full_at: Dictionary = {}
 var _snapshot_received_state: Dictionary = {}
+var _snapshot_reconstruction_stats := {"full": 0, "delta": 0, "deep_copies": 0, "shared_fields": 0}
 var _visual_correction_age: Dictionary = {}
 var _visual_prediction_age: Dictionary = {}
 var _visual_load_level := 0
@@ -706,6 +707,11 @@ func _build_entity_patch(before: Variant, after: Variant, id_field: String) -> D
 		patch["order"] = current.order
 	return patch
 
+# IDs have already been restricted to scalar strings/StringNames/integers.
+# Type-strict equality avoids allocating serialized buffers for every ID.
+func _same_entity_id(a: Variant, b: Variant) -> bool:
+	return typeof(a) == typeof(b) and a == b and (a is String or a is StringName or a is int)
+
 func _apply_entity_patch(before: Variant, patch: Variant, id_field: String) -> Dictionary:
 	var old := _entity_index(before, id_field)
 	if old.is_empty() or not patch is Dictionary or not patch.get("upserts") is Dictionary:
@@ -718,7 +724,7 @@ func _apply_entity_patch(before: Variant, patch: Variant, id_field: String) -> D
 	var records: Dictionary = old.records
 	for id in patch.upserts:
 		var record: Variant = patch.upserts[id]
-		if not record is Dictionary or not record.has(id_field) or var_to_bytes(record[id_field]) != var_to_bytes(id):
+		if not record is Dictionary or not record.has(id_field) or not _same_entity_id(record[id_field], id):
 			return {}
 		records[id] = record
 	var result: Array = []
@@ -727,7 +733,7 @@ func _apply_entity_patch(before: Variant, patch: Variant, id_field: String) -> D
 		if not (id is String or id is StringName or id is int) or seen.has(id) or not records.has(id):
 			return {}
 		# Match the exact type as well as the value of the identity.
-		if var_to_bytes(records[id][id_field]) != var_to_bytes(id):
+		if not _same_entity_id(records[id][id_field], id):
 			return {}
 		seen[id] = true
 		result.append(records[id])
@@ -878,6 +884,9 @@ func _plan_visual_admission(previous: Dictionary, state: Dictionary) -> Dictiona
 	_visual_prediction_age = prediction_ages
 	return plan
 
+func get_snapshot_reconstruction_stats() -> Dictionary:
+	return _snapshot_reconstruction_stats.duplicate()
+
 func _receive_snapshot(packet: Dictionary) -> void:
 	var sequence: Variant = packet.get("sequence")
 	if not sequence is int or sequence <= 0:
@@ -900,7 +909,9 @@ func _receive_snapshot(packet: Dictionary) -> void:
 		if _snapshot_received_sequence == 0 or packet.base != _snapshot_received_sequence:
 			_send(1, {"type": "snapshot_resync", "sequence": sequence}, 2)
 			return
-		state = _snapshot_received_state.duplicate(true)
+		# Copy only the outer dictionary. Entity patches build new arrays
+		# and indices; no operation mutates the private baseline's children.
+		state = _snapshot_received_state.duplicate()
 		for key in packet.removed:
 			if not (key is String or key is StringName or key is int) or not state.has(key) or packet.changes.has(key):
 				_fail(ERR_INVALID_DATA, "Invalid snapshot removal")
@@ -928,12 +939,29 @@ func _receive_snapshot(packet: Dictionary) -> void:
 	var dispatch_started := Time.get_ticks_usec()
 	var stats_before := SnapshotCodec.get_visual_query_stats()
 	var admission := _plan_visual_admission(_snapshot_received_state, state)
+	var shared_fields := 0
+	var delivered: Dictionary
+	if packet.type == "snapshot_delta":
+		for key in state:
+			if _snapshot_received_state.has(key) and (state[key] is Array or state[key] is Dictionary) and is_same(state[key], _snapshot_received_state[key]):
+				shared_fields += 1
+		# Private reconstructed state owns packet values and may retain
+		# untouched baseline children. Listeners get one detached deep copy.
+		delivered = state.duplicate(true)
+		_snapshot_received_state = state
+		_snapshot_reconstruction_stats.delta += 1
+	else:
+		# A full packet is fresh decoded data, not a shared baseline.
+		_snapshot_received_state = state.duplicate(true)
+		delivered = state
+		_snapshot_reconstruction_stats.full += 1
+	_snapshot_reconstruction_stats.deep_copies += 1
+	_snapshot_reconstruction_stats.shared_fields += shared_fields
 	_snapshot_received_sequence = sequence
-	_snapshot_received_state = state.duplicate(true)
 	# Scope the local schedule to synchronous scene application, without
 	# changing any field or array order in the decoded authoritative state.
 	var previous_admission := SnapshotCodec.push_visual_admission(admission)
-	snapshot_received.emit(state)
+	snapshot_received.emit(delivered)
 	SnapshotCodec.restore_visual_admission(previous_admission)
 	if source == _api and active and not _closing:
 		var stats_after := SnapshotCodec.get_visual_query_stats()
@@ -1324,7 +1352,8 @@ func _teardown() -> void:
 	_snapshot_sent_state.clear()
 	_snapshot_sent_delta.clear()
 	_snapshot_full_at.clear()
-	_snapshot_received_state.clear()
+	_snapshot_received_state = {}
+	_snapshot_reconstruction_stats = {"full": 0, "delta": 0, "deep_copies": 0, "shared_fields": 0}
 	_visual_correction_age.clear()
 	_visual_prediction_age.clear()
 	_reset_visual_load()

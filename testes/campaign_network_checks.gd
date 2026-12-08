@@ -496,6 +496,8 @@ func snapshot_delta_checks() -> void:
 		while (states.size() < 1 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
 			await process_frame
 		check(states.size() == 1 and host.get_snapshot_traffic(id).get("full") == 1, "first snapshot establishes a full acknowledged baseline")
+		var previous_base: Dictionary = client._snapshot_received_state
+		var previous_private: Dictionary = previous_base.get("private", {})
 		state.revision = 2
 		state.actors = []
 		state.erase("obsolete")
@@ -508,6 +510,16 @@ func snapshot_delta_checks() -> void:
 		check(stats.get("delta") == 1 and stats.get("bytes", 0) < stats.get("equivalent_full_bytes", 0) * 0.6, "two snapshots save more than forty percent of serialized bytes")
 		print("DELTA_TRAFFIC ", JSON.stringify(stats))
 		check(client._snapshot_received_state == state, "listener mutations cannot damage delta baseline")
+		if client.has_method("get_snapshot_reconstruction_stats"):
+			var reconstruction: Dictionary = client.get_snapshot_reconstruction_stats()
+			check(reconstruction.full == 1 and reconstruction.delta == 1 and reconstruction.deep_copies == 2, "accepted delta needs only one whole-state deep copy")
+			check(reconstruction.shared_fields == 1 and is_same(client._snapshot_received_state.private, previous_private), "unchanged nested private field reused without copying")
+			check(previous_base.revision == 1 and previous_base.actors.size() == 1 and previous_base.has("obsolete") and previous_private.map.length() == 32000, "copy-on-write delta leaves previous baseline intact")
+			reconstruction.deep_copies = -1
+			check(client.get_snapshot_reconstruction_stats().deep_copies == 2, "reconstruction statistics are detached")
+			print("RECONSTRUCTION_STATS ", JSON.stringify(client.get_snapshot_reconstruction_stats()))
+		else:
+			check(false, "copy-on-write reconstruction statistics API exists")
 		state.revision = 3
 		client._snapshot_received_sequence = 0
 		client._snapshot_received_state.clear()
@@ -578,6 +590,8 @@ func entity_delta_checks() -> void:
 	check(host._apply_entity_patch(next.infected, {"upserts": {}, "order": ["infected_001", "infected_001"]}, "id").is_empty(), "duplicate identities in patch rejected")
 	check(host._apply_entity_patch(next.infected, {"upserts": {}, "order": ["unknown"]}, "id").is_empty(), "missing entity in patch rejected")
 	check(host._apply_entity_patch(next.infected, {"upserts": {"infected_001": {"id": "different"}}}, "id").is_empty(), "mismatched entity identity rejected")
+	check(host._apply_entity_patch([{"id": 7}], {"upserts": {7: {"id": 7.0}}}, "id").is_empty(), "float cannot masquerade as integer identity")
+	check(host._apply_entity_patch([{"id": "key"}], {"upserts": {"key": {"id": &"key"}}}, "id").is_empty(), "StringName cannot masquerade as String identity")
 	var duplicated := {"infected": [{"id": "same"}, {"id": "same"}]}
 	var fallback: Dictionary = host._build_snapshot_delta(initial, duplicated)
 	check(fallback.entities.is_empty() and fallback.changes.get("infected") == duplicated.infected, "ambiguous identifiers fall back to complete array")
@@ -637,6 +651,11 @@ func entity_delta_checks() -> void:
 		var sequence: int = client._snapshot_received_sequence
 		client._packet(1, var_to_bytes({"type": "snapshot_delta", "sequence": sequence + 1, "base": sequence, "changes": {}, "removed": [], "entities": {"infected": {"upserts": {}, "order": ["unknown"]}}}))
 		check(client._snapshot_received_sequence == sequence and client._snapshot_received_state == next and states.size() == 3, "invalid entity patch leaves accepted baseline untouched")
+		if client.has_method("get_snapshot_reconstruction_stats"):
+			var retained: Dictionary = client._snapshot_received_state
+			var stats_before: Dictionary = client.get_snapshot_reconstruction_stats()
+			client._packet(1, var_to_bytes({"type": "snapshot_delta", "sequence": sequence + 1, "base": sequence, "changes": {}, "removed": ["private"], "entities": {"infected": {"upserts": {}, "order": ["unknown"]}}}))
+			check(is_same(client._snapshot_received_state, retained) and retained.has("private") and client.get_snapshot_reconstruction_stats() == stats_before, "failed patch after removal commits neither state nor copy statistics")
 	host.queue_free()
 	client.queue_free()
 	await process_frame
