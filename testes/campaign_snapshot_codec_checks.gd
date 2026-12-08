@@ -104,7 +104,11 @@ func _run() -> void:
 	_check_recipient_projection()
 	_check_remote_blend(restored, snapshot)
 	_check_adaptive_blend(restored, snapshot)
+	var floor := _test_world_box(Vector3(4, -0.25, -7), Vector3(20, 0.5, 20))
+	await physics_frame
+	await physics_frame
 	_check_prediction(restored, snapshot)
+	await _check_obstacle_prediction(restored, snapshot, floor)
 	enemy.free()
 	restored.free()
 	print("RESULT ", JSON.stringify({"failed": failed, "passed": passed}))
@@ -261,6 +265,87 @@ func _check_prediction(replica: Enemy, initial: Dictionary) -> void:
 	state.attack_pending = true
 	codec.apply_enemy_snapshot(replica, state, 10770)
 	check(not replica.has_meta("coop_visual_prediction") and not replica.has_meta("coop_visual_blend") and replica.sprite.position == state.sprite_position, "attack cancels prediction and snaps immediately")
+
+func _test_world_box(point: Vector3, dimensions: Vector3, layer: int = 1) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.collision_layer = layer
+	body.collision_mask = 0
+	body.position = point
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = dimensions
+	shape.shape = box
+	body.add_child(shape)
+	root.add_child(body)
+	return body
+
+func _check_obstacle_prediction(replica: Enemy, initial: Dictionary, floor: StaticBody3D) -> void:
+	var codec = load("res://codigo/sistema/campaign_snapshot_codec.gd")
+	if not codec.has_method("_visual_path_clear"):
+		check(false, "obstacle-aware prediction API exists")
+		floor.free()
+		return
+	var state := initial.duplicate(true)
+	state.velocity = Vector3(2, 0, 0)
+	state.alert_state = "investigate"
+	state.attack_pending = false
+	state.attack_time = 0.0
+	state.knockdown_time = 0.0
+	state.stun_time = 0.0
+	codec.apply_enemy_snapshot(replica, state, 20000)
+	await physics_frame
+	await physics_frame
+	check(codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "flat supported free space permits visual prediction")
+	var wall := _test_world_box(state.position + Vector3(0.36, 0.5, 0), Vector3(0.04, 1.0, 2.0))
+	await physics_frame
+	await physics_frame
+	check(not codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "capsule detects wall before visual lead crosses it")
+	check(codec._visual_path_clear(replica, Vector3.ZERO, Vector3(-0.18, 0, 0), true), "clear direction remains available beside wall")
+	var previous := state.duplicate(true)
+	previous.position -= Vector3(0.3, 0, 0)
+	codec.apply_enemy_snapshot(replica, previous, 20150)
+	codec.apply_enemy_snapshot(replica, state, 20300)
+	check(not replica.has_meta("coop_visual_prediction") and replica.position == state.position, "blocked lead is rejected without changing authority")
+	if replica.has_meta("coop_visual_blend"):
+		var tween: Tween = replica.get_meta("coop_visual_blend")
+		tween.custom_step(0.4)
+	check(replica.sprite.position.is_equal_approx(state.sprite_position), "blocked prediction still converges to authoritative pose")
+	wall.free()
+	# A wall between two confirmed positions must cancel the render correction.
+	var divider := _test_world_box(state.position + Vector3(-0.5, 0.5, 0), Vector3(0.04, 1.0, 2.0))
+	await physics_frame
+	await physics_frame
+	check(not codec._visual_path_clear(replica, Vector3(-1, 0, 0), Vector3.ZERO), "sweep detects obstacle between non-overlapping endpoints")
+	previous.position = state.position - Vector3(1, 0, 0)
+	codec.apply_enemy_snapshot(replica, previous, 21000)
+	codec.apply_enemy_snapshot(replica, state, 21150)
+	check(not replica.has_meta("coop_visual_blend") and replica.sprite.position == state.sprite_position, "obstructed correction snaps rather than sweeping through wall")
+	divider.free()
+	floor.free()
+	await physics_frame
+	await physics_frame
+	check(not codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "missing streamed ground disables speculative lead")
+	var ledge := _test_world_box(state.position + Vector3(-0.45, -0.25, 0), Vector3(1.0, 0.5, 2.0))
+	await physics_frame
+	await physics_frame
+	check(not codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "prediction cannot leave known ground at ledge")
+	ledge.free()
+	await physics_frame
+	await physics_frame
+	var flat := _test_world_box(state.position + Vector3(0, -0.25, 0), Vector3(4, 0.5, 4))
+	var actor := _test_world_box(state.position + Vector3(0.36, 0.5, 0), Vector3(0.04, 1, 2), 2)
+	await physics_frame
+	await physics_frame
+	check(codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "other actor collision layers do not block static-world check")
+	actor.free()
+	flat.free()
+	var lower := _test_world_box(state.position + Vector3(-0.45, -0.25, 0), Vector3(1.0, 0.5, 2.0))
+	var upper := _test_world_box(state.position + Vector3(0.55, -0.40, 0), Vector3(1.0, 0.5, 2.0))
+	await physics_frame
+	await physics_frame
+	check(not codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "ground height discontinuity beyond tolerance rejects visual lead")
+	lower.free()
+	upper.free()
 
 func _check_recipient_projection() -> void:
 	var campaign = load("res://codigo/sistema/campaign_state.gd").new()

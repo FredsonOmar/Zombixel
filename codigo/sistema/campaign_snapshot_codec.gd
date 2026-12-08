@@ -14,6 +14,8 @@ const REMOTE_PREDICTION_SECONDS := 0.06
 const REMOTE_PREDICTION_MAX_DISTANCE := 0.18
 const REMOTE_PREDICTION_HOLD_SECONDS := 0.06
 const REMOTE_PREDICTION_RETURN_SECONDS := 0.08
+const REMOTE_WORLD_MASK := 1 # Streamed static world geometry, not actors.
+const REMOTE_GROUND_TOLERANCE := 0.12
 const REMOTE_BLEND_MAX_DISTANCE := 1.25
 const REMOTE_BLEND_MAX_HEIGHT := 0.25
 const REMOTE_BLEND_META := &"coop_visual_blend"
@@ -98,6 +100,65 @@ static func _remote_prediction(motion: Vector3, previous_velocity: Vector3, velo
 		return Vector3.ZERO
 	return (current * REMOTE_PREDICTION_SECONDS).limit_length(REMOTE_PREDICTION_MAX_DISTANCE)
 
+# Check a swept capsule at render offsets without moving the authoritative body.
+# The slightly raised lower edge avoids ordinary floor contact blocking motion.
+static func _visual_path_clear(enemy: CharacterBody3D, start: Vector3, finish: Vector3, require_ground: bool = false) -> bool:
+	if not enemy.is_inside_tree() or not start.is_finite() or not finish.is_finite():
+		return false
+	var world := enemy.get_world_3d()
+	if world == null:
+		return false
+	var space := world.direct_space_state
+	if space == null:
+		return false
+	var basis := enemy.global_transform.basis
+	var origin := enemy.global_position
+	var from := origin + basis * start
+	var to := origin + basis * finish
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.24
+	capsule.height = 0.70
+	var center := Vector3.UP * 0.43
+	# Use the actual actor capsule when available; no change to its collision.
+	for child in enemy.get_children():
+		if child is CollisionShape3D and not child.disabled and child.shape is CapsuleShape3D:
+			var scale_abs: Vector3 = child.global_basis.get_scale().abs()
+			capsule.radius = child.shape.radius * maxf(scale_abs.x, scale_abs.z)
+			capsule.height = maxf(capsule.radius * 2.0, child.shape.height * scale_abs.y - 0.10)
+			center = child.global_position - origin + Vector3.UP * 0.03
+			break
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = capsule
+	query.collision_mask = REMOTE_WORLD_MASK
+	query.exclude = [enemy.get_rid()]
+	query.transform = Transform3D(Basis.IDENTITY, from + center)
+	if not space.intersect_shape(query, 1).is_empty():
+		return false
+	query.motion = to - from
+	if not query.motion.is_zero_approx():
+		var fractions := space.cast_motion(query)
+		if fractions.size() != 2 or fractions[0] < 0.999:
+			return false
+	query.motion = Vector3.ZERO
+	query.transform = Transform3D(Basis.IDENTITY, to + center)
+	if not space.intersect_shape(query, 1).is_empty():
+		return false
+	# Prediction requires known support under both ends and the midpoint.
+	# For corrections, missing streamed geometry at both ends is tolerated.
+	var heights: Array[float] = []
+	for point in [from, (from + to) * 0.5, to]:
+		var ray := PhysicsRayQueryParameters3D.create(point + Vector3.UP * 0.25, point - Vector3.UP * 0.35, REMOTE_WORLD_MASK, [enemy.get_rid()])
+		var hit := space.intersect_ray(ray)
+		if not hit.is_empty():
+			if hit.normal.y < 0.7:
+				return false
+			heights.append(hit.position.y)
+	if heights.is_empty():
+		return not require_ground
+	if heights.size() != 3:
+		return false
+	return heights.max() - heights.min() <= REMOTE_GROUND_TOLERANCE
+
 static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, arrival_ms: int = -1) -> void:
 	var timing := _remote_timing(enemy, Time.get_ticks_msec() if arrival_ms < 0 else arrival_ms)
 	var previous_position: Vector3 = enemy.position
@@ -147,14 +208,21 @@ static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, a
 	# restart the current correction or extend its convergence deadline.
 	var stable_pose: bool = previous_alert == enemy.alert_state and enemy.alert_state in ["idle", "investigate"] and previous_animation == animation
 	var lead := Vector3.ZERO
+	if can_blend:
+		can_blend = _visual_path_clear(enemy, offset, Vector3.ZERO)
 	if can_blend and stable_pose:
 		lead = _remote_prediction(-step, previous_velocity, enemy.velocity, timing)
+		if not lead.is_zero_approx():
+			# The tween follows a direct chord, not two separate segments.
+			if not _visual_path_clear(enemy, offset, lead, true) or not _visual_path_clear(enemy, Vector3.ZERO, lead, true):
+				lead = Vector3.ZERO
 	# Do not extend an existing prediction on duplicate arrivals; a stop,
 	# direction change or danger cancels any pending predicted displacement.
-	var keep_prediction: bool = previous_prediction.is_zero_approx() or (stable_pose and previous_velocity.is_equal_approx(enemy.velocity))
-	if can_blend and keep_prediction and previous_tween != null and previous_tween.is_running() and step.is_zero_approx() and sprite_target.is_equal_approx(previous_target):
-		enemy.sprite.position = previous_target + visual_offset
-		return
+	if can_blend and previous_tween != null and previous_tween.is_running() and step.is_zero_approx() and sprite_target.is_equal_approx(previous_target):
+		var keep_prediction: bool = previous_prediction.is_zero_approx() or (stable_pose and previous_velocity.is_equal_approx(enemy.velocity) and _visual_path_clear(enemy, offset, previous_prediction, true) and _visual_path_clear(enemy, Vector3.ZERO, previous_prediction, true))
+		if keep_prediction:
+			enemy.sprite.position = previous_target + visual_offset
+			return
 	if previous_tween != null and previous_tween.is_valid():
 		previous_tween.kill()
 	if enemy.has_meta(REMOTE_BLEND_META):
