@@ -139,6 +139,54 @@ def resumir_gargalos(resumo):
             "predominantes": [k for k in recursos if maior and contagens[k] == maior]}
 
 
+def recomendar_recursos(resumo, gargalos):
+    """Sugestoes observacionais; nunca muda a configuracao do executor."""
+    if gargalos["status"] != "disponivel":
+        return {"status": gargalos["status"], "jobs_candidato": None, "acoes": []}
+    paralelo = resumo["paralelismo"]
+    config = paralelo.get("config_recursos")
+    campos = ("ram_reserva_mib", "ram_por_job_mib", "disco_reserva_mib")
+    if (not isinstance(config, dict)
+            or any(type(config.get(k)) is not int or not 1 <= config[k] <= 1048576 for k in campos)):
+        return {"status": "indisponivel", "jobs_candidato": None, "acoes": [],
+                "motivo": "Configuracao de recursos ausente ou invalida"}
+    acoes = []
+    if any(gargalos["sem_telemetria"].values()):
+        acoes.append("verificar_telemetria")
+    for recurso, acao in (("ram", "liberar_ram"), ("cpu", "reduzir_carga_cpu"),
+                          ("disco", "liberar_disco")):
+        if gargalos["limitacoes_por_recurso"][recurso] > gargalos["limitacoes_sem_telemetria"][recurso]:
+            acoes.append(acao)
+    final = resumo.get("completo") is True
+    candidato = None
+    solicitado = paralelo.get("solicitados")
+    lotes = paralelo["lotes"]
+    motivo = "evidencia_insuficiente"
+    if not final:
+        motivo = "relatorio_parcial"
+    elif gargalos["bloqueadas"]:
+        motivo = "decisao_bloqueada"
+    elif any(p.get("status") == "bloqueado" for p in resumo.get("problemas", [])):
+        motivo = "bloqueio_execucao"
+    elif any(gargalos["sem_telemetria"].values()):
+        motivo = "telemetria_incompleta"
+    elif type(solicitado) is int and 2 <= solicitado <= 4:
+        # A cauda da fila nao demonstra restricao de capacidade.
+        completos = [l for l in lotes if l["limites"]["solicitado"] == solicitado]
+        maior = max(l["jobs"] for l in lotes)
+        if len(completos) >= 2 and all(l["jobs"] < solicitado for l in completos):
+            if 2 <= maior < solicitado:
+                candidato = maior
+                motivo = "restricao_repetida"
+                acoes.append("experimentar_menos_jobs")
+            elif maior == 1:
+                motivo = "apenas_um_job_observado"
+                acoes.append("avaliar_modo_sequencial")
+    return {"status": "disponivel" if final else "provisorio",
+            "jobs_candidato": candidato, "motivo_jobs": motivo,
+            "config_recursos_preservada": {k: config[k] for k in campos}, "acoes": acoes}
+
+
 def resumir_desempenho(resumo):
     """Tempos de processo, não FPS; repetições ficam fora da medição principal."""
     medidos = [{"nome": item["nome"], "segundos": item["segundos"],
@@ -148,12 +196,14 @@ def resumir_desempenho(resumo):
     extras = [t["segundos"] for item in resumo["suites"]
               for t in item.get("tentativas", [])[1:] if tempo_valido(t.get("segundos"))]
     importacao = resumo.get("importacao", {}).get("segundos")
+    gargalos = resumir_gargalos(resumo)
     return {"suites_medidas": len(medidos), "segundos_suites": round(sum(i["segundos"] for i in medidos), 3),
             "segundos_repeticoes": round(sum(extras), 3),
             "segundos_importacao": importacao if tempo_valido(importacao) else None,
             "segundos_copia": resumo.get("segundos_copia"),
             "mais_lentas": medidos[:10], "telemetria": resumir_telemetria(resumo),
-            "gargalos_recursos": resumir_gargalos(resumo)}
+            "gargalos_recursos": gargalos,
+            "recomendacoes_recursos": recomendar_recursos(resumo, gargalos)}
 
 
 def modo_execucao(relatorio):
@@ -1119,7 +1169,6 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
                 artefatos = copia / "output/validation"
                 if any(artefatos.iterdir()):
                     shutil.copytree(artefatos, resultados / "artefatos")
-    atualizar_contagens(resumo)
     estados = [item["status"] for item in resumo["suites"] + resumo["problemas"]]
     codigo = 1 if "falhou" in estados or not suites else 2 if "bloqueado" in estados else 0
     resumo["codigo"] = codigo
@@ -1130,6 +1179,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     resumo.update(completo=True, fase="finalizado", suite_atual=None,
                   segundos_rodada=round(time.monotonic() - inicio_rodada, 3),
                   atualizado_em=datetime.now(timezone.utc).isoformat())
+    atualizar_contagens(resumo)
     gravar_json_atomico(resultados / "summary.json", resumo)
     parcial.unlink(missing_ok=True)
     print(f'REGRESSÃO ({resumo["escopo"]}): {resumo["status"]}; relatório: {resumo["relatorio"]}', flush=True)

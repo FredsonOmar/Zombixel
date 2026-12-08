@@ -304,6 +304,42 @@ class TesteValidacao(unittest.TestCase):
         self.assertEqual(runner.resumir_gargalos({"paralelismo": {"adaptativo": True,
                          "lotes": [{"jobs": 1}]}})["status"], "indisponivel")
 
+    def test_recomendacoes_recursos_exigem_evidencia_e_preservam_reservas(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        mib = 1024*1024
+        config = {"ram_reserva_mib": 1024, "ram_por_job_mib": 1536, "disco_reserva_mib": 1024}
+        amostra = {"ram_livre": 4096*mib, "cpu_logicas": 16, "cpu_ocupacao": 0.1,
+                   "disco_livre": 16384*mib}
+        def lote(maximo, **mudancas):
+            dados = {**amostra, **mudancas}
+            return {**runner.decidir_jobs(dados, maximo, 1024*mib, config), "amostra": dados}
+        def recomendar(lotes, completo=True, **extra):
+            rel = {"completo": completo, "paralelismo": {"adaptativo": True, "solicitados": 4,
+                   "jobs": 4, "config_recursos": config, "lotes": lotes}, **extra}
+            return runner.recomendar_recursos(rel, runner.resumir_gargalos(rel))
+        dados = recomendar([lote(4), lote(4), lote(1)])
+        self.assertEqual(dados["status"], "disponivel")
+        self.assertEqual(dados["jobs_candidato"], 2)
+        self.assertEqual(dados["config_recursos_preservada"], config)
+        self.assertIn("liberar_ram", dados["acoes"])
+        self.assertIsNone(recomendar([lote(4)])["jobs_candidato"])
+        self.assertIsNone(recomendar([lote(4), lote(4, ram_livre=16384*mib)])["jobs_candidato"])
+        self.assertIsNone(recomendar([lote(4), lote(4, cpu_ocupacao=None)])["jobs_candidato"])
+        self.assertIsNone(recomendar([lote(4), lote(4, disco_livre=1024*mib)])["jobs_candidato"])
+        self.assertIn("liberar_disco", recomendar([lote(4, disco_livre=1024*mib)])["acoes"])
+        self.assertIn("verificar_telemetria", recomendar([lote(4, ram_livre=None)])["acoes"])
+        self.assertNotIn("liberar_ram", recomendar([lote(4, ram_livre=None)])["acoes"])
+        self.assertIsNone(recomendar([lote(4, cpu_ocupacao=0.99)]*2)["jobs_candidato"])
+        self.assertEqual(recomendar([lote(4)]*2, completo=False)["status"], "provisorio")
+        self.assertIsNone(recomendar([lote(4)]*2, completo=False)["jobs_candidato"])
+        bloqueado = recomendar([lote(4)]*2, problemas=[{"status": "bloqueado", "fase": "copia"}])
+        self.assertIsNone(bloqueado["jobs_candidato"])
+        self.assertEqual(bloqueado["motivo_jobs"], "bloqueio_execucao")
+        self.assertEqual(recomendar([])["status"], "sem_decisoes")
+        self.assertEqual(config, {"ram_reserva_mib": 1024, "ram_por_job_mib": 1536, "disco_reserva_mib": 1024})
+
     def test_adaptativo_reavalia_lotes_e_bloqueia_restante_sem_ocultar_resultados(self):
         import tempfile
         from unittest.mock import patch
@@ -342,6 +378,12 @@ class TesteValidacao(unittest.TestCase):
             self.assertEqual(gargalos["bloqueadas"], 1)
             self.assertEqual(gargalos["limitacoes_por_recurso"], {"ram": 2, "cpu": 1, "disco": 0})
             self.assertEqual(runner.consolidar_qualidade(report)["desempenho"]["gargalos_recursos"], gargalos)
+            recomendacoes = report["desempenho"]["recomendacoes_recursos"]
+            self.assertEqual(recomendacoes["status"], "disponivel")
+            self.assertIsNone(recomendacoes["jobs_candidato"])
+            self.assertIn("liberar_ram", recomendacoes["acoes"])
+            self.assertIn("reduzir_carga_cpu", recomendacoes["acoes"])
+            self.assertEqual(runner.consolidar_qualidade(report)["desempenho"]["recomendacoes_recursos"], recomendacoes)
 
     def test_adaptativo_aprende_pico_de_importacao_entre_lotes(self):
         import tempfile
