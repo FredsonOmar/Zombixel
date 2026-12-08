@@ -42,7 +42,8 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 3 # Dedicated sequenced movement stream.
+const PROTOCOL := 4 # Acknowledged per-recipient snapshot deltas.
+const FULL_SNAPSHOT_INTERVAL_MS := 5000
 const INPUT_CHANNEL := 3
 const INPUT_TIMEOUT_MS := 650
 const INPUT_RATE := 60
@@ -84,6 +85,13 @@ var _snapshot_inflight: Dictionary = {}
 var _snapshot_pending: Dictionary = {}
 var _snapshot_sequence := 0
 var _snapshot_received_sequence := 0
+var _snapshot_baseline: Dictionary = {}
+var _snapshot_baseline_sequence: Dictionary = {}
+var _snapshot_sent_state: Dictionary = {}
+var _snapshot_sent_delta: Dictionary = {}
+var _snapshot_full_at: Dictionary = {}
+var _snapshot_received_state: Dictionary = {}
+var _snapshot_wire_stats: Dictionary = {}
 var _snapshot_sent_at: Dictionary = {}
 var _snapshot_next_send: Dictionary = {}
 var _quality: Dictionary = {}
@@ -370,6 +378,12 @@ func _disconnected(id: int) -> void:
 	_snapshot_inflight.erase(id)
 	_snapshot_pending.erase(id)
 	_snapshot_sent_at.erase(id)
+	_snapshot_baseline.erase(id)
+	_snapshot_baseline_sequence.erase(id)
+	_snapshot_sent_state.erase(id)
+	_snapshot_sent_delta.erase(id)
+	_snapshot_full_at.erase(id)
+	_snapshot_wire_stats.erase(id)
 	_snapshot_next_send.erase(id)
 	_quality.erase(id)
 	_input_received.erase(id)
@@ -482,17 +496,115 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 	var now := Time.get_ticks_msec()
 	_snapshot_sent_at[peer_id] = now
 	_snapshot_next_send[peer_id] = now + _snapshot_interval(peer_id)
-	var result := _send(peer_id, {"type": "snapshot", "sequence": sequence, "data": state}, 2)
+	var packet := {"type": "snapshot", "sequence": sequence, "data": state}
+	var full_bytes := var_to_bytes(packet).size()
+	if _snapshot_baseline.has(peer_id) and now - int(_snapshot_full_at.get(peer_id, 0)) < FULL_SNAPSHOT_INTERVAL_MS:
+		var delta := _build_snapshot_delta(_snapshot_baseline[peer_id], state)
+		var candidate := {"type": "snapshot_delta", "sequence": sequence, "base": _snapshot_baseline_sequence[peer_id], "changes": delta.changes, "removed": delta.removed}
+		if var_to_bytes(candidate).size() < full_bytes:
+			packet = candidate
+	_snapshot_sent_state[peer_id] = state.duplicate(true)
+	_snapshot_sent_delta[peer_id] = packet.type == "snapshot_delta"
+	var result := _send(peer_id, packet, 2)
 	if result != OK and _snapshot_inflight.get(peer_id) == sequence:
 		_snapshot_inflight.erase(peer_id)
 		_snapshot_sent_at.erase(peer_id)
+		_snapshot_sent_state.erase(peer_id)
+		_snapshot_sent_delta.erase(peer_id)
+	elif result == OK and _snapshot_inflight.get(peer_id) == sequence:
+		if packet.type == "snapshot":
+			_snapshot_full_at[peer_id] = now
+		var stats: Dictionary = _snapshot_wire_stats.get(peer_id, {"full": 0, "delta": 0, "bytes": 0, "equivalent_full_bytes": 0})
+		stats["full" if packet.type == "snapshot" else "delta"] += 1
+		stats.bytes += var_to_bytes(packet).size()
+		stats.equivalent_full_bytes += full_bytes
+		_snapshot_wire_stats[peer_id] = stats
 	return result
+
+# Top-level replacement, not recursive merge: removed entities and private
+# collections cannot linger in a replica. Arrays remain complete values.
+func _build_snapshot_delta(baseline: Dictionary, state: Dictionary) -> Dictionary:
+	var changes: Dictionary = {}
+	var removed: Array = []
+	for key in state:
+		if not baseline.has(key) or var_to_bytes(baseline[key]) != var_to_bytes(state[key]):
+			changes[key] = state[key]
+	for key in baseline:
+		if not state.has(key):
+			removed.append(key)
+	return {"changes": changes, "removed": removed}
+
+func get_snapshot_traffic(peer_id: int) -> Dictionary:
+	if not active or not is_host or _closing or not peers.has(peer_id):
+		return {}
+	return _snapshot_wire_stats.get(peer_id, {}).duplicate(true)
+
+func _receive_snapshot(packet: Dictionary) -> void:
+	var sequence: Variant = packet.get("sequence")
+	if not sequence is int or sequence <= 0:
+		_fail(ERR_INVALID_DATA, "Invalid snapshot sequence")
+		return
+	var source := _api
+	if sequence <= _snapshot_received_sequence:
+		_send(1, {"type": "snapshot_ack", "sequence": sequence}, 2)
+		return
+	var state: Dictionary
+	if packet.type == "snapshot":
+		if not packet.get("data") is Dictionary:
+			_fail(ERR_INVALID_DATA, "Invalid full snapshot")
+			return
+		state = packet.data
+	else:
+		if not packet.get("base") is int or not packet.get("changes") is Dictionary or not packet.get("removed") is Array:
+			_fail(ERR_INVALID_DATA, "Invalid snapshot delta")
+			return
+		if _snapshot_received_sequence == 0 or packet.base != _snapshot_received_sequence:
+			_send(1, {"type": "snapshot_resync", "sequence": sequence}, 2)
+			return
+		state = _snapshot_received_state.duplicate(true)
+		for key in packet.removed:
+			if not (key is String or key is StringName or key is int) or not state.has(key) or packet.changes.has(key):
+				_fail(ERR_INVALID_DATA, "Invalid snapshot removal")
+				_send(1, {"type": "snapshot_resync", "sequence": sequence}, 2)
+				return
+			state.erase(key)
+		state.merge(packet.changes, true)
+	if not _valid(state) or var_to_bytes(state).size() > MAX_SNAPSHOT_BYTES:
+		_fail(ERR_INVALID_DATA, "Reconstructed snapshot exceeds bound")
+		_send(1, {"type": "snapshot_resync", "sequence": sequence}, 2)
+		return
+	_snapshot_received_sequence = sequence
+	_snapshot_received_state = state.duplicate(true)
+	# Listeners may mutate the delivered state, never the reconstruction base.
+	snapshot_received.emit(state)
+	if source == _api and active and not _closing:
+		_send(1, {"type": "snapshot_ack", "sequence": sequence}, 2)
+
+func _resync_snapshot(peer_id: int, sequence: int) -> void:
+	# Only a delta can lack a base. Never allow a full-packet resend loop.
+	if _snapshot_inflight.get(peer_id) != sequence or not _snapshot_sent_delta.get(peer_id, false):
+		return
+	var latest: Dictionary = _snapshot_pending.get(peer_id, _snapshot_sent_state.get(peer_id, {}))
+	_snapshot_pending.erase(peer_id)
+	_snapshot_inflight.erase(peer_id)
+	_snapshot_sent_at.erase(peer_id)
+	_snapshot_sent_state.erase(peer_id)
+	_snapshot_sent_delta.erase(peer_id)
+	_snapshot_baseline.erase(peer_id)
+	_snapshot_baseline_sequence.erase(peer_id)
+	_snapshot_full_at.erase(peer_id)
+	_send_snapshot_now(peer_id, latest)
 
 func _ack_snapshot(peer_id: int, sequence: int) -> void:
 	# Duplicate, stale or fabricated ACKs cannot release another snapshot.
 	if _snapshot_inflight.get(peer_id) != sequence:
 		return
 	_snapshot_inflight.erase(peer_id)
+	_snapshot_sent_delta.erase(peer_id)
+	if _snapshot_sent_state.has(peer_id):
+		_snapshot_baseline[peer_id] = _snapshot_sent_state[peer_id]
+		_snapshot_baseline_sequence[peer_id] = sequence
+	_snapshot_sent_state.erase(peer_id)
 	var now := Time.get_ticks_msec()
 	var quality: Dictionary = _quality.get(peer_id, {})
 	if _snapshot_sent_at.has(peer_id):
@@ -637,6 +749,8 @@ func _packet(id: int, bytes: PackedByteArray) -> void:
 	if is_host:
 		if kind == "snapshot_ack" and data.get("sequence") is int and data.sequence > 0:
 			_ack_snapshot(id, data.sequence)
+		elif kind == "snapshot_resync" and data.get("sequence") is int and data.sequence > 0:
+			_resync_snapshot(id, data.sequence)
 		elif kind == "input":
 			_receive_input(id, data)
 		elif kind == "command" and data.get("data") is Dictionary and data.data.get("op") != "input" and var_to_bytes(data.data).size() <= MAX_COMMAND_BYTES and _rate(id, "command", 90):
@@ -647,14 +761,8 @@ func _packet(id: int, bytes: PackedByteArray) -> void:
 		else:
 			_fail(ERR_UNAUTHORIZED, "Client packet rejected: invalid type, size or rate")
 	else:
-		if kind == "snapshot" and data.get("sequence") is int and data.sequence > 0 and data.get("data") is Dictionary and var_to_bytes(data.data).size() <= MAX_SNAPSHOT_BYTES:
-			# Keep the newest state; ACK means transport receipt, not model approval.
-			var source := _api
-			if data.sequence > _snapshot_received_sequence:
-				_snapshot_received_sequence = data.sequence
-				snapshot_received.emit(data.data)
-			if source == _api and active and not _closing:
-				_send(1, {"type": "snapshot_ack", "sequence": data.sequence}, 2)
+		if kind == "snapshot" or kind == "snapshot_delta":
+			_receive_snapshot(data)
 		elif kind == "roster" and data.get("peers") is Dictionary and _valid_roster(data.peers):
 			var old := peers.duplicate()
 			peers = data.peers
@@ -828,6 +936,13 @@ func _teardown() -> void:
 	_snapshot_pending.clear()
 	_snapshot_sequence = 0
 	_snapshot_received_sequence = 0
+	_snapshot_baseline.clear()
+	_snapshot_baseline_sequence.clear()
+	_snapshot_sent_state.clear()
+	_snapshot_sent_delta.clear()
+	_snapshot_full_at.clear()
+	_snapshot_received_state.clear()
+	_snapshot_wire_stats.clear()
 	_snapshot_sent_at.clear()
 	_snapshot_next_send.clear()
 	_quality.clear()

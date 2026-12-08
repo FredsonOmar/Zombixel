@@ -76,6 +76,7 @@ func run() -> void:
 	await input_stream_checks()
 	await connection_quality_checks()
 	await automatic_reconnect_checks()
+	await snapshot_delta_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -452,6 +453,87 @@ func _check_retry_limits(script) -> void:
 		await process_frame
 		check(not transport.active and not transport.is_reconnecting() and closed.size() == 3 and closed.back().contains("authority changed"), "different host identity aborts automatic acceptance")
 	transport.queue_free()
+	await process_frame
+
+func snapshot_delta_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var client = script.new()
+	root.add_child(host)
+	root.add_child(client)
+	if not host.has_method("get_snapshot_traffic"):
+		check(false, "snapshot delta API exists")
+		host.queue_free()
+		client.queue_free()
+		await process_frame
+		return
+	var port := 36000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "delta-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "delta-fixture") == OK, "delta fixture opens real ENet peers")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "delta fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var id: int = client._enet.get_unique_id()
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		host._quality.clear()
+		var states: Array = []
+		client.snapshot_received.connect(func(state):
+			states.append(state.duplicate(true))
+			if state.has("private"):
+				state["private"].clear())
+		var state := {"revision": 1, "private": {"map": "x".repeat(32000)}, "actors": [{"id": 7}], "obsolete": true}
+		host.send_snapshot(id, state)
+		var full_sequence: int = host._snapshot_inflight.get(id, 0)
+		host._resync_snapshot(id, full_sequence)
+		check(full_sequence > 0 and host._snapshot_inflight.get(id) == full_sequence and host.get_snapshot_traffic(id).get("full") == 1, "full packet cannot trigger a resync resend loop")
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 1 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 1 and host.get_snapshot_traffic(id).get("full") == 1, "first snapshot establishes a full acknowledged baseline")
+		state.revision = 2
+		state.actors = []
+		state.erase("obsolete")
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 2 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		var stats: Dictionary = host.get_snapshot_traffic(id)
+		check(states.size() == 2 and states.back() == state, "delta reconstructs unchanged private fields and removes obsolete values")
+		check(stats.get("delta") == 1 and stats.get("bytes", 0) < stats.get("equivalent_full_bytes", 0) * 0.6, "two snapshots save more than forty percent of serialized bytes")
+		print("DELTA_TRAFFIC ", JSON.stringify(stats))
+		check(client._snapshot_received_state == state, "listener mutations cannot damage delta baseline")
+		state.revision = 3
+		client._snapshot_received_sequence = 0
+		client._snapshot_received_state.clear()
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 3 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 3 and states.back() == state and host.get_snapshot_traffic(id).get("full") == 2, "missing baseline requests and receives a fresh full snapshot")
+		host._snapshot_full_at[id] = Time.get_ticks_msec() - host.FULL_SNAPSHOT_INTERVAL_MS
+		state.revision = 4
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 4 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 4 and states.back() == state and host.get_snapshot_traffic(id).get("full") == 3, "periodic keyframe refreshes baseline")
+		state = {"revision": 5}
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 5 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 5 and states.back() == state and host.get_snapshot_traffic(id).get("full") == 4, "small complete state wins over a larger delta")
+		var accepted_sequence: int = client._snapshot_received_sequence
+		client._packet(1, var_to_bytes({"type": "snapshot_delta", "sequence": accepted_sequence - 1, "base": accepted_sequence - 2, "changes": {"revision": -1}, "removed": []}))
+		check(states.size() == 5 and client._snapshot_received_state == state, "stale delta cannot overwrite current state")
+		client.close_session()
+		deadline = Time.get_ticks_msec() + 1500
+		while host.peers.has(id) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(not host._snapshot_baseline.has(id) and not host._snapshot_sent_state.has(id) and host.get_snapshot_traffic(id).is_empty(), "disconnect removes all private delta state")
+	host.queue_free()
+	client.queue_free()
 	await process_frame
 
 func voice_checks() -> void:
