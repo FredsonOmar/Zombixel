@@ -163,6 +163,17 @@ func set_voxel_visual(enabled: bool) -> void:
 func voxel_melee_equipped() -> bool:
 	return home != null and home.session.has_weapon("melee")
 
+func voxel_dodge_pose() -> Vector4:
+	if home == null or home.player != self or not active or stun_time>0.0 or home.combat.dodge_remaining<=0.0:
+		return Vector4.ZERO
+	var direction: Vector3 = home.combat.dodge_direction
+	return Vector4(direction.x,direction.y,direction.z,clampf(home.combat.dodge_remaining/0.28,0.0,1.0))
+
+func voxel_hurt_phase(fallback: float) -> float:
+	if home != null and home.player == self and stun_time>0.0:
+		return clampf(1.0-stun_time/0.22,0.0,1.0)
+	return fallback
+
 func voxel_melee_pose_kind() -> String:
 	# Only the survivor whose combat controller is represented by this rig.
 	if home == null or home.player != self:

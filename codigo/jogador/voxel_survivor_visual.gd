@@ -354,6 +354,13 @@ func _physics_process(delta: float) -> void:
 	var yaw := atan2(direction.x,direction.z) if direction.length_squared() > 0.001 else body.rotation.y
 	if state == "attack" and actor.has_method("voxel_attack_phase"):
 		phase = actor.voxel_attack_phase(phase)
+	if actor.active and state!="hurt" and actor.has_method("voxel_dodge_pose"):
+		var dodge: Vector4 = actor.voxel_dodge_pose()
+		if dodge.w>0.0:
+			state = "dodge"
+			phase = 1.0-dodge.w
+	if state=="hurt" and actor.has_method("voxel_hurt_phase"):
+		phase = actor.voxel_hurt_phase(phase)
 	var motion_delta := Vector3.ZERO
 	if motion_initialized:
 		motion_delta = actor.global_position-last_actor_position
@@ -423,6 +430,18 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	body.rotation.z = lerp_angle(body.rotation.z,-PI*0.5 if not alive else 0.0,blend)
 	body.position.y = lerpf(body.position.y,0.19 if not alive else 0.0,blend)
 	var lean := 0.32 if crouched else 0.17 if running else 0.06 if moving else 0.0
+	var dodge_load := 0.0
+	var dodge_local := Vector3.ZERO
+	if state=="dodge" and alive and is_instance_valid(actor) and actor.has_method("voxel_dodge_pose"):
+		var dodge: Vector4 = actor.voxel_dodge_pose()
+		dodge_local = Vector3(dodge.x,0.0,dodge.z).rotated(Vector3.UP,-yaw)
+		dodge_load = smoothstep(0.0,0.18,phase)*(1.0-smoothstep(0.60,1.0,phase))
+		lean = dodge_local.z*0.38*dodge_load
+	var hurt_load := 0.0
+	if state=="hurt" and alive and is_instance_valid(actor) and actor.has_method("voxel_hurt_phase"):
+		var damage_phase: float = actor.voxel_hurt_phase(-1.0)
+		if damage_phase>=0.0:
+			hurt_load = smoothstep(0.0,0.14,damage_phase)*(1.0-smoothstep(0.32,1.0,damage_phase))
 	# Rotate the visible belt opposite the shoulder girdle. The actual pelvis
 	# joint remains in the sagittal IK plane so planted feet are not displaced.
 	var hip_twist := upper_swing*(0.09 if running else 0.035 if crouched else 0.06) if moving else 0.0
@@ -434,6 +453,8 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		twist += sin(t+0.9)*0.012
 	if state == "hurt":
 		lean = -0.23 * sin(phase*PI)
+		if hurt_load>0.0:
+			lean = -0.48*hurt_load
 	if state == "attack":
 		twist = lerpf(-0.52,0.65,smoothstep(0.30,0.65,phase))*(1.0-smoothstep(0.70,1.0,phase))
 		lean = 0.10 + 0.13*sin(phase*PI)
@@ -441,14 +462,14 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	if state=="attack" and alive and is_instance_valid(actor) and actor.has_method("voxel_melee_pose_kind"):
 		strike_kind = actor.voxel_melee_pose_kind()
 	var strike := strike_kind in ["charge","normal","heavy","counter"]
-	var upper_blend := maxf(blend,1.0-exp(-maxf(delta,0.0)*50.0)) if strike else blend
+	var upper_blend := maxf(blend,1.0-exp(-maxf(delta,0.0)*50.0)) if strike or dodge_load>0.0 or hurt_load>0.0 else blend
 	var strike_pose := Vector4.ZERO
 	if strike:
 		strike_pose = _survivor_melee_pose(strike_kind,phase)
 		lean = strike_pose.z
 		twist = strike_pose.w
 	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
-	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing)+inertial,upper_blend)
+	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing-dodge_local.x*0.38*dodge_load)+inertial,upper_blend)
 	var head_yaw_compensation := 0.70 if moving else 0.40
 	head.rotation = head.rotation.lerp(Vector3(-lean*0.55,-twist*head_yaw_compensation,0)-inertial*0.55,blend)
 	backpack.rotation = pack_angles
@@ -458,13 +479,16 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		var gait := swing * side * stride_weight
 		var hip := gait * amplitude - (0.85 if crouched else 0.0)
 		var knee := maxf(0.0,-gait) * (0.95 if running else 0.60) + (1.55 if crouched else 0.05)
+		if dodge_load>0.0:
+			hip -= dodge_load*0.50
+			knee += dodge_load*1.04
 		if idle_turn_active and i==idle_turn_foot:
 			var step_lift := sin(PI*clampf(idle_turn_elapsed/IDLE_TURN_STEP_TIME,0.0,1.0))
 			hip -= step_lift*(0.08 if crouched else 0.18)
 			knee += step_lift*(0.28 if crouched else 0.65)
 		# Keep the authored gait separate from the terrain solution so IK never
 		# feeds its previous correction back into the next animation sample.
-		var leg_blend := maxf(blend,1.0-exp(-maxf(delta,0.0)*30.0)) if idle_turn_active else blend
+		var leg_blend := maxf(blend,1.0-exp(-maxf(delta,0.0)*30.0)) if idle_turn_active or dodge_load>0.0 else blend
 		gait_hips[i] = lerpf(gait_hips[i],hip,leg_blend)
 		gait_knees[i] = lerpf(gait_knees[i],knee,leg_blend)
 		thighs[i].rotation = Vector3(gait_hips[i],0,0)
@@ -488,8 +512,14 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 				var brace := 1.0 if strike_kind=="charge" else (1.0-smoothstep(0.55,1.0,phase))
 				arm -= brace*(0.38 if strike_kind in ["charge","heavy"] else 0.18)
 				elbow -= brace*0.30
+		if dodge_load>0.0:
+			arm -= 0.44*dodge_load
+			elbow -= 0.65*dodge_load
 		if state == "hurt":
 			arm = -0.45*sin(phase*PI)
+			if hurt_load>0.0:
+				arm = -0.68*hurt_load
+				elbow -= 0.52*hurt_load
 		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,0,side*0.12),upper_blend)
 		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,upper_blend)
 	pelvis.position.y = support_height + (0.008*absf(lift) if running else 0.0)
@@ -509,6 +539,9 @@ func _survivor_melee_pose(kind: String,phase: float) -> Vector4:
 	if kind=="charge":
 		return load
 	var contact := Vector4(-1.76,-0.12,0.36,0.83) if heavy else Vector4(-1.48,-0.18,0.22,0.52)
+	if kind=="counter":
+		load = Vector4(0.16,-0.82,0.02,-0.28)
+		contact = Vector4(-1.68,-0.10,0.30,0.74)
 	var release_start := 0.15 if heavy else 0.08
 	var stroke := smoothstep(release_start,0.38,phase)
 	var recovery := smoothstep(0.52,1.0,phase)
