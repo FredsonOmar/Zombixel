@@ -2430,3 +2430,55 @@ func repeated_dodge_checks() -> void:
 	check(game.combat.feedback_text.is_empty() and sound_is("dodge_perfect") and is_equal_approx(game.combat.impact_fx_remaining, perfect_fx), "late crowd attack cannot downgrade or replay perfect confirmation")
 	game.enemies.append(first)
 	game.combat.reset()
+	dodge_aim_checks()
+
+func dodge_aim_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.combat.reset()
+	game.combat.magazine = 4
+	game.player.velocity = Vector3.ZERO
+	game.player.sprinting = false
+	game.player.aim_direction = Vector3.RIGHT
+	game.combat.tick(0.016)
+	game.session.stamina = 0.0
+	game.combat.dodge()
+	check(is_equal_approx(game.combat.spread, 0.025) and game.combat.dodge_remaining == 0.0, "rejected dodge does not disturb settled aim")
+	game.session.stamina = 100.0
+	game.combat.dodge()
+	check(is_equal_approx(game.combat.spread, 0.4275), "accepted dodge immediately applies rapid motion floor before actor movement")
+	game.combat.shoot()
+	check(game.combat.magazine == 4 and is_equal_approx(game.combat.spread, 0.4275), "dodge blocks shot without extra recoil")
+	game.combat.tick(0.14)
+	check(is_equal_approx(game.combat.spread, 0.4275), "stationary collision during dodge cannot settle aim")
+	game.paused = true
+	game.combat.tick(0.5)
+	check(is_equal_approx(game.combat.spread, 0.4275) and is_equal_approx(game.combat.dodge_remaining, 0.14), "pause preserves dodge dispersion and duration")
+	game.paused = false
+	game.combat.tick(0.14)
+	check(game.combat.dodge_remaining == 0.0 and is_equal_approx(game.combat.spread, 0.4275), "aim remains unsettled at exact dodge expiry")
+	game.combat.tick(0.1)
+	var split_spread: float = game.combat.spread
+	check(is_equal_approx(split_spread, 0.3975) and game.combat.prompt().contains("Mira muito instável"), "aim recovers gradually after dodge")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.dodge()
+	game.combat.tick(0.38)
+	check(is_equal_approx(game.combat.spread, split_spread), "combined tick recovers only time after dodge expiry")
+	game.combat.shoot()
+	check(game.combat.magazine == 3 and is_equal_approx(game.combat.spread, split_spread + 0.18), "first post-dodge shot retains residual dispersion and recoil")
+	game.combat.reset()
+	game.session.skills = {"combat_move": true, "combat_still": true, "combat_recover": true}
+	game.session.stamina = 100.0
+	game.combat.dodge()
+	check(is_equal_approx(game.combat.spread, 0.4275), "stationary and walking perks do not bypass rapid motion floor")
+	game.combat.tick(0.38)
+	check(is_equal_approx(game.combat.spread, 0.3795), "stability recovery perk applies after dodge")
+	game.player.network_input = {"crouch": true}
+	game.player.velocity = Vector3.RIGHT * 0.5
+	game.combat.tick(2.0)
+	check(is_equal_approx(game.combat.spread, 0.08075), "crouched movement settles to existing walking skill floor")
+	game.player.velocity = Vector3.ZERO
+	game.combat.tick(1.0)
+	check(is_equal_approx(game.combat.spread, 0.01375), "stationary crouch retains existing stationary skill floor")
+	game.player.network_input = {}
+	game.combat.reset()

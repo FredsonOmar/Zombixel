@@ -561,9 +561,11 @@ func _impact() -> void:
 
 func _base_spread() -> float:
 	var moving: bool = Vector2(world.player.velocity.x, world.player.velocity.z).length() > 0.1
+	# Dodging is rapid movement even before the actor updates its velocity.
+	var rapid_motion: bool = world.player.sprinting or dodge_remaining > 0.0
 	if world.session.has_method("aim_spread_scale"):
-		return (0.095 if moving or world.player.sprinting else 0.025) * world.session.aim_spread_scale(moving, world.player.sprinting)
-	if world.player.sprinting:
+		return (0.095 if moving or rapid_motion else 0.025) * world.session.aim_spread_scale(moving or rapid_motion, rapid_motion)
+	if rapid_motion:
 		return 0.42
 	if moving:
 		return 0.065 if world.session.has_skill("combat_move") else 0.13
@@ -597,6 +599,9 @@ func tick(delta: float) -> void:
 	if counter_remaining <= 0.0 or not is_instance_valid(counter_target) or not counter_target.active or not counter_target in world.enemies:
 		counter_remaining = 0.0
 		counter_target = null
+	# Preserve the rapid-motion floor for the portion of this tick spent dodging.
+	var dodge_delta: float = minf(dodge_remaining, delta)
+	var dodge_floor: float = _base_spread() if dodge_delta > 0.0 else 0.0
 	dodge_remaining = _timer_after(dodge_remaining, delta)
 	dodge_elapsed += delta
 	if mode == "charge":
@@ -612,7 +617,9 @@ func tick(delta: float) -> void:
 	var recovery: float = 0.3 * world.session.stability_recovery_scale() if world.session.has_method("stability_recovery_scale") else (0.65 if world.session.has_skill("combat_recover") else 0.3)
 	var base_spread: float = _base_spread()
 	# Movement worsens accuracy immediately; settling takes time.
-	spread = maxf(base_spread, spread - recovery * delta)
+	if dodge_delta > 0.0:
+		spread = maxf(dodge_floor, spread - recovery * dodge_delta)
+	spread = maxf(base_spread, spread - recovery * (delta - dodge_delta))
 	if reload_remaining > 0.0:
 		if not _same_weapon("firearm", reload_weapon_id):
 			reload_remaining = 0.0
@@ -833,6 +840,7 @@ func dodge() -> void:
 	dodge_feedback_shown = false
 	dodge_counter_granted = false
 	dodge_remaining = 0.28
+	spread = maxf(spread, _base_spread())
 	var moving: Vector3 = Vector3(world.player.velocity.x, 0.0, world.player.velocity.z)
 	dodge_direction = moving.normalized() if moving.length() > 0.1 else -world.player.aim_direction
 	melee_cooldown = 0.3
