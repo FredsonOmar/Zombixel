@@ -2502,6 +2502,99 @@ func shelter_contingency_rally_status(identities: Array, building_id: String, ca
 		result.return_reason = "ready" if result.can_return else "refuge_not_ready"
 	return result
 
+## Compare explicitly supplied destinations and travel budgets for a one-way
+## withdrawal. The source rally and each arrival approach are local surveys;
+## the intervening journey is NOT pathfound, timed or threat-cleared.
+## No destination reserves stock or changes the primary return anchor.
+func shelter_contingency_withdrawal_status(identities: Array, building_id: String, candidate_index: int, destinations: Array, arrival_minutes: float = 0.0, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "source_id": building_id, "rally": {}, "destinations": [], "recommended_id": "", "departure_ready": false, "departure_reason": "unavailable", "can_depart": false, "journey_assessed": false}
+	if _contingency_emergency_building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if candidate_index < 0 or candidate_index >= 6 or destinations.is_empty() or destinations.size() > 8:
+		return result
+	if not _number(arrival_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON):
+		result.reason = "invalid_duration"
+		return result
+	var seen: Dictionary = {}
+	for option: Variant in destinations:
+		if not _keys(option, ["id", "travel_minutes"]) or not option.id is String or option.id == building_id or seen.has(option.id) or _building(option.id).is_empty():
+			return result
+		if not _number(option.travel_minutes, 1.0, PROVISION_MAX_HORIZON) or float(option.travel_minutes) + arrival_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+			result.reason = "invalid_duration"
+			return result
+		seen[option.id] = true
+	var rally: Dictionary = shelter_contingency_rally_status(identities, building_id, candidate_index)
+	result.rally = rally
+	if not rally.valid:
+		result.reason = rally.reason
+		return result
+	result.valid = true
+	if not rally.all_gathered:
+		result.departure_reason = "team_not_gathered"
+	elif not rally.building_evacuated:
+		result.departure_reason = "occupants_remaining"
+	elif not rally.needs_assistance.is_empty():
+		result.departure_reason = "assistance_required"
+	elif rally.reason != "clear":
+		result.departure_reason = rally.reason
+	elif not rally.blocked_members.is_empty():
+		result.departure_reason = "member_blocked"
+	else:
+		result.departure_ready = true
+		result.departure_reason = "ready"
+	var ids: Array = identities.duplicate()
+	ids.sort()
+	var primary_id: String = str(shelter.get("building", ""))
+	var start: Vector3 = rally.point
+	for option: Dictionary in destinations:
+		var id: String = option.id
+		var target: Dictionary = _building(id)
+		var budget: Dictionary = shelter_contingency_provision_status(ids, building_id, float(option.travel_minutes), arrival_minutes, 0.0, buffer_minutes)
+		var security: Dictionary = shelter_security(id)
+		var arrival := {"candidates": [], "selected_index": -1}
+		_survey_rally_candidates(target.entrance, -1, arrival)
+		var site := {"id": id, "primary": id == primary_id, "travel_minutes": float(option.travel_minutes), "distance": Vector2(start.x, start.z).distance_to(Vector2(target.entrance.x, target.entrance.z)), "provisions": budget, "security": security, "arrival": arrival, "members": {}, "destination_ready": false, "recommended": false, "reason": "unavailable"}
+		if security.alert != "clear":
+			site.reason = "security_" + str(security.alert)
+		elif security.entry_state != "open":
+			site.reason = "remove_reinforcement" if barricades.get(id, {}).get("reinforced", false) else "open_door"
+		elif arrival.selected_index < 0:
+			site.reason = "arrival_approach_unconfirmed"
+		elif site.primary:
+			var access: Dictionary = shelter_return_access_status(id)
+			site.access = access
+			if not access.can_exit_now:
+				site.reason = access.reason
+			else:
+				var observed: Variant = threat_at.call(beds[id].position) if threat_at.is_valid() else null
+				site.reason = "threat_unknown" if not observed is bool else "local_threat" if observed else "ready"
+		else:
+			site.reason = "ready"
+			for who: String in ids:
+				var rest: Dictionary = shelter_contingency_site_status(who, id)
+				site.members[who] = rest
+				if not rest.recommended or not rest.route.get("can_exit_now", false):
+					site.reason = "refuge_not_ready"
+		site.destination_ready = site.reason == "ready"
+		if site.destination_ready and not budget.covered:
+			site.reason = "supplies_required" if budget.valid else budget.reason
+		site.recommended = site.destination_ready and budget.valid and budget.covered
+		result.destinations.append(site)
+	result.destinations.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.recommended != b.recommended:
+			return a.recommended
+		if a.travel_minutes != b.travel_minutes:
+			return a.travel_minutes < b.travel_minutes
+		if a.distance != b.distance:
+			return a.distance < b.distance
+		return a.id < b.id)
+	if result.destinations[0].recommended:
+		result.recommended_id = result.destinations[0].id
+	result.can_depart = result.departure_ready and not result.recommended_id.is_empty()
+	result.reason = "no_ready_destination" if result.recommended_id.is_empty() else "ready_to_plan_departure" if result.can_depart else result.departure_reason
+	return result
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:

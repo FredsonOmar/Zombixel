@@ -79,6 +79,7 @@ func _run_late_checks(c) -> void:
 	_test_contingency_watch_reserves(c)
 	_test_contingency_emergency(c)
 	_test_contingency_rally(c)
+	_test_contingency_withdrawal(c)
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -2656,6 +2657,109 @@ func _test_contingency_rally(c) -> void:
 	restored.threat_at = func(_pos: Vector3) -> bool: return false
 	restored.building_threat = func(_id: String) -> bool: return false
 	check(restored.shelter_contingency_rally_status(["a", "b"], aid, index) == c.shelter_contingency_rally_status(["a", "b"], aid, index), "refuge rally reconstructs without persistent rally state")
+
+func _test_contingency_withdrawal(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	for record: Dictionary in [a, b, scout]:
+		_empty(record.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var source: Dictionary = c.layout.buildings[1]
+	var alternate: Dictionary = c.layout.buildings[2]
+	var pid: String = primary.id
+	var sid: String = source.id
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(source, source.rooms[0])
+	var threats := {"primary": false, "source": false, "alternate": false, "bed": false, "local": false}
+	c.building_threat = func(site: String) -> bool:
+		return threats.primary if site == pid else threats.source if site == sid else threats.alternate if site == aid else false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(pos: Vector3) -> bool: return threats.local or (threats.bed and pos.distance_to(p) < 0.1)
+	var options: Array = [{"id": pid, "travel_minutes": 180.0}, {"id": aid, "travel_minutes": 90.0}]
+	check(not c.shelter_contingency_withdrawal_status(["a"], sid, 0, options).valid, "refuge withdrawal requires active primary")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", pid)
+	_inspect(c, "a", alternate)
+	for who: String in ["a", "b"]:
+		_inspect(c, who, source)
+		c.set_position(who, q)
+		var session = c.players[who].session
+		session.hunger = 20.0
+		session.thirst = 20.0
+		session.inventory.food = 2
+		session.inventory.water = 2
+	c.shelter.stash.food = 10
+	c.shelter.stash.water = 10
+	c.set_position("scout", p)
+	var rally: Dictionary = c.shelter_contingency_rally_status(["a", "b"], sid)
+	check(rally.selected_index >= 0, "refuge withdrawal fixture finds local regrouping point")
+	if rally.selected_index < 0:
+		return
+	var index: int = rally.selected_index
+	var point: Vector3 = rally.point
+	var initial: Dictionary = c.shelter_contingency_withdrawal_status(["b", "a"], sid, index, options, 60, 30)
+	check(initial.valid and initial.recommended_id == pid and not initial.departure_ready and initial.departure_reason == "team_not_gathered", "refuge withdrawal compares destinations before departure")
+	check(initial.destinations[0].primary and initial.destinations[1].members.b.reason == "rooms_unchecked", "refuge withdrawal distinguishes primary bed and personal alternate inspection")
+	check(not initial.journey_assessed and not initial.can_depart, "refuge withdrawal never assumes intersite route clearance")
+	_inspect(c, "b", alternate)
+	c.set_position("a", point)
+	c.set_position("b", point)
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30)
+	check(plan.can_depart and plan.departure_ready and plan.recommended_id == aid and plan.destinations[0].destination_ready, "refuge withdrawal prioritizes shorter supplied journey among ready destinations")
+	check(plan.destinations[0].provisions.total_minutes == 180.0 and plan.destinations[0].provisions.required == {"food": 2, "water": 2} and plan.destinations[0].provisions.carried == {"food": 4, "water": 4}, "refuge withdrawal budgets one-way travel arrival and delay without depot")
+	check(plan.destinations[0].arrival.selected_index >= 0 and plan.destinations[0].members.a.recommended and not c.beds.has(aid), "refuge withdrawal requires sampled arrival approach and usable alternate rooms")
+	check(c.to_dict() == before and c.shelter_contingency_withdrawal_status(["b", "a"], sid, index, [options[1], options[0]], 60, 30) == plan, "refuge withdrawal deterministic and read-only")
+	c.set_position("scout", q)
+	check(c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30).departure_reason == "occupants_remaining", "refuge withdrawal blocks leaving unlisted occupant behind")
+	c.set_position("scout", p)
+	threats.source = true
+	check(c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30).can_depart, "refuge withdrawal does not require infected source to be safe for reentry")
+	threats.alternate = true
+	var fallback: Dictionary = c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30)
+	check(fallback.recommended_id == pid and fallback.destinations[1].reason == "security_infected", "refuge withdrawal falls back to clear primary if alternate infected")
+	threats.bed = true
+	check(c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30).recommended_id.is_empty(), "refuge withdrawal rejects primary local bed threat")
+	threats.bed = false
+	threats.alternate = false
+	b.session.inventory.water = 0
+	var scarce: Dictionary = c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30)
+	check(scarce.departure_ready and not scarce.can_depart and scarce.recommended_id.is_empty() and scarce.destinations[0].reason == "supplies_required" and scarce.destinations[0].provisions.shortfall.water == 1, "refuge withdrawal does not spend another survivor's or depot water")
+	b.session.inventory.water = 2
+	var long_trip: Dictionary = c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, [{"id": aid, "travel_minutes": 900.0}], 60, 30)
+	check(long_trip.departure_ready and not long_trip.can_depart and long_trip.destinations[0].destination_ready and long_trip.destinations[0].provisions.shortfall.water == 2, "refuge withdrawal distinguishes destination clearance from insufficient journey budget")
+	c.set_connected("b", false)
+	check(not c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30).can_depart, "refuge withdrawal blocks disconnected team member")
+	c.set_connected("b", true)
+	var obstacle := Rect2(Vector2(alternate.entrance.x - 2.0, alternate.entrance.z + 1.0), Vector2(4.0, 4.0))
+	c.layout.cliffs.append(obstacle)
+	var blocked: Dictionary = c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30)
+	check(blocked.recommended_id == pid and blocked.destinations[1].reason == "arrival_approach_unconfirmed", "refuge withdrawal rejects obstructed arrival even with clear interior")
+	c.layout.cliffs.pop_back()
+	c.set_position("a", alternate.entrance)
+	check(c.set_entry_closed("a", aid, alternate.entrance, true), "refuge withdrawal fixture closes destination entry")
+	c.set_position("a", point)
+	check(c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30).destinations[1].reason == "open_door", "refuge withdrawal requires destination door action")
+	c.set_position("a", alternate.entrance)
+	c.set_entry_closed("a", aid, alternate.entrance, false)
+	c.set_position("a", point)
+	threats.local = true
+	check(not c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30).departure_ready, "refuge withdrawal rejects threatened source rally")
+	threats.local = false
+	check(not c.shelter_contingency_withdrawal_status(["a"], sid, index, [options[0], options[0]]).valid and not c.shelter_contingency_withdrawal_status(["a"], sid, index, [{"id": sid, "travel_minutes": 60}]).valid and not c.shelter_contingency_withdrawal_status(["a"], sid, -1, options).valid, "refuge withdrawal rejects duplicate source and unspecified candidate")
+	check(not c.shelter_contingency_withdrawal_status(["a"], sid, index, [{"id": aid, "travel_minutes": NAN}]).valid and not c.shelter_contingency_withdrawal_status(["a"], sid, index, options, 10080, 30).valid and not c.shelter_contingency_withdrawal_status(["a"], sid, index, [null]).valid, "refuge withdrawal rejects malformed durations and destination record")
+	check(c.shelter.position == p and c.shelter.stash.water == 10 and c.shelter.stash.food == 10, "refuge withdrawal preserves primary anchor and stock")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30).can_depart, "refuge withdrawal reload requires live observations")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(site: String) -> bool: return site == sid
+	check(restored.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30) == c.shelter_contingency_withdrawal_status(["a", "b"], sid, index, options, 60, 30), "refuge withdrawal reconstructs without persistent plan")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
