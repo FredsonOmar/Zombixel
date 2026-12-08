@@ -93,6 +93,7 @@ func run() -> void:
 	await critical_adaptive_turn_checks()
 	await critical_estimate_cache_checks()
 	await critical_direct_dispatch_checks()
+	await critical_ack_pause_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1056,7 +1057,14 @@ func critical_index_checks() -> void:
 	host._queue_snapshot(21, current.duplicate(true))
 	finish_critical_fixture(host, 21)
 	var ack_stats: Dictionary = host.get_snapshot_critical_stats()
-	check(ack_stats.index_builds == sent_stats.index_builds and ack_stats.index_hits == sent_stats.index_hits + 1, "ACK retains lookup for same immutable baseline")
+	if host.get_critical_scan_budget().has("ack_pause_observations"):
+		check(ack_stats.index_builds == sent_stats.index_builds + 1 and ack_stats.index_hits == sent_stats.index_hits, "ACK enables first lookup for parked immutable baseline")
+		host._critical_frame = -1
+		host._queue_snapshot(21, current.duplicate(true))
+		finish_critical_fixture(host, 21)
+		check(host.get_snapshot_critical_stats().index_builds == ack_stats.index_builds and host.get_snapshot_critical_stats().index_hits == ack_stats.index_hits + 1, "acknowledged immutable baseline retains lookup")
+	else:
+		check(ack_stats.index_builds == sent_stats.index_builds and ack_stats.index_hits == sent_stats.index_hits + 1, "ACK retains lookup for same immutable baseline")
 	var malformed := before.duplicate(true)
 	malformed.infected[1].id = malformed.infected[0].id
 	host._snapshot_baseline[21] = malformed
@@ -1695,6 +1703,75 @@ func critical_direct_dispatch_checks() -> void:
 	host._teardown()
 	check(host.get_critical_scan_budget().direct_dispatches == 0, "teardown clears direct dispatch telemetry")
 	guest.queue_free()
+	host.queue_free()
+	await process_frame
+
+func critical_ack_pause_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.get_critical_scan_budget().has("ack_pause_observations"):
+		check(false, "ACK-aware optional scan admission exists")
+		host.queue_free()
+		await process_frame
+		return
+	var large := {"position": Vector3.ZERO, "magazine": 4, "infected": []}
+	for i in range(512):
+		large.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+	var small := {"position": Vector3.ZERO, "magazine": 4, "infected": [{"id": "small", "position": Vector3(5, 0, 0), "health": 10.0}]}
+	host._host_frame_ms = 35.0
+	for id in range(21, 28):
+		host.peers[id] = str(id)
+		var before := small if id == 27 else large
+		host._snapshot_baseline[id] = before.duplicate(true)
+		if id != 27:
+			host._snapshot_sent_state[id] = host._snapshot_baseline[id]
+			host._snapshot_inflight[id] = 100 + id
+		var after := before.duplicate(true)
+		after.infected.back().health = 5.0
+		host._critical_frame = -1
+		host._queue_snapshot(id, after)
+	finish_critical_fixture(host, 27)
+	var first: Dictionary = host.get_snapshot_critical_stats()
+	check(host.get_peer_snapshot_schedule(27).critical and not host._snapshot_critical_deferred.has(27), "ready small recipient completes despite six blocked large recipients")
+	check(first.indexed_rows == 1 and first.actor_comparisons == 1 and host._snapshot_critical_jobs.is_empty(), "blocked recipients consume no optional visits")
+	check(host._snapshot_critical_deferred.size() == 6, "blocked recipients retain pending tickets")
+	var ticket: int = host._snapshot_critical_deferred[21]
+	for i in range(4):
+		var replacement := large.duplicate(true)
+		replacement.infected.back().health = 6.0 - i
+		host._critical_frame = -1
+		host._queue_snapshot(21, replacement)
+	check(host._snapshot_critical_deferred[21] == ticket and host.get_snapshot_critical_stats().indexed_rows == 1, "coalesced blocked publications retain ticket without rebuilding")
+	host._ack_snapshot(21, 999)
+	host._critical_frame = -1
+	host._drain_critical_scans()
+	check(host._snapshot_inflight.has(21) and host.get_snapshot_critical_stats().indexed_rows == 1, "wrong ACK cannot admit blocked classifier")
+	host._ack_snapshot(21, 121)
+	check(not host._snapshot_inflight.has(21) and host._snapshot_critical_deferred[21] == ticket and host.get_snapshot_critical_stats().indexed_rows == 1, "exact ACK admits work without recursive scan")
+	host._critical_frame = -1
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit() - 64
+	host._drain_critical_scans()
+	check(host._snapshot_critical_jobs.has(21) and host._snapshot_critical_indexes[21].infected.cursor > 0, "acknowledged job starts on next scheduler pass")
+	var partial: Dictionary = host._snapshot_critical_jobs[21]
+	var index_cursor: int = host._snapshot_critical_indexes[21].infected.cursor
+	host._snapshot_sent_state[21] = host._snapshot_baseline[21]
+	host._snapshot_inflight[21] = 321
+	host._critical_frame = -1
+	host._drain_critical_scans()
+	check(is_same(partial, host._snapshot_critical_jobs[21]) and host._snapshot_critical_indexes[21].infected.cursor == index_cursor, "blocked partial job retains exact cursor")
+	host._ack_snapshot(21, 321)
+	finish_critical_fixture(host, 21)
+	check(host.get_peer_snapshot_schedule(21).critical and host._snapshot_pending[21].infected.back().health == 3.0, "resumed classifier detects latest coalesced damage")
+	var personal := large.duplicate(true)
+	personal.magazine = 3
+	host._queue_snapshot(22, personal)
+	check(host.get_peer_snapshot_schedule(22).critical and not host._snapshot_critical_deferred.has(22) and not host._snapshot_eligible(22, Time.get_ticks_msec()), "personal classification remains immediate but cannot bypass ACK")
+	host._disconnected(23)
+	check(not host._snapshot_critical_deferred.has(23) and not host._snapshot_critical_jobs.has(23), "disconnect removes blocked work")
+	print("CRITICAL_ACK_PAUSE ", JSON.stringify({"blocked_recipients": 6, "ready_index_rows": first.indexed_rows, "blocked_index_rows": 0, "pause_observations": host.get_critical_scan_budget().ack_pause_observations}))
+	host._teardown()
+	check(host.get_critical_scan_budget().ack_pause_observations == 0 and host._snapshot_critical_deferred.is_empty(), "teardown clears parked work and telemetry")
 	host.queue_free()
 	await process_frame
 

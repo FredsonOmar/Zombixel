@@ -188,6 +188,7 @@ var _critical_turn_modes := {"short": 0, "normal": 0, "urgent": 0}
 var _critical_estimate_refreshes := 0
 var _critical_estimate_reuses := 0
 var _critical_direct_dispatches := 0
+var _critical_ack_pauses := 0
 var _critical_frame := -1
 var _critical_rows := 0
 var _critical_usec := 0
@@ -778,7 +779,17 @@ func _drain_critical_scans() -> void:
 	var usec_limit := SNAPSHOT_CRITICAL_USEC_SLOW if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS else SNAPSHOT_CRITICAL_USEC_NORMAL
 	if _snapshot_critical_deferred.is_empty() or _critical_rows >= row_limit or (_critical_slices > 0 and _critical_usec >= usec_limit):
 		return
-	var ids := _snapshot_critical_deferred.keys()
+	# An outstanding reliable snapshot prevents any further snapshot send.
+	# Park optional entity jobs without losing their ticket or partial
+	# immutable index. Exact ACK or repair makes them runnable again.
+	var ids := []
+	for id in _snapshot_critical_deferred:
+		if _snapshot_inflight.has(id) and peers.has(id) and _snapshot_pending.has(id):
+			_critical_ack_pauses += 1
+			continue
+		ids.append(id)
+	if ids.is_empty():
+		return
 	ids.sort_custom(func(a, b): return int(_snapshot_critical_deferred[a]) < int(_snapshot_critical_deferred[b]))
 	var now := Time.get_ticks_msec()
 	# Rotate after the last served ticket, even across frames and repeated
@@ -844,7 +855,7 @@ func _drain_critical_scans() -> void:
 
 func get_critical_scan_budget() -> Dictionary:
 	_refresh_critical_budget()
-	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size(), "turns": _critical_turns, "last_turn": _critical_last_turn, "turn_modes": _critical_turn_modes.duplicate(), "estimate_refreshes": _critical_estimate_refreshes, "estimate_reuses": _critical_estimate_reuses, "direct_dispatches": _critical_direct_dispatches}
+	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size(), "turns": _critical_turns, "last_turn": _critical_last_turn, "turn_modes": _critical_turn_modes.duplicate(), "estimate_refreshes": _critical_estimate_refreshes, "estimate_reuses": _critical_estimate_reuses, "direct_dispatches": _critical_direct_dispatches, "ack_pause_observations": _critical_ack_pauses}
 
 func _critical_fields(before: Dictionary, after: Dictionary, fields: Array) -> bool:
 	for field in fields:
@@ -2985,6 +2996,7 @@ func _teardown() -> void:
 	_critical_estimate_refreshes = 0
 	_critical_estimate_reuses = 0
 	_critical_direct_dispatches = 0
+	_critical_ack_pauses = 0
 	_critical_frame = -1
 	_critical_rows = 0
 	_critical_usec = 0
