@@ -1915,3 +1915,65 @@ func target_priority_checks() -> void:
 	game.enemies.erase(tied)
 	check(game.combat._target() != tied and is_instance_valid(game.combat._target()), "removed target cannot be selected")
 	game.combat.reset()
+	action_prompt_checks()
+
+func action_prompt_checks() -> void:
+	for old in game.enemies:
+		if is_instance_valid(old):
+			old.position = Vector3(20, 0, 0)
+	game.enemies.clear()
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.controlled_locally = false
+	game.player.network_input = {"crouch": false}
+	var victim = enemy(Vector3(1.0, 0, 0))
+	victim.knockdown_time = 3.0
+	var weapon: Dictionary = game.session.weapons.melee.duplicate(true)
+	game.session.weapons.melee = {}
+	check(game.combat.prompt().contains("sem arma corpo a corpo") and not game.combat.prompt().contains("[Espaço/E]"), "downed target does not advertise finish without melee weapon")
+	game.session.weapons.melee = weapon
+	game.session.stamina = 15.0
+	check(game.combat.prompt().contains("sem vigor") and not game.combat.prompt().contains("[Espaço/E]"), "finish uses execution cost instead of light attack cost")
+	game.combat.contextual()
+	check(game.combat.mode == "idle" and is_equal_approx(game.session.stamina, 15.0) and game.combat.feedback_text.contains("Sem vigor"), "rejected execution reports reason without spending vigor")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.melee_cooldown = 0.2
+	check(game.combat.prompt().contains("recuperando golpe") and not game.combat.prompt().contains("[Espaço/E]"), "finish waits for melee recovery")
+	game.combat.tick(0.21)
+	check(game.combat.prompt().contains("[Espaço/E] Finalizar"), "finish hint returns when recovery ends")
+	game.map_open = true
+	check(game.combat.prompt().contains("controles bloqueados") and not game.combat.prompt().contains("[Espaço/E]"), "blocked controls suppress finish shortcut")
+	game.map_open = false
+	victim.knockdown_time = 0.0
+	victim.aim_direction = Vector3.RIGHT
+	victim.alert_state = "idle"
+	game.player.network_input = {"crouch": true}
+	check(game.combat.prompt().contains("[E] Executar furtivamente"), "eligible stealth target advertises contextual action")
+	victim.alert_state = "chase"
+	check(not game.combat.prompt().contains("[E] Executar furtivamente"), "alerted target cannot advertise stealth")
+	victim.alert_state = "idle"
+	victim.aim_direction = Vector3.LEFT
+	check(not game.combat.prompt().contains("[E] Executar furtivamente"), "front-facing target cannot advertise stealth")
+	victim.aim_direction = Vector3.RIGHT
+	game.combat.contextual()
+	check(game.combat.mode == "stealth" and game.combat.action_target == victim, "stealth hint and actual input share eligibility")
+	game.combat.reset()
+	game.player.network_input = {"crouch": false}
+	game.combat.counter_target = victim
+	game.combat.counter_remaining = 0.4
+	game.session.stamina = 5.0
+	check(game.combat.prompt().contains("sem vigor") and not game.combat.prompt().contains("[Espaço] Contra-atacar"), "counter hint requires light attack vigor")
+	game.combat.reset()
+	victim.position = Vector3(20, 0, 0)
+	game.combat.magazine = 4
+	check(game.combat.prompt().contains("Golpe • sem vigor") and game.combat.prompt().contains("Esquiva • sem vigor") and game.combat.prompt().contains("Carregador cheio"), "idle hints report low vigor and full magazine")
+	game.session.stamina = 100.0
+	game.combat.magazine = 2
+	game.session.inventory.ammo = 0
+	check(game.combat.prompt().contains("[Espaço] Golpear") and game.combat.prompt().contains("[Q] Esquiva") and game.combat.prompt().contains("Sem munição de reserva"), "idle hints restore affordable actions and explain empty reserve")
+	game.session.inventory.ammo = 3
+	check(game.combat.prompt().contains("[R] Recarregar"), "reload hint returns when reserve is available")
+	game.combat.reset()

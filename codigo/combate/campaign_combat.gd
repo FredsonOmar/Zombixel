@@ -327,6 +327,7 @@ func _same_weapon(kind: String, expected: String) -> bool:
 func _pay(action: String) -> bool:
 	var cost: float = world.session.effort_cost(action)
 	if world.session.stamina < cost:
+		_feedback("Sem vigor para esta ação")
 		world._show_notice("Sem vigor para esta ação.")
 		return false
 	world.session.stamina -= cost
@@ -628,11 +629,15 @@ func contextual() -> void:
 		return
 	if target.knockdown_time > 0.0:
 		_begin_execution(target, "finish")
-	elif _crouched() and target.alert_state not in ["chase", "confirm"]:
-		var behind: Vector3 = world.player.global_position - target.global_position
-		behind.y = 0.0
-		if target.aim_direction.dot(behind.normalized()) < -0.35:
-			_begin_execution(target, "stealth")
+	elif _can_stealth(target):
+		_begin_execution(target, "stealth")
+
+func _can_stealth(target: CharacterBody3D) -> bool:
+	if not _crouched() or target.alert_state in ["chase", "confirm"]:
+		return false
+	var behind: Vector3 = world.player.global_position - target.global_position
+	behind.y = 0.0
+	return target.aim_direction.dot(behind.normalized()) < -0.35
 
 func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	if not _pay("execution"):
@@ -890,20 +895,56 @@ func prompt() -> String:
 	if counter_remaining > 0.0 and is_instance_valid(counter_target) and counter_target.active and counter_target in world.enemies:
 		if not world.session.has_weapon("melee"):
 			return "Contra-ataque indisponível • sem arma corpo a corpo"
-		if melee_cooldown > 0.0:
+		if not _available():
+			return "Contra-ataque indisponível • controles bloqueados"
+		if melee_cooldown > 0.0 or swing_remaining > 0.0:
 			return "Recuperando esquiva"
+		if world.session.stamina < world.session.effort_cost("attack"):
+			return "Contra-ataque indisponível • sem vigor"
 		return "[Espaço] Contra-atacar • janela breve" if _can_counter(counter_target) else "Contra-ataque • aproxime-se e mire no atacante"
 	if swing_pending:
 		return "Golpe pesado • preparando impacto" if swing_kind == "heavy" else "Golpe • preparando impacto"
 	if heavy_recovery:
 		return (feedback_text + " • " if feedback_remaining > 0.0 else "") + "Recuperando golpe pesado"
-	if is_instance_valid(world) and is_instance_valid(world.player):
+	if is_instance_valid(world) and is_instance_valid(world.player) and world.authoritative:
 		var target = _target()
-		if is_instance_valid(target) and target.infected_type != "special" and target.knockdown_time > 0.0:
-			return (feedback_text + " • " if feedback_remaining > 0.0 else "") + "[Espaço/E] Finalizar infectado caído"
+		if is_instance_valid(target) and target.infected_type != "special":
+			var downed: bool = target.knockdown_time > 0.0
+			if downed or _can_stealth(target):
+				var prefix: String = feedback_text + " • " if feedback_remaining > 0.0 else ""
+				var action: String = "Finalização" if downed else "Execução furtiva"
+				if not _available():
+					return prefix + action + " indisponível • controles bloqueados"
+				if not world.session.has_weapon("melee"):
+					return prefix + action + " indisponível • sem arma corpo a corpo"
+				if melee_cooldown > 0.0 or swing_remaining > 0.0:
+					return prefix + action + " indisponível • recuperando golpe"
+				if world.session.stamina < world.session.effort_cost("execution"):
+					return prefix + action + " indisponível • sem vigor"
+				return prefix + ("[Espaço/E] Finalizar infectado caído" if downed else "[E] Executar furtivamente")
 	if feedback_remaining > 0.0:
 		return feedback_text
 	var controls: String = "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"
+	if world.authoritative:
+		if not _available():
+			return "Combate indisponível • controles bloqueados"
+		var attack_hint: String = "[Espaço] Golpear" if world.session.has_weapon("melee") else "Sem arma corpo a corpo"
+		if world.session.has_weapon("melee") and world.session.stamina < world.session.effort_cost("attack"):
+			attack_hint = "Golpe • sem vigor"
+		var dodge_hint: String = "[Q] Esquiva" if world.session.stamina >= world.session.effort_cost("dodge") else "Esquiva • sem vigor"
+		if melee_cooldown > 0.0 or swing_remaining > 0.0:
+			attack_hint = "Golpe em recuperação"
+			dodge_hint = "Esquiva em recuperação"
+		var reload_hint: String = "[R] Recarregar"
+		if not world.session.has_weapon("firearm"):
+			reload_hint = "Sem arma de fogo"
+		elif swing_remaining > 0.0:
+			reload_hint = "Recarga indisponível durante golpe"
+		elif magazine >= 4:
+			reload_hint = "Carregador cheio"
+		elif int(world.session.inventory.get("ammo", 0)) <= 0:
+			reload_hint = "Sem munição de reserva"
+		controls = attack_hint + " • " + dodge_hint + " • " + reload_hint
 	if world.authoritative and world.session.has_weapon("firearm"):
 		var current_spread: float = maxf(spread, _base_spread())
 		var aim_status: String = "Mira firme" if current_spread <= 0.05 else ("Mira instável" if current_spread <= 0.18 else "Mira muito instável")
