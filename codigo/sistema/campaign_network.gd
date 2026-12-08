@@ -106,6 +106,9 @@ const SNAPSHOT_POOR_MS := 500
 const SNAPSHOT_BYTE_TARGETS := [131072, 49152, 24576]
 const SNAPSHOT_CAMPAIGN_MS := 150
 const SNAPSHOT_BYTE_MAX_MS := 1500
+const HOST_WIRE_TARGET := 393216 # 384 KiB/s application snapshots.
+const HOST_WIRE_BURST := 65536
+const HOST_WIRE_MIN_ADMISSION := 1024
 const SNAPSHOT_STALL_MS := 1500
 const QUALITY_RECOVERY_SAMPLES := 3
 const RECONNECT_DELAYS_MS := [500, 1000, 2000, 4000]
@@ -174,6 +177,11 @@ var _snapshot_exact_inflight: Dictionary = {}
 var _snapshot_sent_at: Dictionary = {}
 var _snapshot_next_send: Dictionary = {}
 var _snapshot_bandwidth: Dictionary = {}
+var _snapshot_repairs: Dictionary = {}
+var _host_wire_credit := float(HOST_WIRE_BURST)
+var _host_wire_refill_ms := -1
+var _host_wire_bytes := 0
+var _host_wire_packets := 0
 var _quality: Dictionary = {}
 var _quality_next_sample := 0
 var _input_sequence := 0
@@ -478,6 +486,7 @@ func _disconnected(id: int) -> void:
 	_snapshot_exact_inflight.erase(id)
 	_snapshot_next_send.erase(id)
 	_snapshot_bandwidth.erase(id)
+	_snapshot_repairs.erase(id)
 	_quality.erase(id)
 	_input_received.erase(id)
 	_input_pending.erase(id)
@@ -576,7 +585,7 @@ func send_snapshot(peer_id: int, state: Dictionary) -> Error:
 		return _fail(ERR_INVALID_DATA, "Snapshot too large or invalid")
 	var now := Time.get_ticks_msec()
 	# Older eligible work must not lose its turn to a new publication.
-	if not _snapshot_pending.has(peer_id) and not _snapshot_has_eligible_pending(now) and not _snapshot_inflight.has(peer_id) and now >= int(_snapshot_next_send.get(peer_id, 0)) and _host_snapshot_slot_available():
+	if not _snapshot_pending.has(peer_id) and not _snapshot_has_eligible_pending(now) and not _snapshot_inflight.has(peer_id) and now >= int(_snapshot_next_send.get(peer_id, 0)) and _host_snapshot_slot_available() and _host_wire_admits(peer_id, now):
 		return _send_snapshot_now(peer_id, state)
 	_queue_snapshot(peer_id, state.duplicate(true))
 	return OK
@@ -687,6 +696,7 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 		stats.equivalent_full_bytes += full_bytes
 		_snapshot_wire_stats[peer_id] = stats
 		_record_snapshot_bandwidth(peer_id, wire.size(), now)
+		_charge_host_wire(wire.size(), now)
 	if source == _api:
 		var cost := Time.get_ticks_usec() - started
 		_host_snapshot_usec += cost
@@ -1808,6 +1818,7 @@ func _resync_snapshot(peer_id: int, sequence: int) -> void:
 	# Repair respects the same frame budget, but not obsolete link pacing.
 	_snapshot_next_send.erase(peer_id)
 	_queue_snapshot(peer_id, latest)
+	_snapshot_repairs[peer_id] = true
 
 func _ack_snapshot(peer_id: int, sequence: int) -> void:
 	# Duplicate, stale or fabricated ACKs cannot release another snapshot.
@@ -1841,7 +1852,7 @@ func _snapshot_priority(id: int, now: int) -> float:
 	return float(_snapshot_wait_ms(id, now)) + latency_bonus - cost_penalty
 
 func _snapshot_protected(id: int, now: int) -> bool:
-	return int(_snapshot_queue_bypasses.get(id, 0)) >= SNAPSHOT_MAX_BYPASSES or _snapshot_wait_ms(id, now) >= SNAPSHOT_PRIORITY_WAIT_MS
+	return _snapshot_repairs.has(id) or int(_snapshot_queue_bypasses.get(id, 0)) >= SNAPSHOT_MAX_BYPASSES or _snapshot_wait_ms(id, now) >= SNAPSHOT_PRIORITY_WAIT_MS
 
 func _choose_queued_snapshot(now: int) -> int:
 	var ids := []
@@ -1862,10 +1873,10 @@ func _choose_queued_snapshot(now: int) -> int:
 	var remaining := HOST_SNAPSHOT_SOFT_USEC - _host_snapshot_usec
 	for id in ids:
 		# Never exclude an expensive recipient from the first slot.
-		if _host_snapshot_count == 0 or float(_snapshot_build_cost.get(id, 0.0)) <= remaining:
+		if (_host_snapshot_count == 0 or float(_snapshot_build_cost.get(id, 0.0)) <= remaining) and _host_wire_admits(id, now):
 			return id
 		if _snapshot_protected(id, now):
-			return 0 # Reserve the next frame for protected expensive work.
+			return 0 # Reserve processing and replenished bytes for protected work.
 	return 0
 
 func _record_snapshot_dispatch(id: int, now: int) -> void:
@@ -1875,6 +1886,7 @@ func _record_snapshot_dispatch(id: int, now: int) -> void:
 	_snapshot_queue_order.erase(id)
 	_snapshot_queue_since.erase(id)
 	_snapshot_queue_bypasses.erase(id)
+	_snapshot_repairs.erase(id)
 
 func get_peer_snapshot_schedule(id: int) -> Dictionary:
 	if id == 1 or not peers.has(id):
@@ -1982,6 +1994,32 @@ func _refresh_snapshot_bandwidth(id: int) -> void:
 	stats.byte_interval_ms = _snapshot_byte_interval(id, stats.last_wire_bytes)
 	stats.interval_ms = _snapshot_interval(id)
 	_snapshot_next_send[id] = int(stats.sent_at) + int(stats.interval_ms)
+
+# One shared, time-refilled byte budget. Admission is estimated from the
+# previous actual packet, then charged at the final wire size on success.
+# A larger-than-estimated packet can borrow once; negative credit blocks
+# further publication until replenished. The burst cap is never a packet cap.
+func _refill_host_wire(now: int) -> void:
+	if _host_wire_refill_ms < 0:
+		_host_wire_refill_ms = now
+	elif now > _host_wire_refill_ms:
+		_host_wire_credit = minf(float(HOST_WIRE_BURST), _host_wire_credit + float(now - _host_wire_refill_ms) * HOST_WIRE_TARGET / 1000.0)
+		_host_wire_refill_ms = now
+
+func _host_wire_admits(id: int, now: int) -> bool:
+	_refill_host_wire(now)
+	var estimate := clampi(int(_snapshot_bandwidth.get(id, {}).get("last_wire_bytes", 0)), HOST_WIRE_MIN_ADMISSION, HOST_WIRE_BURST)
+	return _host_wire_credit >= estimate
+
+func _charge_host_wire(wire_bytes: int, now: int) -> void:
+	_refill_host_wire(now)
+	_host_wire_credit -= wire_bytes
+	_host_wire_bytes += wire_bytes
+	_host_wire_packets += 1
+
+func get_host_snapshot_bandwidth() -> Dictionary:
+	_refill_host_wire(Time.get_ticks_msec())
+	return {"target_bytes_per_second": HOST_WIRE_TARGET, "burst_bytes": HOST_WIRE_BURST, "credit_bytes": _host_wire_credit, "bytes": _host_wire_bytes, "packets": _host_wire_packets}
 
 func get_snapshot_bandwidth(id: int) -> Dictionary:
 	if id == 1 or not peers.has(id):
@@ -2284,6 +2322,11 @@ func _teardown() -> void:
 	_snapshot_sent_at.clear()
 	_snapshot_next_send.clear()
 	_snapshot_bandwidth.clear()
+	_snapshot_repairs.clear()
+	_host_wire_credit = float(HOST_WIRE_BURST)
+	_host_wire_refill_ms = -1
+	_host_wire_bytes = 0
+	_host_wire_packets = 0
 	_quality.clear()
 	_quality_next_sample = 0
 	_input_sequence = 0

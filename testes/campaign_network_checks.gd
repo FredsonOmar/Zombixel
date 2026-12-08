@@ -78,6 +78,7 @@ func run() -> void:
 	await input_stream_checks()
 	await connection_quality_checks()
 	await bandwidth_checks()
+	await host_bandwidth_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
 	await entity_delta_checks()
@@ -604,6 +605,96 @@ func bandwidth_checks() -> void:
 		check(final_stats.bytes == host.get_snapshot_traffic(id).bytes and final_stats.packets == 2 and final_stats.interval_ms == 0, "small live update releases byte pacing and accounting remains exact")
 		print("BANDWIDTH_PACING ", JSON.stringify({"large_wire_bytes": first.last_wire_bytes, "large_interval_ms": first.interval_ms, "small_wire_bytes": final_stats.last_wire_bytes, "small_interval_ms": final_stats.interval_ms}))
 	client.queue_free()
+	host.queue_free()
+	await process_frame
+
+func host_bandwidth_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	root.add_child(host)
+	if not host.has_method("get_host_snapshot_bandwidth"):
+		check(false, "shared snapshot bandwidth budget exists")
+		host.queue_free()
+		await process_frame
+		return
+	var now := Time.get_ticks_msec()
+	for id in range(21, 28):
+		host.peers[id] = str(id)
+		host._queue_snapshot(id, {"owner": id})
+		host._snapshot_queue_since[id] = now
+	host._record_snapshot_bandwidth(21, 32768, now - 2000)
+	host._record_snapshot_bandwidth(22, 1024, now - 2000)
+	host._host_wire_refill_ms = now
+	host._host_wire_credit = 4096.0
+	host._host_snapshot_count = 0
+	host._host_snapshot_usec = 0
+	check(host._choose_queued_snapshot(now) == 22, "unprotected large estimate yields to affordable recipient")
+	host._snapshot_queue_bypasses[21] = 2
+	check(host._choose_queued_snapshot(now) == 0, "protected oldest recipient reserves shared credit")
+	check(host._choose_queued_snapshot(now + 74) == 21, "refill restores protected recipient eligibility")
+	host._charge_host_wire(65536, now + 74)
+	check(host._host_wire_credit < 0.0 and not host._host_wire_admits(22, now + 74), "unexpected large packet incurs shared debt and blocks further sends")
+	var debt: float = host._host_wire_credit
+	host._refill_host_wire(now)
+	check(host._host_wire_credit == debt, "backward timestamps cannot mint credit")
+	host._refill_host_wire(now + 10000)
+	check(host._host_wire_credit == host.HOST_WIRE_BURST and host._host_wire_packets == 1 and host._host_wire_bytes == 65536, "idle refill is capped and actual bytes counted")
+	host._snapshot_queue_bypasses[21] = 0
+	host._snapshot_repairs[27] = true
+	for id in range(21, 28):
+		host._snapshot_queue_since[id] = now + 10000
+	check(host._choose_queued_snapshot(now + 10000) == 27, "repair receives protected priority within shared budget")
+	host._host_wire_credit = -1.0
+	check(host._choose_queued_snapshot(now + 10000) == 0, "repair cannot bypass shared debt")
+	host._disconnected(27)
+	check(not host._snapshot_repairs.has(27) and host._host_wire_bytes == 65536, "disconnect clears repair priority without refunding transmitted bytes")
+	host._teardown()
+	check(host._host_wire_credit == host.HOST_WIRE_BURST and host._host_wire_bytes == 0 and host._host_wire_packets == 0 and host._snapshot_repairs.is_empty(), "session teardown resets shared budget")
+	var clients: Array = [script.new(), script.new()]
+	for client in clients:
+		root.add_child(client)
+	var port := 45000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "shared-wire", "127.0.0.1") == OK and clients[0].join("127.0.0.1", port, "shared-wire") == OK and clients[1].join("127.0.0.1", port, "shared-wire") == OK, "shared bandwidth fixture opens real ENet connections")
+	var deadline := Time.get_ticks_msec() + 2500
+	while host.peers.size() != 3 and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(host.peers.size() == 3, "both bandwidth fixture recipients authenticate")
+	if host.peers.size() == 3:
+		var first: int = clients[0]._enet.get_unique_id()
+		var second: int = clients[1]._enet.get_unique_id()
+		var states: Dictionary = {first: [], second: []}
+		clients[0].snapshot_received.connect(func(value): states[first].append(value.duplicate(true)))
+		clients[1].snapshot_received.connect(func(value): states[second].append(value.duplicate(true)))
+		var commands: Array = []
+		host.command_received.connect(func(id, value): commands.append([id, value]))
+		host.set_process(false)
+		host._host_frame_ms = 16.0
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		host._quality.clear()
+		var random := RandomNumberGenerator.new()
+		random.seed = 16035
+		var blob := PackedByteArray()
+		blob.resize(49152)
+		for i in range(blob.size()):
+			blob[i] = random.randi_range(0, 255)
+		host._host_wire_credit = 1024.0
+		host._host_wire_refill_ms = Time.get_ticks_msec()
+		host.send_snapshot(first, {"owner": first, "blob": blob})
+		check(host._host_wire_credit < 0.0 and host._host_wire_packets == 1, "actual large live packet debits shared credit")
+		host.send_snapshot(second, {"owner": second, "revision": 1})
+		host.send_snapshot(second, {"owner": second, "revision": 2})
+		check(host._snapshot_pending.get(second, {}).get("revision") == 2 and not host._snapshot_inflight.has(second), "shared debt coalesces another recipient without dropping newest state")
+		clients[1].submit({"op": "shared_wire_fixture"})
+		host.set_process(true)
+		deadline = Time.get_ticks_msec() + 2000
+		while (states[first].is_empty() or states[second].is_empty() or commands.is_empty() or not host._snapshot_inflight.is_empty()) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states[first].size() == 1 and states[first][0].blob == blob and states[second].size() == 1 and states[second][0].revision == 2 and commands.size() == 1 and commands[0][0] == second, "refill delivers exact private snapshots and independent commands")
+		var total: Dictionary = host.get_host_snapshot_bandwidth()
+		check(total.packets == 2 and total.bytes == host.get_snapshot_bandwidth(first).bytes + host.get_snapshot_bandwidth(second).bytes, "global actual byte accounting equals recipient totals")
+		print("HOST_WIRE_BUDGET ", JSON.stringify({"packets": total.packets, "bytes": total.bytes, "target": total.target_bytes_per_second, "burst": total.burst_bytes}))
+	for client in clients:
+		client.queue_free()
 	host.queue_free()
 	await process_frame
 
