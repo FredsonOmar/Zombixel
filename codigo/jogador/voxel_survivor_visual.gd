@@ -693,9 +693,11 @@ func _survivor_stride_anchor(i: int,at: Vector3,sole_forward: Vector3,body_forwa
 		anchored[i] = false
 		stance_released[i] = true
 		return at
-	var release := (1.0-smoothstep(0.12,0.24,absf(longitudinal)))*(1.0-smoothstep(0.04,0.09,lateral))
+	# Hold the planted target longer, but preserve the hard release at 24 cm.
+	# The pelvis reach cap and the lateral release still protect the short legs.
+	var release := (1.0-smoothstep(0.16,0.24,absf(longitudinal)))*(1.0-smoothstep(0.04,0.09,lateral))
 	var weight := smoothstep(0.45,0.85,support)*release
-	return at+forward*clampf(longitudinal,-0.16,0.16)*weight
+	return at+forward*clampf(longitudinal,-0.20,0.20)*weight
 
 # Legacy contact remains available for the infected rig and its override.
 func _stride_anchor(i: int,at: Vector3,sole_forward: Vector3,body_forward: Vector3,support: float,moving: bool) -> Vector3:
