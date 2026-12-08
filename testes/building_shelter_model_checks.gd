@@ -35,6 +35,7 @@ func _run() -> void:
 			_test_dynamic_security(c)
 			_test_construction_space(c)
 			_test_fortification_integrity(c)
+			_test_shared_storage(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -381,6 +382,59 @@ func _test_fortification_integrity(c) -> void:
 	check(c.barricades[id].health == 100.0, "finished campaign freezes defense integrity")
 	c.setup(812)
 	check(c.barricades.is_empty(), "new campaign clears fortifications")
+
+func _test_shared_storage(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.building_threat = func(_id: String) -> bool: return false
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.enter_shelter("b")
+	if not c.has_method("shelter_storage_status"):
+		check(false, "shared storage capacity and abandonment report exists")
+		return
+	var status: Dictionary = c.shelter_storage_status("a")
+	check(status.capacity == 24 and status.used == 0 and status.free == 24 and status.can_access and status.can_abandon, "empty active depot reports real capacity and eligibility")
+	a.session.stash.scrap = 20
+	a.session.inventory.food = 4
+	b.session.inventory.water = 4
+	var review: Dictionary = b.session.preview_deposit({"water": 4})
+	a.session.confirm_deposit({"food": 4})
+	check(review.accepted.water == 4 and b.session.confirm_deposit({"water": 4}).accepted.is_empty() and b.session.inventory.water == 4, "stale simultaneous deposit cannot overfill shared capacity")
+	status = c.shelter_storage_status("b")
+	check(status.used == 24 and status.free == 0 and status.abandon_reason == "stash_not_empty", "full depot exposes exact abandonment blocker")
+	c.set_connected("b", false)
+	check(not b.session.in_shelter and b.session.withdraw_item("food", 1) == 0 and c.shelter.stash.food == 4, "disconnection revokes depot access without losing resources")
+	c.set_connected("b", true)
+	check(not c.shelter_storage_status("b").can_access and c.enter_shelter("b"), "reconnection requires reopening depot access")
+	check(a.session.expand_storage(), "shared depot can spend its stored scrap on upgrade")
+	c.tick(0.01)
+	status = c.shelter_storage_status("b")
+	check(status.capacity == 40 and status.used == 16 and status.free == 24 and c.site_storage_levels.get(id, 0) == 1, "paid capacity investment is recorded immediately for the site")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_storage_status("b").capacity == 40 and restored.shelter_storage_status("b").used == 16, "checkpoint preserves real capacity and shared stock")
+	check(not c.abandon_shelter("a") and c.shelter_storage_status("a").abandon_reason == "stash_not_empty", "abandonment and report use same stock guard")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.withdraw_item("scrap", 12)
+	b.session.withdraw_item("food", 4)
+	check(c.shelter_storage_status("a").abandon_reason == "bag_full", "empty depot still requires room for recovered bed")
+	check(c.shelter_storage_status("b").can_abandon and c.abandon_shelter("b"), "teammate with room can safely recover bed after evacuation")
+	check(c.shelter.is_empty() and a.session.inventory.scrap == 12 and b.session.inventory.food == 4 and b.session.inventory.bed == 1 and c.site_storage_levels[id] == 1, "relocation preserves carried supplies and site investment")
+	check(c.shelter_storage_status("b").capacity == 0 and not c.shelter_storage_status("b").can_access, "no active base exposes zero storage")
+	c.setup(812)
+	check(c.site_storage_levels.is_empty(), "new campaign resets site investments")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

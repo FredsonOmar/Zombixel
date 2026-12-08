@@ -6,6 +6,7 @@ const DOOR_MAX_INTEGRITY := 30.0
 const BARRICADE_MAX_INTEGRITY := 100.0
 const CRITICAL_ENTRY_RATIO := 0.3
 const ENTRY_MIN_INTEGRITY := 0.0000001
+const DEPOT_CAPACITIES: Array[int] = preload("res://dados/itens/conteudo_sessao.gd").STORAGE_CAPACITIES
 const MAX_PLAYERS := 8
 const PROXIMITY_VOICE_REACH := 18.0
 const GENERATION_VERSION: int = preload("res://codigo/mundo/world_layout.gd").GENERATION_VERSION
@@ -70,7 +71,7 @@ func set_connected(identity: String, connected: bool) -> void:
 	if players.has(identity):
 		players[identity].connected = connected
 		if not connected:
-			stop_sleep(identity)
+			leave_shelter(identity)
 			_cancel_targeting(identity)
 			drop_carried(identity)
 			players[identity].input.clear()
@@ -575,17 +576,47 @@ func pickup_bed(identity: String, building_id: String) -> bool:
 	beds.erase(building_id)
 	return true
 
-func abandon_shelter(identity: String) -> bool:
-	if not _actor_ready(identity) or shelter.is_empty() or not _near(players[identity].position, shelter.position):
-		return false
+## A read-only report for future HUD integration. Use the same abandonment
+## guard at confirmation; a previous preview never reserves inventory.
+func _abandon_reason(identity: String) -> String:
+	if not _actor_ready(identity):
+		return "invalid_actor"
+	if shelter.is_empty():
+		return "no_shelter"
+	if not _near(players[identity].position, shelter.position):
+		return "too_far"
 	for count: Variant in shelter.stash.values():
 		if count != 0:
-			return false
+			return "stash_not_empty"
+	var site: String = str(shelter.get("building", ""))
+	var session = players[identity].session
+	if beds.has(site) and (not session.inventory.has("bed") or session.bag_count() >= session.capacity):
+		return "bag_full"
+	return "ready"
+
+func shelter_storage_status(identity: String) -> Dictionary:
+	var reason: String = _abandon_reason(identity)
+	var result := {"capacity": 0, "used": 0, "free": 0, "level": 0, "can_access": false, "can_abandon": reason == "ready", "abandon_reason": reason}
+	if shelter.is_empty():
+		return result
+	var level: int = int(shelter.storage_level)
+	# Direct session upgrades are reconciled at the next synchronization.
+	for record: Dictionary in players.values():
+		level = maxi(level, int(record.session.storage_level))
+	result.level = level
+	result.capacity = DEPOT_CAPACITIES[level]
+	for count: Variant in shelter.stash.values():
+		result.used += int(count)
+	result.free = maxi(0, result.capacity - result.used)
+	result.can_access = _actor_ready(identity) and players[identity].session.in_shelter and _shelter_contains(players[identity].position)
+	return result
+
+func abandon_shelter(identity: String) -> bool:
+	if _abandon_reason(identity) != "ready":
+		return false
 	var site: String = str(shelter.get("building", ""))
 	var refund: bool = beds.has(site)
 	var session = players[identity].session
-	if refund and (not session.inventory.has("bed") or session.bag_count() >= session.capacity):
-		return false
 	# Validation precedes synchronization and all shared-state mutations.
 	_sync_shelter()
 	if not site.is_empty():
@@ -610,6 +641,9 @@ func _sync_shelter() -> void:
 		return
 	for record in players.values():
 		shelter.storage_level = maxi(int(shelter.storage_level), int(record.session.storage_level))
+	var site: String = str(shelter.get("building", ""))
+	if not site.is_empty() and int(shelter.storage_level) > 0:
+		site_storage_levels[site] = int(shelter.storage_level)
 	for record in players.values():
 		record.session.shelter_built = true
 		record.session.storage_level = shelter.storage_level
