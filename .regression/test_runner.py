@@ -135,6 +135,13 @@ class TesteValidacao(unittest.TestCase):
         m = runner.resumir_telemetria(paralelo)
         self.assertEqual(m["importacoes"]["pico_ram_bytes"], 400)
         self.assertEqual(m["importacoes"]["cpu_segundos"], 7)
+        wrapper = {**t(900, 9), "escopo": "launcher_console"}
+        m = runner.resumir_telemetria({"suites": [{**a, "telemetria": wrapper}], "importacao": {"telemetria": wrapper}})
+        self.assertIsNone(m["suites"]["pico_ram_bytes"])
+        self.assertIsNone(m["importacoes"]["cpu_segundos"])
+        self.assertEqual(m["suites"]["launchers_excluidos"], 1)
+        self.assertEqual(runner.escopo_processo(["Godot_v4.7.2-stable_win64_console.exe"]), "launcher_console")
+        self.assertEqual(runner.escopo_processo(["Godot_v4.7.2-stable_win64.exe"]), "processo_principal")
 
     def test_adaptativo_limites_de_ram_cpu_disco_e_dados_ausentes(self):
         spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))

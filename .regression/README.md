@@ -120,6 +120,8 @@ O Windows registra, após o término de cada processo de importação e tentativ
 
 A seção `desempenho.telemetria` dos relatórios parciais, finais e consolidados separa primeiras tentativas, repetições diagnósticas e importações. Registra quantidade de medições válidas, maior pico individual e soma dos tempos de CPU disponíveis; não soma picos como se fossem consumo simultâneo, nem duplica a primeira tentativa. Os tempos de cópia, importação, suíte e rodada permanecem nos campos anteriores. As métricas cobrem somente o processo principal, não a árvore de subprocessos, memória de GPU ou todos os processos concorrentes. Os orçamentos adaptativos permanecem configuráveis e não são recalibrados automaticamente por estas medições.
 
+O executável Windows Godot `*_console.exe` é um launcher: suas métricas individuais recebem escopo `launcher_console` e não entram nos agregados de memória/CPU do motor. Para medir o processo Godot diretamente, use explicitamente `--godot C:/CommandDeck/tools/godot/Godot_v4.7.2-stable_win64.exe` (executável correspondente sem o sufixo `_console`). A execução padrão não troca o executável escolhido. A identificação pelo nome não detecta launchers arbitrários.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

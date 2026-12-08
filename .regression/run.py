@@ -67,9 +67,11 @@ def tempo_valido(valor):
 def resumir_telemetria(resumo):
     """Máximo individual e soma de CPU; nunca soma picos como RAM simultânea."""
     def agregar(itens):
+        excluidos = sum(t.get("escopo") == "launcher_console" for t in itens)
+        itens = [t for t in itens if t.get("escopo", "processo_principal") == "processo_principal"]
         ram = [t["pico_ram_bytes"] for t in itens if tempo_valido(t.get("pico_ram_bytes"))]
         cpu = [t["cpu_segundos"] for t in itens if tempo_valido(t.get("cpu_segundos"))]
-        return {"medidos": sum(t.get("status") == "disponivel" for t in itens),
+        return {"launchers_excluidos": excluidos, "medidos": sum(t.get("status") == "disponivel" for t in itens),
                 "medidos_ram": len(ram), "medidos_cpu": len(cpu),
                 "pico_ram_bytes": max(ram) if ram else None,
                 "cpu_segundos": round(sum(cpu), 6) if cpu else None}
@@ -985,6 +987,11 @@ def preparar_copia(origem, destino):
     return destino
 
 
+def escopo_processo(comando):
+    nome = Path(str(comando[0]).replace("\\", "/")).name.lower()
+    return "launcher_console" if nome.startswith("godot") and nome.endswith("_console.exe") else "processo_principal"
+
+
 def telemetria_indisponivel(motivo):
     return {"status": "indisponivel", "escopo": "processo_principal",
             "pico_ram_bytes": None, "cpu_segundos": None, "motivo": motivo}
@@ -1062,6 +1069,7 @@ def executar_processo(comando, cwd, limite, log, ambiente=None):
     duracao = time.monotonic() - inicio
     resultado["segundos"] = round(duracao, 3)
     telemetria = resultado["telemetria"]
+    telemetria["escopo"] = escopo_processo(comando)
     cpu = telemetria.get("cpu_segundos")
     telemetria["cpu_media_percentual_um_nucleo"] = round(100 * cpu / duracao, 2) if cpu is not None and duracao > 0 else None
     return resultado
