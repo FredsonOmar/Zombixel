@@ -385,6 +385,10 @@ func _physics_process(delta: float) -> void:
 	if actor.active and actor.has_method("voxel_context_action_pose"):
 		var action: Vector2 = actor.voxel_context_action_pose()
 		reloading = action.x==1.0
+		if action.x==2.0 and actor.has_method("voxel_finish_visual_anchor"):
+			var anchor: Node3D = actor.voxel_finish_visual_anchor()
+			if is_instance_valid(anchor):
+				_aim_finish_visual(anchor.to_global(Vector3(0,0.18,0)),action.y)
 	if reloading and not is_instance_valid(reload_visual):
 		# Generic voxel sidearm silhouette, attached only during reload.
 		reload_visual = _joint(hands[1],"ReloadSidearm",Vector3(0,-0.045,0.045))
@@ -586,6 +590,23 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	weight_shift += dodge_local.x*0.024*dodge_load
 	weight_shift -= inertial.z*0.12
 	torso.position.x = lerpf(torso.position.x,weight_shift,blend)
+
+func _aim_finish_visual(target: Vector3,phase: float) -> void:
+	# Presentation only: orient the existing articulated chain toward the
+	# visible target, without moving the actor or extending any segment.
+	var weight := smoothstep(0.66,0.92,phase)
+	if weight<=0.0:
+		return
+	var shoulder := shoulders[1]
+	var hand := hands[1]
+	hand.quaternion = hand.quaternion.slerp(Quaternion(Vector3.RIGHT,deg_to_rad(55.0)),weight)
+	var start := shoulder.position
+	var tip := torso.to_local(crowbar.to_global(Vector3(0,0.02,0.38)))-start
+	var desired := torso.to_local(target)-start
+	if tip.length_squared()<0.000001 or desired.length_squared()<0.000001:
+		return
+	var correction := Quaternion(tip.normalized(),desired.normalized())
+	shoulder.quaternion = Quaternion.IDENTITY.slerp(correction,weight)*shoulder.quaternion
 
 func _solve_reload_support(weight: float) -> void:
 	# Solve in torso space; the weapon hand is the reference, never moved.

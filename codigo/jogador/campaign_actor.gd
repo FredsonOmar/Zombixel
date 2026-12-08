@@ -184,6 +184,14 @@ func voxel_context_action_pose() -> Vector2:
 		return Vector2(2.0,clampf(1.0-home.combat.action_remaining/maxf(home.session.execution_duration(),0.001),0.0,1.0))
 	return Vector2.ZERO
 
+func voxel_finish_visual_anchor() -> Node3D:
+	if home == null or home.player != self or not active or stun_time>0.0 or home.combat.mode!="finish" or home.combat.action_remaining<=0.0:
+		return null
+	var target = home.combat.action_target
+	if not is_instance_valid(target) or not target.active or not is_instance_valid(target.voxel_visual) or not target.voxel_visual.visible:
+		return null
+	return target.voxel_visual.torso
+
 func voxel_melee_pose_kind() -> String:
 	# Only the survivor whose combat controller is represented by this rig.
 	if home == null or home.player != self:
