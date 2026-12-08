@@ -46,6 +46,7 @@ func _run() -> void:
 			_test_expedition_plan(c)
 			_test_team_expedition(c)
 			_test_expedition_reserves(c)
+			_test_emergency_report(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1047,6 +1048,67 @@ func _test_expedition_reserves(c) -> void:
 	check(c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0).can_depart, "loaded provisions are not charged against reserve a second time")
 	c.set_position("b", p + Vector3(100.0, 0.0, 0.0))
 	check(c.shelter_expedition_reserve_status(["a"], 300.0, 300.0, 600.0).reserve_required == {"food": 0, "water": 0}, "resident departure removes them from physical base reserve")
+
+func _test_emergency_report(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	_empty(b.session)
+	_empty(scout.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 3
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	var threats := {"inside": false, "attack": false}
+	c.building_threat = func(_id: String) -> bool: return threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return threats.attack
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	check(c.shelter_emergency_status("a").reason == "no_shelter", "emergency report requires active shelter")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.enter_shelter("b")
+	check(c.shelter_emergency_status("a").priority == "entry_exposed", "open entrance receives urgent defense priority")
+	c.set_position("a", building.entrance)
+	c.set_barricade("a", id, building.entrance)
+	c.set_position("a", p)
+	c.enter_shelter("a")
+	c.construction_rules.repair = {"scrap": 1}
+	scout.session.thirst = 0.0
+	var report: Dictionary = c.shelter_emergency_status("a")
+	check(report.valid and report.severity == "stable" and report.occupants == ["a", "b"] and report.provisions.shortfall.water > 0, "remote shortage does not misclassify physically stable base")
+	check(not c.shelter_emergency_status("missing").valid and not c.shelter_emergency_status("a", NAN).valid, "emergency report rejects invalid actor and horizon")
+	c.damage_barricade(id, 20.0)
+	report = c.shelter_emergency_status("a")
+	check(report.severity == "warning" and report.priority == "defense_worn" and report.maintenance.next_gain == 20.0, "worn defense includes actual maintenance estimate")
+	b.session.thirst = 20.0
+	report = c.shelter_emergency_status("a")
+	check(report.severity == "urgent" and report.priority == "water_shortage" and report.issues[0].amount == 1, "local water shortage outranks noncritical maintenance")
+	c.damage_barricade(id, 60.0)
+	threats.attack = true
+	threats.inside = true
+	c.damage("b", 200.0)
+	var before: Dictionary = c.to_dict()
+	report = c.shelter_emergency_status("a")
+	check(report.severity == "emergency" and report.priority == "interior_threat" and report.issues[1].code == "entry_assault" and report.issues[2].code == "survivor_downed", "simultaneous threats and casualty retain deterministic emergency priorities")
+	check(report.issues[3].code == "defense_critical" and report.maintenance.reason != "ready", "critical defense remains visible behind immediate emergencies")
+	report.issues[0].code = "changed"
+	check(c.to_dict() == before and c.shelter_emergency_status("a").priority == "interior_threat", "emergency diagnosis is detached and read-only")
+	threats.inside = false
+	threats.attack = false
+	check(c.shelter_emergency_status("a").priority == "survivor_downed", "cleared attack leaves casualty as first priority")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_emergency_status("a").security.alert == "unknown", "restored emergency report never assumes previous threat clearance")
+	c.damage_barricade(id, 20.0)
+	check(c.shelter_emergency_status("a").security.entry_state == "open" and c.beds.has(id), "breach diagnosis preserves physical base")
+	c.setup(812)
+	check(not c.shelter_emergency_status("a").valid, "new campaign resets emergency diagnosis")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

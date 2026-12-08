@@ -909,6 +909,84 @@ func shelter_expedition_reserve_status(identities: Array, outbound_minutes: floa
 		result.can_depart = true
 	return result
 
+## Prioritized host-side emergency report. Severity is advisory, not a
+## command to move, spend supplies or abandon the shelter.
+func shelter_emergency_status(identity: String, horizon_minutes: float = 360.0) -> Dictionary:
+	var result := {"valid": false, "reason": "no_shelter", "severity": "unknown", "priority": "none", "issues": [], "security": {}, "storage": {}, "maintenance": {}, "provisions": {}, "evacuation": {}, "occupants": []}
+	if shelter.is_empty():
+		return result
+	if not players.has(identity) or layout == null or ended:
+		result.reason = "invalid_actor"
+		return result
+	var provisions: Dictionary = shelter_provision_status(horizon_minutes)
+	if not provisions.valid:
+		result.reason = "invalid_duration"
+		return result
+	result.valid = true
+	result.reason = "ready"
+	var id: String = str(shelter.get("building", ""))
+	var security: Dictionary = shelter_security(id)
+	var storage: Dictionary = shelter_storage_status(identity)
+	var evacuation: Dictionary = shelter_evacuation_status()
+	result.security = security
+	result.storage = storage
+	result.evacuation = evacuation
+	result.provisions = provisions
+	var issues: Array = result.issues
+	if security.alert == "infected":
+		issues.append({"code": "interior_threat", "severity": "emergency"})
+	if security.under_attack:
+		issues.append({"code": "entry_assault", "severity": "emergency"})
+	var ids: Array = players.keys()
+	ids.sort()
+	for who: String in ids:
+		var record: Dictionary = players[who]
+		if not _shelter_contains(record.position):
+			continue
+		if record.status == "downed":
+			issues.append({"code": "survivor_downed", "severity": "emergency", "identity": who})
+		elif record.status == "active" and record.connected and not record.session.permadead:
+			result.occupants.append(who)
+			if record.session.hunger <= 0.0 or record.session.thirst <= 0.0:
+				issues.append({"code": "survivor_depleted", "severity": "emergency", "identity": who})
+	if security.alert == "unknown":
+		issues.append({"code": "security_unconfirmed", "severity": "urgent"})
+	if security.entry_state == "critical":
+		issues.append({"code": "defense_critical", "severity": "urgent"})
+	if not shelter.get("legacy", false):
+		result.maintenance = barricade_maintenance_status(identity, id)
+		if security.entry_state == "open":
+			issues.append({"code": "entry_exposed", "severity": "urgent"})
+		elif security.condition in ["worn", "damaged"]:
+			issues.append({"code": "defense_worn", "severity": "warning"})
+	# The overall forecast also includes expedition members; identify their
+	# shortage separately so the base's own status is not misrepresented.
+	var local_shortfall := {"food": 0, "water": 0}
+	for who: String in result.occupants:
+		if provisions.survivors.has(who):
+			for kind: String in PROVISION_DRAIN:
+				local_shortfall[kind] += int(provisions.survivors[who][kind].shortfall)
+	if local_shortfall.water > 0:
+		issues.append({"code": "water_shortage", "severity": "urgent", "amount": local_shortfall.water})
+	if local_shortfall.food > 0:
+		issues.append({"code": "food_shortage", "severity": "urgent", "amount": local_shortfall.food})
+	if evacuation.remaining_count > 0:
+		issues.append({"code": "evacuation_cargo_shortfall", "severity": "warning", "amount": evacuation.remaining_count})
+	if evacuation.bed_required and evacuation.bed_carrier.is_empty():
+		issues.append({"code": "bed_recovery_unavailable", "severity": "warning"})
+	if storage.free == 0:
+		issues.append({"code": "depot_full", "severity": "warning"})
+	# Stable severity ordering retains the declared priority within each tier.
+	var ordered: Array = []
+	for severity: String in ["emergency", "urgent", "warning"]:
+		for issue: Dictionary in issues:
+			if issue.severity == severity:
+				ordered.append(issue)
+	result.issues = ordered
+	result.severity = "stable" if ordered.is_empty() else ordered[0].severity
+	result.priority = "none" if ordered.is_empty() else ordered[0].code
+	return result
+
 ## An evacuation snapshot assigns only currently accessible physical capacity.
 ## Reserve one backpack slot for the bed before distributing stored items.
 ## The assignment is advice, not an inventory reservation or a remote command.
