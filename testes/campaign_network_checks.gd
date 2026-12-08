@@ -91,6 +91,7 @@ func run() -> void:
 	await critical_strategy_reuse_checks()
 	await critical_rotation_checks()
 	await critical_adaptive_turn_checks()
+	await critical_estimate_cache_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1546,6 +1547,69 @@ func critical_adaptive_turn_checks() -> void:
 	print("CRITICAL_TURNS ", JSON.stringify({"short_rows": 64, "normal_rows": 128, "urgent_rows": 192, "modes": host.get_critical_scan_budget().turn_modes}))
 	host._teardown()
 	check(host.get_critical_scan_budget().turn_modes == {"short": 0, "normal": 0, "urgent": 0}, "teardown resets adaptive turn telemetry")
+	host.queue_free()
+	await process_frame
+
+func critical_estimate_cache_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_critical_cached_turn_rows"):
+		check(false, "cached critical estimate exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+	var after := before.duplicate(true)
+	after.infected[511].health = 5.0
+	host.peers[21] = "21"
+	host._snapshot_baseline[21] = before
+	host._host_frame_ms = 35.0
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit()
+	host._queue_snapshot(21, after)
+	var checkpoints := []
+	var visits := 0
+	var turns := 0
+	var bounded := true
+	while host._snapshot_critical_deferred.has(21) and turns < 64:
+		await process_frame
+		host._refresh_critical_budget()
+		host._critical_rows = host._critical_row_limit() - 64
+		host._drain_critical_scans()
+		var budget: Dictionary = host.get_critical_scan_budget()
+		visits += budget.rows - (budget.limit - 64)
+		turns += 1
+		bounded = bounded and budget.rows <= budget.limit
+		var job: Dictionary = host._snapshot_critical_jobs.get(21, {})
+		if job.has("turn_remaining"):
+			checkpoints.append([visits, int(job.turn_remaining)])
+	for checkpoint in checkpoints:
+		bounded = bounded and checkpoint[1] >= visits - checkpoint[0]
+	check(bounded and not checkpoints.is_empty(), "cached remaining estimates bound actual future visits across slices")
+	check(host.get_peer_snapshot_schedule(21).critical and visits == 1033, "cached planner preserves exact late damage classification")
+	var stats: Dictionary = host.get_critical_scan_budget()
+	check(stats.estimate_refreshes + stats.estimate_reuses == turns and stats.estimate_reuses > stats.estimate_refreshes, "large scan reuses estimates more often than recalculating")
+	var refreshes: int = stats.estimate_refreshes
+	var reuses: int = stats.estimate_reuses
+	host._critical_frame = -1
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit() - 64
+	host._queue_snapshot(21, before.duplicate(true))
+	check(host.get_critical_scan_budget().estimate_refreshes == refreshes + 1, "replacement obtains fresh estimate")
+	var old_job: Dictionary = host._snapshot_critical_jobs[21]
+	host._snapshot_baseline[21] = after.duplicate(true)
+	host._critical_frame = -1
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit() - 64
+	host._drain_critical_scans()
+	check(not is_same(old_job, host._snapshot_critical_jobs[21]) and host.get_critical_scan_budget().estimate_refreshes == refreshes + 2, "baseline change cannot reuse stale estimate")
+	finish_critical_fixture(host, 21)
+	check(not host.get_peer_snapshot_schedule(21).critical, "replacement and baseline change preserve classification semantics")
+	print("CRITICAL_ESTIMATE ", JSON.stringify({"turns": turns, "refreshes": refreshes, "reuses": reuses, "visits": visits}))
+	host._teardown()
+	check(host.get_critical_scan_budget().estimate_refreshes == 0 and host.get_critical_scan_budget().estimate_reuses == 0, "teardown resets estimate telemetry")
 	host.queue_free()
 	await process_frame
 

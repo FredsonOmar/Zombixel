@@ -185,6 +185,8 @@ var _critical_ticket := 0
 var _critical_last_turn := 0
 var _critical_turns := 0
 var _critical_turn_modes := {"short": 0, "normal": 0, "urgent": 0}
+var _critical_estimate_refreshes := 0
+var _critical_estimate_reuses := 0
 var _critical_frame := -1
 var _critical_rows := 0
 var _critical_usec := 0
@@ -724,15 +726,30 @@ func _critical_remaining_rows(job: Dictionary, cache: Dictionary) -> int:
 			rows += maxi(0, old.size() - int(entry.get("cursor", 0))) + 1
 	return rows
 
-func _critical_turn_plan(id: int, job: Dictionary, cache: Dictionary, now: int) -> String:
-	var rows := _critical_remaining_rows(job, cache)
+# A conservative bound shrinks by actual visits while the scan phase
+# remains unchanged. Recalculate at structural transitions and near the
+# short-turn threshold, where a tighter estimate can change the decision.
+func _critical_cached_turn_rows(job: Dictionary, cache: Dictionary) -> int:
+	var rows: int = job.get("turn_remaining", -1)
+	if rows < 0 or (rows > SNAPSHOT_CRITICAL_SLICE_ROWS and rows <= SNAPSHOT_CRITICAL_SLICE_ROWS * 2):
+		rows = _critical_remaining_rows(job, cache)
+		job.turn_remaining = rows
+		_critical_estimate_refreshes += 1
+	else:
+		_critical_estimate_reuses += 1
+	return rows
+
+func _critical_turn_plan(id: int, job: Dictionary, cache: Dictionary, now: int, estimated_rows: int = -1) -> String:
+	var rows := _critical_remaining_rows(job, cache) if estimated_rows < 0 else estimated_rows
 	if rows <= SNAPSHOT_CRITICAL_SLICE_ROWS:
 		return "short"
 	# Only advance work that can plausibly benefit from early priority:
 	# a pending ACK, cooldown, or already-due normal send cannot benefit.
 	var due := int(_snapshot_next_send.get(id, 0))
+	if due <= now or _snapshot_inflight.has(id) or now < int(_snapshot_critical_boost_at.get(id, 0)):
+		return "normal"
 	var earliest := int(_snapshot_bandwidth.get(id, {}).get("sent_at", now)) + maxi(SNAPSHOT_CAMPAIGN_MS, _snapshot_quality_interval(id))
-	if not _snapshot_inflight.has(id) and now >= int(_snapshot_critical_boost_at.get(id, 0)) and due > now and earliest < due and earliest <= now + SNAPSHOT_CRITICAL_URGENT_WINDOW_MS:
+	if earliest < due and earliest <= now + SNAPSHOT_CRITICAL_URGENT_WINDOW_MS:
 		return "urgent"
 	return "normal"
 
@@ -743,9 +760,13 @@ func _critical_turn_limit(mode: String) -> int:
 
 func _drain_critical_scans() -> void:
 	_refresh_critical_budget()
+	var row_limit := _critical_row_limit()
+	var usec_limit := SNAPSHOT_CRITICAL_USEC_SLOW if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS else SNAPSHOT_CRITICAL_USEC_NORMAL
+	if _snapshot_critical_deferred.is_empty() or _critical_rows >= row_limit or (_critical_slices > 0 and _critical_usec >= usec_limit):
+		return
 	var ids := _snapshot_critical_deferred.keys()
 	ids.sort_custom(func(a, b): return int(_snapshot_critical_deferred[a]) < int(_snapshot_critical_deferred[b]))
-	var usec_limit := SNAPSHOT_CRITICAL_USEC_SLOW if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS else SNAPSHOT_CRITICAL_USEC_NORMAL
+	var now := Time.get_ticks_msec()
 	# Rotate after the last served ticket, even across frames and repeated
 	# publication calls. Coalescing keeps its ticket; completed work leaves.
 	var cursor := 0
@@ -754,7 +775,7 @@ func _drain_critical_scans() -> void:
 			cursor = i
 			break
 	while not ids.is_empty():
-		if _critical_rows >= _critical_row_limit() or (_critical_slices > 0 and _critical_usec >= usec_limit):
+		if _critical_rows >= row_limit or (_critical_slices > 0 and _critical_usec >= usec_limit):
 			break
 		cursor %= ids.size()
 		var id: int = ids[cursor]
@@ -785,16 +806,19 @@ func _drain_critical_scans() -> void:
 		_critical_last_turn = int(_snapshot_critical_deferred[id])
 		_critical_turns += 1
 		var turn_slices := 0
-		var mode := _critical_turn_plan(id, job, cache, Time.get_ticks_msec())
+		var mode := "short" if job.done else _critical_turn_plan(id, job, cache, now, _critical_cached_turn_rows(job, cache))
 		_critical_turn_modes[mode] += 1
 		var turn_limit := _critical_turn_limit(mode)
-		while not job.done and turn_slices < turn_limit and _critical_rows < _critical_row_limit() and (_critical_slices == 0 or _critical_usec < usec_limit):
-			var allowance := mini(SNAPSHOT_CRITICAL_SLICE_ROWS, _critical_row_limit() - _critical_rows)
+		var rows_before := _critical_rows
+		while not job.done and turn_slices < turn_limit and _critical_rows < row_limit and (_critical_slices == 0 or _critical_usec < usec_limit):
+			var allowance := mini(SNAPSHOT_CRITICAL_SLICE_ROWS, row_limit - _critical_rows)
 			var started := Time.get_ticks_usec()
 			_critical_rows += _critical_step(job, cache, allowance)
 			_critical_usec += Time.get_ticks_usec() - started
 			_critical_slices += 1
 			turn_slices += 1
+		if job.has("turn_remaining"):
+			job.turn_remaining = maxi(0, int(job.turn_remaining) - (_critical_rows - rows_before))
 		if not job.done:
 			cursor += 1
 			continue
@@ -806,7 +830,7 @@ func _drain_critical_scans() -> void:
 
 func get_critical_scan_budget() -> Dictionary:
 	_refresh_critical_budget()
-	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size(), "turns": _critical_turns, "last_turn": _critical_last_turn, "turn_modes": _critical_turn_modes.duplicate()}
+	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size(), "turns": _critical_turns, "last_turn": _critical_last_turn, "turn_modes": _critical_turn_modes.duplicate(), "estimate_refreshes": _critical_estimate_refreshes, "estimate_reuses": _critical_estimate_reuses}
 
 func _critical_fields(before: Dictionary, after: Dictionary, fields: Array) -> bool:
 	for field in fields:
@@ -860,6 +884,7 @@ func _new_critical_job(before: Dictionary, after: Dictionary) -> Dictionary:
 	return {"before": before, "after": after, "collection": 0, "cursor": 0, "loaded": false, "indexing": false, "medium": [], "medium_phase": false, "sample_cursor": 0, "sample_near": 0, "sample_medium": 0, "near_first": false, "strategy_ready": false, "done": not after.get("position") is Vector3, "critical": false}
 
 func _critical_next_collection(job: Dictionary) -> void:
+	job.erase("turn_remaining")
 	job.collection += 1
 	job.cursor = 0
 	job.loaded = false
@@ -913,6 +938,7 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 			if collection != "infected" or current.size() < SNAPSHOT_CRITICAL_NEAR_FIRST_MIN:
 				job.strategy_ready = true
 			elif job.sample_cursor == 0 and _reuse_critical_strategy(job, current.size()):
+				job.erase("turn_remaining")
 				_snapshot_critical_stats["near_first_scans" if job.near_first else "direct_scans"] += 1
 			else:
 				var observer_sample: Vector3 = job.after.position
@@ -934,6 +960,7 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 					break
 				job.near_first = job.sample_near > 0 and job.sample_medium >= 2
 				job.strategy_ready = true
+				job.erase("turn_remaining")
 				_remember_critical_strategy(job, current.size())
 				_snapshot_critical_stats["near_first_scans" if job.near_first else "direct_scans"] += 1
 				if visits >= allowance:
@@ -959,6 +986,7 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 			entry.cursor = index_cursor
 			if index_cursor >= old.size():
 				entry.complete = true
+				job.erase("turn_remaining")
 				job.indexing = false
 				job.loaded = true
 				if indexed.is_empty():
@@ -1030,6 +1058,7 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
 			elif cursor >= current.size():
 				if not medium_phase and not medium.is_empty():
 					job.medium_phase = true
+					job.erase("turn_remaining")
 					job.cursor = 0
 				else:
 					if not loaded:
@@ -2931,6 +2960,8 @@ func _teardown() -> void:
 	_critical_last_turn = 0
 	_critical_turns = 0
 	_critical_turn_modes = {"short": 0, "normal": 0, "urgent": 0}
+	_critical_estimate_refreshes = 0
+	_critical_estimate_reuses = 0
 	_critical_frame = -1
 	_critical_rows = 0
 	_critical_usec = 0
