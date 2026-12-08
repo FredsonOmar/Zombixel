@@ -1,6 +1,7 @@
 """Regressão local Godot: códigos 0 aprovado, 1 falhou, 2 bloqueado."""
 import json
 import math
+from statistics import median
 import re
 import os
 from pathlib import Path, PurePosixPath
@@ -341,6 +342,59 @@ def comparar_eficiencia(base, atual):
             "tempo_parede": {**diferenca("parede"), "aceleracao": round(a["parede"] / b["parede"], 4)},
             "copia": diferenca("copia"), "suites": diferenca("suites"),
             "importacao": {**diferenca("importacao"), "quantidade_base": imports_a, "quantidade_atual": imports_b}}
+
+
+def comparar_benchmarks(base, atual):
+    """Compara series independentes de rodadas, sem inferencia estatistica."""
+    if any(not isinstance(grupo, list) or len(grupo) < 3 for grupo in (base, atual)):
+        raise ValueError("Benchmark exige pelo menos tres rodadas em cada serie")
+    ids = [r.get("execucao") if isinstance(r, dict) else None for r in base + atual]
+    if any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
+        raise ValueError("Identificadores de benchmark ausentes ou duplicados")
+
+    def politica(rel):
+        p = rel.get("paralelismo") or {}
+        modo, jobs, _ = modo_execucao(rel)
+        return {"modo": modo, "jobs": jobs, "solicitados": p.get("solicitados", jobs),
+                "adaptativo": bool(p.get("adaptativo")),
+                "config_recursos": p.get("config_recursos"),
+                "aprendizado_ram": "aprendizado_ram" in p,
+                "calibracao_ram": p.get("calibracao_ram")}
+
+    politicas = [politica(grupo[0]) for grupo in (base, atual)]
+    for grupo, assinatura in zip((base, atual), politicas):
+        if any(politica(r) != assinatura for r in grupo):
+            raise ValueError("Politicas de paralelismo diferentes dentro da serie")
+    # Cada amostra precisa satisfazer o contrato do comparador de duas rodadas.
+    # Uma ancora da serie oposta permite validar tambem uma serie sequencial.
+    comparacoes_base = [comparar_eficiencia(r, atual[0]) for r in base]
+    comparacoes_atual = [comparar_eficiencia(base[0], r) for r in atual]
+
+    def estatisticas(valores):
+        m = median(valores)
+        return {"amostras": len(valores), "valores_segundos": valores,
+                "mediana": round(m, 3), "minimo": min(valores), "maximo": max(valores),
+                "amplitude": round(max(valores) - min(valores), 3),
+                "mad": round(median(abs(v - m) for v in valores), 3)}
+
+    resultado = {"observacional": True, "commit": base[0]["git"]["commit"],
+                 "suites_comparadas": comparacoes_base[0]["suites_comparadas"],
+                 "execucoes_base": ids[:len(base)], "execucoes_atual": ids[len(base):],
+                 "politica_base": politicas[0], "politica_atual": politicas[1]}
+    for chave in ("tempo_parede", "copia", "importacao", "suites"):
+        a = [c[chave]["segundos_base"] for c in comparacoes_base]
+        b = [c[chave]["segundos_atual"] for c in comparacoes_atual]
+        ma, mb = median(a), median(b)
+        classe = ("atual_menor_sem_sobreposicao" if max(b) < min(a)
+                  else "atual_maior_sem_sobreposicao" if min(b) > max(a)
+                  else "intervalos_sobrepostos")
+        resultado[chave] = {"base": estatisticas(a), "atual": estatisticas(b),
+                            "delta_mediana_segundos": round(mb - ma, 3),
+                            "variacao_mediana_percentual": round(100 * (mb - ma) / ma, 2) if ma else None,
+                            "classificacao": classe}
+        if chave == "tempo_parede":
+            resultado[chave]["aceleracao_mediana"] = round(ma / mb, 4)
+    return resultado
 
 
 def git_leitura(raiz, *argumentos):
@@ -1467,6 +1521,10 @@ if __name__ == "__main__":
                          help="Compara resultados de dois commits com relatórios integrais e checkout limpo.")
     selecao.add_argument("--quality-report", type=Path, metavar="ATUAL",
                          help="Consolida um relatório final ou parcial sem executar testes.")
+    selecao.add_argument("--benchmark-base", nargs="+", type=Path, metavar="RELATORIO",
+                         help="Serie base de pelo menos tres relatorios finais para benchmark offline.")
+    parser.add_argument("--benchmark-current", nargs="+", type=Path, metavar="RELATORIO",
+                        help="Serie atual de pelo menos tres relatorios; exige --benchmark-base.")
     selecao.add_argument("--plan-priority", action="store_true", help="Mostra a ordem sugerida sem executar testes.")
     parser.add_argument("--prioritize-from", help="Revisão Git de referência para priorizar arquivos alterados.")
     parser.add_argument("--priority-history", type=Path, help="Relatório final anterior para priorizar falhas.")
@@ -1474,6 +1532,26 @@ if __name__ == "__main__":
     parser.add_argument("--slowdown-percent", type=float, default=20.0)
     parser.add_argument("--min-delta-seconds", type=float, default=1.0)
     argumentos = parser.parse_args()
+    if bool(argumentos.benchmark_base) != bool(argumentos.benchmark_current):
+        parser.error("--benchmark-base e --benchmark-current devem ser usados juntos")
+    if argumentos.benchmark_base and (argumentos.jobs != 1 or argumentos.adaptive_jobs or argumentos.ram_history
+                                     or argumentos.prioritize_from or argumentos.priority_history or argumentos.baseline
+                                     or any(getattr(argumentos, k) != parser.get_default(k) for k in (
+                                         "godot", "blender", "import_timeout", "diagnose_retries",
+                                         "ram_reserve_mib", "ram_per_job_mib", "disk_reserve_mib",
+                                         "slowdown_percent", "min_delta_seconds"))):
+        parser.error("Benchmark offline nao aceita opcoes de execucao, prioridade ou baseline")
+    if argumentos.benchmark_base:
+        try:
+            base = [json.loads(p.read_text(encoding="utf-8")) for p in argumentos.benchmark_base]
+            atual = [json.loads(p.read_text(encoding="utf-8")) for p in argumentos.benchmark_current]
+            dados = comparar_benchmarks(base, atual)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as erro:
+            parser.error(str(erro))
+        dados["relatorios_base"] = [str(p.resolve()) for p in argumentos.benchmark_base]
+        dados["relatorios_atual"] = [str(p.resolve()) for p in argumentos.benchmark_current]
+        print(json.dumps(dados, ensure_ascii=True, indent=2))
+        raise SystemExit(0)
     if argumentos.import_timeout <= 0:
         parser.error("--import-timeout deve ser positivo")
     if argumentos.ram_history and not argumentos.adaptive_jobs:

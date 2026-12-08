@@ -742,6 +742,61 @@ class TesteValidacao(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.comparar_eficiencia(base, {**base, "execucao": "outra"})
 
+    def test_benchmark_series_mediana_variacao_e_compatibilidade(self):
+        import copy
+        import json
+        import subprocess
+        import sys
+        import tempfile
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        suites = [{"nome": n, "tipo": "gameplay", "status": "aprovado", "verificacoes": 10,
+                   "segundos": 20, "script": "tests/"+n+".gd", "argumentos": [], "motor": "godot",
+                   "protocolo": "checks", "grafico": False, "timeout": False} for n in ("a", "b")]
+        def rel(nome, tempo, paralelo=False):
+            return {"versao": 1, "execucao": nome, "completo": True, "status": "aprovado", "codigo": 0,
+                    "escopo": "seletivo", "suites_descobertas": 2, "suites_total": 2,
+                    "suites": copy.deepcopy(suites), "problemas": [], "projeto": str(PASTA_ESTADO.resolve()),
+                    "godot": "Godot.exe", "motor_versao": "4.7.2.stable",
+                    "git": {"commit": "a"*40, "sujo": False, "sparse": False, "estavel": True},
+                    "segundos_rodada": tempo, "segundos_copia": 2, "copia": {"status": "aprovado"},
+                    "paralelismo": {"modo": "copia_por_suite", "jobs": 2, "solicitados": 2} if paralelo else
+                                    {"modo": "sequencial", "jobs": 1, "solicitados": 1},
+                    "importacao": {"status": "aprovado", "segundos": 15, "timeout": False,
+                                   **({"modo": "por_suite", "importacoes": 2} if paralelo else {})}}
+        base = [rel("b"+str(i), t) for i, t in enumerate((60, 62, 90))]
+        atual = [rel("a"+str(i), t, True) for i, t in enumerate((40, 42, 44))]
+        dados = runner.comparar_benchmarks(base, atual)
+        self.assertEqual(dados["tempo_parede"]["base"]["mediana"], 62)
+        self.assertEqual(dados["tempo_parede"]["base"]["mad"], 2)
+        self.assertEqual(dados["tempo_parede"]["atual"]["mediana"], 42)
+        self.assertEqual(dados["tempo_parede"]["aceleracao_mediana"], 1.4762)
+        self.assertEqual(dados["tempo_parede"]["classificacao"], "atual_menor_sem_sobreposicao")
+        sobreposicao = [rel("x"+str(i), t, True) for i, t in enumerate((40, 42, 80))]
+        self.assertEqual(runner.comparar_benchmarks(base, sobreposicao)["tempo_parede"]["classificacao"],
+                         "intervalos_sobrepostos")
+        for invalidos in (atual[:2], [atual[0]]*3, [*atual[:2], {**atual[2], "execucao": "b0"}],
+                          [*atual[:2], {**atual[2], "paralelismo": {"modo": "copia_por_suite", "jobs": 1}}],
+                          [*atual[:2], {**atual[2], "git": {**atual[2]["git"], "commit": "b"*40}}]):
+            with self.assertRaises(ValueError):
+                runner.comparar_benchmarks(base, invalidos)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as temp:
+            caminhos = []
+            for r in base+atual:
+                p = Path(temp)/ (r["execucao"]+".json")
+                p.write_text(json.dumps(r), encoding="utf-8")
+                caminhos.append(str(p))
+            cmd = [sys.executable, str(Path(__file__).with_name("run.py")),
+                   "--benchmark-base", *caminhos[:3], "--benchmark-current", *caminhos[3:]]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["tempo_parede"], dados["tempo_parede"])
+            for opcoes in (["--jobs", "2"], ["--diagnose-retries", "1"],
+                           ["--ram-reserve-mib", "2048"], ["--import-timeout", "0"]):
+                proc = subprocess.run(cmd + opcoes, capture_output=True, text=True, timeout=15)
+                self.assertEqual(proc.returncode, 2, (opcoes, proc.stdout, proc.stderr))
+
     def test_comparacao_revisoes_distingue_regressoes_e_cobertura(self):
         spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
         runner = importlib.util.module_from_spec(spec)

@@ -156,6 +156,16 @@ A seção `comparacoes.eficiencia` compara o tempo de parede total observado, in
 
 A aceleração corresponde ao tempo de parede da base dividido pelo atual; um valor maior que 1 indica redução de duração observada. O relatório separa a variação de tempo total das somas de duração de cópias, importações e primeiras tentativas, incluindo a quantidade de importações. Em paralelo, essas somas podem superar o tempo de parede e não representam tempo de CPU. Os modos e decisões registrados são mantidos como contexto. A comparação não modifica relatórios nem executa testes, não substitui o comparador estrito de desempenho por suíte e não atribui causalidade: carga externa, cache do sistema e diferenças de isolamento podem afetar o resultado. Repetir medições em condições semelhantes é necessário para avaliar ganhos sustentados.
 
+## Benchmark de séries de execuções
+
+```powershell
+python .regression/run.py --benchmark-base base1.json base2.json base3.json --benchmark-current atual1.json atual2.json atual3.json
+```
+
+O comparador offline exige pelo menos três relatórios finais distintos por série, todos aprovados e compatíveis com os critérios da comparação de eficiência. Identificadores repetidos, inclusive entre séries, são rejeitados. Dentro de cada série, modo, quantidade de jobs, política adaptativa, reservas e calibração histórica devem coincidir; a largura efetivamente escolhida em cada lote adaptativo pode variar. Pelo menos uma das séries precisa ser paralela.
+
+O JSON apresenta valores individuais, mediana, mínimo, máximo, amplitude e MAD (mediana dos desvios absolutos em relação à mediana) para tempo de parede, cópia, importação e execução de suítes. Também calcula a diferença e a variação percentual das medianas, além da razão entre medianas de tempo de parede. A classificação distingue intervalos observados separados de intervalos sobrepostos, sem teste de significância ou inferência causal. Nenhuma amostra é descartada automaticamente. O comando apenas analisa relatórios existentes, não inicia novas rodadas nem altera arquivos. Para obter amostras mais úteis, alterne manualmente as configurações em condições semelhantes e preserve todas as rodadas, inclusive as que falharem; falhas tornam a série incompatível com esta comparação de eficiência.
+
 ## Aprendizado de memória durante a rodada
 
 No modo `--adaptive-jobs`, mesmo sem `--ram-history`, o executor registra o maior pico válido do processo principal nas importações aprovadas já concluídas. O próximo lote usa o maior entre o piso configurado, o orçamento histórico individual (quando fornecido) e 150% desse pico observado, arredondado para cima em MiB. O piso observado nunca diminui dentro da rodada. Medições de launchers, timeouts, importações reprovadas e dados indisponíveis são ignorados; o pico de uma suíte de gameplay não é generalizado para outras suítes. Nenhum processo em andamento é interrompido por esse ajuste.
