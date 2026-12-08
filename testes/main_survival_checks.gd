@@ -116,6 +116,7 @@ func _check_fractional_health(passed: Array[String], failed: Array[String]) -> v
 	await _check_dynamic_finds(world, passed, failed)
 	await _check_infected_perception(world, passed, failed)
 	_check_environment(world, passed, failed)
+	_check_menu_transitions(world, passed, failed)
 	_check_action_transitions(world, passed, failed)
 	world.queue_free()
 	await process_frame
@@ -361,6 +362,57 @@ func _check_environment(world, passed: Array[String], failed: Array[String]) -> 
 	_check(saved and world.load_game(path) == OK and rig._minute == 60.0 and rig.moon.visible and not rig.sun.visible, "checkpoint immediately restores saved sky and light phase", passed, failed)
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
+
+func _check_menu_transitions(world, passed: Array[String], failed: Array[String]) -> void:
+	world.session.stash.scrap = 12
+	world.session.melee_durability = 50.0
+	world.session.handling_level = 0
+	world.session.resting = false
+	world.toggle_skills()
+	var before: Dictionary = world.session.to_dict()
+	world.toggle_rest()
+	world.repair("melee")
+	world.upgrade()
+	_check(world.session.to_dict() == before, "skills overlay blocks hidden shelter callbacks", passed, failed)
+	world.toggle_skills()
+	world.session.resting = false
+	world.start_outing()
+	world.mouse_aiming = true
+	world._update_hud()
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	world._unhandled_input(escape)
+	_check(world.paused and world.hud.pause_panel.visible and not world.aim_marker.visible, "pause immediately hides aim and presents pause menu", passed, failed)
+	var minute: float = world.session.minute
+	world._physics_process(1.0)
+	_check(world.session.minute == minute, "pause freezes simulation clock", passed, failed)
+	world._unhandled_input(escape)
+	_check(not world.paused and world.aim_marker.visible, "unpause immediately restores aim", passed, failed)
+	world.melee.mode = "struggle"
+	world.toggle_skills()
+	_check(not world.skills_open and world.melee.mode == "struggle", "skills cannot interrupt active struggle", passed, failed)
+	if world.skills_open:
+		world.toggle_skills()
+	world.melee.mode = "finish"
+	world.toggle_map()
+	_check(not world.map_open and world.melee.mode == "finish", "map cannot cancel committed contextual attack", passed, failed)
+	if world.map_open:
+		world.toggle_map()
+	world.melee.reset()
+	world.toggle_map()
+	world.toggle_skills()
+	_check(world.skills_open and not world.map_open and not world.map_panel.visible, "skills replaces map without overlapping overlays", passed, failed)
+	world._unhandled_input(escape)
+	_check(not world.skills_open and not world.paused and not world.map_open, "escape closes skills without opening pause", passed, failed)
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.interact_nearest()
+	world.finished = true
+	world._unhandled_input(escape)
+	_check(not world.paused, "ended expedition cannot open a conflicting pause overlay", passed, failed)
+	world.paused = false
+	world.finished = false
+	world._update_hud()
 
 func _check_action_transitions(world, passed: Array[String], failed: Array[String]) -> void:
 	var session = world.session

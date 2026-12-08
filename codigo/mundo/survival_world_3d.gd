@@ -523,8 +523,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif is_home():
 				start_outing()
 		elif event.keycode == KEY_ESCAPE:
-			paused = not paused
-			hud.refresh()
+			if not finished:
+				paused = not paused
+				_update_hud()
 		elif event.keycode == KEY_1:
 			consume("food")
 		elif event.keycode == KEY_2:
@@ -559,8 +560,8 @@ func player_action_locked() -> bool:
 func toggle_map() -> void:
 	if finished or simulation_paused() or is_home():
 		return
-	if melee.mode == "struggle":
-		_show_notice("Resolva a disputa: aperte [E] repetidamente.")
+	if not map_open and melee.mode != "idle":
+		_show_notice("Conclua a ação de combate antes de abrir o mapa.")
 		return
 	map_open = not map_open
 	_loot_prompt_remaining = 0.0
@@ -574,6 +575,9 @@ func toggle_map() -> void:
 
 func toggle_skills() -> void:
 	if finished or paused:
+		return
+	if not skills_open and melee.mode != "idle":
+		_show_notice("Conclua a ação de combate antes de abrir habilidades.")
 		return
 	skills_open = not skills_open
 	skills_panel.visible = skills_open
@@ -786,20 +790,20 @@ func consume(kind: String) -> void:
 	_update_hud()
 
 func toggle_rest() -> void:
-	if is_home() and not finished and not paused:
+	if is_home() and not finished and not simulation_paused():
 		session.resting = not session.resting
 		_show_notice("Descansando: saúde sobe aos poucos e o horário avança." if session.resting else "Descanso interrompido.")
 		_update_hud()
 
 func repair(kind: String) -> void:
-	if finished or paused:
+	if finished or simulation_paused() or map_open:
 		return
 	var cost := 1 if skill_active("workshop_special") else 2
 	_show_notice("Arma reparada. -%d sucata do depósito." % cost if session.repair_weapon(kind) else "Reparo exige abrigo, arma gasta e %d sucatas." % cost)
 	_update_hud()
 
 func upgrade() -> void:
-	if finished or paused:
+	if finished or simulation_paused() or map_open:
 		return
 	_show_notice("Manuseio melhorado permanentemente: recarga mais rápida." if session.upgrade_handling() else "Melhoria exige 4 sucatas no depósito; só pode ser comprada uma vez.")
 	_update_hud()
