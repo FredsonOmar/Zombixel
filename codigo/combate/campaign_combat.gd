@@ -437,8 +437,12 @@ func _clear_line(enemy: CharacterBody3D) -> bool:
 	ray.hit_from_inside = true
 	return world.get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
+func _live_target(candidate) -> bool:
+	# queue_free leaves a valid object and collider until the end of the frame.
+	return is_instance_valid(candidate) and candidate is CharacterBody3D and not candidate.is_queued_for_deletion() and candidate.is_inside_tree() and candidate.active
+
 func _can_target(candidate, max_distance: float = 1.45, facing: bool = true) -> bool:
-	if not is_instance_valid(candidate) or not candidate.active:
+	if not _live_target(candidate):
 		return false
 	var offset: Vector3 = candidate.global_position - world.player.global_position
 	if absf(offset.y) > 0.9 or offset.length() > max_distance:
@@ -596,7 +600,7 @@ func tick(delta: float) -> void:
 	if melee_cooldown <= 0.0:
 		heavy_recovery = false
 	counter_remaining = _timer_after(counter_remaining, delta)
-	if counter_remaining <= 0.0 or not is_instance_valid(counter_target) or not counter_target.active or not counter_target in world.enemies:
+	if counter_remaining <= 0.0 or not _live_target(counter_target) or not counter_target in world.enemies:
 		counter_remaining = 0.0
 		counter_target = null
 	# Preserve the rapid-motion floor for the portion of this tick spent dodging.
@@ -705,7 +709,7 @@ func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	target.stun_time = maxf(target.stun_time, action_remaining)
 
 func _execution_target_valid() -> bool:
-	return is_instance_valid(action_target) and action_target.active and action_target.infected_type != "special" and action_target in world.enemies and _can_target(action_target, 1.7, false)
+	return _live_target(action_target) and action_target.infected_type != "special" and action_target in world.enemies and _can_target(action_target, 1.7, false)
 
 func _end_execution() -> void:
 	if mode in ["finish", "stealth", "struggle"]:
@@ -787,7 +791,7 @@ func shoot() -> void:
 	query.hit_from_inside = true
 	var hit: Dictionary = world.get_world_3d().direct_space_state.intersect_ray(query)
 	_show_shot_trail(origin, hit.position if not hit.is_empty() else query.to)
-	if not hit.is_empty() and hit.collider is CharacterBody3D and hit.collider in world.enemies and hit.collider.active:
+	if not hit.is_empty() and hit.collider in world.enemies and _live_target(hit.collider):
 		var target: CharacterBody3D = hit.collider
 		contact_audio = _play_cue(contact_audio, "ShotContactAudio", SFX_SHOT_FLESH, hit.position, -12.0)
 		_show_impact(hit.position + hit.normal * 0.025, Color(1.0, 0.92, 0.65), 0.28, 0.14)
@@ -857,7 +861,7 @@ func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
 	if dodge_remaining <= 0.0:
 		return false
 	var window: float = world.session.counter_window_duration() if world.session.has_method("counter_window_duration") else (0.7 if world.session.has_skill("combat_counter") else 0.0)
-	if dodge_elapsed <= 0.14 + TIMER_EPSILON and window > 0.0 and is_instance_valid(enemy) and enemy.active and enemy in world.enemies:
+	if dodge_elapsed <= 0.14 + TIMER_EPSILON and window > 0.0 and _live_target(enemy) and enemy in world.enemies:
 		# Even if the first attacker disappears, this dodge cannot grant another window.
 		if counter_remaining <= 0.0 and not dodge_counter_granted:
 			dodge_counter_granted = true
@@ -983,10 +987,10 @@ func prompt() -> String:
 	if reload_remaining > 0.0:
 		return "Recarregando • %.1fs • vulnerável" % reload_remaining
 	if dodge_remaining > 0.0:
-		if counter_remaining > 0.0:
+		if counter_remaining > 0.0 and _live_target(counter_target) and counter_target in world.enemies:
 			return "Esquiva perfeita • prepare o contra-ataque"
 		return feedback_text if feedback_remaining > 0.0 else "Esquivando"
-	if counter_remaining > 0.0 and is_instance_valid(counter_target) and counter_target.active and counter_target in world.enemies:
+	if counter_remaining > 0.0 and _live_target(counter_target) and counter_target in world.enemies:
 		if not world.session.has_weapon("melee"):
 			return "Contra-ataque indisponível • sem arma corpo a corpo"
 		if not _available():

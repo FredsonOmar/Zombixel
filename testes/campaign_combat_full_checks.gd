@@ -311,6 +311,7 @@ func _run() -> void:
 	await impact_response_checks()
 	await recoil_and_recovery_checks()
 	await actor_checks()
+	await queued_target_checks()
 	await done()
 
 func weapon_identity_checks() -> void:
@@ -2603,3 +2604,78 @@ func swing_interrupt_checks() -> void:
 	game.combat.reset()
 	game.player.health = 100
 	game.player.stun_time = 0.0
+
+func queued_target_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.velocity = Vector3.ZERO
+	game.player.sprinting = false
+	game.player.controlled_locally = false
+	game.player.network_input = {}
+	game.combat.reset()
+	var retiring = enemy(Vector3(0.7, 0, 0), "runner")
+	var survivor = enemy(Vector3(1.2, 0, 0.2), "runner")
+	retiring.queue_free()
+	check(is_instance_valid(retiring) and retiring.active and retiring.is_queued_for_deletion(), "queued target remains active and valid until frame ends")
+	check(game.combat._target() == survivor, "queued enemy cannot mask a live melee target")
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(retiring.health == retiring.max_health and survivor.health == survivor.max_health - 25, "swing ignores queued target and hits eligible neighbor")
+	game.enemies.erase(retiring)
+	game.enemies.erase(survivor)
+	survivor.queue_free()
+	game.combat.reset()
+	game.session.stamina = 100.0
+	var victim = enemy(Vector3.RIGHT)
+	victim.knockdown_time = 3.5
+	game.combat.contextual()
+	victim.queue_free()
+	game.combat.tick(1.0)
+	check(game.combat.mode == "idle" and game.combat.action_target == null and victim.health == victim.max_health and game.session.weapon_durability("melee") == 96.0, "queued execution victim cancels without kill or extra wear")
+	game.enemies.erase(victim)
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills.combat_counter = true
+	var attacker = enemy(Vector3.RIGHT)
+	attacker.queue_free()
+	game.combat.dodge()
+	check(game.combat.receive_attack(attacker, 12) and game.combat.counter_target == null and sound_is("dodge_evade"), "queued attacker grants no perfect counter")
+	game.enemies.erase(attacker)
+	game.combat.reset()
+	game.session.stamina = 100.0
+	attacker = enemy(Vector3.RIGHT)
+	game.combat.dodge()
+	game.combat.receive_attack(attacker, 12)
+	attacker.queue_free()
+	check(not game.combat.prompt().contains("prepare o contra-ataque"), "queued counter owner no longer advertised before tick")
+	game.combat.tick(0.01)
+	check(game.combat.counter_remaining == 0.0 and game.combat.counter_target == null, "queued counter owner expires immediately on tick")
+	game.enemies.erase(attacker)
+	game.combat.reset()
+	game.session.stamina = 100.0
+	attacker = enemy(Vector3.RIGHT)
+	game.combat.dodge()
+	game.combat.receive_attack(attacker, 12)
+	game.combat.tick(0.31)
+	game.combat.attack_pressed()
+	attacker.queue_free()
+	game.combat.tick(0.2)
+	check(attacker.health == attacker.max_health and game.combat.feedback_text.contains("Errou"), "committed counter misses retiring attacker without retarget")
+	game.enemies.erase(attacker)
+	game.combat.reset()
+	game.combat.magazine = 4
+	await frames(2)
+	victim = enemy(Vector3(0.1, 0, 0), "runner")
+	await frames(2)
+	victim.queue_free()
+	game.combat.shoot()
+	check(victim.health == victim.max_health and game.combat.magazine == 3 and game.combat.feedback_text.contains("Obstáculo") and sound_is("shot_impact_surface", "ShotContactAudio"), "queued collider stops shot as obstacle without live hit")
+	game.enemies.erase(victim)
+	game.combat.reset()
+	await frames(2)
