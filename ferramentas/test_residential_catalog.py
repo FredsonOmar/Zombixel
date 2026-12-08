@@ -269,7 +269,7 @@ func _capture() -> void:
             state.viewer_models = {m['slug']: m for m in manifest['models']}
             page = preview.make_light_page(state)
             light.validate_light_page(page, manifest)
-            self.assertEqual(page.count('src="/viewer/residential-house"'), 1)
+            self.assertEqual(page.count('data-src="/viewer/residential-house"'), 1)
             self.assertEqual(page.count('data-source="' + residential['source'] + '"'), 1)
             self.assertIn('Casa residencial detalhada', page)
             self.assertIn('não reproduz a iluminação do jogo', page)

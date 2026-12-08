@@ -81,7 +81,7 @@ class LightCatalogTests(unittest.TestCase):
         self.assertEqual(page.count('<iframe class="interactive-viewer"'),len(expected))
         self.assertEqual(page.count('/viewer/'),len(expected))
         for slug in expected:
-            self.assertEqual(page.count('src="/viewer/'+slug+'"'),1)
+            self.assertEqual(page.count('data-src="/viewer/'+slug+'"'),1)
         self.assertIn('/asset/actors/survivor_atlas.png',page)
         self.assertIn('tab-texturas',page)
 
@@ -425,6 +425,82 @@ class LightCatalogTests(unittest.TestCase):
                 self.assertEqual(walk.locator('.clip-frame').inner_text(),'0 / 0')
                 self.assertEqual(walk.locator('.sprite').evaluate('(el)=>el.style.visibility'),'hidden')
                 self.assertEqual(errors,[])
+            finally:
+                browser.close()
+
+    def test_gallery_bounds_active_viewers_and_releases_on_filter_tab_and_modal(self):
+        try:
+            from playwright.sync_api import sync_playwright, Error, expect
+        except ImportError:
+            self.skipTest('Playwright not installed')
+        import threading
+        import light_asset_catalog as light
+        root,state,manifest=self.exported_fixture()
+        page_html=preview.make_light_page(state)
+        light.validate_light_page(page_html,manifest)
+        with self.assertRaises(ValueError):
+            light.validate_light_page(page_html.replace('data-src="/viewer/','src="/viewer/',1),manifest)
+        server=light.create_server(root,page_html,manifest)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join,3)
+        self.addCleanup(server.shutdown)
+        with sync_playwright() as api:
+            try:
+                browser=api.chromium.launch(channel='msedge',headless=True,args=['--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+            except Error:
+                try:
+                    browser=api.chromium.launch(headless=True,args=['--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+                except Error:
+                    self.skipTest('Chromium browser not installed')
+            try:
+                page=browser.new_page(viewport={'width':1600,'height':1050})
+                errors=[]
+                requests=[]
+                page.on('pageerror',lambda error:errors.append(str(error)))
+                page.on('request',lambda request:requests.append(request.url) if '/glb/' in request.url else None)
+                page.goto('http://127.0.0.1:'+str(server.server_address[1])+'/?session='+server.session_token)
+                active=page.locator('.interactive-viewer[src]')
+                all_frames=page.locator('.interactive-viewer[data-src]')
+                self.assertGreater(all_frames.count(),4)
+                expect(active).to_have_count(4,timeout=15000)
+                initial_urls=active.evaluate_all('(frames)=>frames.map(f=>f.getAttribute("src"))')
+                for url in initial_urls:
+                    frame=page.frame_locator('.interactive-viewer[src="'+url+'"]')
+                    expect(frame.locator('#status')).to_be_hidden(timeout=15000)
+                self.assertLessEqual(len(set(requests)),4)
+                last=all_frames.last
+                last_url=last.get_attribute('data-src')
+                self.assertNotIn(last_url,initial_urls)
+                page.set_viewport_size({'width':1600,'height':550})
+                last.locator('..').scroll_into_view_if_needed()
+                expect(last).to_have_attribute('src',last_url,timeout=15000)
+                self.assertLessEqual(active.count(),4)
+                self.assertTrue(set(initial_urls)-set(active.evaluate_all('(frames)=>frames.map(f=>f.getAttribute("src"))')))
+                search=page.get_by_label('Buscar assets')
+                search.fill('sedan')
+                expect(active).to_have_count(1,timeout=10000)
+                expect(active).to_have_attribute('src','/viewer/sedan')
+                page.get_by_role('button',name='Inspecionar sedan').click()
+                expect(active).to_have_count(0)
+                expect(page.locator('#model-inspector iframe')).to_have_count(1)
+                page.locator('#model-inspector').get_by_role('button',name='Fechar').click()
+                expect(active).to_have_count(1)
+                page.locator('#tab-personagens').click()
+                expect(active).to_have_count(0)
+                page.locator('#tab-modelos').click()
+                expect(active).to_have_count(1)
+                page.get_by_role('button',name='Comparar modelos 3D').click()
+                expect(active).to_have_count(0)
+                expect(page.locator('#model-comparison iframe')).to_have_count(2)
+                page.locator('#model-comparison').get_by_role('button',name='Fechar').click()
+                expect(active).to_have_count(1)
+                search.fill('no-such-model-zz')
+                expect(active).to_have_count(0)
+                self.assertEqual(errors,[])
+                print('Gallery fixture: %d models; initial live viewers %d; maximum %d' %
+                      (all_frames.count(),len(initial_urls),4))
             finally:
                 browser.close()
 

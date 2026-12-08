@@ -135,7 +135,10 @@ def validate_light_page(page,manifest):
         def handle_starttag(self,tag,attributes):
             attrs=dict(attributes)
             panel=next((v for _,v in reversed(self.stack) if v),None)
-            if tag=='iframe':self.frames.append(attrs.get('src'))
+            if tag=='iframe':
+                if attrs.get('src') or attrs.get('srcdoc') or 'hidden' not in attrs or not attrs.get('data-src'):
+                    raise ValueError('Preview iframe must be deferred')
+                self.frames.append(attrs['data-src'])
             if tag=='img':self.images.append((attrs,panel))
             if attrs.get('role')=='tab':self.tabs.append(attrs.get('aria-controls'))
             if attrs.get('role')=='tabpanel':self.panels.append(attrs.get('id'))

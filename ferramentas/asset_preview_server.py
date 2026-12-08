@@ -653,7 +653,8 @@ def _interactive_model_card(template: str, slug: str, label: str, model: dict[st
         return (f'<figure data-comparison="{html.escape(comparison)}" class="model-card interactive-model-card" data-search="{html.escape(label + ' ' + slug + ' ' + model.get('source', ''))}"><div class="model-stage">'
                 f'<iframe class="interactive-viewer" title="Prévia 3D: {html.escape(label)}" '
                 f'sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" '
-                f'src="/viewer/{html.escape(slug)}"></iframe></div>'
+                f'data-src="/viewer/{html.escape(slug)}" hidden></iframe>'
+                f'<div class="gallery-placeholder" aria-hidden="true">Pr\u00e9via sob demanda</div></div>'
                 f'<figcaption>{html.escape(label)}<button type="button" class="inspect-model" aria-label="Inspecionar {html.escape(label)}">Inspecionar 3D</button></figcaption></figure>')
     models_json = json.dumps({slug: model}, ensure_ascii=False, separators=(",", ":"))
     viewer_document, count = re.subn(
@@ -716,7 +717,7 @@ const compareStatus=document.getElementById('compare-status');
 const compareButtons=[...compare.querySelectorAll('[data-compare-view]')];
 const compareModels=new Map([...document.querySelectorAll('[data-comparison]')].map(card=>{
   const model=JSON.parse(card.dataset.comparison);
-  model.url=card.querySelector('iframe').getAttribute('src');
+  model.url=card.querySelector('iframe').dataset.src;
   return [model.slug,model];
 }));
 const sides=['a','b'].map(id=>({select:document.getElementById('compare-'+id),stage:document.getElementById('compare-stage-'+id),label:document.getElementById('compare-label-'+id),api:null,frame:null,base:0,error:false}));
@@ -759,6 +760,7 @@ function syncCamera(source){
   }finally{syncing=false;}
 }
 function loadCompareSide(side){
+  if(side.frame)disposeViewer(side.frame);
   side.api=null;side.base=0;side.error=false;
   const model=compareModels.get(side.select.value);
   const frame=document.createElement('iframe');
@@ -789,7 +791,7 @@ compareOpen.hidden=compareModels.size<2;
 compareOpen.addEventListener('click',()=>{
   const ids=[...compareModels.keys()];
   sides[0].select.value=ids[0];sides[1].select.value=ids[1];
-  compareSync.checked=true;compare.showModal();
+  releaseGallery();compareSync.checked=true;compare.showModal();
   compareMetrics();sides.forEach(loadCompareSide);
 });
 compareSync.addEventListener('change',()=>syncCamera(sides[0]));
@@ -799,8 +801,8 @@ for(const button of compareButtons)button.addEventListener('click',()=>{
 });
 document.getElementById('compare-close').addEventListener('click',()=>compare.close());
 compare.addEventListener('close',()=>{
-  for(const side of sides){side.api=null;side.frame=null;side.stage.replaceChildren();}
-  compareOpen.focus();
+  for(const side of sides){if(side.frame)disposeViewer(side.frame);side.api=null;side.frame=null;side.stage.replaceChildren();}
+  compareOpen.focus();scheduleGallery();
 });
 """
 
@@ -936,6 +938,82 @@ document.addEventListener('visibilitychange',()=>{
   scheduleAnimations();
 });
 scheduleAnimations();
+"""
+
+
+GALLERY_STYLE = """
+<style>
+.interactive-viewer[hidden],.gallery-placeholder[hidden]{display:none!important}
+.gallery-placeholder{padding:12px;text-align:center;color:#526057;font-size:.85rem;background:#f5f7f6;width:100%;height:100%;display:grid;place-items:center}
+</style>
+"""
+
+GALLERY_SCRIPT = r"""
+// Bound concurrent gallery contexts. Modal views have their own exclusive budget.
+const galleryLimit=4;
+const galleryCards=[...document.querySelectorAll('[data-comparison]')].map(card=>({
+  card,stage:card.querySelector('.model-stage'),frame:card.querySelector('iframe'),
+  placeholder:card.querySelector('.gallery-placeholder')
+}));
+let galleryRequest=0;
+function disposeViewer(frame){
+  try{
+    const api=frame.contentWindow.__modelViewerTest;
+    if(api?.renderer){
+      api.controls?.dispose();
+      api.renderer.dispose();
+      api.renderer.forceContextLoss();
+    }
+  }catch(error){/* An incomplete or detached frame needs no explicit cleanup. */}
+}
+function unloadGalleryItem(item){
+  if(!item.frame.hasAttribute('src'))return;
+  disposeViewer(item.frame);
+  item.frame.removeAttribute('src');
+  item.frame.hidden=true;item.placeholder.hidden=false;
+}
+function releaseGallery(){
+  if(galleryRequest){cancelAnimationFrame(galleryRequest);galleryRequest=0;}
+  galleryCards.forEach(unloadGalleryItem);
+}
+function refreshGallery(){
+  galleryRequest=0;
+  if(document.hidden||inspector.open||compare.open||document.getElementById('panel-modelos').hidden){
+    releaseGallery();return;
+  }
+  const candidates=[];
+  for(const item of galleryCards){
+    if(item.card.hidden)continue;
+    const r=item.stage.getBoundingClientRect();
+    const width=Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0));
+    const height=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));
+    if(width*height>0)candidates.push({item,area:width*height,distance:Math.abs((r.top+r.bottom)/2-innerHeight/2),active:item.frame.hasAttribute('src')});
+  }
+  candidates.sort((a,b)=>b.area-a.area||a.distance-b.distance||Number(b.active)-Number(a.active));
+  const chosen=new Set(candidates.slice(0,galleryLimit).map(entry=>entry.item));
+  for(const item of galleryCards)if(!chosen.has(item))unloadGalleryItem(item);
+  for(const item of chosen){
+    if(!item.frame.hasAttribute('src')){
+      item.frame.src=item.frame.dataset.src;
+      item.frame.hidden=false;item.placeholder.hidden=true;
+    }
+  }
+}
+function scheduleGallery(){
+  if(!galleryRequest)galleryRequest=requestAnimationFrame(refreshGallery);
+}
+if(galleryCards.length){
+  const galleryObserver=new MutationObserver(scheduleGallery);
+  galleryObserver.observe(document.getElementById('panel-modelos'),{attributes:true,subtree:true,attributeFilter:['hidden']});
+  const galleryResize=new ResizeObserver(scheduleGallery);
+  galleryResize.observe(document.body);
+  window.addEventListener('scroll',scheduleGallery,{passive:true,capture:true});
+  window.addEventListener('resize',scheduleGallery,{passive:true});
+  document.addEventListener('visibilitychange',()=>document.hidden?releaseGallery():scheduleGallery());
+  window.addEventListener('pagehide',releaseGallery);
+  window.addEventListener('pageshow',scheduleGallery);
+  scheduleGallery();
+}
 """
 
 
@@ -1113,6 +1191,7 @@ body{{--foreground:#eaf2ff;--muted-foreground:#aec2d9;--accent:#82c5ff;--border:
 </dialog>
 {COMPARISON_MARKUP}
 {ANIMATION_STYLE}
+{GALLERY_STYLE}
 </main><script>
 const clips={animation_json};let previous="";let busy=false;
 const search=document.getElementById('catalog-search');
@@ -1160,7 +1239,7 @@ const inspectorClose=inspector.querySelector('.inspector-close');
 let inspectorTrigger=null;
 document.querySelectorAll('.inspect-model').forEach(button=>button.addEventListener('click',()=>{{
   const preview=button.closest('.model-card').querySelector('iframe');
-  const url=new URL(preview.getAttribute('src'),location.href);
+  const url=new URL(preview.dataset.src,location.href);
   url.searchParams.set('inspect','1');
   const frame=document.createElement('iframe');
   frame.title=preview.title;
@@ -1169,18 +1248,22 @@ document.querySelectorAll('.inspect-model').forEach(button=>button.addEventListe
   frame.src=url.href;
   inspectorTrigger=button;
   document.getElementById('inspector-title').textContent=button.getAttribute('aria-label').replace('Inspecionar ','');
+  releaseGallery();
   inspectorStage.replaceChildren(frame);
   inspector.showModal();
 }}));
 inspectorClose.addEventListener('click',()=>inspector.close());
 inspector.addEventListener('close',()=>{{
+  inspectorStage.querySelectorAll('iframe').forEach(disposeViewer);
   inspectorStage.replaceChildren();
   if(inspectorTrigger)inspectorTrigger.focus();
   inspectorTrigger=null;
+  scheduleGallery();
 }});
 {COMPARISON_SCRIPT}
 const atlasWidth={frame_w},atlasHeight={frame_h},previewSlowdown={PREVIEW_SLOWDOWN};
 {ANIMATION_SCRIPT}
+{GALLERY_SCRIPT}
 window.addEventListener('message',event=>{{if(event.source!==parent||event.data?.type!=='asset-preview-theme')return;const vars=event.data.variables||{{}};for(const name of ['foreground','muted-foreground','accent','border','card'])document.documentElement.style.setProperty('--'+name,vars[name]||'')}});
 {polling_script}
 function reportHeight(){{parent.postMessage({{type:'asset-preview-height',height:document.documentElement.scrollHeight}},'*')}};window.addEventListener('load',reportHeight);new ResizeObserver(reportHeight).observe(document.body);
