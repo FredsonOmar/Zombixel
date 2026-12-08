@@ -111,7 +111,9 @@ func _start_swing(kind: String) -> void:
 	swing_kind = kind
 	swing_remaining = 0.38
 	swing_pending = true
-	melee_cooldown = 0.55
+	melee_cooldown = 0.85 if kind == "heavy" else 0.55
+	if kind == "heavy":
+		effort_remaining = maxf(effort_remaining, melee_cooldown)
 	world.player.attack_time = swing_remaining
 	world.player.attack_pending = true
 	_emit_action_noise(3.5)
@@ -152,6 +154,34 @@ func _down_at_least(target: CharacterBody3D, duration: float) -> void:
 	if target.knockdown_time < duration:
 		target.knock_down(duration)
 
+## A short swept displacement at contact, not an ongoing velocity or teleport.
+## Only ordinary infected yield; specials retain their existing interruption rules.
+func _recoil(target: CharacterBody3D, distance: float) -> void:
+	if not target.active:
+		return
+	var scale_value: float
+	match target.infected_type:
+		"walker": scale_value = 1.0
+		"runner": scale_value = 1.2
+		"crawler": scale_value = 0.7
+		_: return
+	var away: Vector3 = target.global_position - world.player.global_position
+	away.y = 0.0
+	if away.length_squared() < 0.0001:
+		return
+	var direction := away.normalized()
+	var motion := direction * distance * scale_value
+	# A sweep can include penetration recovery if bodies already overlap.
+	# Leave that to normal actor physics instead of launching or pushing sideways.
+	var preview := target.move_and_collide(motion, true, 0.001, true)
+	if preview != null:
+		var travel := preview.get_travel()
+		var forward := travel.dot(direction)
+		if forward <= 0.0 or forward > motion.length() + 0.001 or (travel - direction * forward).length() > 0.005:
+			return
+	# The actor's existing collision mask stops motion at walls and other bodies.
+	target.move_and_collide(motion, false, 0.001, true)
+
 func _wear(kind: String, amount: float, action: String = "other") -> void:
 	var scale_value: float = world.session.weapon_wear_scale(action) if world.session.has_method("weapon_wear_scale") else (0.8 if world.session.has_skill("workshop_1") else 1.0) * (0.5 if action == "normal" and world.session.has_skill("combat_wear") else 1.0)
 	var broke: bool = world.session.damage_weapon(kind, amount * scale_value)
@@ -184,7 +214,9 @@ func _impact() -> void:
 				match target.infected_type:
 					"runner": target.stun_time = maxf(target.stun_time, 0.42)
 					"crawler": target.stun_time = maxf(target.stun_time, 0.55)
-		if not target.active:
+		if target.active:
+			_recoil(target, 0.30 if swing_kind == "heavy" else 0.18 if swing_kind == "counter" else 0.10)
+		else:
 			world.damage_enemy(target, 0)
 	swing_target = null
 
@@ -371,6 +403,7 @@ func push() -> void:
 		_down_at_least(target, 3.5)
 	else:
 		_down_at_least(target, 0.7)
+	_recoil(target, 0.32)
 
 func interrupt() -> void:
 	if mode == "stealth" and is_instance_valid(action_target) and action_target.active and world.player.active:

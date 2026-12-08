@@ -304,6 +304,7 @@ func _run() -> void:
 	check(game.combat.mode == "idle" and not game.combat.swing_pending and game.combat.counter_remaining == 0 and game.combat.reload_remaining == 0, "reset clears interrupted actions without executing pending work")
 	await weapon_identity_checks()
 	await impact_response_checks()
+	await recoil_and_recovery_checks()
 	await actor_checks()
 	await done()
 
@@ -507,6 +508,200 @@ func impact_response_checks() -> void:
 	await frames(2)
 	game.combat.tick(0.2)
 	check(not game.combat.swing_pending and bystander.health == bystander.max_health, "freed counter target safely resolves as a miss")
+
+func recoil_and_recovery_checks() -> void:
+	# Earlier fixtures retain defeated actors for assertions; clear their bodies too.
+	for old in game.get_node("Actors").get_children():
+		if old != game.player: old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	var floor_body := box(Vector3(0, -0.5, 0), Vector3(20, 1, 20))
+	game.player.position = Vector3.ZERO
+	game.player.stun_time = 0
+	game.player.aim_at(Vector3.RIGHT)
+	game.session.skills = {}
+	game.session.stamina = 100
+	game.session.weapons.melee = {"id": "recoil-test", "durability": 100.0, "handling": 0}
+	game.combat.reset()
+	var victim = enemy(Vector3(1, 0, 0), "runner")
+	await frames(2)
+	var origin: Vector3 = victim.position
+	game.combat.attack_pressed()
+	game.combat.tick(0.1)
+	check(victim.position == origin and victim.health == victim.max_health, "normal windup cannot move a target before contact")
+	game.combat.tick(0.1)
+	var normal_distance: float = victim.position.x - origin.x
+	check(normal_distance > 0.05 and normal_distance < 0.2 and absf(victim.position.z) < 0.01 and absf(victim.position.y) < 0.02, "normal impact produces small horizontal recoil away from player")
+	var normal_cooldown: float = game.combat.melee_cooldown
+	var after: Vector3 = victim.position
+	game.combat.tick(1.0)
+	check(victim.position == after and victim.health == victim.max_health - 25, "recoil and damage occur once rather than every recovery tick")
+	victim.position = origin
+	victim.health = victim.max_health
+	victim.stun_time = 0
+	victim.balance_damage = 0
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {"combat_heavy": true}
+	await frames(2)
+	game.combat.attack_pressed()
+	game.combat.tick(0.5)
+	game.combat.attack_released()
+	game.combat.tick(0.1)
+	check(victim.position == origin and victim.health == victim.max_health, "heavy charge and release windup do not displace target")
+	game.paused = true
+	game.combat.tick(1.0)
+	check(victim.position == origin and game.combat.swing_pending, "pause freezes pending impact and recoil")
+	game.paused = false
+	game.combat.tick(0.1)
+	var heavy_distance: float = victim.position.x - origin.x
+	check(heavy_distance > normal_distance + 0.1 and heavy_distance < 0.5 and victim.health == victim.max_health - 55, "heavy impact displaces farther without changing damage")
+	check(game.combat.melee_cooldown > normal_cooldown + 0.2, "heavy recovery lasts longer than normal recovery")
+	game.combat.tick(0.4)
+	var stamina: float = game.session.stamina
+	game.combat.dodge()
+	game.combat.push()
+	game.combat.attack_pressed()
+	check(game.combat.mode == "idle" and game.combat.dodge_remaining == 0.0 and game.session.stamina == stamina and game.combat.provisions_blocked(), "heavy recovery prevents immediate dodge push attack and vigor regeneration")
+	game.combat.tick(0.4)
+	game.combat.dodge()
+	check(game.combat.dodge_remaining > 0.0 and game.session.stamina < stamina, "completed heavy recovery allows a new paid action")
+	victim.queue_free()
+	game.enemies.clear()
+	await frames(2)
+
+	var distances: Dictionary = {}
+	for kind: String in ["walker", "crawler"]:
+		game.combat.reset()
+		game.session.stamina = 100
+		var diagonal := Vector3(0.8, 0, 0.6)
+		victim = enemy(diagonal, kind)
+		# Both stock enemies die to a heavy hit; test surviving displacement.
+		victim.max_health = 100
+		victim.health = 100
+		game.player.aim_at(diagonal)
+		await frames(2)
+		game.combat.attack_pressed()
+		game.combat.tick(0.5)
+		game.combat.attack_released()
+		game.combat.tick(0.2)
+		var displacement: Vector3 = victim.position - diagonal
+		distances[kind] = displacement.dot(diagonal)
+		check(distances[kind] > 0.1 and (displacement - diagonal * distances[kind]).length() < 0.02 and victim.health == 45, "heavy recoil follows actual horizontal contact direction for " + kind)
+		victim.queue_free()
+		game.enemies.clear()
+		await frames(2)
+	check(heavy_distance > distances.walker and distances.walker > distances.crawler, "runner yields more than walker and low crawler yields least")
+
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {"combat_counter": true}
+	game.player.aim_at(Vector3.RIGHT)
+	victim = enemy(Vector3(1, 0, 0), "runner")
+	await frames(2)
+	game.combat.dodge()
+	game.combat.receive_attack(victim, 12)
+	game.combat.tick(0.3)
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	var counter_distance: float = victim.position.x - 1.0
+	check(counter_distance > normal_distance and counter_distance < heavy_distance and victim.health == victim.max_health - 25, "counter recoil sits between normal and heavy without changing damage")
+	victim.queue_free()
+	game.enemies.clear()
+	await frames(2)
+
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {"combat_heavy": true}
+	victim = enemy(Vector3(1, 0, 0), "runner")
+	var wall := box(Vector3(1.42, 0.5, 0), Vector3(0.12, 1, 2))
+	await frames(2)
+	game.combat.attack_pressed()
+	game.combat.tick(0.5)
+	game.combat.attack_released()
+	game.combat.tick(0.2)
+	check(victim.position.x > 1.03 and victim.position.x < 1.14 and absf(victim.position.y) < 0.02 and victim.health == victim.max_health - 55, "heavy recoil stops at a real wall behind target without losing damage")
+	wall.queue_free()
+	victim.queue_free()
+	game.enemies.clear()
+	await frames(2)
+
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {}
+	victim = enemy(Vector3(1, 0, 0))
+	var neighbor = enemy(Vector3(1.6, 0, 0))
+	await frames(2)
+	var neighbor_origin: Vector3 = neighbor.position
+	game.combat.push()
+	check(victim.position.x > 1.03 and victim.position.x < 1.14 and neighbor.position == neighbor_origin and neighbor.health == neighbor.max_health, "push recoil stops against another infected without moving or damaging it")
+	check(victim.health == victim.max_health and victim.knockdown_time > 0.0, "push retains non-damaging knockdown")
+	# An existing overlap must not convert horizontal recoil into a vertical launch.
+	game.combat.reset()
+	game.session.stamina = 100
+	victim.position = Vector3(1, 0, 0)
+	neighbor.position = victim.position
+	await frames(2)
+	game.combat.push()
+	var bounded := true
+	for body in [victim, neighbor]:
+		bounded = bounded and absf(body.position.y) < 0.02 and absf(body.position.z) < 0.02 and body.position.x >= 1.0 and body.position.x <= 1.321
+	check(bounded, "overlapping bodies cannot turn recoil into a launch or excessive displacement")
+	victim.queue_free()
+	neighbor.queue_free()
+	game.enemies.clear()
+	await frames(2)
+
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {"combat_heavy": true}
+	victim = enemy(Vector3(1, 0, 0), "special")
+	await frames(2)
+	origin = victim.position
+	game.combat.attack_pressed()
+	game.combat.tick(0.5)
+	game.combat.attack_released()
+	victim.attack_pending = true
+	victim.attack_time = 0.2
+	game.combat.tick(0.2)
+	check(victim.position == origin and victim.attack_pending and victim.health == victim.max_health - 55, "special resists displacement and late lunge is not cancelled")
+	victim.queue_free()
+	game.enemies.clear()
+	await frames(2)
+
+	game.combat.reset()
+	game.session.stamina = 100
+	victim = enemy(Vector3(1, 0, 0), "crawler")
+	await frames(2)
+	origin = victim.position
+	game.combat.attack_pressed()
+	game.combat.tick(0.5)
+	game.combat.attack_released()
+	game.combat.tick(0.2)
+	check(not victim.active and victim.position == origin, "lethal impact does not move a dead actor")
+	victim.queue_free()
+	game.enemies.clear()
+	await frames(2)
+
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {}
+	victim = enemy(Vector3(1, 0, 0), "runner")
+	await frames(2)
+	origin = victim.position
+	game.combat.attack_pressed()
+	game.authoritative = false
+	game.combat.tick(1.0)
+	game.combat.push()
+	check(victim.position == origin and victim.health == victim.max_health and game.combat.swing_pending, "replica cannot apply pending impact or push recoil")
+	game.authoritative = true
+	game.combat.reset()
+	game.combat.tick(1.0)
+	check(victim.position == origin and victim.health == victim.max_health and not game.combat.swing_pending, "reset discards pending impact and recoil")
+	victim.queue_free()
+	game.enemies.clear()
+	floor_body.queue_free()
+	await frames(2)
 
 func box(at: Vector3, size_value: Vector3) -> StaticBody3D:
 	var body := StaticBody3D.new()
