@@ -475,6 +475,103 @@ def validate_glb(payload: bytes) -> int:
     return count
 
 
+def glb_statistics(payload: bytes) -> dict:
+    """Describe the default glTF scene, with conservative static world bounds.
+
+    Call after validate_glb. Counts include each referenced mesh instance;
+    materials/textures count definitions in the file, not GPU draw calls.
+    """
+    from itertools import product
+    length = struct.unpack_from("<I", payload, 12)[0]
+    doc = json.loads(payload[20:20 + length])
+    cursor = 20 + length
+    while cursor < len(payload):
+        chunk_size, kind = struct.unpack_from("<II", payload, cursor)
+        if kind == 0x004e4942:
+            binary = memoryview(payload)[cursor+8:cursor+8+chunk_size]
+            break
+        cursor += 8 + chunk_size
+    else:
+        raise ValueError("GLB binary chunk missing")
+    accessors, views = doc["accessors"], doc["bufferViews"]
+    meshes, nodes = doc["meshes"], doc["nodes"]
+    # Matrices are column-major, matching glTF.
+    identity = (1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1)
+    def multiply(a, b):
+        return tuple(sum(a[k*4+r]*b[c*4+k] for k in range(4)) for c in range(4) for r in range(4))
+    def transform(node):
+        if "matrix" in node:
+            return node["matrix"]
+        x,y,z,w = node.get("rotation", (0,0,0,1))
+        sx,sy,sz = node.get("scale", (1,1,1))
+        tx,ty,tz = node.get("translation", (0,0,0))
+        return ((1-2*y*y-2*z*z)*sx, (2*x*y+2*z*w)*sx, (2*x*z-2*y*w)*sx, 0,
+                (2*x*y-2*z*w)*sy, (1-2*x*x-2*z*z)*sy, (2*y*z+2*x*w)*sy, 0,
+                (2*x*z+2*y*w)*sz, (2*y*z-2*x*w)*sz, (1-2*x*x-2*y*y)*sz, 0,
+                tx,ty,tz,1)
+    bounds_cache = {}
+    def local_bounds(index):
+        if index in bounds_cache:
+            return bounds_cache[index]
+        a = accessors[index]
+        if a["type"] != "VEC3" or a["componentType"] != 5126 or "sparse" in a:
+            return None
+        if "min" in a and "max" in a:
+            result = (a["min"], a["max"])
+        else:
+            view = views[a["bufferView"]]
+            start = view.get("byteOffset",0)+a.get("byteOffset",0)
+            stride = view.get("byteStride",12)
+            low, high = [float("inf")]*3, [-float("inf")]*3
+            for i in range(a["count"]):
+                for axis, value in enumerate(struct.unpack_from("<3f",binary,start+i*stride)):
+                    low[axis] = min(low[axis],value)
+                    high[axis] = max(high[axis],value)
+            result = (low,high)
+        bounds_cache[index] = result
+        return result
+    low, high = [float("inf")]*3, [-float("inf")]*3
+    counts = {"mesh_instances":0,"primitives":0,"vertices":0,"triangles":0,
+              "materials":len(doc.get("materials",[])),"textures":len(doc.get("textures",[])),
+              "bytes":len(payload)}
+    complete_bounds = True
+    def visit(index, parent, ancestors):
+        nonlocal complete_bounds
+        if index in ancestors:
+            raise ValueError("GLB scene contains a cycle")
+        node = nodes[index]
+        matrix = multiply(parent,transform(node))
+        if "mesh" in node:
+            counts["mesh_instances"] += 1
+            if "skin" in node or "EXT_mesh_gpu_instancing" in node.get("extensions",{}):
+                complete_bounds = False
+            for primitive in meshes[node["mesh"]]["primitives"]:
+                counts["primitives"] += 1
+                pos = primitive["attributes"]["POSITION"]
+                vertices = accessors[pos]["count"]
+                counts["vertices"] += vertices
+                elements = accessors[primitive["indices"]]["count"] if "indices" in primitive else vertices
+                mode = primitive.get("mode",4)
+                counts["triangles"] += elements//3 if mode==4 else max(0,elements-2) if mode in (5,6) else 0
+                box = local_bounds(pos)
+                if box is None or primitive.get("targets"):
+                    complete_bounds = False
+                    continue
+                for corner in product(*zip(*box)):
+                    for axis in range(3):
+                        value = sum(matrix[k*4+axis]*corner[k] for k in range(3))+matrix[12+axis]
+                        low[axis] = min(low[axis],value)
+                        high[axis] = max(high[axis],value)
+        for child in node.get("children",[]):
+            visit(child,matrix,ancestors|{index})
+    for index in doc["scenes"][doc.get("scene",0)].get("nodes",[]):
+        visit(index,identity,set())
+    import math
+    counts["bounds_m"] = ([max(0,hi-lo) for lo,hi in zip(low,high)]
+                           if complete_bounds and all(math.isfinite(v) for v in low+high) else None)
+    return counts
+
+
 def _interactive_model_card(template: str, slug: str, label: str, model: dict[str, str]) -> str:
     if not template:
         return (f'<figure class="model-card interactive-model-card" data-search="{html.escape(label + ' ' + slug + ' ' + model.get('source', ''))}"><div class="model-stage">'

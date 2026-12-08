@@ -75,7 +75,7 @@ def inspect_exports(root, export_root, inventory):
         meshes=preview.validate_glb(data)
         if meshes!=entry['meshes'] or hashlib.sha256(data).hexdigest()!=entry['sha256']:
             raise ValueError('Export divergente: '+entry['slug'])
-        models.append({**{k:v for k,v in entry.items() if k!='gzip'},'path':path.relative_to(root).as_posix(),'url':'/glb/'+entry['slug']+'.glb'})
+        models.append({**{k:v for k,v in entry.items() if k!='gzip'},'path':path.relative_to(root).as_posix(),'url':'/glb/'+entry['slug']+'.glb','statistics':preview.glb_statistics(data)})
     categories=preview.classify_images(root)
     images=[]
     for item in categories:
@@ -197,6 +197,27 @@ def prepare_catalog(root=ROOT):
         return {'rebuilt':True,'engine_rebuilt':engine_rebuilt,'path':str(page_path),'manifest':legacy.read_cached_state(state_path)}
 
 
+def statistics_panel(model):
+    """Only escaped metadata; no additional asset fetch or renderer."""
+    stats=model.get("statistics",{})
+    def number(key):
+        value=stats.get(key)
+        return format(value,",").replace(",",".") if isinstance(value,int) else "\u2014"
+    bounds=stats.get("bounds_m")
+    dimensions=(" \u00d7 ".join(f"{v:.3f}".replace(".",",") for v in bounds)+" m"
+                if bounds is not None else "Indispon\u00edvel")
+    rows=[("Dimens\u00f5es X \u00d7 Y \u00d7 Z",dimensions),
+          ("Malhas (inst\u00e2ncias)",number("mesh_instances")),
+          ("Primitivas",number("primitives")),("V\u00e9rtices por primitiva",number("vertices")),
+          ("Tri\u00e2ngulos",number("triangles")),("Materiais no GLB",number("materials")),
+          ("Texturas no GLB",number("textures")),("Arquivo GLB",number("bytes")+" bytes"),
+          ("ID",model["slug"]),("Origem",model.get("source") or "\u2014")]
+    details="".join(f'<dt>{html.escape(label)}</dt><dd>{html.escape(value)}</dd>' for label,value in rows)
+    return ('<aside class="technical-panel" aria-label="Dados t\u00e9cnicos"><h2>Dados t\u00e9cnicos</h2>'
+            '<dl>'+details+'</dl><p>Caixa envolvente est\u00e1tica conservadora; '
+            'pode superestimar malhas rotacionadas. Contagens da cena GLB, n\u00e3o do runtime Godot.</p></aside>')
+
+
 def inspection_template(template):
     """Expose existing viewer camera controls only in the expanded view."""
     original='<div class="views"><button data-view="reset">Reiniciar</button></div>'
@@ -214,7 +235,16 @@ def inspection_template(template):
            '.views button{padding:7px 10px;color:#26362e;background:#fff;border:1px solid #89968e;'
            'border-radius:4px;font:inherit;cursor:pointer}'
            '.views button[aria-pressed="true"]{background:#315b49;color:#fff}'
-           '.views button:focus-visible{outline:2px solid #315b49;outline-offset:2px}</style>')
+           '.views button:focus-visible{outline:2px solid #315b49;outline-offset:2px}'
+           '.viewer{right:240px}.technical-panel{position:absolute;right:0;top:0;bottom:0;width:240px;overflow:auto;'
+           'padding:14px;border-left:1px solid #c2c8c4;background:#f5f7f6;color:#26362e}'
+           '.technical-panel h2{font-size:1rem;margin:0 0 10px}.technical-panel dl{margin:0}'
+           '.technical-panel dt{font-size:.8rem;color:#526057;margin-top:9px}'
+           '.technical-panel dd{margin:2px 0 0;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}'
+           '.technical-panel p{font-size:.76rem;line-height:1.4;color:#526057}'
+           '@media(max-width:600px){.viewer{right:0;bottom:42%}.technical-panel{top:58%;width:100%;'
+           'border-left:0;border-top:1px solid #c2c8c4}.technical-panel dl{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}'
+           '.technical-panel dt{margin:0}.technical-panel dd{margin:0}}</style>')
     return template.replace(original,controls).replace('</style><main>','</style>'+style+'<main>',1)
 
 
@@ -266,7 +296,7 @@ def create_server(root,page,manifest):
             if path.startswith('/viewer/') and path.removeprefix('/viewer/') in models:
                 slug=path.removeprefix('/viewer/')
                 data=json.dumps({slug:models[slug]},ensure_ascii=False).replace('<','\\u003c')
-                document=expanded_template if parse_qs(url.query).get('inspect')==['1'] else template
+                document=expanded_template.replace('</main>',statistics_panel(models[slug])+'</main>',1) if parse_qs(url.query).get('inspect')==['1'] else template
                 self.send(document.replace('__MODEL_JSON__',data).encode(),'text/html; charset=utf-8');return
             if path in routes:
                 file=routes[path]

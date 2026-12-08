@@ -186,6 +186,14 @@ class LightCatalogTests(unittest.TestCase):
                 self.assertTrue(expanded.evaluate('window.__modelViewerState.loaded'))
                 self.assertEqual(expanded.evaluate('window.__modelViewerState.meshes'),1)
                 self.assertEqual(expanded.evaluate('window.__modelViewerState.slug'),'sedan')
+                technical=frame.locator('.technical-panel')
+                self.assertTrue(technical.is_visible())
+                self.assertEqual(technical.locator('dd').all_text_contents()[:7],
+                                 ['1,000 \u00d7 1,000 \u00d7 0,000 m','1','1','3','1','0','0'])
+                self.assertEqual(technical.locator('dd').all_text_contents()[7],
+                                 str(manifest['models'][0]['statistics']['bytes'])+' bytes')
+                self.assertEqual(technical.locator('dd').all_text_contents()[8],'sedan')
+                self.assertTrue(frame.locator('#viewer canvas').is_visible())
                 camera=lambda:expanded.evaluate('window.__modelViewerTest.camera.position.toArray()')
                 start=camera()
                 frame.get_by_role('button',name='Frontal').click()
