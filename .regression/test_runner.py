@@ -82,6 +82,86 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_calibracao_historica_preserva_piso_e_rejeita_launcher(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        raiz = PASTA_ESTADO.resolve()
+        godot = str(raiz / "Godot.exe")
+        suites = [{"nome": n, "script": "tests/"+n+".gd", "motor": "godot",
+                   "argumentos": [], "protocolo": "checks", "grafico": False, "tipo": "gameplay"} for n in ("a", "b", "c")]
+        def t(mib, escopo="processo_principal"):
+            return {"status": "disponivel", "escopo": escopo, "pico_ram_bytes": mib*1024*1024}
+        base = {"versao": 1, "completo": True, "status": "aprovado", "codigo": 0,
+                "projeto": str(raiz), "godot": godot, "motor_versao": "4.7.2.stable",
+                "importacao": {"status": "aprovado", "telemetria": t(1800)}, "execucao": "base",
+                "suites": [{**suites[0], "status": "aprovado", "verificacoes": 1, "telemetria": t(2400)},
+                           {**suites[1], "status": "aprovado", "verificacoes": 1, "telemetria": t(9000, "launcher_console")},
+                           {**suites[2], "status": "aprovado", "verificacoes": 1, "telemetria": t(400)}]}
+        plano = runner.calibrar_ram(raiz, godot, "4.7.2.stable", suites, [base], 1536)
+        self.assertEqual(plano["importacao_mib"], 2700)
+        self.assertEqual([p["ram_mib"] for p in plano["suites"]], [3600, 2700, 2700])
+        self.assertEqual([p["amostras"] for p in plano["suites"]], [1, 0, 1])
+        self.assertTrue(plano["suites"][0]["pesada"])
+        sem = runner.calibrar_ram(raiz, godot, "4.8", suites, [base], 1536)
+        self.assertEqual([p["ram_mib"] for p in sem["suites"]], [1536]*3)
+        self.assertEqual(sem["relatorios_aceitos"], 0)
+        repetido = runner.calibrar_ram(raiz, godot, "4.7.2.stable", suites, [base, base], 1536)
+        self.assertEqual(repetido["suites"][0]["amostras"], 1)
+        with self.assertRaises(ValueError):
+            runner.calibrar_ram(raiz, godot, "4.7.2.stable", suites, [{**base, "completo": False}], 1536)
+
+    def test_calibracao_lote_respeita_custo_individual_e_ordem(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        mib = 1024*1024
+        amostra = {"ram_livre": 6144*mib, "cpu_logicas": 16, "cpu_ocupacao": 0.1,
+                   "disco_livre": 16384*mib}
+        config = {"ram_reserva_mib": 1024, "ram_por_job_mib": 1536, "disco_reserva_mib": 1024}
+        d = runner.decidir_jobs(amostra, 3, 1024*mib, config, custos_ram_mib=[3600, 1536, 1536])
+        self.assertEqual(d["jobs"], 1)
+        self.assertEqual(d["ram_lote_mib"], 3600)
+        self.assertEqual(runner.decidir_jobs(amostra, 3, 1024*mib, config, custos_ram_mib=[6000, 1536, 1536])["jobs"], 0)
+        self.assertEqual(runner.decidir_jobs(amostra, 3, 1024*mib, config, custos_ram_mib=[100, 100, 100])["jobs"], 3)
+
+    def test_calibracao_integrada_ajusta_lotes_e_preserva_escopo(self):
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            (root / "tests").mkdir()
+            for nome in ("a_checks", "b_checks", "c_checks"):
+                (root / "tests" / (nome + ".gd")).write_text("extends SceneTree", encoding="utf-8")
+            godot = str(root / "Godot.exe")
+            suites = runner.descobrir_testes(root)
+            historico = {"versao": 1, "completo": True, "status": "aprovado", "codigo": 0,
+                         "projeto": str(root), "godot": godot, "motor_versao": "4.7.2.stable",
+                         "execucao": "fixture", "suites": [{**suites[0], "status": "aprovado",
+                         "verificacoes": 1, "telemetria": {"status": "disponivel",
+                         "escopo": "processo_principal", "pico_ram_bytes": 3000*1024*1024}}]}
+            amostra = {"ram_livre": 6144*1024*1024, "cpu_logicas": 16,
+                       "cpu_ocupacao": 0.1, "disco_livre": 16384*1024*1024}
+            def execute(command, cwd, limit, log):
+                return {"codigo": 0, "texto": "4.7.2.stable", "timeout": False, "segundos": 0.01}
+            def worker(raiz, estado, resultados, suite, godot, limite, repeticoes):
+                return {**suite, "status": "aprovado", "verificacoes": 1,
+                        "copia": {"status": "aprovado", "segundos": 0.1},
+                        "importacao": {"status": "aprovado", "segundos": 0.2}}, None
+            with patch.object(runner, "executar_processo", side_effect=execute), \
+                 patch.object(runner, "medir_recursos", return_value=amostra), \
+                 patch.object(runner, "executar_suite_paralela", side_effect=worker):
+                code, report = runner.executar_regressao(root, godot, jobs=3, adaptativo=True, historicos_ram=[historico])
+            self.assertEqual(code, 0)
+            self.assertEqual(report["escopo"], "integral")
+            self.assertEqual([l["jobs"] for l in report["paralelismo"]["lotes"]], [1, 2])
+            self.assertEqual(report["paralelismo"]["lotes"][0]["ram_lote_mib"], 4500)
+            self.assertEqual(report["verificacoes"], 3)
+            self.assertEqual(report["paralelismo"]["calibracao_ram"]["relatorios_aceitos"], 1)
+
     def test_telemetria_processo_real_e_ausencia_explicita(self):
         import tempfile
         import sys

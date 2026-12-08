@@ -615,16 +615,109 @@ def medir_recursos(estado):
     return amostra
 
 
-def decidir_jobs(amostra, maximo, bytes_copia, config):
+def calibrar_ram(raiz, godot, versao, suites, relatorios, piso_mib):
+    """Eleva o piso a partir de picos observados, sem inferir capacidade garantida."""
+    margem = 1.5
+    campos = ("script", "motor", "argumentos", "protocolo", "grafico", "tipo")
+    picos = {s["nome"]: [] for s in suites}
+    imports = []
+    aceitos = 0
+    vistos = set()
+    motivos = {}
+    def ignorar(motivo):
+        motivos[motivo] = motivos.get(motivo, 0) + 1
+    def pico(item):
+        t = item.get("telemetria") or {}
+        valor = t.get("pico_ram_bytes")
+        if (t.get("escopo") == "processo_principal" and t.get("status") in ("disponivel", "parcial")
+                and type(valor) is int and 0 < valor <= 1048576 * MIB):
+            return valor
+        return None
+    for rel in relatorios:
+        if (not isinstance(rel, dict) or rel.get("versao") != 1 or rel.get("completo") is not True
+                or rel.get("codigo") not in (0, 1, 2)
+                or rel.get("status") != {0: "aprovado", 1: "falhou", 2: "bloqueado"}[rel["codigo"]]
+                or not isinstance(rel.get("suites"), list) or not isinstance(rel.get("execucao"), str)
+                or not rel["execucao"] or not isinstance(rel.get("projeto"), str)
+                or not isinstance(rel.get("godot"), str)):
+            raise ValueError("Histórico de memória exige relatórios finais válidos")
+        if Path(rel["projeto"]).resolve() != Path(raiz).resolve():
+            ignorar("outro_projeto")
+            continue
+        if (rel.get("motor_versao") != versao or Path(rel["godot"]).resolve() != Path(godot).resolve()
+                or escopo_processo([rel["godot"]]) != "processo_principal"):
+            ignorar("motor_incompativel_ou_launcher")
+            continue
+        if rel["execucao"] in vistos:
+            ignorar("duplicado")
+            continue
+        vistos.add(rel["execucao"])
+        indice = {}
+        for item in rel["suites"]:
+            if not isinstance(item, dict) or not isinstance(item.get("nome"), str) or item["nome"] in indice:
+                raise ValueError("Identidade de suíte inválida no histórico de memória")
+            indice[item["nome"]] = item
+        aceitos += 1
+        importacao = rel.get("importacao") or {}
+        if importacao.get("status") == "aprovado":
+            valor = pico(importacao)
+            if valor is not None:
+                imports.append(valor)
+        for suite in suites:
+            item = indice.get(suite["nome"])
+            if not item or any(item.get(k) != suite.get(k) for k in campos):
+                continue
+            # Importação por suíte pode fornecer evidência mesmo se o teste falhou.
+            imp = item.get("importacao") or {}
+            if imp.get("status") == "aprovado":
+                valor = pico(imp)
+                if valor is not None:
+                    imports.append(valor)
+            if item.get("status") != "aprovado" or not item.get("verificacoes", 0) > 0 or item.get("timeout"):
+                continue
+            valor = pico(item)
+            if valor is not None:
+                picos[suite["nome"]].append(valor)
+    def orcamento(valores):
+        return math.ceil(max(valores) * margem / MIB) if valores else None
+    importacao_mib = orcamento(imports)
+    plano = []
+    for suite in suites:
+        valores = picos[suite["nome"]]
+        observado = orcamento(valores)
+        ram_mib = max(piso_mib, importacao_mib or 0, observado or 0)
+        plano.append({"nome": suite["nome"], "amostras": len(valores),
+                      "pico_ram_bytes": max(valores) if valores else None, "ram_mib": ram_mib,
+                      "pesada": ram_mib > piso_mib, "suite_mib": observado})
+    return {"margem": margem, "piso_mib": piso_mib, "relatorios_aceitos": aceitos,
+            "relatorios_ignorados": motivos, "importacao_mib": importacao_mib,
+            "amostras_importacao": len(imports), "suites": plano}
+
+
+def decidir_jobs(amostra, maximo, bytes_copia, config, custos_ram_mib=None):
     """Limites heurísticos, não reserva efetiva de recursos do sistema."""
     ram, disco = amostra.get("ram_livre"), amostra.get("disco_livre")
     cpus, carga = amostra.get("cpu_logicas"), amostra.get("cpu_ocupacao")
     limite_ram = max(0, (ram - config["ram_reserva_mib"] * MIB) // (config["ram_por_job_mib"] * MIB)) if type(ram) is int and ram >= 0 else 0
+    custos = [config["ram_por_job_mib"]] * maximo
+    if custos_ram_mib is not None:
+        if len(custos_ram_mib) != maximo or any(type(v) is not int or v <= 0 for v in custos_ram_mib):
+            raise ValueError("Custos individuais inválidos")
+        custos = [max(config["ram_por_job_mib"], v) for v in custos_ram_mib]
+        limite_ram = 0
+        if type(ram) is int:
+            acumulado = 0
+            for custo in custos:
+                acumulado += custo
+                if (acumulado + config["ram_reserva_mib"]) * MIB > ram:
+                    break
+                limite_ram += 1
     limite_disco = max(0, (disco - config["disco_reserva_mib"] * MIB) // max(1, bytes_copia)) if type(disco) is int and disco >= config["disco_reserva_mib"] * MIB else 0
     limite_cpu = max(1, math.floor(cpus * (1 - carga) / 2)) if type(cpus) is int and cpus > 0 and tempo_valido(carga) and carga <= 1 else 1
     limites = {"ram": limite_ram, "cpu": limite_cpu, "disco": limite_disco, "solicitado": maximo}
     jobs = min(limites.values())
-    return {"jobs": jobs, "limites": limites, "limitantes": [k for k, v in limites.items() if v == jobs]}
+    return {"jobs": jobs, "limites": limites, "limitantes": [k for k, v in limites.items() if v == jobs],
+            "ram_lote_mib": sum(custos[:jobs]), "custos_ram_mib": custos}
 
 
 def executar_suite_paralela(raiz, estado, resultados, suite, godot, limite_importacao, repeticoes):
@@ -707,13 +800,16 @@ def executar_suite_paralela(raiz, estado, resultados, suite, godot, limite_impor
 
 def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nomes=None, reexecutar=None, repeticoes=0,
                       alterados=None, historico_prioridade=None, origem_prioridade=None, jobs=1,
-                      adaptativo=False, ram_reserva_mib=1024, ram_por_job_mib=1536, disco_reserva_mib=1024):
+                      adaptativo=False, ram_reserva_mib=1024, ram_por_job_mib=1536, disco_reserva_mib=1024,
+                      historicos_ram=None):
     """Importa cópia isolada e executa as suítes selecionadas, mesmo após falhas."""
     inicio_rodada = time.monotonic()
     if type(jobs) is not int or not 1 <= jobs <= 4:
         raise ValueError("Jobs deve estar entre 1 e 4")
     if type(adaptativo) is not bool or (adaptativo and jobs < 2):
         raise ValueError("Modo adaptativo exige --jobs entre 2 e 4")
+    if historicos_ram is not None and not adaptativo:
+        raise ValueError("Histórico de RAM exige modo adaptativo")
     config_recursos = {"ram_reserva_mib": ram_reserva_mib, "ram_por_job_mib": ram_por_job_mib,
                        "disco_reserva_mib": disco_reserva_mib}
     if any(type(v) is not int or not 1 <= v <= 1048576 for v in config_recursos.values()):
@@ -770,6 +866,11 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     else:
         resumo["motor_versao"] = None
         resumo["importacao"] = {"status": "dispensada", "motivo": "Somente suítes Blender", "segundos": None}
+    custos_por_suite = {}
+    if disponivel and historicos_ram is not None:
+        calibracao = calibrar_ram(raiz, godot, resumo["motor_versao"], suites, historicos_ram, ram_por_job_mib)
+        resumo["paralelismo"]["calibracao_ram"] = calibracao
+        custos_por_suite = {p["nome"]: p["ram_mib"] for p in calibracao["suites"]}
     if disponivel:
         checkpoint("preflight_copia")
         try:
@@ -797,7 +898,8 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
                 maximo = min(jobs_efetivos, len(suites) - inicio)
                 if adaptativo:
                     amostra = medir_recursos(estado)
-                    decisao = decidir_jobs(amostra, maximo, resumo["copia"]["bytes"], config_recursos)
+                    custos = [custos_por_suite.get(s["nome"], ram_por_job_mib) for s in suites[inicio:inicio + maximo]]
+                    decisao = decidir_jobs(amostra, maximo, resumo["copia"]["bytes"], config_recursos, custos_ram_mib=custos)
                     largura = decisao["jobs"]
                     resumo["paralelismo"]["lotes"].append({"inicio": inicio, **decisao, "amostra": amostra})
                     checkpoint("recursos")
@@ -1138,6 +1240,8 @@ if __name__ == "__main__":
     parser.add_argument("--jobs", type=int, choices=range(1, 5), default=1,
                         help="Paralelismo opcional de suítes Godot headless, uma cópia fria por suíte.")
     parser.add_argument("--adaptive-jobs", action="store_true", help="Ajusta a concorrência antes de cada lote.")
+    parser.add_argument("--ram-history", type=Path, action="append",
+                        help="Relatório final para calibrar RAM; repita para incluir vários.")
     parser.add_argument("--ram-reserve-mib", type=int, default=1024)
     parser.add_argument("--ram-per-job-mib", type=int, default=1536)
     parser.add_argument("--disk-reserve-mib", type=int, default=1024)
@@ -1162,6 +1266,8 @@ if __name__ == "__main__":
     argumentos = parser.parse_args()
     if argumentos.import_timeout <= 0:
         parser.error("--import-timeout deve ser positivo")
+    if argumentos.ram_history and not argumentos.adaptive_jobs:
+        parser.error("--ram-history exige --adaptive-jobs")
     if argumentos.adaptive_jobs and argumentos.jobs < 2:
         parser.error("--adaptive-jobs exige --jobs entre 2 e 4")
     if argumentos.jobs > 1 and (argumentos.list_suites or argumentos.plan_priority or argumentos.quality_report
@@ -1235,12 +1341,14 @@ if __name__ == "__main__":
         print(f"Total: {len(suites)}")
         raise SystemExit(0 if suites else 1)
     try:
+        historicos_ram = [json.loads(p.read_text(encoding="utf-8")) for p in argumentos.ram_history] if argumentos.ram_history else None
         codigo, _ = executar_regressao(raiz, argumentos.godot, argumentos.blender, argumentos.import_timeout,
                                        nomes=argumentos.suite, reexecutar=argumentos.rerun_failed,
                                        repeticoes=argumentos.diagnose_retries, alterados=alterados,
                                        historico_prioridade=historico, origem_prioridade=origem, jobs=argumentos.jobs,
                                        adaptativo=argumentos.adaptive_jobs, ram_reserva_mib=argumentos.ram_reserve_mib,
-                                       ram_por_job_mib=argumentos.ram_per_job_mib, disco_reserva_mib=argumentos.disk_reserve_mib)
+                                       ram_por_job_mib=argumentos.ram_per_job_mib, disco_reserva_mib=argumentos.disk_reserve_mib,
+                                       historicos_ram=historicos_ram)
     except (ValueError, OSError) as erro:
         parser.error(str(erro))
     raise SystemExit(codigo)

@@ -122,6 +122,16 @@ A seção `desempenho.telemetria` dos relatórios parciais, finais e consolidado
 
 O executável Windows Godot `*_console.exe` é um launcher: suas métricas individuais recebem escopo `launcher_console` e não entram nos agregados de memória/CPU do motor. Para medir o processo Godot diretamente, use explicitamente `--godot C:/CommandDeck/tools/godot/Godot_v4.7.2-stable_win64.exe` (executável correspondente sem o sufixo `_console`). A execução padrão não troca o executável escolhido. A identificação pelo nome não detecta launchers arbitrários.
 
+## Calibração de memória por histórico
+
+```powershell
+python .regression/run.py --godot C:/CommandDeck/tools/godot/Godot_v4.7.2-stable_win64.exe --suite campaign_state_checks --suite campaign_checkpoint_checks --jobs 4 --adaptive-jobs --ram-history '.regression/results/<BASE>/summary.json'
+```
+
+Repita `--ram-history` para incluir outros relatórios finais. O histórico deve pertencer ao mesmo worktree, mesmo caminho de executável e mesma versão Godot. Identidades de suítes devem coincidir. Relatórios duplicados por identificador de execução são contados uma vez. Só entram picos positivos de working set do processo principal, de suítes aprovadas com verificações e importações aprovadas; medições de launchers, timeouts e amostras ausentes não reduzem o orçamento. Relatórios incompatíveis são registrados como ignorados; relatórios malformados ou parciais são rejeitados. Não há descoberta automática de históricos nem exigência de mesmo commit: mudanças de conteúdo podem invalidar estimativas.
+
+Para cada suíte, usa o maior entre o piso configurado, 150% do maior pico histórico da suíte e 150% do maior pico de importação aceito (arredondados para cima em MiB). A importação é considerada globalmente de forma conservadora. O escalonador soma os custos das próximas suítes na ordem do plano e reduz o lote até caber no orçamento de RAM, sem furar a fila. O plano, amostras, margem, custos e decisões ficam registrados em `paralelismo.calibracao_ram` e `paralelismo.lotes`. Não há redução automática do piso nem alteração dos limites de CPU e disco. Os valores são estimativas de memória residente do processo, não incluem subprocessos, GPU ou uma garantia de disponibilidade; uma suíte sem histórico mantém pelo menos o piso. O modo padrão permanece inalterado.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.
