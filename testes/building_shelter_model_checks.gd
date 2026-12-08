@@ -72,6 +72,7 @@ func _run_late_checks(c) -> void:
 	_test_contingency_provisions(c)
 	_test_contingency_redistribution(c)
 	_test_contingency_rest_guard(c)
+	_test_contingency_watch(c)
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -2044,6 +2045,88 @@ func _test_contingency_rest_guard(c) -> void:
 	check(c.start_contingency_sleep("b", aid), "refuge guard starts for movement fixture")
 	c.set_position("b", p)
 	check(not b.sleeping and not b.has("contingency_sleep") and not c.shelter_contingency_rest_status("b", aid).valid, "refuge guard clears on movement and rejects remote route")
+
+func _test_contingency_watch(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	_empty(b.session)
+	_empty(scout.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternate: Dictionary = c.layout.buildings[1]
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternate, alternate.rooms[0])
+	var threats := {"refuge": false}
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.refuge
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", primary.id)
+	for who: String in ["a", "b", "scout"]:
+		_inspect(c, who, alternate)
+		c.set_position(who, q)
+		c.players[who].session.hunger = 20.0
+		c.players[who].session.thirst = 20.0
+		c.players[who].session.inventory.food = 2
+		c.players[who].session.inventory.water = 2
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_watch_status(["scout", "b", "a"], aid, 60.0)
+	check(plan.valid and plan.all_ready and plan.cycle_covered and plan.cycle_minutes == 180.0 and plan.reason == "ready", "watch rotation budgets entire cycle")
+	check(plan.shifts == [{"watcher": "a", "sleepers": ["b", "scout"], "start_offset_minutes": 0.0, "end_offset_minutes": 60.0}, {"watcher": "b", "sleepers": ["a", "scout"], "start_offset_minutes": 60.0, "end_offset_minutes": 120.0}, {"watcher": "scout", "sleepers": ["a", "b"], "start_offset_minutes": 120.0, "end_offset_minutes": 180.0}], "watch rotation assigns one awake survivor in each shift")
+	check(plan.members.a.watch_minutes == 60.0 and plan.members.b.rest_minutes == 120.0 and plan.members.scout.rest_minutes == 120.0, "watch rotation gives equal scheduled rest")
+	check(c.to_dict() == before and c.shelter_contingency_watch_status(["a", "b", "scout"], aid, 60.0) == plan, "watch rotation deterministic and read-only")
+	check(not c.shelter_contingency_watch_status(["a"], aid, 60.0).valid and not c.shelter_contingency_watch_status(["a", "a"], aid, 60.0).valid and not c.shelter_contingency_watch_status(["a", "b"], aid, NAN).valid and not c.shelter_contingency_watch_status(["a", "b"], aid, 361.0).valid, "watch rotation rejects invalid teams and shifts")
+	b.session.inventory.water = 0
+	var scarce: Dictionary = c.shelter_contingency_watch_status(["a", "b", "scout"], aid, 60.0)
+	check(scarce.all_ready and not scarce.cycle_covered and scarce.reason == "supplies_required", "watch rotation reports supply shortage separately from readiness")
+	b.session.inventory.water = 2
+	c.set_position("a", p)
+	var remote: Dictionary = c.shelter_contingency_watch_status(["a", "b"], aid, 60.0)
+	check(remote.valid and not remote.all_ready and remote.shifts.is_empty() and remote.blocked_members.has("a"), "watch rotation blocks remote member")
+	check(not c.start_contingency_watch_sleep("b", "a", aid, 60.0) and not c.start_contingency_watch_sleep("b", "b", aid, 60.0), "watch sleep rejects remote or self watcher")
+	c.set_position("a", q)
+	check(c.start_contingency_watch_sleep("b", "a", aid, 1.5) and c.start_contingency_watch_sleep("scout", "a", aid, 1.5), "watch sleep starts individual timed shifts")
+	var report: Dictionary = c.shelter_contingency_rest_status("b", aid)
+	check(report.guarded and report.watcher == "a" and report.watcher_ready and not a.sleeping and not report.must_wake, "watch sleep keeps watcher awake without commanding watcher")
+	var target: float = b.sleep_target
+	check(not c.start_sleep("b") and b.sleep_target == target, "watch sleep cannot be extended by ordinary sleep")
+	var current: float = c.elapsed_minutes
+	c.tick(0.5)
+	check(b.sleeping and scout.sleeping and is_equal_approx(c.elapsed_minutes - current, 0.75), "watch sleep uses normal time with awake watcher")
+	c.tick(0.5)
+	check(not b.sleeping and not scout.sleeping and not b.has("contingency_watcher") and is_equal_approx(c.elapsed_minutes, target), "watch sleep expires exactly and clears watcher binding")
+	check(c.start_contingency_watch_sleep("a", "b", aid, 60.0), "watch sleep supports explicit handoff")
+	c.set_position("b", p)
+	var lost: Dictionary = c.shelter_contingency_rest_status("a", aid)
+	c.tick(0.1)
+	check(lost.must_wake and lost.reason == "watcher_unavailable" and not a.sleeping, "watch sleep interrupted when watcher leaves refuge")
+	c.set_position("b", q)
+	check(c.start_contingency_watch_sleep("a", "b", aid, 60.0) and c.start_sleep("b"), "watch sleep fixture allows watcher to choose sleep")
+	c.tick(0.1)
+	check(not a.sleeping and b.sleeping, "watch sleep wakes dependent when watcher sleeps")
+	c.stop_sleep("b")
+	check(c.start_contingency_watch_sleep("a", "b", aid, 60.0), "watch sleep starts for checkpoint fixture")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.players.a.sleeping and not restored.players.a.has("contingency_watcher") and a.sleeping, "watch sleep checkpoint preserves v6 and requires new shift")
+	c.set_connected("b", false)
+	c.tick(0.1)
+	check(not a.sleeping and not a.has("contingency_watcher"), "watch sleep wakes when watcher disconnects")
+	c.set_connected("b", true)
+	check(c.start_contingency_watch_sleep("a", "b", aid, 60.0), "watch sleep starts after watcher reconnects")
+	threats.refuge = true
+	c.tick(0.1)
+	check(not a.sleeping and not c.start_contingency_watch_sleep("a", "b", aid, 60.0), "watch sleep respects live refuge invasion")
+	threats.refuge = false
+	check(c.start_contingency_watch_sleep("a", "b", aid, 60.0), "watch sleep starts after fresh clearance")
+	c.damage("b", 200.0)
+	c.tick(0.1)
+	check(not a.sleeping and b.status == "downed", "watch sleep wakes when watcher is downed")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

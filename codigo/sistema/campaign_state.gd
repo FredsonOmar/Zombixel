@@ -1934,11 +1934,56 @@ func _contingency_rest_reason(identity: String, building_id: String) -> String:
 		return "threat_unknown"
 	return "local_threat" if observed else "ready"
 
+## A watcher is a real awake survivor in the same inspected refuge, not
+## an NPC assignment, a visibility guarantee, or an automatic defense.
+func _contingency_watcher_ready(identity: String, watcher: String, building_id: String) -> bool:
+	return watcher != identity and _actor_ready(watcher) and _contingency_rest_reason(watcher, building_id) == "ready"
+
+## One rotation gives each selected survivor one watch and equal scheduled
+## rest. Every handoff needs fresh authorization; supplies are advisory.
+func shelter_contingency_watch_status(identities: Array, building_id: String, shift_minutes: float) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_duration", "id": building_id, "shift_minutes": 0.0, "cycle_minutes": 0.0, "members": {}, "blocked_members": {}, "shifts": [], "all_ready": false, "cycle_covered": false, "provisions": {}}
+	if not _number(shift_minutes, 1.0, 360.0):
+		return result
+	if identities.size() < 2 or identities.size() > MAX_PLAYERS:
+		result.reason = "invalid_team"
+		return result
+	var total: float = shift_minutes * identities.size()
+	var provisions: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, total, 0.0)
+	result.provisions = provisions
+	if not provisions.valid:
+		result.reason = provisions.reason
+		return result
+	result.valid = true
+	result.shift_minutes = shift_minutes
+	result.cycle_minutes = total
+	result.cycle_covered = provisions.covered
+	var ids: Array = provisions.members.keys()
+	ids.sort()
+	for who: String in ids:
+		var rest: Dictionary = shelter_contingency_rest_status(who, building_id)
+		var ready: bool = _actor_ready(who) and rest.safe_to_rest
+		var reason: String = "ready" if ready else "member_not_ready" if not _actor_ready(who) else rest.reason
+		result.members[who] = {"ready": ready, "reason": reason, "watch_minutes": shift_minutes, "rest_minutes": total - shift_minutes}
+		if not ready:
+			result.blocked_members[who] = reason
+	result.all_ready = result.blocked_members.is_empty()
+	if not result.all_ready:
+		result.reason = "member_blocked"
+		return result
+	for index: int in range(ids.size()):
+		var watcher: String = ids[index]
+		var sleepers: Array = ids.duplicate()
+		sleepers.erase(watcher)
+		result.shifts.append({"watcher": watcher, "sleepers": sleepers, "start_offset_minutes": index * shift_minutes, "end_offset_minutes": (index + 1) * shift_minutes})
+	result.reason = "ready" if result.cycle_covered else "supplies_required"
+	return result
+
 ## On-demand evacuation assessment, including a route from the actual
 ## position even when security has deteriorated. Geometry is not live
 ## navigation; no movement or door action is performed.
 func shelter_contingency_rest_status(identity: String, building_id: String) -> Dictionary:
-	var result := {"valid": false, "reason": "invalid_actor", "id": building_id, "guarded": false, "sleeping": false, "safe_to_rest": false, "must_wake": false, "route": {}, "can_exit_now": false}
+	var result := {"valid": false, "reason": "invalid_actor", "id": building_id, "guarded": false, "sleeping": false, "safe_to_rest": false, "must_wake": false, "route": {}, "can_exit_now": false, "watcher": "", "watcher_ready": false}
 	if layout == null or not players.has(identity):
 		return result
 	var record: Dictionary = players[identity]
@@ -1952,6 +1997,12 @@ func shelter_contingency_rest_status(identity: String, building_id: String) -> D
 		result.can_exit_now = result.route.can_exit_now and _actor_ready(identity) and observed is bool and not observed
 		if result.reason == "ready" and not result.route.geometry_reachable:
 			result.reason = "no_escape_route"
+	if result.guarded:
+		result.watcher = str(record.get("contingency_watcher", ""))
+		if not result.watcher.is_empty():
+			result.watcher_ready = _contingency_watcher_ready(identity, result.watcher, building_id)
+			if result.reason == "ready" and not result.watcher_ready:
+				result.reason = "watcher_unavailable"
 	result.safe_to_rest = result.reason == "ready"
 	result.must_wake = result.guarded and result.sleeping and not result.safe_to_rest
 	return result
@@ -1964,6 +2015,20 @@ func start_contingency_sleep(identity: String, building_id: String) -> bool:
 	if not status.can_rest_now or not start_sleep(identity):
 		return false
 	players[identity].contingency_sleep = building_id
+	return true
+
+## Only the requesting sleeper starts a timed shift. The watcher is neither
+## moved nor locked awake; losing their readiness interrupts this sleep.
+## Explicit shifts may cross dawn, and use world minutes, not wall time.
+func start_contingency_watch_sleep(identity: String, watcher: String, building_id: String, shift_minutes: float) -> bool:
+	if not _number(shift_minutes, 1.0, 360.0) or not _contingency_watcher_ready(identity, watcher, building_id):
+		return false
+	var status: Dictionary = shelter_contingency_rest_status(watcher, building_id)
+	if not status.safe_to_rest or not start_contingency_sleep(identity, building_id):
+		return false
+	var record: Dictionary = players[identity]
+	record.contingency_watcher = watcher
+	record.sleep_target = elapsed_minutes + shift_minutes
 	return true
 
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
@@ -2101,6 +2166,8 @@ func start_sleep(identity: String) -> bool:
 	if not _active(identity) or not players[identity].connected:
 		return false
 	var record: Dictionary = players[identity]
+	if record.sleeping and not str(record.get("contingency_sleep", "")).is_empty():
+		return false # A guarded shift cannot be extended by ordinary sleep.
 	if not record.carried_by.is_empty() or not _floor_free(record.position) or _threat(record.position):
 		return false
 	if _shelter_contains(record.position) and _shelter_rest_alert():
@@ -2117,6 +2184,7 @@ func stop_sleep(identity: String) -> void:
 		players[identity].sleeping = false
 		players[identity].sleep_target = 0.0
 		players[identity].erase("contingency_sleep")
+		players[identity].erase("contingency_watcher")
 
 func _sleep_scale() -> float:
 	var sleepers := 0
@@ -2132,6 +2200,9 @@ func _sleep_scale() -> float:
 		if record.sleeping:
 			var refuge: String = str(record.get("contingency_sleep", ""))
 			var danger: bool = _contingency_rest_reason(identity, refuge) != "ready" if not refuge.is_empty() else _threat(record.position)
+			var watcher: String = str(record.get("contingency_watcher", ""))
+			if not watcher.is_empty() and not _contingency_watcher_ready(identity, watcher, refuge):
+				danger = true
 			if danger or (at_shelter and shelter_alert) or elapsed_minutes + 0.0000001 >= record.sleep_target or record.status != "active":
 				stop_sleep(identity)
 		if record.connected and record.status == "active":
