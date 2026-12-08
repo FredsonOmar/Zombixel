@@ -116,7 +116,7 @@ static func _refresh_visual_budget() -> void:
 	var frame := Engine.get_process_frames()
 	if frame != _visual_budget_frame:
 		_visual_budget_frame = frame
-		_visual_budget = {"correction_paths": 0, "prediction_paths": 0, "correction_denied": 0, "prediction_denied": 0, "physics_queries": 0}
+		_visual_budget = {"correction_paths": 0, "prediction_paths": 0, "correction_denied": 0, "prediction_denied": 0, "physics_queries": 0, "path_usec": 0}
 
 static func _reserve_visual_path(prediction: bool) -> bool:
 	_refresh_visual_budget()
@@ -160,6 +160,13 @@ static func _prepare_visual_queries() -> void:
 # Check a swept capsule at render offsets without moving the authoritative body.
 # The slightly raised lower edge avoids ordinary floor contact blocking motion.
 static func _visual_path_clear(enemy: CharacterBody3D, start: Vector3, finish: Vector3, require_ground: bool = false) -> bool:
+	_refresh_visual_budget()
+	var started := Time.get_ticks_usec()
+	var clear := _query_visual_path(enemy, start, finish, require_ground)
+	_visual_budget.path_usec += Time.get_ticks_usec() - started
+	return clear
+
+static func _query_visual_path(enemy: CharacterBody3D, start: Vector3, finish: Vector3, require_ground: bool) -> bool:
 	if not enemy.is_inside_tree() or not start.is_finite() or not finish.is_finite():
 		return false
 	var world := enemy.get_world_3d()

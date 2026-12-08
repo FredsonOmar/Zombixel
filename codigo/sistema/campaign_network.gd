@@ -55,6 +55,10 @@ const PRESENTATION_NEAR_RADIUS := 35.0
 const PRESENTATION_FAR_RADIUS := 80.0
 const PRESENTATION_MOVING_MS := 300
 const PRESENTATION_IDLE_MS := 600
+# Client-only cosmetic load governor. V14's hard per-frame caps still apply.
+const VISUAL_CORRECTION_LIMITS := [32, 20, 8]
+const VISUAL_PREDICTION_LIMITS := [16, 8, 4]
+const VISUAL_RECOVERY_SAMPLES := 4
 const INPUT_CHANNEL := 3
 const INPUT_TIMEOUT_MS := 650
 const INPUT_RATE := 60
@@ -104,6 +108,10 @@ var _snapshot_full_at: Dictionary = {}
 var _snapshot_received_state: Dictionary = {}
 var _visual_correction_age: Dictionary = {}
 var _visual_prediction_age: Dictionary = {}
+var _visual_load_level := 0
+var _visual_recovery_samples := 0
+var _visual_frame_ms := 16.667
+var _visual_last_load: Dictionary = {}
 var _snapshot_wire_stats: Dictionary = {}
 var _snapshot_pose_refresh: Dictionary = {}
 var _snapshot_exact_inflight: Dictionary = {}
@@ -209,6 +217,8 @@ func _process(_delta: float) -> void:
 	if _closing and Time.get_ticks_msec() >= _close_deadline:
 		_teardown()
 		return
+	if active and not is_host and not _closing and is_finite(_delta) and _delta > 0.0:
+		_visual_frame_ms = lerpf(_visual_frame_ms, minf(_delta * 1000.0, 100.0), 0.15)
 	var result := polled_api.poll()
 	# Signals emitted during poll may synchronously replace the session.
 	if polled_api != _api:
@@ -781,8 +791,42 @@ func _rank_visual_candidates(candidates: Array, ages: Dictionary, available: int
 	ages.merge(next_age)
 	return admitted
 
+func _reset_visual_load() -> void:
+	_visual_load_level = 0
+	_visual_recovery_samples = 0
+	_visual_frame_ms = 16.667
+	_visual_last_load.clear()
+
+func _record_visual_load(frame_ms: float, path_usec: int, dispatch_usec: int, demand: int) -> void:
+	if not is_finite(frame_ms) or frame_ms < 0.0 or path_usec < 0 or dispatch_usec < 0 or demand <= 0:
+		return
+	var target := 0
+	if frame_ms >= 40.0 or path_usec >= 4000 or dispatch_usec >= 12000 or (demand >= 128 and frame_ms >= 28.0):
+		target = 2
+	elif frame_ms >= 25.0 or path_usec >= 2000 or dispatch_usec >= 6000 or (demand >= 64 and frame_ms >= 22.0):
+		target = 1
+	if target > _visual_load_level:
+		_visual_load_level = target
+		_visual_recovery_samples = 0
+	elif target < _visual_load_level and frame_ms < 20.0 and path_usec < 1000 and dispatch_usec < 4000:
+		_visual_recovery_samples += 1
+		if _visual_recovery_samples >= VISUAL_RECOVERY_SAMPLES:
+			_visual_load_level -= 1
+			_visual_recovery_samples = 0
+	else:
+		_visual_recovery_samples = 0
+	_visual_last_load = {"frame_ms": frame_ms, "path_usec": path_usec, "dispatch_usec": dispatch_usec, "eligible": demand}
+
+func get_visual_performance() -> Dictionary:
+	var result := _visual_last_load.duplicate()
+	result["level"] = _visual_load_level
+	result["correction_limit"] = VISUAL_CORRECTION_LIMITS[_visual_load_level]
+	result["prediction_path_limit"] = VISUAL_PREDICTION_LIMITS[_visual_load_level]
+	result["recovery_samples"] = _visual_recovery_samples
+	return result
+
 func _plan_visual_admission(previous: Dictionary, state: Dictionary) -> Dictionary:
-	var plan := {"correction": {}, "prediction": {}}
+	var plan := {"correction": {}, "prediction": {}, "demand": 0}
 	if not state.get("position") is Vector3 or not state.position.is_finite() or not state.get("infected") is Array:
 		_visual_correction_age.clear()
 		_visual_prediction_age.clear()
@@ -790,6 +834,7 @@ func _plan_visual_admission(previous: Dictionary, state: Dictionary) -> Dictiona
 	if previous.is_empty() or previous.get("identity") != state.get("identity") or previous.get("seed") != state.get("seed") or previous.get("generation_version") != state.get("generation_version"):
 		_visual_correction_age.clear()
 		_visual_prediction_age.clear()
+		_reset_visual_load()
 		return plan
 	var old := _entity_index(previous.get("infected"), "id")
 	var current := _entity_index(state.infected, "id")
@@ -814,8 +859,9 @@ func _plan_visual_admission(previous: Dictionary, state: Dictionary) -> Dictiona
 		candidates.append(item)
 		if record.get("alert_state") in ["idle", "investigate"] and record.get("alert_state") == before.get("alert_state") and record.get("animation") == before.get("animation") and record.get("velocity") is Vector3 and before.get("velocity") is Vector3 and record.velocity.length_squared() > 0.04 and before.velocity.length_squared() > 0.04:
 			predictions.append(item)
+	plan.demand = candidates.size()
 	var stats := SnapshotCodec.get_visual_query_stats()
-	var corrections_left := maxi(0, SnapshotCodec.REMOTE_CORRECTION_PATHS_PER_FRAME - int(stats.correction_paths))
+	var corrections_left := maxi(0, mini(SnapshotCodec.REMOTE_CORRECTION_PATHS_PER_FRAME, VISUAL_CORRECTION_LIMITS[_visual_load_level]) - int(stats.correction_paths))
 	plan.correction = _rank_visual_candidates(candidates, _visual_correction_age, corrections_left)
 	# Preserve prediction waiting age even if the correction slot was denied.
 	var eligible_predictions: Array = []
@@ -824,7 +870,7 @@ func _plan_visual_admission(previous: Dictionary, state: Dictionary) -> Dictiona
 		prediction_ages[item.id] = int(_visual_prediction_age.get(item.id, 0)) + 1
 		if plan.correction.has(item.id):
 			eligible_predictions.append(item)
-	var prediction_left := maxi(0, SnapshotCodec.REMOTE_PREDICTION_PATHS_PER_FRAME - int(stats.prediction_paths)) / 2
+	var prediction_left := maxi(0, mini(SnapshotCodec.REMOTE_PREDICTION_PATHS_PER_FRAME, VISUAL_PREDICTION_LIMITS[_visual_load_level]) - int(stats.prediction_paths)) / 2
 	var ranked_ages := prediction_ages.duplicate()
 	plan.prediction = _rank_visual_candidates(eligible_predictions, ranked_ages, prediction_left)
 	for id in plan.prediction:
@@ -879,6 +925,8 @@ func _receive_snapshot(packet: Dictionary) -> void:
 		_fail(ERR_INVALID_DATA, "Reconstructed snapshot exceeds bound")
 		_send(1, {"type": "snapshot_resync", "sequence": sequence}, 2)
 		return
+	var dispatch_started := Time.get_ticks_usec()
+	var stats_before := SnapshotCodec.get_visual_query_stats()
 	var admission := _plan_visual_admission(_snapshot_received_state, state)
 	_snapshot_received_sequence = sequence
 	_snapshot_received_state = state.duplicate(true)
@@ -888,6 +936,9 @@ func _receive_snapshot(packet: Dictionary) -> void:
 	snapshot_received.emit(state)
 	SnapshotCodec.restore_visual_admission(previous_admission)
 	if source == _api and active and not _closing:
+		var stats_after := SnapshotCodec.get_visual_query_stats()
+		if stats_after.frame == stats_before.frame:
+			_record_visual_load(_visual_frame_ms, maxi(0, int(stats_after.path_usec) - int(stats_before.path_usec)), Time.get_ticks_usec() - dispatch_started, int(admission.get("demand", 0)))
 		_send(1, {"type": "snapshot_ack", "sequence": sequence}, 2)
 
 func _request_snapshot_resync(sequence: int, reason: String) -> void:
@@ -1276,6 +1327,7 @@ func _teardown() -> void:
 	_snapshot_received_state.clear()
 	_visual_correction_age.clear()
 	_visual_prediction_age.clear()
+	_reset_visual_load()
 	_snapshot_wire_stats.clear()
 	_snapshot_pose_refresh.clear()
 	_snapshot_exact_inflight.clear()

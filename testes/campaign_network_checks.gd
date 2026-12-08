@@ -81,6 +81,7 @@ func run() -> void:
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
+	await visual_load_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -924,9 +925,73 @@ func visual_admission_checks() -> void:
 		check(received.size() == 2 and received.back() == after and client._snapshot_received_state == after, "live ENet preserves original snapshot order and full state")
 		check(schedules.size() == 2 and schedules[0].is_empty() and schedules[1].size() == 32 and schedules[1][0] == "actor_040", "synchronous dispatch uses local admission plan without reordering")
 		check(codec._visual_admitted(after.infected[0], false), "admission scope restores standalone codec behavior after signal")
+		if client.has_method("get_visual_performance"):
+			var observed: Dictionary = client.get_visual_performance()
+			check(observed.get("eligible") == 80 and observed.get("dispatch_usec", -1) >= 0 and observed.get("path_usec", -1) >= 0, "live dispatch records candidate demand and actual elapsed timings")
+			client._record_visual_load(45.0, 100, 500, 80)
+			var third := after.duplicate(true)
+			for actor in third.infected:
+				actor.position.x += 0.15
+			host.send_snapshot(id, third)
+			deadline = Time.get_ticks_msec() + 1500
+			while (received.size() < 3 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+				await process_frame
+			check(received.size() == 3 and received.back() == third and schedules[2].size() == 8, "constrained client applies reduced admission on live snapshots without altering state")
 		client.close_session()
 		check(client._visual_correction_age.is_empty() and client._visual_prediction_age.is_empty(), "session closure discards fairness history")
 	host.queue_free()
+	client.queue_free()
+	await process_frame
+
+func visual_load_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var client = script.new()
+	root.add_child(client)
+	if not client.has_method("get_visual_performance"):
+		check(false, "adaptive visual load API exists")
+		client.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "seed": 77, "infected": []}
+	for i in range(80):
+		before.infected.append(_pose_fixture("load_%03d" % i, 10.0 + i, true))
+	var after := before.duplicate(true)
+	for enemy in after.infected:
+		enemy.position.x += 0.15
+	var normal: Dictionary = client._plan_visual_admission(before, after)
+	check(normal.correction.size() == 32 and normal.prediction.size() == 8 and normal.demand == 80, "normal budget preserves V15 capacity")
+	client._record_visual_load(23.0, 500, 2000, 80)
+	var moderate: Dictionary = client._plan_visual_admission(before, after)
+	check(moderate.correction.size() == 20 and moderate.prediction.size() == 4, "crowded slow client reduces both budgets")
+	client._record_visual_load(17.0, 4100, 5000, 80)
+	var severe: Dictionary = client._plan_visual_admission(before, after)
+	check(severe.correction.size() == 8 and severe.prediction.size() == 2, "expensive collision work triggers constrained budget")
+	var report: Dictionary = client.get_visual_performance()
+	check(report.level == 2 and report.path_usec == 4100 and report.eligible == 80, "performance report records measured inputs and current limits")
+	report.level = -1
+	check(client.get_visual_performance().level == 2, "performance report is detached from internal state")
+	for i in range(3):
+		client._record_visual_load(16.0, 200, 2000, 80)
+	check(client.get_visual_performance().level == 2 and client.get_visual_performance().recovery_samples == 3, "three good samples cannot prematurely raise capacity")
+	client._record_visual_load(30.0, 800, 5000, 80)
+	check(client.get_visual_performance().recovery_samples == 0, "renewed pressure resets recovery streak")
+	for i in range(4):
+		client._record_visual_load(16.0, 200, 2000, 80)
+	check(client.get_visual_performance().level == 1, "four healthy samples recover one level")
+	for i in range(4):
+		client._record_visual_load(16.0, 200, 2000, 80)
+	check(client.get_visual_performance().level == 0, "eight healthy samples restore normal capacity")
+	client._record_visual_load(16.0, 100, 12500, 80)
+	check(client.get_visual_performance().level == 2, "expensive snapshot dispatch reduces visual budget independently of frame time")
+	client._record_visual_load(16.0, 0, 0, 0)
+	check(client.get_visual_performance().level == 2 and client.get_visual_performance().recovery_samples == 0, "empty demand cannot falsely recover budget")
+	var changed := after.duplicate(true)
+	changed.seed = 78
+	client._plan_visual_admission(before, changed)
+	check(client.get_visual_performance().level == 0 and not client.get_visual_performance().has("path_usec"), "campaign change resets adaptive load history")
+	client._record_visual_load(45.0, 100, 500, 80)
+	client._teardown()
+	check(client.get_visual_performance().level == 0 and client._visual_correction_age.is_empty(), "session teardown resets adaptive capacity and fairness")
 	client.queue_free()
 	await process_frame
 

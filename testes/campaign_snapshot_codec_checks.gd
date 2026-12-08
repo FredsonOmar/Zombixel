@@ -380,6 +380,8 @@ func _check_visual_budget(replica: Enemy, initial: Dictionary) -> void:
 	check(prediction_ok == 16 and stats.prediction_paths == 16 and stats.prediction_denied == 34, "prediction path quota limits bursts")
 	check(correction_ok == 32 and stats.correction_paths == 32 and stats.correction_denied == 18, "ordinary corrections retain independent quota")
 	check(stats.physics_queries == 288, "100 path requests make at most 288 physics queries")
+	if stats.has("path_usec"):
+		check(stats.path_usec > 0, "path timing measures actual collision query work")
 	print("VISUAL_QUERY_BUDGET ", JSON.stringify(stats))
 	stats.physics_queries = -1
 	check(codec.get_visual_query_stats().physics_queries == 288, "query statistics are detached from internal counters")
@@ -390,6 +392,8 @@ func _check_visual_budget(replica: Enemy, initial: Dictionary) -> void:
 	await process_frame
 	await process_frame
 	check(codec.get_visual_query_stats().physics_queries == 0 and codec.get_visual_query_stats().frame > start_stats.frame, "next frame replenishes both quotas")
+	if stats.has("path_usec"):
+		check(codec.get_visual_query_stats().path_usec == 0, "new render frame clears elapsed path work")
 	check(codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "prediction resumes after budget reset")
 	var wall := _test_world_box(state.position + Vector3(0.36, 0.5, 0), Vector3(0.04, 1, 2))
 	await physics_frame
