@@ -80,6 +80,7 @@ func run() -> void:
 	await bandwidth_checks()
 	await host_bandwidth_checks()
 	await adaptive_host_bandwidth_checks()
+	await weighted_bandwidth_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
 	await entity_delta_checks()
@@ -284,6 +285,15 @@ func host_snapshot_schedule_checks() -> void:
 			if i > 0:
 				isolated = isolated and states[0].private.loot == [i]
 		check(isolated and host._snapshot_inflight.is_empty(), "all seven guests receive only their newest private data and ACK")
+		if host.has_method("_allocate_host_wire"):
+			host._allocate_host_wire(Time.get_ticks_msec())
+			var allocation: Dictionary = host.get_host_snapshot_bandwidth()
+			var total_share := 0
+			for share in allocation.shares.values():
+				total_share += int(share)
+			check(allocation.shares.size() == 7 and total_share <= allocation.target_bytes_per_second and total_share > 0, "seven actual ENet recipients receive bounded active shares")
+			# Tiny live packets retain the original campaign cadence.
+			check(host._snapshot_interval(ids[0]) == 0, "weighted allocation does not delay small healthy updates")
 		# Hard count limit independent of the soft elapsed-time budget.
 		host.set_process(false)
 		host._host_frame_ms = 16.0
@@ -768,6 +778,70 @@ func adaptive_host_bandwidth_checks() -> void:
 	host._teardown()
 	check(host._host_wire_target == 393216 and host._host_wire_healthy_samples == 0 and host._host_wire_bad_samples == 0, "teardown resets adaptive policy")
 	print("HOST_WIRE_ADAPTIVE ", JSON.stringify({"initial_kib": 384, "moderate_kib": 288, "severe_kib": 144, "floor_kib": 96, "recovery_kib": 144, "two_guest_ceiling_kib": 256, "one_guest_ceiling_kib": 128}))
+	host.queue_free()
+	await process_frame
+
+func weighted_bandwidth_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_allocate_host_wire"):
+		check(false, "weighted active snapshot allocation exists")
+		host.queue_free()
+		await process_frame
+		return
+	var now := Time.get_ticks_msec()
+	for id in range(21, 28):
+		host.peers[id] = str(id)
+		host._queue_snapshot(id, {"owner": id})
+	host._allocate_host_wire(now)
+	var equal: Dictionary = host.get_host_snapshot_bandwidth()
+	var total := 0
+	for share in equal.shares.values():
+		total += int(share)
+	check(equal.shares.size() == 7 and total == 393216 and equal.shares[21] == 56174 and equal.shares[27] == 56173, "seven healthy guests split shared budget deterministically")
+	for id in [24, 25]:
+		host._record_quality(id, 160.0, 5.0, 0.0, true, 0)
+	for id in [26, 27]:
+		host._record_quality(id, 350.0, 5.0, 0.0, true, 0)
+	host._allocate_host_wire(now)
+	var weighted: Dictionary = host.get_host_snapshot_bandwidth()
+	total = 0
+	for share in weighted.shares.values():
+		total += int(share)
+	check(total == 393216 and weighted.shares[21] >= 2 * weighted.shares[24] - 1 and weighted.shares[24] >= 2 * weighted.shares[26] - 1 and weighted.shares[26] > 0, "quality weights distribute contested budget with nonzero shares")
+	for id in [24, 25, 27]:
+		host._snapshot_pending.erase(id)
+	host._allocate_host_wire(now)
+	var capped: Dictionary = host.get_host_snapshot_bandwidth()
+	check(capped.shares.size() == 4 and capped.shares[26] == 24576 and capped.shares[21] == 122880 and capped.shares[22] == 122880 and capped.shares[23] == 122880, "capped poor link releases unused share to healthy active links")
+	host._record_snapshot_bandwidth(21, 32768, now)
+	host._allocate_host_wire(now)
+	check(host._snapshot_next_send[21] == now + 267 and host.get_snapshot_bandwidth(21).target_bytes_per_second == 122880, "weighted allocation reprices existing recipient deadline")
+	host._snapshot_pending.erase(21)
+	host._allocate_host_wire(now + 1000)
+	check(host._host_wire_shares.has(21), "recent sender retains share between publications")
+	host._allocate_host_wire(now + 2001)
+	check(not host._host_wire_shares.has(21) and host._host_wire_shares[22] == 131072 and host._host_wire_shares[23] == 131072, "idle sender releases allocation and peers reclaim spare capacity")
+	host._snapshot_inflight[21] = 1
+	host._allocate_host_wire(now + 2001)
+	check(host._host_wire_shares.has(21), "unacknowledged recipient remains represented")
+	host._snapshot_next_send.erase(21)
+	host._allocate_host_wire(now + 2001)
+	check(not host._snapshot_next_send.has(21), "redistribution never reinstates a cleared repair deadline")
+	host._host_wire_target = 98304
+	host._allocate_host_wire(now + 2001)
+	var reduced: Dictionary = host.get_host_snapshot_bandwidth()
+	total = 0
+	for share in reduced.shares.values():
+		total += int(share)
+	check(total == 98304 and reduced.shares[26] > 0 and reduced.shares[21] < capped.shares[21], "allocation follows reduced global target without starving poor link")
+	reduced.shares[21] = -1
+	check(host.get_host_snapshot_bandwidth().shares[21] > 0, "share telemetry is detached")
+	host._disconnected(26)
+	check(not host._host_wire_shares.has(26), "disconnect removes departing share")
+	host._teardown()
+	check(host.get_host_snapshot_bandwidth().shares.is_empty() and host.get_host_snapshot_bandwidth().unassigned_bytes_per_second == 393216, "teardown releases all shares")
+	print("WEIGHTED_WIRE ", JSON.stringify({"equal": equal.shares, "weighted": weighted.shares, "redistributed": capped.shares, "reduced": host.HOST_WIRE_MIN_TARGET}))
 	host.queue_free()
 	await process_frame
 

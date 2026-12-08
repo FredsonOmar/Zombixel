@@ -113,6 +113,8 @@ const HOST_WIRE_MIN_TARGET := 98304
 const HOST_WIRE_PEER_CEILING := 131072
 const HOST_WIRE_RECOVERY_SAMPLES := 4
 const HOST_WIRE_ACK_FRESH_MS := 2000
+const HOST_SHARE_ACTIVE_MS := 2000
+const HOST_SHARE_WEIGHTS := [4, 2, 1]
 const SNAPSHOT_STALL_MS := 1500
 const QUALITY_RECOVERY_SAMPLES := 3
 const RECONNECT_DELAYS_MS := [500, 1000, 2000, 4000]
@@ -187,6 +189,7 @@ var _host_wire_refill_ms := -1
 var _host_wire_bytes := 0
 var _host_wire_packets := 0
 var _host_wire_target := HOST_WIRE_TARGET
+var _host_wire_shares: Dictionary = {}
 var _host_wire_healthy_samples := 0
 var _host_wire_bad_samples := 0
 var _host_wire_policy := {"guests": 0, "sampled": 0, "pressured": 0, "severe": 0, "ceiling": HOST_WIRE_TARGET}
@@ -494,6 +497,7 @@ func _disconnected(id: int) -> void:
 	_snapshot_exact_inflight.erase(id)
 	_snapshot_next_send.erase(id)
 	_snapshot_bandwidth.erase(id)
+	_host_wire_shares.erase(id)
 	_snapshot_repairs.erase(id)
 	_quality.erase(id)
 	_input_received.erase(id)
@@ -1947,6 +1951,7 @@ func _sample_quality(now: int) -> void:
 		sampled.append(id)
 	if is_host:
 		_adapt_host_wire(now, sampled)
+		_allocate_host_wire(now)
 
 func _record_quality(id: int, rtt: float, variation: float, loss: float, loss_ready: bool, inflight_age: int) -> void:
 	var record: Dictionary = _quality.get(id, {})
@@ -1979,8 +1984,12 @@ func _snapshot_quality_interval(id: int) -> int:
 		1: return SNAPSHOT_SLOW_MS
 	return 0
 
-func _snapshot_target_bytes(id: int) -> int:
+func _snapshot_quality_target(id: int) -> int:
 	return SNAPSHOT_BYTE_TARGETS[clampi(int(_quality.get(id, {}).get("tier", 0)), 0, 2)]
+
+func _snapshot_target_bytes(id: int) -> int:
+	var ceiling := _snapshot_quality_target(id)
+	return mini(ceiling, int(_host_wire_shares.get(id, ceiling)))
 
 func _snapshot_byte_interval(id: int, wire_bytes: int) -> int:
 	var required := ceili(float(wire_bytes) * 1000.0 / float(_snapshot_target_bytes(id)))
@@ -2089,10 +2098,66 @@ func _adapt_host_wire(now: int, sampled: Array) -> void:
 		_host_wire_bad_samples = 0
 		_host_wire_healthy_samples = 0
 
+# Weighted max-min allocation over recently active or waiting recipients.
+# Satisfy capped links first, then redistribute unused shares. The shared
+# byte bucket remains authoritative even between periodic allocations.
+func _allocate_host_wire(now: int) -> void:
+	var candidates := []
+	var weights := {}
+	var caps := {}
+	for id in peers:
+		if id == 1:
+			continue
+		var last := int(_snapshot_bandwidth.get(id, {}).get("sent_at", -1))
+		var recent := last >= 0 and now >= last and now - last <= HOST_SHARE_ACTIVE_MS
+		if not recent and not _snapshot_pending.has(id) and not _snapshot_inflight.has(id):
+			continue
+		candidates.append(id)
+		weights[id] = HOST_SHARE_WEIGHTS[clampi(int(_quality.get(id, {}).get("tier", 0)), 0, 2)]
+		caps[id] = _snapshot_quality_target(id)
+	candidates.sort()
+	var allocated := {}
+	var remaining := _host_wire_target
+	while not candidates.is_empty():
+		var total_weight := 0
+		for id in candidates:
+			total_weight += int(weights[id])
+		var capped := []
+		for id in candidates:
+			if int(caps[id]) * total_weight <= remaining * int(weights[id]):
+				capped.append(id)
+		if capped.is_empty():
+			var distributed := 0
+			for id in candidates:
+				var share := int(float(remaining * int(weights[id])) / total_weight)
+				allocated[id] = share
+				distributed += share
+			# Deterministic integer rounding, at most one byte per candidate.
+			for id in candidates:
+				if distributed >= remaining:
+					break
+				allocated[id] += 1
+				distributed += 1
+			break
+		for id in capped:
+			allocated[id] = caps[id]
+			remaining -= int(caps[id])
+			candidates.erase(id)
+	_host_wire_shares = allocated
+	# Reprice the last successful packet, never create a deadline for repair.
+	for id in _snapshot_bandwidth:
+		if peers.has(id) and _snapshot_next_send.has(id):
+			_refresh_snapshot_bandwidth(id)
+
 func get_host_snapshot_bandwidth() -> Dictionary:
 	_refill_host_wire(Time.get_ticks_msec())
 	var result := _host_wire_policy.duplicate()
 	result.merge({"target_bytes_per_second": _host_wire_target, "burst_bytes": HOST_WIRE_BURST, "credit_bytes": _host_wire_credit, "bytes": _host_wire_bytes, "packets": _host_wire_packets, "healthy_samples": _host_wire_healthy_samples, "bad_samples": _host_wire_bad_samples})
+	result["shares"] = _host_wire_shares.duplicate()
+	var assigned := 0
+	for rate in _host_wire_shares.values():
+		assigned += int(rate)
+	result["unassigned_bytes_per_second"] = maxi(0, _host_wire_target - assigned)
 	return result
 
 func get_snapshot_bandwidth(id: int) -> Dictionary:
@@ -2402,6 +2467,7 @@ func _teardown() -> void:
 	_host_wire_bytes = 0
 	_host_wire_packets = 0
 	_host_wire_target = HOST_WIRE_TARGET
+	_host_wire_shares.clear()
 	_host_wire_healthy_samples = 0
 	_host_wire_bad_samples = 0
 	_host_wire_policy = {"guests": 0, "sampled": 0, "pressured": 0, "severe": 0, "ceiling": HOST_WIRE_TARGET}
