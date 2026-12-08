@@ -74,6 +74,7 @@ func _run_late_checks(c) -> void:
 	_test_contingency_rest_guard(c)
 	_test_contingency_watch(c)
 	_test_contingency_watch_posts(c)
+	_test_contingency_post_sleep(c)
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -2216,6 +2217,92 @@ func _test_contingency_watch_posts(c) -> void:
 	c.set_position("b", q)
 	check(c.start_contingency_sleep("b", aid) and not c.shelter_contingency_watch_posts("b", aid).valid, "watch posts reject sleeping actor")
 	c.stop_sleep("b")
+
+func _test_contingency_post_sleep(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	_empty(b.session)
+	_empty(scout.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternate: Dictionary = c.layout.buildings[1]
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternate, alternate.rooms[0])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_point: Vector3) -> bool: return false
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", primary.id)
+	for who: String in ["a", "b", "scout"]:
+		_inspect(c, who, alternate)
+		c.set_position(who, q)
+	var plan: Dictionary = c.shelter_contingency_watch_posts("a", aid)
+	check(plan.recommended_index >= 0, "post sleep fixture finds surveyed post")
+	if plan.recommended_index < 0:
+		return
+	var index: int = plan.recommended_index
+	var point: Vector3 = plan.point
+	c.set_position("a", p)
+	var before: Dictionary = c.to_dict()
+	check(not c.start_contingency_post_sleep("b", "a", aid, 60.0, index) and c.to_dict() == before, "post sleep rejects remote watcher without mutation")
+	c.set_position("a", point)
+	check(not c.start_contingency_post_sleep("b", "a", aid, 60.0, -1) and not c.start_contingency_post_sleep("b", "a", aid, 60.0, 6) and not c.start_contingency_post_sleep("b", "a", aid, NAN, index) and not c.start_contingency_post_sleep("a", "a", aid, 60.0, index), "post sleep rejects invalid index duration and self watch")
+	check(c.start_contingency_post_sleep("b", "a", aid, 60.0, index) and c.start_contingency_watch_sleep("scout", "a", aid, 60.0), "post sleep supports explicit binding alongside ordinary watch")
+	var report: Dictionary = c.shelter_contingency_rest_status("b", aid)
+	check(report.watch_post_index == index and report.watch_post_reason == "ready" and report.watcher_ready and report.safe_to_rest and a.position == point and not a.sleeping, "post sleep reports binding without moving or locking watcher")
+	check(c.shelter_contingency_rest_status("scout", aid).watch_post_index == -1, "post sleep leaves ordinary watch unbound")
+	c.set_position("a", point + Vector3(0.1, 0, 0))
+	c.tick(0.1)
+	check(b.sleeping and scout.sleeping, "post sleep tolerates small movement with intact coverage")
+	var other: Vector3 = point + Vector3(0, 0, -1.0)
+	c.set_position("a", other)
+	var lost: Dictionary = c.shelter_contingency_rest_status("b", aid)
+	check(lost.must_wake and lost.watch_post_reason == "watcher_off_post" and not lost.watcher_ready, "post sleep detects watcher beyond post tolerance")
+	var time_before: float = c.elapsed_minutes
+	c.tick(0.1)
+	check(not b.sleeping and scout.sleeping and not b.has("contingency_watch_post") and is_equal_approx(c.elapsed_minutes - time_before, 0.15), "post sleep wakes only dependent bound to abandoned post")
+	check(not c.start_contingency_post_sleep("b", "a", aid, 60.0, index), "post sleep cannot restart while watcher remains off post")
+	c.set_position("a", point)
+	check(c.start_contingency_post_sleep("b", "a", aid, 60.0, index), "post sleep accepts watcher returning to surveyed post")
+	var sample_z: float = alternate.entrance.z - alternate.position.z - 0.5
+	alternate.walls.append({"floor": 0, "rect": Rect2(-1.1, sample_z - 0.1, 0.2, 0.2)})
+	var blind: Dictionary = c.shelter_contingency_rest_status("b", aid)
+	check(blind.must_wake and blind.watch_post_reason == "partial_coverage", "post sleep detects lost sight sample during shift")
+	c.tick(0.1)
+	check(not b.sleeping and scout.sleeping and not c.start_contingency_post_sleep("b", "a", aid, 60.0, index), "post sleep interrupts blind watch and rejects stale preview")
+	alternate.walls.pop_back()
+	c.stop_sleep("scout")
+	check(c.start_contingency_post_sleep("b", "a", aid, 60.0, index), "post sleep starts after restored coverage")
+	scout.session.inventory.bed = 1
+	c.set_position("scout", point)
+	check(c.place_bed("scout", point), "post sleep fixture places new obstruction")
+	var obstructed: Dictionary = c.shelter_contingency_rest_status("b", aid)
+	c.tick(0.1)
+	check(obstructed.must_wake and obstructed.watch_post_reason == "bed_obstructed" and not b.sleeping, "post sleep wakes when bed obstructs watch position")
+	check(c.pickup_bed("scout", aid), "post sleep fixture clears obstruction")
+	c.set_position("scout", q)
+	check(c.start_contingency_post_sleep("b", "a", aid, 60.0, index), "post sleep starts after obstacle removed")
+	c.threat_at = func(at: Vector3) -> bool: return at.is_equal_approx(point)
+	c.tick(0.1)
+	check(not b.sleeping and not a.sleeping, "post sleep wakes when watcher alone faces local threat")
+	c.threat_at = func(_point: Vector3) -> bool: return false
+	check(c.start_contingency_post_sleep("b", "a", aid, 1.5, index), "post sleep starts short timed shift")
+	var target: float = b.sleep_target
+	var saved: Dictionary = c.to_dict()
+	var restored = c.get_script().new()
+	check(saved.version == 6 and restored.apply_dict(saved) == OK and not restored.players.b.sleeping and not restored.players.b.has("contingency_watch_post") and b.sleeping, "post sleep retains v6 checkpoint contract")
+	c.tick(1.0)
+	check(not b.sleeping and not b.has("contingency_watch_post") and is_equal_approx(c.elapsed_minutes, target), "post sleep expires and clears binding")
+	check(c.start_contingency_post_sleep("b", "a", aid, 60.0, index), "post sleep starts for disconnect fixture")
+	c.set_connected("a", false)
+	c.tick(0.1)
+	check(not b.sleeping and not b.has("contingency_watch_post"), "post sleep wakes when bound watcher disconnects")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

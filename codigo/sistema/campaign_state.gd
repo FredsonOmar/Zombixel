@@ -1957,7 +1957,7 @@ func _watch_sight_clear(building: Dictionary, from: Vector2, to: Vector2) -> boo
 ## Inspect one proposed observation point. Sight samples are just inside
 ## the single authored entrance, never a claim of outdoor or 360-degree
 ## coverage. Standing clearance, circulation and retreat are independent.
-func _watch_post_report(building: Dictionary, position: Vector3, security: Dictionary) -> Dictionary:
+func _watch_post_report(building: Dictionary, position: Vector3, security: Dictionary, survey_route: bool = true) -> Dictionary:
 	var result := {"position": position, "reason": "invalid_post", "visible_samples": 0, "sample_count": 3, "blind_samples": [], "route": {}, "recommended": false, "room": "", "distance_to_entry": null}
 	if not position.is_finite():
 		return result
@@ -1988,12 +1988,13 @@ func _watch_post_report(building: Dictionary, position: Vector3, security: Dicti
 			result.visible_samples += 1
 		else:
 			result.blind_samples.append(origin + Vector3(sample.x, 0.0, sample.y))
-	result.route = shelter_egress_status(str(building.id), position)
-	if not result.route.geometry_reachable:
+	if survey_route:
+		result.route = shelter_egress_status(str(building.id), position)
+	if survey_route and not result.route.geometry_reachable:
 		result.reason = "no_escape_route"
 	elif security.alert != "clear":
 		result.reason = "security_" + str(security.alert)
-	elif result.route.entry_action == "remove_reinforcement":
+	elif barricades.get(building.id, {}).get("reinforced", false):
 		result.reason = "reinforced_exit"
 	else:
 		var observed: Variant = threat_at.call(position) if threat_at.is_valid() else null
@@ -2005,6 +2006,34 @@ func _watch_post_report(building: Dictionary, position: Vector3, security: Dicti
 			result.reason = "ready"
 			result.recommended = true
 	return result
+
+## Stable candidate order, shared by previews and timed post-bound rest.
+func _watch_post_offsets() -> Array[Vector3]:
+	return [Vector3(-3, 0, -3), Vector3(3, 0, -3), Vector3(0, 0, -3), Vector3(-3, 0, -5), Vector3(3, 0, -5), Vector3(0, 0, -5)]
+
+## During a shift recheck the actual position, standing clearance and all
+## three sight samples. Authored route geometry is surveyed at admission,
+## not searched again at every accelerated simulation step.
+func _contingency_watch_post_reason(watcher: String, building_id: String, post_index: int, survey_route: bool = false) -> String:
+	var offsets: Array[Vector3] = _watch_post_offsets()
+	if post_index < 0 or post_index >= offsets.size() or layout == null:
+		return "invalid_post"
+	if not _actor_ready(watcher) or _contingency_rest_reason(watcher, building_id) != "ready":
+		return "watcher_unavailable"
+	var building: Dictionary = _building(building_id)
+	if building.is_empty():
+		return "invalid_post"
+	var anchor: Vector3 = building.entrance + offsets[post_index]
+	var point: Vector3 = players[watcher].position
+	if point.distance_to(anchor) > 0.75:
+		return "watcher_off_post"
+	var security: Dictionary = shelter_security(building_id)
+	if survey_route:
+		var selected: Dictionary = _watch_post_report(building, anchor, security)
+		if not selected.recommended:
+			return selected.reason
+	var current: Dictionary = _watch_post_report(building, point, security, survey_route)
+	return current.reason
 
 ## Bounded ground-floor observation survey for a personally inspected
 ## alternate refuge. The existing watch action remains voluntary; this
@@ -2028,7 +2057,7 @@ func shelter_contingency_watch_posts(identity: String, building_id: String) -> D
 	var actor: Vector3 = players[identity].position
 	result.current = _watch_post_report(building, actor, security)
 	result.can_watch_here = result.current.recommended and _contingency_rest_reason(identity, building_id) == "ready"
-	var offsets: Array[Vector3] = [Vector3(-3, 0, -3), Vector3(3, 0, -3), Vector3(0, 0, -3), Vector3(-3, 0, -5), Vector3(3, 0, -5), Vector3(0, 0, -5)]
+	var offsets: Array[Vector3] = _watch_post_offsets()
 	var best_distance: float = INF
 	for index: int in range(offsets.size()):
 		var post: Dictionary = _watch_post_report(building, building.entrance + offsets[index], security)
@@ -2087,7 +2116,7 @@ func shelter_contingency_watch_status(identities: Array, building_id: String, sh
 ## position even when security has deteriorated. Geometry is not live
 ## navigation; no movement or door action is performed.
 func shelter_contingency_rest_status(identity: String, building_id: String) -> Dictionary:
-	var result := {"valid": false, "reason": "invalid_actor", "id": building_id, "guarded": false, "sleeping": false, "safe_to_rest": false, "must_wake": false, "route": {}, "can_exit_now": false, "watcher": "", "watcher_ready": false}
+	var result := {"valid": false, "reason": "invalid_actor", "id": building_id, "guarded": false, "sleeping": false, "safe_to_rest": false, "must_wake": false, "route": {}, "can_exit_now": false, "watcher": "", "watcher_ready": false, "watch_post_index": -1, "watch_post_reason": "unassigned"}
 	if layout == null or not players.has(identity):
 		return result
 	var record: Dictionary = players[identity]
@@ -2105,8 +2134,12 @@ func shelter_contingency_rest_status(identity: String, building_id: String) -> D
 		result.watcher = str(record.get("contingency_watcher", ""))
 		if not result.watcher.is_empty():
 			result.watcher_ready = _contingency_watcher_ready(identity, result.watcher, building_id)
+			result.watch_post_index = int(record.get("contingency_watch_post", -1))
+			if result.watch_post_index >= 0:
+				result.watch_post_reason = _contingency_watch_post_reason(result.watcher, building_id, result.watch_post_index)
+				result.watcher_ready = result.watcher_ready and result.watch_post_reason == "ready"
 			if result.reason == "ready" and not result.watcher_ready:
-				result.reason = "watcher_unavailable"
+				result.reason = result.watch_post_reason if result.watch_post_index >= 0 else "watcher_unavailable"
 	result.safe_to_rest = result.reason == "ready"
 	result.must_wake = result.guarded and result.sleeping and not result.safe_to_rest
 	return result
@@ -2133,6 +2166,18 @@ func start_contingency_watch_sleep(identity: String, watcher: String, building_i
 	var record: Dictionary = players[identity]
 	record.contingency_watcher = watcher
 	record.sleep_target = elapsed_minutes + shift_minutes
+	return true
+
+## Explicit opt-in for a particular surveyed post. No change to ordinary
+## watch shifts, and no teleport, reservation or forced watcher action.
+func start_contingency_post_sleep(identity: String, watcher: String, building_id: String, shift_minutes: float, post_index: int) -> bool:
+	if not _number(shift_minutes, 1.0, 360.0) or watcher == identity:
+		return false
+	if _contingency_watch_post_reason(watcher, building_id, post_index, true) != "ready":
+		return false
+	if not start_contingency_watch_sleep(identity, watcher, building_id, shift_minutes):
+		return false
+	players[identity].contingency_watch_post = post_index
 	return true
 
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
@@ -2289,6 +2334,7 @@ func stop_sleep(identity: String) -> void:
 		players[identity].sleep_target = 0.0
 		players[identity].erase("contingency_sleep")
 		players[identity].erase("contingency_watcher")
+		players[identity].erase("contingency_watch_post")
 
 func _sleep_scale() -> float:
 	var sleepers := 0
@@ -2307,6 +2353,8 @@ func _sleep_scale() -> float:
 			var watcher: String = str(record.get("contingency_watcher", ""))
 			if not watcher.is_empty() and not _contingency_watcher_ready(identity, watcher, refuge):
 				danger = true
+			if not danger and record.has("contingency_watch_post"):
+				danger = _contingency_watch_post_reason(watcher, refuge, int(record.contingency_watch_post)) != "ready"
 			if danger or (at_shelter and shelter_alert) or elapsed_minutes + 0.0000001 >= record.sleep_target or record.status != "active":
 				stop_sleep(identity)
 		if record.connected and record.status == "active":
