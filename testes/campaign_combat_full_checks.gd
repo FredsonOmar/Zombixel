@@ -1364,3 +1364,65 @@ func aim_stability_checks() -> void:
 	game.authoritative = true
 	game.player.sprinting = false
 	game.combat.reset()
+	resource_feedback_checks()
+
+func resource_feedback_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.combat.reset()
+	game.combat.magazine = 4
+	game.session.inventory.ammo = 3
+	game.combat.reload()
+	check(game.combat.reload_remaining == 0.0 and game.combat.prompt().contains("Carregador cheio"), "full magazine explains rejected reload")
+	game.combat.magazine = 0
+	game.session.inventory.ammo = 0
+	game.combat.reload()
+	check(game.combat.reload_remaining == 0.0 and game.combat.prompt().contains("Sem munição"), "empty reserve explains rejected reload")
+	game.combat.shoot()
+	check(game.notice.contains("Sem munição") and game.combat.magazine == 0, "empty trigger does not suggest impossible reload")
+	game.session.inventory.ammo = 2
+	game.session.weapons.firearm.handling = 1
+	game.session.skills.workshop_2 = true
+	game.combat.reload()
+	check(is_equal_approx(game.combat.reload_remaining, 1.275) and game.session.inventory.ammo == 2, "improved handling and workshop reduce real reload duration without prepayment")
+	game.combat.tick(1.0)
+	check(game.combat.magazine == 0 and game.session.inventory.ammo == 2, "partial reload does not transfer rounds early")
+	game.combat.tick(0.3)
+	check(game.combat.magazine == 2 and game.session.inventory.ammo == 0 and game.combat.prompt().contains("2/4"), "partial refill reports actual loaded rounds")
+	game.session.inventory.ammo = 2
+	game.combat.reload()
+	game.session.inventory.ammo = 0
+	game.combat.tick(2.0)
+	check(game.combat.magazine == 2 and game.combat.prompt().contains("Sem munição"), "depleted reserve during reload reports no transfer")
+	game.session.inventory.ammo = 3
+	game.combat.reload()
+	game.session.replace_weapon("firearm")
+	game.combat.tick(3.0)
+	check(game.combat.magazine == 2 and game.session.inventory.ammo == 3 and game.combat.prompt().contains("Recarga cancelada"), "weapon replacement reports cancelled reload without ammo loss")
+	game.session.weapons.firearm.durability = 16.0
+	game.session.skills = {}
+	game.notice = ""
+	game.combat.shoot()
+	check(game.session.weapon_durability("firearm") == 14.0 and game.notice.contains("Arma de fogo perto"), "crossing critical durability identifies the worn firearm")
+	game.combat.tick(0.5)
+	game.notice = ""
+	game.combat.shoot()
+	check(game.session.weapon_durability("firearm") == 12.0 and game.notice.is_empty(), "critical wear does not repeat the same notice every shot")
+	game.combat.tick(0.5)
+	game.combat.magazine = 4
+	game.session.weapons.firearm.durability = 1.0
+	game.combat.shoot()
+	check(not game.session.has_weapon("firearm") and game.combat.magazine == 0 and game.session.inventory.ammo == 3 and game.notice.contains("Arma de fogo destruída"), "destroyed firearm immediately loses loaded rounds but not reserve ammo")
+	game.combat.reload()
+	check(game.combat.prompt().contains("Sem arma de fogo"), "missing firearm explains rejected reload")
+	game.session.replace_weapon("firearm")
+	game.combat.tick(0.5)
+	game.combat.shoot()
+	check(game.combat.magazine == 0 and game.session.weapon_durability("firearm") == 100.0, "replacement cannot fire rounds from destroyed firearm")
+	game.combat.reload()
+	game.combat.tick(3.0)
+	check(game.combat.magazine == 3 and game.session.inventory.ammo == 0, "replacement reload uses only remaining reserve ammo")
+	game.combat.reset()
+	game.authoritative = false
+	game.combat.reload()
+	check(game.combat.feedback_remaining == 0.0 and game.combat.magazine == 3, "replica cannot generate resource feedback or transfer rounds")
+	game.authoritative = true

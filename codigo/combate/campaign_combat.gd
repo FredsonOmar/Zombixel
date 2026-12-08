@@ -337,11 +337,16 @@ func _recoil(target: CharacterBody3D, distance: float) -> void:
 
 func _wear(kind: String, amount: float, action: String = "other") -> void:
 	var scale_value: float = world.session.weapon_wear_scale(action) if world.session.has_method("weapon_wear_scale") else (0.8 if world.session.has_skill("workshop_1") else 1.0) * (0.5 if action == "normal" and world.session.has_skill("combat_wear") else 1.0)
+	var previous: float = world.session.weapon_durability(kind)
 	var broke: bool = world.session.damage_weapon(kind, amount * scale_value)
+	var label: String = "Arma de fogo" if kind == "firearm" else "Arma corpo a corpo"
 	if broke:
-		world._show_notice("Arma destruída. Substitua-a; não pode ser reparada.")
-	elif world.session.weapon_durability(kind) <= 15.0:
-		world._show_notice("Arma perto de quebrar.")
+		if kind == "firearm":
+			# Discard loaded rounds immediately, before any replacement can be equipped.
+			magazine = 0
+		world._show_notice(label + " destruída. Substitua-a; não pode ser reparada.")
+	elif previous > 15.0 and world.session.weapon_durability(kind) <= 15.0:
+		world._show_notice(label + " perto de quebrar.")
 
 func _impact() -> void:
 	swing_pending = false
@@ -423,6 +428,7 @@ func tick(delta: float) -> void:
 		if not _same_weapon("firearm", reload_weapon_id):
 			reload_remaining = 0.0
 			reload_weapon_id = ""
+			_feedback("Recarga cancelada • arma alterada")
 		else:
 			reload_remaining = maxf(0.0, reload_remaining - delta)
 			if reload_remaining == 0.0:
@@ -431,6 +437,9 @@ func tick(delta: float) -> void:
 					magazine += rounds
 					world.session.inventory.ammo -= rounds
 					_play_sound(SFX_RELOAD, world.player.global_position + Vector3.UP * 0.4)
+					_feedback("Recarga concluída • %d/4" % magazine)
+				else:
+					_feedback("Carregador cheio" if magazine >= 4 else "Sem munição de reserva")
 				reload_weapon_id = ""
 	if (mode in ["charge", "finish", "stealth"] or swing_pending) and not _same_weapon("melee", melee_weapon_id):
 		interrupt()
@@ -516,7 +525,7 @@ func shoot() -> void:
 	if not _available() or mode != "idle" or heavy_recovery or reload_remaining > 0.0 or shot_cooldown > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("firearm"):
 		return
 	if magazine <= 0:
-		world._show_notice("Carregador vazio. [R] Recarregar.")
+		world._show_notice("Carregador vazio. [R] Recarregar." if int(world.session.inventory.get("ammo", 0)) > 0 else "Carregador vazio. Sem munição de reserva.")
 		return
 	magazine -= 1
 	shot_cooldown = 0.4
@@ -542,7 +551,16 @@ func shoot() -> void:
 	world.emit_noise(world.player.global_position, 32.0)
 
 func reload() -> void:
-	if not _available() or mode != "idle" or heavy_recovery or reload_remaining > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or magazine >= 4 or not world.session.has_weapon("firearm") or int(world.session.inventory.get("ammo", 0)) <= 0:
+	if not _available() or mode != "idle" or heavy_recovery or reload_remaining > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0:
+		return
+	if not world.session.has_weapon("firearm"):
+		_feedback("Sem arma de fogo")
+		return
+	if magazine >= 4:
+		_feedback("Carregador cheio")
+		return
+	if int(world.session.inventory.get("ammo", 0)) <= 0:
+		_feedback("Sem munição de reserva")
 		return
 	_clear_feedback()
 	reload_weapon_id = _weapon_id("firearm")
