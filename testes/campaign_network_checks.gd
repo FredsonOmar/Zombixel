@@ -81,6 +81,7 @@ func run() -> void:
 	await host_bandwidth_checks()
 	await adaptive_host_bandwidth_checks()
 	await weighted_bandwidth_checks()
+	await demand_bandwidth_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
 	await entity_delta_checks()
@@ -842,6 +843,57 @@ func weighted_bandwidth_checks() -> void:
 	host._teardown()
 	check(host.get_host_snapshot_bandwidth().shares.is_empty() and host.get_host_snapshot_bandwidth().unassigned_bytes_per_second == 393216, "teardown releases all shares")
 	print("WEIGHTED_WIRE ", JSON.stringify({"equal": equal.shares, "weighted": weighted.shares, "redistributed": capped.shares, "reduced": host.HOST_WIRE_MIN_TARGET}))
+	host.queue_free()
+	await process_frame
+
+func demand_bandwidth_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_snapshot_demand_target"):
+		check(false, "offered snapshot demand estimation exists")
+		host.queue_free()
+		await process_frame
+		return
+	var now := Time.get_ticks_msec()
+	for id in range(21, 28):
+		host.peers[id] = str(id)
+		host._queue_snapshot(id, {"owner": id})
+		for sample in range(2):
+			host._record_snapshot_bandwidth(id, 256 if id < 24 else 32768, now)
+	host._allocate_host_wire(now)
+	var initial: Dictionary = host.get_host_snapshot_bandwidth()
+	check(initial.shares[21] == 56174 and initial.shares[27] == 56173, "unmeasured demand retains original weighted allocation")
+	for id in range(21, 28):
+		host._record_snapshot_bandwidth(id, 256 if id < 24 else 32768, now)
+	host._allocate_host_wire(now)
+	var learned: Dictionary = host.get_host_snapshot_bandwidth()
+	var sum := 0
+	for rate in learned.shares.values():
+		sum += int(rate)
+	check(sum == 393216 and learned.shares[21] == 4096 and learned.shares[24] == 95232 and learned.shares[27] == 95232, "small active streams release capacity to four demanding recipients")
+	check(host._snapshot_interval(21) == 0 and host._snapshot_interval(24) == 345, "learned shares preserve small cadence and reprice large packets")
+	check(host._snapshot_demand_target(24, now) == 131072, "demand is estimated from nominal cadence rather than throttled throughput")
+	host._record_snapshot_bandwidth(21, 32768, now + 150)
+	host._allocate_host_wire(now + 150)
+	check(host._snapshot_demand_target(21, now + 150) == 131072 and host._host_wire_shares[21] > 4096, "large new packet raises demand immediately at next allocation")
+	host._record_snapshot_bandwidth(21, 256, now + 300)
+	check(host._snapshot_demand_target(21, now + 300) == 131072 and host.get_snapshot_bandwidth(21).demand_packet_bytes > 24000.0, "single small packet cannot collapse learned demand")
+	for i in range(24):
+		host._record_snapshot_bandwidth(21, 256, now + 450 + i * 50)
+	check(host._snapshot_demand_target(21, now + 1600) == 4096, "sustained small packets gradually release capacity")
+	host._snapshot_repairs[21] = true
+	check(host._snapshot_demand_target(21, now + 1600) == 131072, "repair demand bypasses small learned cap")
+	host._snapshot_repairs.erase(21)
+	host._snapshot_next_send.erase(21)
+	host._allocate_host_wire(now + 1600)
+	check(not host._snapshot_next_send.has(21), "demand allocation preserves cleared repair deadline")
+	host._record_snapshot_bandwidth(21, 256, now + 5000)
+	check(host.get_snapshot_bandwidth(21).demand_samples == 1 and host._snapshot_demand_target(21, now + 5000) == 131072, "returning recipient relearns demand after idle period")
+	host._record_quality(22, 350.0, 5.0, 0.0, true, 0)
+	check(host._snapshot_demand_target(22, now + 5000) == 24576, "stale demand respects poor link quality ceiling")
+	print("DEMAND_WIRE ", JSON.stringify({"small_before": initial.shares[21], "small_after": learned.shares[21], "large_before": initial.shares[24], "large_after": learned.shares[24], "total": sum}))
+	host._teardown()
+	check(host.get_snapshot_bandwidth(21).is_empty() and host.get_host_snapshot_bandwidth().shares.is_empty(), "session cleanup clears learned demand")
 	host.queue_free()
 	await process_frame
 

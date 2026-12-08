@@ -115,6 +115,9 @@ const HOST_WIRE_RECOVERY_SAMPLES := 4
 const HOST_WIRE_ACK_FRESH_MS := 2000
 const HOST_SHARE_ACTIVE_MS := 2000
 const HOST_SHARE_WEIGHTS := [4, 2, 1]
+const HOST_DEMAND_MIN_SAMPLES := 3
+const HOST_DEMAND_FLOOR := 4096
+const HOST_DEMAND_HEADROOM := 1.25
 const SNAPSHOT_STALL_MS := 1500
 const QUALITY_RECOVERY_SAMPLES := 3
 const RECONNECT_DELAYS_MS := [500, 1000, 2000, 4000]
@@ -2004,6 +2007,13 @@ func _record_snapshot_bandwidth(id: int, wire_bytes: int, sent_at: int) -> void:
 	if wire_bytes <= 0 or wire_bytes > MAX_SNAPSHOT_PACKET_BYTES:
 		return
 	var stats: Dictionary = _snapshot_bandwidth.get(id, {"packets": 0, "bytes": 0})
+	# Estimate offered demand from packet size at the nominal campaign
+	# cadence, not observed throughput (which our own pacing constrains).
+	var previous: float = stats.get("demand_packet_bytes", float(wire_bytes))
+	stats.demand_packet_bytes = float(wire_bytes) if sent_at - int(stats.get("sent_at", sent_at)) > HOST_SHARE_ACTIVE_MS else maxf(float(wire_bytes), lerpf(previous, float(wire_bytes), 0.25))
+	if sent_at - int(stats.get("sent_at", sent_at)) > HOST_SHARE_ACTIVE_MS:
+		stats.demand_samples = 0
+	stats.demand_samples = int(stats.get("demand_samples", 0)) + 1
 	stats.packets += 1
 	stats.bytes += wire_bytes
 	stats.last_wire_bytes = wire_bytes
@@ -2101,6 +2111,17 @@ func _adapt_host_wire(now: int, sampled: Array) -> void:
 # Weighted max-min allocation over recently active or waiting recipients.
 # Satisfy capped links first, then redistribute unused shares. The shared
 # byte bucket remains authoritative even between periodic allocations.
+func _snapshot_demand_target(id: int, now: int) -> int:
+	var ceiling := _snapshot_quality_target(id)
+	var stats: Dictionary = _snapshot_bandwidth.get(id, {})
+	var sent_at := int(stats.get("sent_at", -1))
+	# New or returning senders retain their quality ceiling until measured.
+	if int(stats.get("demand_samples", 0)) < HOST_DEMAND_MIN_SAMPLES or sent_at < 0 or now < sent_at or now - sent_at > HOST_SHARE_ACTIVE_MS or _snapshot_repairs.has(id):
+		return ceiling
+	var cadence := maxi(SNAPSHOT_CAMPAIGN_MS, _snapshot_quality_interval(id))
+	var demand := ceili(float(stats.demand_packet_bytes) * HOST_DEMAND_HEADROOM * 1000.0 / cadence)
+	return clampi(demand, HOST_DEMAND_FLOOR, ceiling)
+
 func _allocate_host_wire(now: int) -> void:
 	var candidates := []
 	var weights := {}
@@ -2114,7 +2135,7 @@ func _allocate_host_wire(now: int) -> void:
 			continue
 		candidates.append(id)
 		weights[id] = HOST_SHARE_WEIGHTS[clampi(int(_quality.get(id, {}).get("tier", 0)), 0, 2)]
-		caps[id] = _snapshot_quality_target(id)
+		caps[id] = _snapshot_demand_target(id, now)
 	candidates.sort()
 	var allocated := {}
 	var remaining := _host_wire_target
