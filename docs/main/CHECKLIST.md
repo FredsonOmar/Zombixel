@@ -337,3 +337,38 @@ Só declarar nova infraestrutura aprovada após esclarecer custo,
 efeito, acesso, falha, manutenção, migração e comportamento em
 coop. A cobertura das suítes citadas não substitui execução
 da revisão integrada nem avaliação humana de balanceamento.
+
+
+## Roteiro de revisão tática (TASK-024)
+
+**Estado: proposto; sem execução de combate nesta rodada.**
+Registrar revisão, semente, tipo de alvo, habilidades, arma, postura,
+distância, estado inicial e configuração. Separar fixture de combate
+da frequência e dificuldade observadas em campanha normal.
+
+| ID | Cenário | Evidência esperada | Contrato de referência |
+|---|---|---|---|
+| TAC-01 | Golpe comum/pesado com acerto, erro e interrupção | Vigor, impacto único, desgaste e preparação coerentes | `campaign_combat_full_checks.gd`, `campaign_playable_combat_checks.gd` |
+| TAC-02 | Esquiva, contra-ataque e empurrão por tipo de alvo | Janela real, alvo correto, resistência e feedback | `campaign_combat_full_checks.gd` |
+| TAC-03 | Disparo, oclusão, recarga concluída e interrompida | Munição, desgaste, ruído, dispersão e impacto | `campaign_playable_combat_checks.gd`, `campaign_combat_full_checks.gd` |
+| TAC-04 | Execução em alvo caído e furtiva, sucesso e falha | Elegibilidade, duração, custo e consequência da interrupção | `campaign_combat_full_checks.gd` |
+| TAC-05 | Desgastar, reparar, melhorar e substituir arma | Identidade e custo real; arma destruída não recuperada | `full_session_checks.gd` |
+| TAC-06 | Sofrer dano, cair, reanimar ou retornar | Estado, interrupção, bolsa e ameaça ao retorno | `campaign_state_checks.gd`, `campaign_authority_lifecycle_checks.gd` |
+| TAC-07 | Comparar comando no host e réplica convidada | Sem efeito duplo, munição duplicada ou dano local não autorizado | `campaign_coop_runtime_checks.gd`, `campaign_combat_full_checks.gd` |
+| TAC-08 | Comparar descrição, modelo e duração real das habilidades | Resolver divergências de contra-ataque, recuperação e detecção | `full_session_checks.gd`, `campaign_combat_full_checks.gd` (cobertura parcial) |
+
+### Registro de encontro e aceite
+
+Registrar vigor, saúde, durabilidade, munição carregada e reserva
+antes/depois, tempo de preparação e impacto, alvo, ruído e resultado.
+Distinguir impacto nominal de dano efetivo, erro de alcance,
+interrupção, ação recusada e execução concluída. Comparar uma
+abordagem que evita combate com uma que enfrenta o alvo, sem
+forçar equivalência de recompensa. Em coop, registrar autoridade
+e apresentação separadamente.
+
+A revisão de TAC-08 exige confrontar valores exibidos e realmente
+consumidos pelo runtime integrado; não escolher um valor final
+arbitrariamente. Ferimentos anatômicos e novas regras de tratamento
+permanecem propostas não aprovadas. Não encaminhar alterações
+para implementação sem confirmar contribuição e escopo.

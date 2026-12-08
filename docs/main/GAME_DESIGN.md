@@ -830,3 +830,131 @@ Fontes: [estado da campanha](../../codigo/sistema/campaign_state.gd),
 [modelo de abrigo](../../testes/building_shelter_model_checks.gd),
 [abrigo no runtime](../../testes/building_shelter_runtime_checks.gd).
 Ver [roteiro de revisão de bases](CHECKLIST.md#roteiro-de-revisão-de-bases-task-024).
+
+
+## Combate, ferimentos e sobrevivência tática (TASK-024, rodada 8)
+
+Direção proposta: lutar deve ser uma decisão de sobrevivência, não
+a forma obrigatória de avançar. A ameaça deve ser legível e o jogador
+deve poder comparar esforço, exposição, ruído, desgaste e possibilidade
+de abandonar o confronto. Referência funcional: campanha 3D na revisão
+`5d41b19`; parâmetros abaixo não são balanceamento aprovado.
+
+### Orçamento de ações do jogador
+
+Valores nominais, sem habilidades, condições ambientais ou modificadores.
+Desgaste é medido em pontos de durabilidade de uma instância de arma.
+
+| Ação | Vigor inicial | Dano nominal | Desgaste | Raio base de ruído |
+|---|---:|---:|---:|---:|
+| Golpe comum | 12 | 25 | 4 | 3,5 m |
+| Golpe pesado acertado | 28 | 55 | 9 | 3,5 m |
+| Empurrão | 18 | Não aplica dano direto | 0 | 4 m |
+| Esquiva | 22 | Não aplica dano direto | 0 | — |
+| Finalização ou execução furtiva concluída | 20 | Elimina alvo elegível | 8 | 1,8 m |
+| Disparo | Sem cobrança por `_pay` | 35 | 2 | 32 m |
+
+O golpe comum possui animação de 0,38 s, impacto quando restam
+0,20 s e cooldown nominal de 0,55 s. Golpe pesado exige habilidade,
+cobra esforço ao iniciar a preparação e depende de segurar por
+pelo menos 0,40 s antes de soltar. Soltar cedo produz golpe comum
+sem restituição do esforço inicial. Golpe comum que erra ainda
+desgasta a arma; pesado que erra não cobra desgaste no impacto.
+Interrupção e falha não são sinônimos de erro de alcance.
+
+A esquiva dura 0,28 s; a janela inicial de 0,14 s pode abrir
+contra-ataque com habilidade. Empurrão e contra-ataque possuem
+efeitos distintos conforme tipo de infectado. O especial não admite
+finalização contextual, e sua interrupção por empurrão ou golpe
+pesado depende da preparação do ataque.
+
+Execução exige arma e alvo elegível, proximidade e linha livre;
+execução furtiva exige postura agachada e abordagem traseira de alvo
+que não esteja perseguindo nem confirmando. A duração base é 1 s
+para finalização e 1,1 s para furtividade. Interrupção pode produzir
+ruído de 12 m e, em furtividade, disputa temporária. Não prometer
+morte silenciosa quando uma ação foi interrompida.
+
+### Armamento e logística
+
+A arma de fogo usa carregador de quatro munições no runtime e
+recarga nominal de 2,2 s, com consumo de munição da mochila na
+conclusão. Um dano que interrompe recarga não transfere munição.
+O disparo tem cooldown de 0,4 s, desgaste e ruído mesmo sem acerto;
+dispersão depende de movimento, corrida, habilidade e recuo. A linha
+de colisão pode impedir acerto; não há bônus de dano por habilidade
+de mira no modelo inspecionado.
+
+Armas equipadas possuem identidade, durabilidade inicial 100 e
+manuseio por instância. Destruição remove a instância e sua melhoria.
+Reparo de arma existente usa sucata do depósito em abrigo ativo:
+arredondar para cima (100 menos durabilidade) vezes 0,08, com
+multiplicador 0,5 após especialização de oficina. Melhoria de
+manuseio custa quatro sucatas e não pode ser comprada duas vezes
+para a mesma instância.
+
+Exemplo de cálculo, não previsão de encontro: uma arma a 75%
+de durabilidade custa duas sucatas para reparar (uma com a
+especialização). Um carregador completo, se todos os disparos
+ocorrerem, consome quatro munições e oito pontos de durabilidade
+antes dos modificadores; não equivale a quatro acertos.
+
+### Consequências físicas e recuperação
+
+Na base, saúde é um valor geral, e dano interrompe ações de combate,
+sono e ajuda em andamento conforme o controlador. A infecção possui
+progressão própria (V2 e V5); não confundir ferimento ordinário,
+queda e morte definitiva. Saúde zero inicia queda recuperável com
+15 segundos simulados. Expirada a janela, a carga e armas existentes
+são deixadas em bolsa quando houver conteúdo, e o retorno depende
+de local sem ameaça. A bolsa expira após 720 minutos de jogo.
+A morte definitiva por infecção segue contrato separado.
+
+Não há modelo de ferimentos anatômicos, sangramento localizado,
+fraturas ou tratamento de membros nos campos de sessão inspecionados.
+Essas ideias são opcionais: antes de introduzir qualquer uma, definir
+causa observável, efeito funcional, tratamento, recuperação, limites
+de acumulação e persistência. Evitar duplicar a função da infecção
+ou transformar todo golpe em incapacidade prolongada.
+
+### Divergências para revisão técnica
+
+- `counter_window_duration()` anuncia 0,70 s quando habilitada, mas
+  `receive_attack()` no runtime atribui 0,85 s ao contra-ataque.
+- `melee_recovery_duration()` calcula recuperação com manuseio,
+  porém `_start_swing()` fixa cooldown em 0,55 s.
+- `detection_scale()` expõe 0,80 para a habilidade de detecção
+  agachada; `campaign_actor.can_see_player()` aplica 0,65 ao alcance
+  quando a habilidade está presente.
+
+Registrar essas diferenças como pendências de coerência entre modelo,
+runtime e apresentação, não como correções já executadas. A decisão
+sobre valores finais pertence à frente de combate/percepção. A branch
+`multi-ia/combate-armas` foi observada em `7276836`, com alterações
+de impacto pesado e preservação do alvo de contra-ataque; reavaliar
+as divergências na revisão integrada antes de abrir correção.
+
+### Escolhas e critérios de experiência
+
+| Situação | Decisão a preservar | Sinal de desequilíbrio |
+|---|---|---|
+| Ameaça isolada | Evitar ou lutar conforme recursos | Combate sempre mais vantajoso que evitar |
+| Vários infectados | Recuar, reorganizar ou enfrentar | Sequências sem espaço para resposta |
+| Arma próxima de quebrar | Reparar, trocar ou conservar | Destruição inesperada sem indicação |
+| Pouca munição | Reservar ou gastar sob risco | Disparo sem consequência logística |
+| Ferimento durante ação | Interromper, recuperar ou buscar apoio | Ação concluída apesar de interrupção |
+| Retorno após queda | Buscar carga ou preservar segurança | Retorno ou recuperação sem risco verificável |
+
+Medir recursos e dano por encontro, tempo de exposição, ações
+interrompidas, custo por eliminação, possibilidade de fuga e
+compreensão do feedback. Não definir taxa ideal de sucesso,
+multiplicador de dano ou novos ferimentos sem ensaio humano.
+
+Fontes: [combate da campanha](../../codigo/combate/campaign_combat.gd),
+[modelo de sessão](../../codigo/sistema/full_session.gd),
+[ator](../../codigo/jogador/campaign_actor.gd),
+[estado](../../codigo/sistema/campaign_state.gd),
+[runtime](../../codigo/sistema/expedition_campaign.gd),
+[combate funcional](../../testes/campaign_combat_full_checks.gd),
+[combate jogável](../../testes/campaign_playable_combat_checks.gd).
+Ver [roteiro tático](CHECKLIST.md#roteiro-de-revisão-tática-task-024).
