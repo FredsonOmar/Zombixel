@@ -168,6 +168,53 @@ func run() -> void:
 		continuous_support = continuous_support and not hit.is_empty() and absf(hit.position.y - expected) < 0.025
 	check(continuous_support, "ramp collider follows the continuous visible concrete incline")
 	exterior.free()
+	# All nine authored hinged leaves retain a collision that follows the pose.
+	actor.position = Vector3(-20, 5, -20)
+	var doors: Array[Node] = get_nodes_in_group("residential_swing_doors")
+	check(doors.size() == 9, "eight room doors and workshop door are dynamic")
+	var expected_hinges: Array[Vector3] = [
+		point(5.6, 0.30, 1.7), point(8.0, 0.30, 6.2), point(8.0, 0.30, 8.0),
+		point(4.4, 3.22, 2.4), point(6.1, 3.22, 2.4), point(4.4, 3.22, 4.6),
+		point(8.0, 3.22, 6.2), point(8.0, 3.22, 9.8), point(7.05, 0.30, 11.0),
+	]
+	for door in doors:
+		var matches: bool = false
+		for expected in expected_hinges:
+			if door.global_position.distance_to(expected) < 0.001:
+				matches = true
+				expected_hinges.erase(expected)
+				break
+		check(matches, "hinge remains at unique authored doorway: %s" % door.get_path())
+		var center: Vector3 = door.global_position + Basis(Vector3.UP, door.closed_angle) * Vector3(0.425, 1.05, 0)
+		var normal: Vector3 = Basis(Vector3.UP, door.closed_angle) * Vector3.BACK
+		door.request_open(false)
+		for frame_index in range(50):
+			await physics_frame
+		var hit: Dictionary = ray(space, center - normal * 0.35, center + normal * 0.35)
+		check(absf(door.rotation.y - door.closed_angle) < 0.01 and hit.get("collider") == door, "closed leaf blocks its doorway: %s" % door.get_path())
+		door.request_open(true)
+		for frame_index in range(50):
+			await physics_frame
+		check(absf(door.rotation.y - door.open_angle) < 0.01 and ray(space, center - normal * 0.35, center + normal * 0.35).is_empty(), "reopened leaf clears doorway: %s" % door.get_path())
+	if not doors.is_empty():
+		var door = doors[0]
+		var pivot: Vector3 = door.global_position
+		var mid: float = lerpf(door.open_angle, door.closed_angle, 0.5)
+		actor.position = pivot + Basis(Vector3.UP, mid) * Vector3(0.62, 0.90, 0)
+		await physics_frame
+		door.request_open(false)
+		for frame_index in range(60):
+			await physics_frame
+		check(door.obstructed and absf(door.rotation.y - door.closed_angle) > 0.1, "door pauses before striking an actor in its swing")
+		actor.position = Vector3(-20, 5, -20)
+		await physics_frame
+		for frame_index in range(60):
+			await physics_frame
+		check(not door.obstructed and absf(door.rotation.y - door.closed_angle) < 0.01, "door completes closing after actor clears swing")
+		door.request_open(true)
+		for frame_index in range(60):
+			await physics_frame
+		check(absf(door.rotation.y - door.open_angle) < 0.01, "door returns to original open pose")
 	actor.free()
 	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "interior does not replace campaign entry or player controller")
 	var hoop: Node3D = house.get_node("GarageBasketballHoop")

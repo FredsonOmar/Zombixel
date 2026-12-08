@@ -1,7 +1,7 @@
 extends RefCounted
 ## Original interior from the user's accepted plan. All coordinates are local
 ## to DetailedResidence; one world unit follows the existing metre convention.
-## Open door poses are static authored geometry, not interaction/loot systems.
+## Swing doors preserve their authored open poses; interaction is inspection-local.
 const GROUND_Y: float = 0.30
 const UPPER_Y: float = 3.22
 const WALL_HEIGHT: float = 2.70
@@ -110,8 +110,7 @@ static func build(house: Node3D) -> Node3D:
 		open_door(row[0], at(float(row[2]), float(row[1]), float(row[3])), float(row[4]), trim, metal)
 	# Door at the real shared boundary, opening into the garage.
 	frame(garage, at(7.05, 0.30, 11), Vector3.RIGHT, 0.90, trim)
-	box(garage, "WorkshopOpenDoor", Vector3(0.035, 2.04, 0.85), at(7.05, 1.35, 11.425), trim)
-	box(garage, "WorkshopDoorHandle", Vector3(0.09, 0.03, 0.13), at(7.05, 1.32, 11.74), metal, false)
+	build_door(garage, at(7.05, 0.30, 11), 0.0, -PI * 0.5, trim, metal)
 	# The two floor levels differ by 5cm in the accepted shell.
 	box(garage, "SharedThreshold", Vector3(0.90,0.05,0.35), at(7.5,0.275,11.04), stone)
 	var stairs: Node3D = group(interior, "Stairs")
@@ -200,9 +199,26 @@ static func frame(parent: Node3D, origin: Vector3, axis: Vector3, width: float, 
 	box(parent,"DoorHeader",size,origin+axis*width*0.5+Vector3.UP*2.17,surface,false)
 
 static func open_door(parent: Node3D, origin: Vector3, direction: float, surface: Material, metal: Material) -> void:
-	box(parent,"OpenRoomDoor",Vector3(0.85,2.04,0.035),origin+Vector3(direction*0.425,1.05,0),surface)
-	box(parent,"DoorPanel",Vector3(0.65,1.46,0.045),origin+Vector3(direction*0.425,1.13,0),surface,false)
-	box(parent,"DoorLever",Vector3(0.12,0.03,0.10),origin+Vector3(direction*0.70,1.0,0),metal,false)
+	build_door(parent, origin, -PI * 0.5, 0.0 if direction > 0.0 else -PI, surface, metal)
+
+static func build_door(parent: Node3D, origin: Vector3, closed: float, opened: float, surface: Material, metal: Material) -> void:
+	var door = preload("res://codigo/mundo/residencial/residential_room_door.gd").new()
+	door.name = "SwingDoor"
+	door.configure(closed, opened)
+	door.position = origin
+	parent.add_child(door, true)
+	door.add_to_group("residential_swing_doors")
+	box(door, "DoorLeaf", Vector3(0.85, 2.04, 0.035), Vector3(0.425, 1.05, 0), surface, false)
+	var collision := CollisionShape3D.new()
+	var leaf_shape := BoxShape3D.new()
+	leaf_shape.size = Vector3(0.85, 2.04, 0.035)
+	collision.shape = leaf_shape
+	collision.position = Vector3(0.425, 1.05, 0)
+	door.add_child(collision)
+	box(door, "DoorPanel", Vector3(0.65, 1.46, 0.045), Vector3(0.425, 1.13, 0), surface, false)
+	box(door, "DoorLever", Vector3(0.12, 0.03, 0.10), Vector3(0.70, 1.0, 0), metal, false)
+	for y: float in [0.25, 1.82]:
+		box(door, "Hinge", Vector3(0.035, 0.12, 0.05), Vector3(0, y, 0), metal, false)
 
 static func liner(parent: Node3D, floor_y: float, surface: Material, upper: bool = false) -> void:
 	var lining: Node3D = group(parent,"Envelope")
