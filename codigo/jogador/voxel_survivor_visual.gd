@@ -345,7 +345,7 @@ func _physics_process(delta: float) -> void:
 		_update_secondary_motion(velocity_sample,yaw,state,phase,delta)
 	apply_pose(state,phase,yaw,delta,actor.active)
 	if actor.active and actor.is_on_floor():
-		_apply_terrain_contact(delta,state,true)
+		_apply_terrain_contact(delta,state,true,phase)
 	else:
 		reset_terrain_contact()
 	# The old sprite hid the separate rod while attacking. The articulated
@@ -498,7 +498,7 @@ func _foot_basis(normal: Vector3) -> Basis:
 	var right := normal.cross(forward).normalized()
 	return Basis(right,normal,forward).orthonormalized()
 
-func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = false) -> void:
+func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = false, phase: float = 0.0) -> void:
 	var moving := state in ["walk","run","crouch_walk"]
 	var blend := 1.0-exp(-maxf(delta,0.0)*22.0)
 	var nominal_pelvis := pelvis.position.y
@@ -550,13 +550,21 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		var sole_adjust := -(body_basis*(ankle_basis*sole_local-sole_local)).y
 		at.y += ground_offsets[i]+sole_adjust
 		# Roll about the supporting edge of the boot, not the ankle origin.
-		# Default pitch is zero, so the survivor keeps its original behavior.
-		var pitch := _contact_ankle_pitch(i,support) if contact_valid[i] else 0.0
+		var pitch := 0.0
+		if contact_valid[i]:
+			pitch = _survivor_foot_pitch(i,state,phase,support) if survivor_lock else _contact_ankle_pitch(i,support)
 		if absf(pitch)>0.0001:
 			var edge := Vector3(0,-SOLE_DEPTH,SOLE_CENTER+signf(pitch)*0.12)
-			var rolled := ankle_basis*Basis(Vector3.RIGHT,pitch)
-			at += body_basis*(ankle_basis*edge-rolled*edge)
-			ankle_basis = rolled
+			var can_roll := true
+			if survivor_lock:
+				# A center probe alone cannot establish support at a stair edge.
+				var edge_world := at+body_basis*(ankle_basis*edge)
+				var edge_hit := _ground_probe(edge_world)
+				can_roll = not edge_hit.is_empty() and absf(float(edge_hit.position.y)-edge_world.y) <= 0.035
+			if can_roll:
+				var rolled := ankle_basis*Basis(Vector3.RIGHT,pitch)
+				at += body_basis*(ankle_basis*edge-rolled*edge)
+				ankle_basis = rolled
 		targets.append(body.to_local(at))
 		target_bases.append(ankle_basis)
 		contact_targets[i] = at
@@ -578,6 +586,18 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
 	for i in range(2):
 		_solve_leg(i,targets[i],target_bases[i])
+
+func _survivor_foot_pitch(index: int,state: String,phase: float,support: float) -> float:
+	if state not in ["walk","run","crouch_walk"]:
+		return 0.0
+	# The straightening leg enters support on the positive half of its gait.
+	# Fade at the cycle seam and at lift-off; the opposite leg is half a cycle late.
+	var p := fposmod(phase+(0.5 if index==0 else 0.0),1.0)
+	var heel := smoothstep(0.0,0.045,p)*(1.0-smoothstep(0.06,0.19,p))
+	var toe := smoothstep(0.30,0.45,p)*(1.0-smoothstep(0.47,0.60,p))
+	var heel_angle := 0.18 if state=="run" else 0.07 if state=="crouch_walk" else 0.14
+	var toe_angle := 0.28 if state=="run" else 0.10 if state=="crouch_walk" else 0.20
+	return (toe*toe_angle-heel*heel_angle)*smoothstep(0.25,0.85,support)
 
 func _contact_ankle_pitch(_index: int,_support: float) -> float:
 	return 0.0
