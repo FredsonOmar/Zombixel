@@ -395,6 +395,11 @@ func _run() -> void:
 	check(game.player is CharacterBody3D, "new scene runs player as a 3D physics actor")
 	check(game.enemies.size() == 3, "new scene spawns the infected group")
 	check(game.camera.projection == Camera3D.PROJECTION_ORTHOGONAL, "game camera uses orthographic isometric projection")
+	var controller = load("res://codigo/apresentacao/camera_isometrica.gd")
+	var game_offset: Vector3 = controller.VIEW_OFFSET + controller.TARGET_OFFSET
+	check(game.camera.is_current() and game.camera.global_position.is_equal_approx(game.player.global_position + game_offset), "prototype starts with active camera centered on player")
+	var initial_camera_position: Vector3 = game.camera.global_position
+	var initial_camera_basis: Basis = game.camera.global_basis
 	check(game.player.sprite is AnimatedSprite3D, "pixel-art survivor is animated inside the 3D world")
 	check(game.find_child("AbandonedStore", true, false) != null, "scene builds a layered 3D environment")
 	for enemy in game.enemies:
@@ -405,6 +410,9 @@ func _run() -> void:
 	await frames(24)
 	check(game.player.global_position.distance_to(start) > 0.8, "WASD moves the 3D survivor with collision physics")
 	check(sprite.animation == "walk_east", "pixel sprite selects directional walking animation while moving")
+	var moving_focus: Vector3 = game.player.global_position + game_offset
+	check(game.camera.global_position.distance_to(initial_camera_position) > 0.1 and game.camera.global_position.distance_to(moving_focus) <= 1.601, "prototype camera tracks actual player input within lag limit")
+	check(game.camera.global_basis.is_equal_approx(initial_camera_basis), "prototype camera retains its orientation while walking")
 	key(KEY_D, false)
 	await frames(2)
 	Input.action_press("move_right")
@@ -412,6 +420,9 @@ func _run() -> void:
 	Input.action_release("move_right")
 	await frames(2)
 	check(String(sprite.animation).begins_with("idle"), "releasing movement returns sprite to idle")
+	await frames(90)
+	check(game.camera.global_position.is_equal_approx(game.player.global_position + game_offset), "prototype camera settles after actual movement input is released")
+	var prior_camera_id: int = game.camera.get_instance_id()
 	for _i in range(3):
 		var item: Node3D = game.pickups[0]
 		game.player.global_position = item.global_position + Vector3(0.0, 0.0, 0.55)
@@ -437,5 +448,7 @@ func _run() -> void:
 	await frames(5)
 	var fresh = current_scene
 	check(fresh != game and fresh.player.health == 100 and fresh.player.supplies == 0 and fresh.enemies.size() == 3, "R restarts a clean 3D expedition")
+	check(fresh.camera.get_instance_id() != prior_camera_id and fresh.camera.is_current(), "prototype restart activates a fresh camera")
+	check(fresh.camera.global_position.is_equal_approx(fresh.player.global_position + game_offset), "prototype restart restores exact spawn framing")
 	print("RESULT ", JSON.stringify({"passed":passed,"failed":failed}))
 	quit(0 if failed.is_empty() else 1)
