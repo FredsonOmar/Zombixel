@@ -77,6 +77,7 @@ func _run_late_checks(c) -> void:
 	_test_contingency_post_sleep(c)
 	_test_contingency_watch_handoff(c)
 	_test_contingency_watch_reserves(c)
+	_test_contingency_emergency(c)
 	if c.to_dict().version != 6:
 		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 	else:
@@ -2464,6 +2465,98 @@ func _test_contingency_watch_reserves(c) -> void:
 	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_contingency_watch_reserve_status(aid).reason == "no_active_watch", "watch reserve needs no persistent reservations")
 	c.stop_sleep("b")
 	c.stop_sleep("camper")
+
+func _test_contingency_emergency(c) -> void:
+	c.setup(812)
+	for who: String in ["a", "b", "camper", "d", "remote", "scout", "offline"]:
+		var record: Dictionary = c.add_player(who)
+		_empty(record.session)
+	var a: Dictionary = c.players.a
+	var b: Dictionary = c.players.b
+	var camper: Dictionary = c.players.camper
+	var d: Dictionary = c.players.d
+	a.session.inventory.bed = 1
+	a.session.inventory.medicine = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternate: Dictionary = c.layout.buildings[1]
+	var third: Dictionary = c.layout.buildings[2]
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternate, alternate.rooms[0])
+	var r: Vector3 = c.layout.room_position(third, third.rooms[0])
+	var rear: Vector3 = c.layout.room_position(alternate, alternate.rooms[1])
+	var threats := {"refuge": false, "attack": false, "local": false}
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.refuge
+	c.entry_under_attack = func(site: String) -> bool: return site == aid and threats.attack
+	c.threat_at = func(point: Vector3) -> bool: return threats.local and point.distance_to(q) < 2.0
+	check(not c.shelter_contingency_emergency_status(aid).valid and not c.raise_contingency_alarm("a", aid).valid, "refuge emergency requires active primary context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", primary.id)
+	check(c.shelter_contingency_emergency_status(aid).reason == "no_occupants" and not c.shelter_contingency_emergency_status(aid).can_exit_now, "refuge emergency does not infer readiness from empty site")
+	check(not c.shelter_contingency_emergency_status(primary.id).valid and not c.raise_contingency_alarm("a", primary.id).valid and not c.shelter_contingency_emergency_status("missing").valid, "refuge emergency excludes primary and invalid sites")
+	for who: String in ["a", "b", "camper", "d", "offline"]:
+		_inspect(c, who, alternate)
+		c.set_position(who, q)
+	c.set_position("d", q + Vector3(1, 0, 0))
+	c.set_position("remote", p)
+	_inspect(c, "scout", third)
+	c.set_position("scout", r)
+	check(c.start_contingency_watch_sleep("b", "a", aid, 60.0) and c.start_sleep("camper") and c.start_sleep("remote") and c.start_contingency_sleep("scout", third.id), "refuge emergency fixture starts distinct sleeping groups")
+	c.set_connected("offline", false)
+	c.damage("d", 200.0)
+	var before: Dictionary = c.to_dict()
+	var report: Dictionary = c.shelter_contingency_emergency_status(aid)
+	check(report.valid and report.severity == "emergency" and report.team.members.size() == 5 and report.team.outside == ["remote", "scout"], "refuge emergency surveys only physical occupants")
+	check(report.team.needs_wake == ["b", "camper"] and report.team.needs_assistance == ["d"] and report.team.disconnected == ["offline"], "refuge emergency identifies wake rescue and accountability needs")
+	check(report.priorities == ["wake_occupants", "assist_casualties", "account_for_disconnected"] and report.team.assistance.d == {"helper": "a", "action": "revive"}, "refuge emergency prioritizes local aid and available medic")
+	check(report.team.cargo.is_empty() and not report.can_exit_now and c.to_dict() == before and b.sleeping and camper.sleeping, "refuge emergency preview is read-only and excludes primary depot")
+	check(not c.raise_contingency_alarm("b", aid).valid and not c.raise_contingency_alarm("missing", aid).valid and not c.raise_contingency_alarm("offline", aid).valid, "refuge alarm rejects unavailable issuer")
+	c.stop_sleep("remote")
+	check(c.raise_contingency_alarm("remote", aid).reason == "outside_refuge" and b.sleeping, "refuge alarm rejects remote issuer")
+	c.start_sleep("remote")
+	threats.refuge = true
+	var alarm: Dictionary = c.raise_contingency_alarm("a", aid)
+	check(alarm.valid and alarm.reason == "alarm_raised" and alarm.woken == ["b", "camper"], "refuge alarm wakes every local sleeper during invasion")
+	check(not b.sleeping and not b.has("contingency_watcher") and not camper.sleeping and c.players.remote.sleeping and c.players.scout.sleeping, "refuge alarm clears local watch only and preserves remote rest")
+	check(a.position == q and d.status == "downed" and c.shelter.building == primary.id and a.session.inventory.medicine == 1, "refuge alarm does not move heal or relocate anyone")
+	check(c.raise_contingency_alarm("a", aid).reason == "no_sleepers", "refuge alarm is idempotent")
+	report = c.shelter_contingency_emergency_status(aid)
+	check(report.security.alert == "infected" and report.team.all_routes_found and not report.can_exit_now and report.priorities.has("verify_threats"), "refuge emergency separates geometric escape from infection clearance")
+	threats.refuge = false
+	c.set_connected("offline", true)
+	check(c.carry("a", "d"), "refuge emergency fixture executes local carry")
+	report = c.shelter_contingency_emergency_status(aid)
+	check(report.can_exit_now and report.severity == "clear" and report.team.members.d.status == "carried" and report.priorities == ["regroup_outside"], "refuge emergency recognizes ready carrier and cleared exit")
+	threats.local = true
+	report = c.shelter_contingency_emergency_status(aid)
+	check(report.local_threats.has("a") and report.severity == "emergency" and not report.can_exit_now and report.team.all_routes_found, "refuge emergency blocks local threat despite geometric clearance")
+	threats.local = false
+	c.threat_at = Callable()
+	report = c.shelter_contingency_emergency_status(aid)
+	check(report.unknown_observations.size() == 5 and report.severity == "attention" and not report.can_exit_now, "refuge emergency requires actual local observation")
+	c.threat_at = func(_point: Vector3) -> bool: return false
+	c.set_position("b", alternate.entrance)
+	check(c.set_entry_closed("b", aid, alternate.entrance, true), "refuge emergency fixture closes entry")
+	c.set_position("b", q)
+	report = c.shelter_contingency_emergency_status(aid)
+	check(report.priorities.has("assess_entry") and not report.can_exit_now and report.team.members.b.route.entry_action == "open_door", "refuge emergency identifies action needed at closed entry")
+	threats.attack = true
+	check(c.shelter_contingency_emergency_status(aid).severity == "emergency", "refuge emergency escalates attack on entrance")
+	threats.attack = false
+	c.set_position("b", alternate.entrance)
+	c.set_entry_closed("b", aid, alternate.entrance, false)
+	c.set_position("b", rear)
+	var half: Vector2 = alternate.size * 0.5
+	alternate.walls.append({"floor": 0, "rect": Rect2(-half.x, 0.0, alternate.size.x, 0.3)})
+	report = c.shelter_contingency_emergency_status(aid)
+	check(report.team.isolated.has("b") and report.priorities.has("verify_escape_routes") and not report.can_exit_now, "refuge emergency identifies isolated survivor")
+	alternate.walls.pop_back()
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter.building == primary.id and restored.players.remote.sleeping, "refuge emergency preserves existing checkpoint contract")
+	c.stop_sleep("remote")
+	c.stop_sleep("scout")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

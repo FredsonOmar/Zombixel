@@ -965,8 +965,11 @@ func _shelter_contains(position: Vector3) -> bool:
 		return false
 	if shelter.get("legacy", false):
 		return _near(position, shelter.position, 4.0)
-	var building: Dictionary = _building(str(shelter.get("building", "")))
-	if building.is_empty():
+	return _building_contains(_building(str(shelter.get("building", ""))), position)
+
+## Physical occupancy is independent of depot access or sleep mode.
+func _building_contains(building: Dictionary, position: Vector3) -> bool:
+	if building.is_empty() or not position.is_finite():
 		return false
 	var origin: Vector3 = building.position
 	return Rect2(Vector2(origin.x, origin.z) - building.size * 0.5, building.size).has_point(Vector2(position.x, position.z)) and position.y >= origin.y - 0.25 and position.y <= origin.y + (int(building.floors) - 1) * 3.2 + 1.0
@@ -1477,8 +1480,11 @@ func shelter_evacuation_status() -> Dictionary:
 ## Survey the people separately from cargo evacuation. A missing sampled
 ## route is a planning blocker, not proof that the physics engine traps them.
 ## Assistance suggestions are immediate local opportunities, not reservations.
+func _new_team_egress_report() -> Dictionary:
+	return {"valid": false, "reason": "no_shelter", "members": {}, "outside": [], "excluded": [], "isolated": [], "unassessed": [], "needs_assistance": [], "needs_wake": [], "disconnected": [], "assistance": {}, "unassigned": [], "can_exit_now": false, "all_routes_found": false, "cargo": {}}
+
 func shelter_team_egress_status() -> Dictionary:
-	var result := {"valid": false, "reason": "no_shelter", "members": {}, "outside": [], "excluded": [], "isolated": [], "unassessed": [], "needs_assistance": [], "needs_wake": [], "disconnected": [], "assistance": {}, "unassigned": [], "can_exit_now": false, "all_routes_found": false, "cargo": {}}
+	var result: Dictionary = _new_team_egress_report()
 	if shelter.is_empty():
 		return result
 	if shelter.get("legacy", false):
@@ -1490,6 +1496,12 @@ func shelter_team_egress_status() -> Dictionary:
 		return result
 	result.valid = true
 	result.cargo = shelter_evacuation_status()
+	return _building_team_egress_status(id, result)
+
+## Reuse the same occupant and rescue survey at alternate sites. The caller
+## owns the site context and decides whether any cargo report applies.
+func _building_team_egress_status(id: String, result: Dictionary) -> Dictionary:
+	var building: Dictionary = _building(id)
 	var ids: Array = players.keys()
 	ids.sort()
 	var carrying: Dictionary = {}
@@ -1502,7 +1514,7 @@ func shelter_team_egress_status() -> Dictionary:
 		if record.status not in ["active", "downed"] or record.session.permadead:
 			result.excluded.append(who)
 			continue
-		if not _shelter_contains(record.position):
+		if not _building_contains(building, record.position):
 			result.outside.append(who)
 			continue
 		var route: Dictionary = shelter_egress_status(id, record.position)
@@ -1538,7 +1550,6 @@ func shelter_team_egress_status() -> Dictionary:
 		var tb: float = players[b].down_remaining
 		return a < b if ta == tb else ta < tb)
 	var used: Dictionary = {}
-	var building: Dictionary = _building(id)
 	var centre: Vector3 = building.position
 	for target: String in casualties:
 		var casualty: Dictionary = players[target]
@@ -2329,6 +2340,81 @@ func shelter_contingency_watch_reserve_status(building_id: String) -> Dictionary
 	result.all_currently_covered = result.degraded_groups.is_empty() and result.unwatched_sleepers.is_empty()
 	result.all_independently_replaceable = result.all_currently_covered and result.unmatched_groups.is_empty()
 	result.reason = "coverage_degraded" if not result.all_currently_covered else "ready" if result.all_independently_replaceable else "reserve_shortfall"
+	return result
+
+## Alternate refuges have occupants, but never their own shared depot.
+func _contingency_emergency_building(building_id: String) -> Dictionary:
+	if layout == null or ended or shelter.is_empty() or shelter.get("legacy", false) or shelter.get("building", "") == building_id:
+		return {}
+	return _building(building_id)
+
+## Local manual alarm, including preventive evacuation. Only an awake
+## occupant can issue it. No damage, noise injection, teleport, inventory
+## transfer or change to the primary base; ordinary campers elsewhere stay
+## asleep. The host can present the returned list to its own UI.
+func raise_contingency_alarm(identity: String, building_id: String) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_refuge", "id": building_id, "woken": []}
+	var building: Dictionary = _contingency_emergency_building(building_id)
+	if building.is_empty():
+		return result
+	result.reason = "invalid_actor"
+	if not _actor_ready(identity):
+		return result
+	if not _building_contains(building, players[identity].position):
+		result.reason = "outside_refuge"
+		return result
+	result.valid = true
+	var ids: Array = players.keys()
+	ids.sort()
+	for who: String in ids:
+		var record: Dictionary = players[who]
+		if record.sleeping and record.status == "active" and not record.session.permadead and _building_contains(building, record.position):
+			stop_sleep(who)
+			result.woken.append(who)
+	result.reason = "alarm_raised" if not result.woken.is_empty() else "no_sleepers"
+	return result
+
+## An on-demand evacuation brief uses actual occupants and live observations.
+## A geometric route is not a guarantee of safe movement through a threat.
+## Assistance remains advisory, especially when the building is under attack.
+func shelter_contingency_emergency_status(building_id: String) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_refuge", "id": building_id, "severity": "unknown", "security": {}, "team": {}, "local_threats": [], "unknown_observations": [], "priorities": [], "can_exit_now": false}
+	if _contingency_emergency_building(building_id).is_empty():
+		return result
+	result.valid = true
+	result.security = shelter_security(building_id)
+	var team: Dictionary = _new_team_egress_report()
+	team.valid = true
+	team = _building_team_egress_status(building_id, team)
+	result.team = team
+	if team.members.is_empty():
+		result.reason = "no_occupants"
+		result.severity = "none"
+		return result
+	for who: String in team.members:
+		var observed: Variant = threat_at.call(players[who].position) if threat_at.is_valid() else null
+		if not observed is bool:
+			result.unknown_observations.append(who)
+		elif observed:
+			result.local_threats.append(who)
+	if not team.needs_wake.is_empty():
+		result.priorities.append("wake_occupants")
+	if not team.needs_assistance.is_empty():
+		result.priorities.append("assist_casualties")
+	if not team.disconnected.is_empty():
+		result.priorities.append("account_for_disconnected")
+	if not team.all_routes_found:
+		result.priorities.append("verify_escape_routes")
+	if result.security.entry_state != "open":
+		result.priorities.append("assess_entry")
+	if result.security.alert != "clear" or not result.local_threats.is_empty() or not result.unknown_observations.is_empty():
+		result.priorities.append("verify_threats")
+	result.can_exit_now = team.can_exit_now and result.local_threats.is_empty() and result.unknown_observations.is_empty()
+	var emergency: bool = result.security.alert in ["infected", "under_attack"] or not result.local_threats.is_empty() or not team.needs_assistance.is_empty()
+	result.severity = "emergency" if emergency else "attention" if not result.can_exit_now else "clear"
+	result.reason = "ready" if result.can_exit_now else "attention_required"
+	if result.can_exit_now:
+		result.priorities.append("regroup_outside")
 	return result
 
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
