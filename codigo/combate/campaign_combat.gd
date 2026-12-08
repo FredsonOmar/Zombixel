@@ -30,6 +30,35 @@ var impact_fx: MeshInstance3D
 var impact_fx_remaining: float = 0.0
 var impact_fx_duration: float = 0.0
 var impact_fx_size: float = 0.0
+const SFX_LIGHT = preload("res://assets/weapons/sfx/melee_light.wav")
+const SFX_HEAVY = preload("res://assets/weapons/sfx/melee_heavy.wav")
+const SFX_COUNTER = preload("res://assets/weapons/sfx/melee_counter.wav")
+const SFX_MISS = preload("res://assets/weapons/sfx/melee_miss.wav")
+const SFX_SHOT = preload("res://assets/weapons/sfx/firearm_shot.wav")
+const SFX_RELOAD = preload("res://assets/weapons/sfx/reload_click.wav")
+var combat_audio: AudioStreamPlayer3D
+
+## Cosmetic sound is independent of the AI's authoritative noise radius.
+func _play_sound(stream: AudioStream, point: Vector3) -> void:
+	if not world.authoritative:
+		return
+	if not is_instance_valid(combat_audio):
+		combat_audio = AudioStreamPlayer3D.new()
+		combat_audio.name = "CombatAudio"
+		combat_audio.top_level = true
+		combat_audio.unit_size = 4.0
+		combat_audio.max_distance = 32.0
+		combat_audio.volume_db = -8.0
+		add_child(combat_audio)
+	combat_audio.stop()
+	combat_audio.stream = stream
+	combat_audio.global_position = point
+	combat_audio.play()
+
+func _stop_sound() -> void:
+	if is_instance_valid(combat_audio):
+		combat_audio.stop()
+		combat_audio.stream = null
 
 func _ready() -> void:
 	set_process(false)
@@ -122,6 +151,7 @@ func reset() -> void:
 	reload_weapon_id = ""
 	_clear_feedback()
 	_hide_impact()
+	_stop_sound()
 	if is_instance_valid(world) and is_instance_valid(world.player):
 		world.player.attack_pending = false
 		world.player.attack_time = 0.0
@@ -294,6 +324,7 @@ func _impact() -> void:
 		_wear("melee", 9.0 if swing_kind == "heavy" else 4.0, swing_kind)
 	if is_instance_valid(target):
 		var contact := _contact_point(target)
+		_play_sound(SFX_HEAVY if swing_kind == "heavy" else SFX_COUNTER if swing_kind == "counter" else SFX_LIGHT, contact)
 		match swing_kind:
 			"heavy": _show_impact(contact, Color(1.0, 0.55, 0.18), 0.55, 0.24)
 			"counter": _show_impact(contact, Color(0.55, 0.9, 1.0), 0.42, 0.20)
@@ -315,6 +346,8 @@ func _impact() -> void:
 		else:
 			_feedback(label + " • Abate")
 			world.damage_enemy(target, 0)
+	else:
+		_play_sound(SFX_MISS, world.player.global_position + Vector3.UP * 0.4)
 	swing_target = null
 
 func _base_spread() -> float:
@@ -359,6 +392,7 @@ func tick(delta: float) -> void:
 				if rounds > 0:
 					magazine += rounds
 					world.session.inventory.ammo -= rounds
+					_play_sound(SFX_RELOAD, world.player.global_position + Vector3.UP * 0.4)
 				reload_weapon_id = ""
 	if (mode in ["charge", "finish", "stealth"] or swing_pending) and not _same_weapon("melee", melee_weapon_id):
 		interrupt()
@@ -449,6 +483,7 @@ func shoot() -> void:
 	shot_cooldown = 0.4
 	effort_remaining = 0.6
 	var origin: Vector3 = world.player.global_position + Vector3(0.0, 0.4, 0.0)
+	_play_sound(SFX_SHOT, origin)
 	spread = maxf(spread, _base_spread())
 	var direction: Vector3 = world.player.aim_direction.rotated(Vector3.UP, randf_range(-spread, spread))
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + direction * 40.0, 1 | 4)
@@ -530,6 +565,7 @@ func push() -> void:
 func interrupt() -> void:
 	_clear_feedback()
 	_hide_impact()
+	_stop_sound()
 	if mode == "stealth" and is_instance_valid(action_target) and action_target.active and world.player.active:
 		mode = "struggle"
 		action_remaining = 3.0

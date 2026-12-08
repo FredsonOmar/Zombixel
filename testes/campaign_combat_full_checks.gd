@@ -75,6 +75,11 @@ func frames(count: int) -> void:
 func done() -> void:
 	if is_instance_valid(game): game.queue_free()
 	await process_frame
+	# Fixed-fps gameplay runs faster than the real-time audio mixer.
+	# Let it release stopped playback resources before engine shutdown.
+	for _i in range(6):
+		OS.delay_msec(50)
+		await process_frame
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 func enemy(at: Vector3, kind: String = "walker"):
@@ -1193,3 +1198,70 @@ func heavy_recovery_checks() -> void:
 	game.combat.tick(0.4)
 	game.combat.reload()
 	check(game.combat.reload_remaining > 0.0, "normal swing retains previous reload transition timing")
+	await sound_checks()
+
+func sound_is(cue: String) -> bool:
+	var audio = game.combat.get_node_or_null("CombatAudio")
+	return is_instance_valid(audio) and audio.stream != null and audio.stream.resource_path.ends_with("/" + cue + ".wav")
+
+func sound_checks() -> void:
+	for actor in game.get_node("Actors").get_children():
+		if actor != game.player:
+			actor.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	game.combat.reset()
+	var victim = enemy(Vector3.RIGHT, "runner")
+	victim.health = 100
+	game.combat.attack_pressed()
+	check(not sound_is("melee_light"), "windup does not play confirmed light contact")
+	game.combat.tick(0.2)
+	var audio = game.combat.get_node_or_null("CombatAudio")
+	check(sound_is("melee_light") and audio is AudioStreamPlayer3D and audio.global_position.distance_to(Vector3(0.88, 0.5, 0)) < 0.02, "light impact selects spatial contact sound before recoil")
+	game.combat.reset()
+	check(not is_instance_valid(audio) or not audio.playing, "reset stops combat audio")
+	game.session.stamina = 100
+	game.session.skills.combat_heavy = true
+	victim.position = Vector3.RIGHT
+	game.combat.attack_pressed()
+	game.combat.tick(0.4)
+	game.combat.attack_released()
+	game.combat.tick(0.2)
+	check(sound_is("melee_heavy") and audio == game.combat.get_node_or_null("CombatAudio"), "heavy hit selects distinct sound and reuses audio node")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills = {}
+	victim.position = Vector3.RIGHT
+	victim.health = 100
+	victim.knockdown_time = 0
+	game.combat.counter_target = victim
+	game.combat.counter_remaining = 0.8
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(sound_is("melee_counter"), "counter selects its own sound")
+	game.combat.reset()
+	game.session.stamina = 100
+	victim.position = Vector3(8, 0, 0)
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(sound_is("melee_miss"), "miss selects swing sound rather than contact")
+	game.combat.reset()
+	game.combat.magazine = 4
+	game.combat.shoot()
+	check(sound_is("firearm_shot") and game.last_noise_radius == 32 and game.combat.magazine == 3, "shot audio leaves gameplay noise and ammo unchanged")
+	game.combat.reload()
+	game.combat.interrupt()
+	game.combat.tick(3.0)
+	check(not sound_is("reload_click") and game.combat.magazine == 3, "cancelled reload does not play completion sound")
+	game.session.inventory.ammo = 12
+	game.combat.reload()
+	game.combat.tick(3.0)
+	check(sound_is("reload_click") and game.combat.magazine == 4, "completed reload selects mechanical click")
+	game.combat.reset()
+	game.authoritative = false
+	game.combat.shoot()
+	check(not sound_is("firearm_shot") and game.combat.magazine == 4, "replica does not generate authoritative shot audio")
+	game.authoritative = true
