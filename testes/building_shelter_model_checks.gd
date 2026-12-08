@@ -48,6 +48,7 @@ func _run() -> void:
 			_test_expedition_reserves(c)
 			_test_emergency_report(c)
 			_test_recovery_plan(c)
+			_test_site_comparison(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1178,6 +1179,58 @@ func _test_recovery_plan(c) -> void:
 	restored.building_threat = func(_id: String) -> bool: return false
 	restored.entry_under_attack = func(_id: String) -> bool: return false
 	check(restored.shelter_recovery_status("a").ready, "restored recovery derives from physical state without saved completion flag")
+
+func _test_site_comparison(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 1
+	var home: Dictionary = c.layout.buildings[0]
+	var hospital: Dictionary = c.layout.hospital
+	var id: String = home.id
+	var hid: String = hospital.id
+	var p: Vector3 = c.layout.room_position(home, home.rooms[0])
+	var threats := {"hospital": true}
+	c.building_threat = func(site: String) -> bool: return site == hid and threats.hospital
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	var profile: Dictionary = c.shelter_site_profile("a", id)
+	check(profile.valid and profile.type == home.type and profile.footprint_area == home.size.x * home.size.y and profile.room_count == home.rooms.size(), "site profile uses actual generated building geometry")
+	var medical: Dictionary = c.shelter_site_profile("a", hid)
+	check(medical.floors == 3 and medical.room_count == 15 and medical.stair_count == 2 and medical.authored_slab_area == 6592.0, "hospital slab area excludes authored stairwell voids")
+	check(medical.bed_candidate_centres > 0 and medical.bed_candidate_centres <= medical.room_count and medical.modeled_entries == 1, "site samples legal bed centres without inventing extra modeled entrances")
+	check(medical.storage_capacity == profile.storage_capacity and medical.storage_max == 96 and medical.expansion_scrap == 48, "larger geometry does not grant invented storage upgrades")
+	check(profile.vulnerabilities.has("entry_exposed") and profile.vulnerabilities.has("bed_required") and medical.vulnerabilities.has("security_infected"), "profile separates known threats and preparation gaps")
+	var comparison: Dictionary = c.shelter_compare_sites("a", [hid, id], "security")
+	check(comparison.valid and comparison.sites[0].id == id, "security comparison prefers confirmed clear site over infected larger building")
+	check(c.shelter_compare_sites("a", [id, hid], "space").sites[0].id == hid, "space criterion compares actual authored slabs independently of security")
+	_inspect(c, "a", home)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.shelter.stash.scrap = 8
+	a.session.expand_storage()
+	profile = c.shelter_site_profile("a", id)
+	check(profile.active and profile.prepared and profile.storage_capacity == 40 and profile.expansion_scrap == 40, "site profile includes active pending paid upgrade without changing geometry")
+	check(c.shelter_compare_sites("a", [hid, id], "storage").sites[0].id == id, "storage comparison uses real installed capacity")
+	c.set_position("a", home.entrance)
+	c.set_barricade("a", id, home.entrance)
+	threats.hospital = false
+	check(c.shelter_compare_sites("a", [hid, id], "security").sites[0].id == id, "intact reinforced entry outranks exposed clear site")
+	c.damage_barricade(id, 100.0)
+	profile = c.shelter_site_profile("a", id)
+	check(profile.unchecked_rooms == home.rooms.size() and profile.vulnerabilities.has("entry_exposed") and not profile.prepared, "breach immediately updates comparison readiness")
+	c.building_threat = func(_id: String) -> Variant: return null
+	check(c.shelter_site_profile("a", hid).vulnerabilities.has("security_unknown"), "unknown threat is not classified as cleared")
+	var before: Dictionary = c.to_dict()
+	comparison = c.shelter_compare_sites("a", [hid, "missing", id], "space")
+	comparison.sites[0].vulnerabilities.clear()
+	check(comparison.rejected == ["missing"] and c.to_dict() == before, "comparison rejects unknown sites and leaves campaign unchanged")
+	check(not c.shelter_compare_sites("a", [id, id]).valid and not c.shelter_compare_sites("a", [id], "arbitrary").valid and not c.shelter_compare_sites("missing", [id]).valid, "malformed comparison requests are rejected")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_site_profile("a", id).storage_capacity == 40 and restored.shelter_site_profile("a", id).unchecked_rooms == home.rooms.size(), "site comparison reconstructs paid upgrades and inspection state after checkpoint")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

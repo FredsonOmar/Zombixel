@@ -537,6 +537,90 @@ func shelter_relocation_status(identity: String, destination_id: String) -> Dict
 		"can_activate_now": candidate.can_activate,
 	}
 
+## Compare authored geometry and live defenses without changing the existing
+## per-site storage rules. Room centres are sampled placement candidates,
+## not a packing estimate or permission to install multiple beds.
+func shelter_site_profile(identity: String, building_id: String) -> Dictionary:
+	var result := {"valid": false, "id": building_id}
+	if layout == null or not players.has(identity):
+		return result
+	var building: Dictionary = _building(building_id)
+	if building.is_empty():
+		return result
+	var status: Dictionary = shelter_status(identity, building_id)
+	var level: int = int(site_storage_levels.get(building_id, 0))
+	if status.active:
+		level = int(shelter_storage_status(identity).level)
+	var floor_area := 0.0
+	for slab: Dictionary in building.slabs:
+		floor_area += slab.rect.get_area()
+	var room_centres := 0
+	for room: Dictionary in building.rooms:
+		if _construction_space(layout.room_position(building, room), building, Vector2(1, 2)) == "ready":
+			room_centres += 1
+	var security: Dictionary = status.security
+	var vulnerabilities: Array[String] = []
+	if security.alert != "clear":
+		vulnerabilities.append("security_" + str(security.alert))
+	if security.entry_state == "open":
+		vulnerabilities.append("entry_exposed")
+	elif security.entry_state == "critical":
+		vulnerabilities.append("entry_critical")
+	elif security.entry_state == "door":
+		vulnerabilities.append("unreinforced_entry")
+	elif security.condition != "intact":
+		vulnerabilities.append("defense_worn")
+	if not status.bed:
+		vulnerabilities.append("bed_required")
+	if status.checked < status.total:
+		vulnerabilities.append("rooms_unchecked")
+	var upgrade_cost := 0
+	var costs: Array[int] = preload("res://dados/itens/conteudo_sessao.gd").STORAGE_COSTS
+	for i: int in range(level, costs.size()):
+		upgrade_cost += costs[i]
+	var origin: Vector3 = players[identity].position
+	var entrance: Vector3 = building.entrance
+	return {"valid": true, "id": building_id, "type": building.type, "title": building.title, "district": building.district, "floors": int(building.floors), "room_count": int(status.total), "unchecked_rooms": int(status.total - status.checked), "footprint_area": building.size.x * building.size.y, "authored_slab_area": floor_area, "bed_candidate_centres": room_centres, "stair_count": building.stairs.size(), "modeled_entries": 1, "security": security, "vulnerabilities": vulnerabilities, "active": status.active, "prepared": status.site_reason == "ready" and security.alert == "clear", "can_activate": status.can_activate, "storage_level": level, "storage_capacity": DEPOT_CAPACITIES[level], "storage_max": DEPOT_CAPACITIES[-1], "expansion_scrap": upgrade_cost, "distance_planar": Vector2(origin.x, origin.z).distance_to(Vector2(entrance.x, entrance.z))}
+
+## Explicit comparison criteria rather than an opaque universal quality score.
+## All results are advisory; a larger building does not create extra slots.
+func shelter_compare_sites(identity: String, building_ids: Array, criterion: String = "security") -> Dictionary:
+	var result := {"valid": false, "criterion": criterion, "sites": [], "rejected": []}
+	if criterion not in ["security", "storage", "space"] or building_ids.is_empty() or building_ids.size() > 32 or not players.has(identity):
+		return result
+	var seen: Dictionary = {}
+	for id: Variant in building_ids:
+		if not id is String or seen.has(id):
+			return result
+		seen[id] = true
+	var sites: Array = result.sites
+	for id: String in building_ids:
+		var profile: Dictionary = shelter_site_profile(identity, id)
+		if profile.valid:
+			sites.append(profile)
+		else:
+			result.rejected.append(id)
+	sites.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if criterion == "security":
+			var risk := {"clear": 0, "unknown": 1, "under_attack": 2, "infected": 3}
+			var ar: int = risk.get(a.security.alert, 4)
+			var br: int = risk.get(b.security.alert, 4)
+			if ar != br:
+				return ar < br
+			var ah: float = a.security.integrity if a.security.entry_state != "open" else 0.0
+			var bh: float = b.security.integrity if b.security.entry_state != "open" else 0.0
+			if ah != bh:
+				return ah > bh
+			if a.unchecked_rooms != b.unchecked_rooms:
+				return a.unchecked_rooms < b.unchecked_rooms
+		elif criterion == "storage" and a.storage_capacity != b.storage_capacity:
+			return a.storage_capacity > b.storage_capacity
+		elif criterion == "space" and a.authored_slab_area != b.authored_slab_area:
+			return a.authored_slab_area > b.authored_slab_area
+		return a.id < b.id)
+	result.valid = not sites.is_empty()
+	return result
+
 func _actor_ready(identity: String) -> bool:
 	return _active(identity) and players[identity].connected and players[identity].session.health > 0.0 and players[identity].carried_by.is_empty() and not players[identity].sleeping
 
