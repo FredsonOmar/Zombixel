@@ -98,6 +98,7 @@ func run() -> void:
 	await critical_ack_learning_checks()
 	await critical_ack_efficiency_checks()
 	await critical_ack_backoff_checks()
+	await critical_ack_quantum_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -2014,11 +2015,12 @@ func critical_ack_efficiency_checks() -> void:
 	host._ack_snapshot(21, 108)
 	finish_critical_fixture(host, 21)
 	var recovered: Dictionary = host.get_critical_ack_efficiency(21)
-	check(recovered.resolved == 4 and recovered.useful_rows == 64 and recovered.discarded_rows == 192 and recovered.low_streak == 0, "unchanged resumed scan credits full prepared slice")
+	var expected_probe := 32 if host.has_method("_critical_ack_prepare_limit") else 64
+	check(recovered.resolved == 4 and recovered.useful_rows == expected_probe and recovered.discarded_rows == 192 and recovered.low_streak == 0, "unchanged resumed scan credits full prepared slice")
 	check(host.get_peer_snapshot_schedule(21).critical, "probe recovery preserves combat classification")
 	check(host.get_critical_ack_efficiency(22).is_empty(), "feedback is isolated per recipient")
 	recovered.useful_rows = -1
-	check(host.get_critical_ack_efficiency(21).useful_rows == 64, "efficiency telemetry is detached")
+	check(host.get_critical_ack_efficiency(21).useful_rows == expected_probe, "efficiency telemetry is detached")
 	host._record_snapshot_dispatch(21, Time.get_ticks_msec())
 	host._snapshot_pending.erase(21)
 	check(host.get_critical_ack_efficiency(21).resolved == 4, "dispatch cannot double-count resolved work")
@@ -2102,6 +2104,71 @@ func critical_ack_backoff_checks() -> void:
 	check(host.get_critical_ack_efficiency(21).is_empty(), "disconnect clears progressive backoff")
 	host._teardown()
 	check(host._critical_ack_efficiency.is_empty(), "teardown clears all backoff levels")
+	host.queue_free()
+	await process_frame
+
+func critical_ack_quantum_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_critical_ack_prepare_limit"):
+		check(false, "adaptive ACK preparation quantum exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+	var after := before.duplicate(true)
+	after.infected[511].health = 5.0
+	host._host_frame_ms = 16.0
+	host.peers[21] = "21"
+	var limits := [64, 32, 16, 8, 8]
+	var measured := []
+	check(host._critical_ack_prepare_limit(22) == 64, "untrained recipient keeps original speculative quantum")
+	for level in range(5):
+		await process_frame
+		var state: Dictionary = host._critical_ack_efficiency_for(21)
+		state.backoff_level = level
+		state.skip_remaining = 0
+		state.recovery_streak = 0
+		host._snapshot_sent_state[21] = before.duplicate(true)
+		host._snapshot_inflight[21] = 100 + level
+		var now := Time.get_ticks_msec()
+		seed_critical_ack_fixture(host, 21, now - 100, 100)
+		host._snapshot_sent_at[21] = now - 90
+		host._critical_frame = -1
+		var initial: Dictionary = host.get_critical_scan_budget()
+		host._queue_snapshot(21, after.duplicate(true))
+		var stats: Dictionary = host.get_critical_scan_budget()
+		var visits: int = stats.ack_prepare_rows - initial.ack_prepare_rows
+		measured.append(visits)
+		check(visits == limits[level] and host._critical_ack_work[21].rows == limits[level], "production speculative slice honors adaptive quantum")
+		check(stats.ack_prepare_slices - initial.ack_prepare_slices == 1 and not host._snapshot_eligible(21, Time.get_ticks_msec()), "smaller preparation never bypasses ACK or permits extra slice")
+		host._ack_snapshot(21, 100 + level)
+		host._critical_frame = -1
+		host._refresh_critical_budget()
+		host._critical_rows = host._critical_row_limit() - 64
+		host._drain_critical_scans()
+		var resumed: Dictionary = host.get_critical_scan_budget()
+		check(resumed.rows == resumed.limit, "post-ACK work retains normal 64-visit quantum")
+		finish_critical_fixture(host, 21)
+		check(host.get_peer_snapshot_schedule(21).critical, "all adaptive sizes preserve late critical damage detection")
+		host._record_snapshot_dispatch(21, Time.get_ticks_msec())
+		host._snapshot_pending.erase(21)
+	check(measured == limits, "production quantum follows all bounded backoff levels")
+	var recovery_state: Dictionary = host._critical_ack_efficiency_for(21)
+	recovery_state.backoff_level = 4
+	recovery_state.recovery_streak = 0
+	var recovered := []
+	for i in range(8):
+		host._critical_ack_work[21] = {"rows": 8}
+		host._finish_critical_ack_work(21, 8)
+		recovered.append(host._critical_ack_prepare_limit(21))
+	check(recovered == [8, 8, 8, 16, 16, 32, 32, 64], "successful probes gradually restore the original quantum")
+	check(host._critical_ack_prepare_limit(22) == 64, "adaptive quantum remains recipient-specific")
+	print("CRITICAL_ACK_QUANTUM ", JSON.stringify({"prepared_rows": measured, "recovery_rows": recovered, "normal_rows": 64}))
+	host._teardown()
+	check(host._critical_ack_prepare_limit(21) == 64, "teardown restores default speculative quantum")
 	host.queue_free()
 	await process_frame
 

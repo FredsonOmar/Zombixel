@@ -101,6 +101,7 @@ const SNAPSHOT_CRITICAL_ACK_LOW_STREAK := 3
 const SNAPSHOT_CRITICAL_ACK_SKIP_OPPORTUNITIES := 4
 const SNAPSHOT_CRITICAL_ACK_BACKOFF_MAX_LEVEL := 4
 const SNAPSHOT_CRITICAL_ACK_RECOVERY_STREAK := 2
+const SNAPSHOT_CRITICAL_ACK_MIN_PREPARE_ROWS := 8
 const SNAPSHOT_CRITICAL_NEAR_SQUARED := 100.0
 const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
 const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
@@ -861,6 +862,13 @@ func _finish_critical_ack_work(id: int, useful: int) -> void:
 				efficiency.backoff_level -= 1
 				efficiency.recovery_streak = 0
 
+# Keep the normal classifier's quantum unchanged. Only speculative
+# work gets smaller after poor outcomes; recovery gradually restores it.
+func _critical_ack_prepare_limit(id: int) -> int:
+	var efficiency: Dictionary = _critical_ack_efficiency.get(id, {})
+	var level := clampi(int(efficiency.get("backoff_level", 0)), 0, SNAPSHOT_CRITICAL_ACK_BACKOFF_MAX_LEVEL)
+	return maxi(SNAPSHOT_CRITICAL_ACK_MIN_PREPARE_ROWS, SNAPSHOT_CRITICAL_SLICE_ROWS >> level)
+
 func _critical_ack_probe_allowed(id: int) -> bool:
 	if not _critical_ack_efficiency.has(id):
 		return true
@@ -968,6 +976,7 @@ func _drain_critical_scans() -> void:
 		var mode := "short" if job.done else _critical_turn_plan(id, job, cache, now, _critical_cached_turn_rows(job, cache))
 		_critical_turn_modes[mode] += 1
 		var turn_limit := 1 if preparing else _critical_turn_limit(mode)
+		var slice_rows := _critical_ack_prepare_limit(id) if preparing else SNAPSHOT_CRITICAL_SLICE_ROWS
 		var rows_before := _critical_rows
 		var index_sizes: Dictionary
 		if preparing:
@@ -977,7 +986,7 @@ func _drain_critical_scans() -> void:
 			_critical_ack_prepared[id] = _snapshot_inflight[id]
 			_critical_ack_prepare_frame = _critical_frame
 		while not job.done and turn_slices < turn_limit and _critical_rows < row_limit and (_critical_slices == 0 or _critical_usec < usec_limit):
-			var allowance := mini(SNAPSHOT_CRITICAL_SLICE_ROWS, row_limit - _critical_rows)
+			var allowance := mini(slice_rows, row_limit - _critical_rows)
 			var started := Time.get_ticks_usec()
 			_critical_rows += _critical_step(job, cache, allowance)
 			_critical_usec += Time.get_ticks_usec() - started
