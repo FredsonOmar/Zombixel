@@ -958,3 +958,142 @@ Fontes: [combate da campanha](../../codigo/combate/campaign_combat.gd),
 [combate funcional](../../testes/campaign_combat_full_checks.gd),
 [combate jogável](../../testes/campaign_playable_combat_checks.gd).
 Ver [roteiro tático](CHECKLIST.md#roteiro-de-revisão-tática-task-024).
+
+
+## Economia de sobrevivência, fabricação e logística (TASK-024, rodada 9)
+
+Direção proposta: a economia deve recompensar a preparação, a
+diversidade de rotas e o uso responsável dos recursos, não a
+repetição mecânica da coleta. Referência funcional: `5d41b19`.
+Não introduz moeda, comércio, produção automática ou receitas novas.
+
+### Classificação dos recursos
+
+O catálogo possui 15 tipos de itens carregáveis/armazenáveis. Armas
+equipadas têm instâncias próprias, separadas das unidades da mochila.
+
+| Grupo | Tipos existentes | Papel econômico |
+|---|---|---|
+| Provisões | food, water, medicine | Consumo e recuperação |
+| Tratamento especial | cure | Resolver infecção; imunidade temporária |
+| Materiais | scrap, ammo | Construção, manutenção, melhoria, recarga |
+| Conhecimento | quatro manual_* | Habilidade especial após estudo no abrigo |
+| Comunicação | radio | Comunicação com carga limitada |
+| Cartografia | paper, pencil, pen, map | Fabricação e acesso ao mapa pessoal |
+| Infraestrutura | bed | Instalação de abrigo |
+
+O sobrevivente começa com 2 alimentos, 2 águas, 1 medicamento e
+4 unidades de munição de reserva: 9 das 12 unidades da mochila,
+além de duas armas equipadas. O carregador inicial de quatro
+munições é estado separado do combate, não parte das nove unidades.
+A capacidade restante inicial é três unidades. Não interpretar a
+capacidade por unidade como peso em quilogramas ou volume físico.
+
+### Oferta: estoque inicial e renovação
+
+| Recipiente | Estoque básico inicial | Renovação por ciclo |
+|---|---|---|
+| Despensa | 1–3 alimentos, 1–2 águas | Mesmas faixas, novo conteúdo determinístico |
+| Médico comum | 1–3 medicamentos, 1 água | Mesmas faixas; chance de cura de 10% |
+| Ferramentas/outros | 1–4 sucatas | Mesma faixa |
+| Ferramentas/outros em segurança | Sucata e 2–5 munições | Mesmas faixas |
+| Recipiente hospital_cure | 1 cura e 2 medicamentos | 1 cura e 1–3 medicamentos |
+
+Despensas e caixas de ferramentas dos distritos residencial e
+comercial incluem papel e uma ferramenta de escrita, inclusive
+na renovação. Recipientes gerados sem conteúdo fixo têm sorteios
+iniciais de 4% para um manual entre quatro tipos e 2,5% para rádio;
+o método de renovação inspecionado não repete esses sorteios.
+São probabilidades por recipiente elegível, não por expedição;
+não garantem disponibilidade de um manual específico em cada semente.
+
+O ciclo de reposição substitui o saldo restante, não soma uma
+entrega ao estoque anterior. Intervalos variam de 720 a 2.400 minutos
+de jogo. Semente, ID do recipiente e ciclo determinam seu conteúdo.
+O saque é individual por sobrevivente, enquanto armas encontradas
+no cenário são recursos discretos compartilhados. A entrada de uma
+identidade nova inicializa seu saque no ciclo vigente; reconexão
+não equivale a uma nova identidade ou a nova geração de estoque.
+
+### Transformações e consumo
+
+| Operação | Entrada | Saída ou efeito |
+|---|---|---|
+| Fabricar mapa | 1 papel + 1 lápis ou caneta | 1 mapa; libera uma unidade líquida da mochila |
+| Fabricar cama | Receita configurada, em itens carregados | 1 cama; receita vazia não autoriza fabricação |
+| Estudar manual | 1 manual do estoque, abrigo ativo e presença nele | Habilidade especial, sem compra por XP |
+| Reparar arma | Sucata do depósito conforme desgaste | Restaura instância existente |
+| Melhorar manuseio | 4 sucatas do depósito | Uma melhoria por instância |
+| Recarregar | Munição da mochila | Munição no carregador, só na conclusão |
+| Consumir provisão | Item carregado ou armazenado quando autorizado | Recuperação limitada ao teto do atributo |
+| Transmitir rádio | Carga, rádio carregado e ligado | Comunicação; desgaste de 0,2 ponto/s de transmissão |
+
+O primeiro mapa recebe prioridade automática na coleta somente
+quando todos os ingredientes faltantes podem ser completados e
+cabem na mochila. Lápis tem preferência sobre caneta. A receita
+consome ambos os ingredientes, não apenas o papel.
+
+O rádio inicia com carga 100; à taxa nominal, 500 segundos de
+transmissão contínua esgotariam a carga. Recepção não cobra essa
+taxa. Não inferir recarga, baterias fabricáveis ou restauração
+da carga pela troca de rádio sem um contrato explícito.
+
+### Fluxo de estoque e perdas
+
+A prévia de depósito não reserva espaço nem modifica o estado.
+A confirmação recalcula o que cabe e transfere apenas o aceito,
+em ordem determinística do catálogo; excesso permanece na mochila.
+A retirada é limitada pelo saldo e espaço carregável. Em coop,
+o depósito é compartilhado e não deve ser contabilizado uma vez
+por jogador ao medir a riqueza do grupo.
+
+Uma bolsa deixada após queda expirada mantém itens e armas
+existentes até recuperação ou expiração. Recuperação de itens
+pode ser parcial; arma da bolsa exige slot equipado vazio e
+preserva identidade e desgaste. Arma nova encontrada no cenário
+substitui a instância equipada, sem operação de troca ou reserva
+da anterior neste caminho. Reavaliar se o feedback comunica essa
+perda antes da substituição; não documentar devolução inexistente.
+
+### Contabilidade para avaliação
+
+Para cada tipo de item, registrar estoque inicial, fontes externas,
+consumo, materiais transformados, perdas e saldo final. Transferência
+entre recipiente, mochila, depósito e bolsa não é geração de item.
+Na renovação, a substituição de saldo é uma entrada/saída explícita;
+não contar cada unidade gerada como coletada. Para armas, distinguir
+instância, durabilidade e melhoria; para munição, incluir carregador.
+XP e saúde são métricas separadas, não moedas fungíveis.
+
+Para saldo de mochila + depósito + bolsas, aplicar:
+saldo final = saldo inicial + coleta externa + saídas de fabricação
+- consumo - insumos de fabricação - perdas. Contar cada estoque
+comum uma única vez; não incluir recipientes no saldo transportado.
+Na munição, incluir carregador ou tratar carregamento/disparo como
+eventos separados para não confundir transferência e consumo.
+
+### Cadeias produtivas propostas
+
+Priorizar expansão apenas quando uma necessidade real não for
+atendida pelas receitas existentes. Antes de propor nova cadeia,
+identificar fonte do insumo, ação de transformação, capacidade,
+produto, custo de oportunidade e falha. Exemplos candidatos:
+tratamento de água, manutenção especializada e produção de
+provisões em abrigo. Nenhum deles possui receita aprovada nesta rodada.
+
+Evitar ciclos produtivos que gerem recursos sem contrapartida,
+receitas circulares sem fonte inicial e dependências obrigatórias
+de uma única fonte aleatória. Comparar solo e coop considerando
+que a oferta pessoal pode crescer com novas identidades enquanto
+a infraestrutura comum tem capacidade fixa. Não concluir que
+isso constitui exploração indevida antes de medir a política de
+entrada de jogadores e os custos reais do grupo.
+
+Fontes: [dados](../../dados/itens/conteudo_sessao.gd),
+[sessão](../../codigo/sistema/full_session.gd),
+[oferta](../../codigo/mundo/world_layout.gd),
+[estado](../../codigo/sistema/campaign_state.gd),
+[runtime](../../codigo/sistema/expedition_campaign.gd),
+[combate](../../codigo/combate/campaign_combat.gd),
+[saque pessoal](../../testes/physical_personal_loot_checks.gd).
+Ver [roteiro econômico](CHECKLIST.md#roteiro-de-revisão-econômica-task-024).

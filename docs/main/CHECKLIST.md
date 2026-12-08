@@ -372,3 +372,36 @@ consumidos pelo runtime integrado; não escolher um valor final
 arbitrariamente. Ferimentos anatômicos e novas regras de tratamento
 permanecem propostas não aprovadas. Não encaminhar alterações
 para implementação sem confirmar contribuição e escopo.
+
+
+## Roteiro de revisão econômica (TASK-024)
+
+**Estado: proposto, sem execução de gameplay nesta rodada.**
+Fixar revisão, três sementes, modo normal, identidades, ciclo de
+renovação e tempo inicial. Separar oferta gerada, oferta acessível,
+coleta efetiva e estoque transportado.
+
+| ID | Cenário | Resultado esperado ou hipótese | Contrato de referência |
+|---|---|---|---|
+| ECO-N01 | Comparar oferta inicial e renovada por distrito | Faixas e fontes coerentes; itens raros não tratados como renováveis sem evidência | `world_layout_checks.gd` |
+| ECO-N02 | Coletar com mochila quase cheia e fabricar primeiro mapa | Prioridade válida, consumo de dois ingredientes, saldo líquido correto | `physical_map_crafting_checks.gd`, `physical_personal_loot_checks.gd` |
+| ECO-N03 | Fabricar cama com receita válida, vazia e insuficiente | Transformação atômica e nenhuma fabricação gratuita | `bed_inventory_checks.gd` |
+| ECO-N04 | Prévia, depósito concorrente e retirada no coop | Confirmação revalida espaço, saldo comum contado uma vez | `full_session_checks.gd`, `building_shelter_coop_checks.gd` |
+| ECO-N05 | Consumir, estudar manual, recarregar e transmitir rádio | Cada débito corresponde a um efeito real e permitido | `full_session_checks.gd`, `campaign_combat_full_checks.gd` |
+| ECO-N06 | Recuperar bolsa parcial, substituir arma e expirar bolsa | Sem duplicação; distinguir transferência, perda e desgaste | `campaign_state_checks.gd`, `full_session_checks.gd` (cobertura parcial) |
+| ECO-N07 | Comparar reconexão e nova identidade em ciclo avançado | Estoque pessoal preservado; registrar efeito da nova oferta sobre o depósito | `physical_personal_loot_checks.gd`, `campaign_coop_runtime_checks.gd` |
+| ECO-N08 | Registrar três expedições sucessivas com mesmo grupo | Saldo conciliado e custos observados; medir espera versus exploração | Ensaio de economia novo, sem aprovação automática |
+
+### Ficha de conciliação
+
+Para cada item e etapa, registrar quantidades iniciais, coleta,
+transformação, transferências, consumo, perdas, saldo esperado e
+saldo observado; identificar estoque pessoal ou comum, recipiente
+e ciclo. Para divergência, registrar a primeira operação em que
+o saldo deixa de fechar. Para armas, registrar também ID, desgaste
+e melhoria antes/depois. Identificar carga de rádio separadamente.
+
+O aceite funcional exige que diferenças sejam explicadas por
+operações previstas; o aceite econômico exige avaliação humana de
+escassez, variedade de decisões e custos. Não modificar oferta,
+receitas ou capacidade com base em uma única expedição.
