@@ -49,6 +49,12 @@ A comparação é offline, somente leitura, e produz JSON com a origem dos dois 
 
 Os relatórios novos registram a duração da cópia, importação, soma das primeiras tentativas, soma das repetições e as dez suítes medidas mais lentas, além da duração total da rodada até a gravação final. Os valores são tempos de processo (incluindo inicialização), não FPS. Comparar uma amostra de cada rodada é um indicador de variação, não confirmação estatística de regressão; carga concorrente, mudanças de conteúdo, cache e ambiente podem afetar o resultado. Relatórios históricos ficam intactos.
 
+## Cópia isolada e orçamento de disco
+
+Antes da cópia, o runner estima quantidade de arquivos e bytes lógicos dos diretórios e arquivos de execução, usando a mesma exclusão de fontes Blender e caches locais (`.godot`, `__pycache__`) da cópia efetiva. O relatório registra `copia` (arquivos, bytes, espaço livre e status) e a duração da cópia. Se o espaço livre for inferior ao tamanho lógico estimado, a rodada termina bloqueada, código 2, sem copiar nem importar. Erros de leitura/escrita na preparação são reportados como falha de infraestrutura, código 1, com suítes bloqueadas. Links simbólicos e junções encontrados na seleção são rejeitados no preflight para evitar atravessar outros diretórios. A estimativa é um limite inferior: não garante espaço para blocos do sistema de arquivos, cache de importação, logs ou crescimento concorrente.
+
+Rodadas que contêm exclusivamente suítes Blender dispensam a consulta de versão e a importação Godot; o relatório registra `importacao.status: dispensada`. Rodadas com qualquer suíte Godot mantêm a importação fria e a cópia isolada de todos os recursos. Não há hardlinks, reutilização de cache de importação nem alteração do checkout original. As suítes Blender continuam exigindo seu próprio executável e zero verificações de gameplay são atribuídas a elas.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

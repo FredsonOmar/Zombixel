@@ -252,83 +252,114 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
 
     if not suites:
         resumo["problemas"].append({"status": "falhou", "motivo": "Nenhum teste executável encontrado"})
-    checkpoint("versao")
-    versao = executar_processo([str(godot), "--version"], raiz, 15, resultados / "godot-version.log")
-    disponivel = versao["codigo"] == 0 and bool(re.search(r"^4\.\d+", versao["texto"]))
-    resumo["motor_versao"] = versao["texto"].strip()
+    precisa_godot = not suites or any(suite["motor"] == "godot" for suite in suites)
+    disponivel = True
+    if precisa_godot:
+        checkpoint("versao")
+        versao = executar_processo([str(godot), "--version"], raiz, 15, resultados / "godot-version.log")
+        disponivel = versao["codigo"] == 0 and not versao["timeout"] and bool(re.search(r"^4\.\d+", versao["texto"]))
+        resumo["motor_versao"] = versao["texto"].strip()
+    else:
+        resumo["motor_versao"] = None
+        resumo["importacao"] = {"status": "dispensada", "motivo": "Somente suítes Blender", "segundos": None}
+    if disponivel:
+        checkpoint("preflight_copia")
+        try:
+            plano = estimar_copia(raiz)
+            livre = shutil.disk_usage(estado).free
+            resumo["copia"] = {**plano, "bytes_livres": livre, "status": "planejada"}
+            if plano["bytes"] > livre:
+                resumo["copia"].update(status="bloqueado", motivo="Espaço livre inferior ao tamanho lógico da cópia")
+        except OSError as erro:
+            resumo["copia"] = {"status": "falhou", "motivo": str(erro)}
     if not disponivel:
         resumo["problemas"].append({"status": "bloqueado", "motivo": "Executável Godot 4 indisponível ou inválido"})
         resumo["suites"] = [{**suite, "status": "bloqueado", "verificacoes": 0} for suite in suites]
+    elif resumo["copia"]["status"] != "planejada":
+        resumo["problemas"].append({**resumo["copia"], "fase": "copia"})
+        resumo["suites"] = [{**suite, "status": "bloqueado", "verificacoes": 0,
+                             "motivo": resumo["copia"]["motivo"]} for suite in suites]
     else:
         checkpoint("copia")
         with tempfile.TemporaryDirectory(prefix="copia-", dir=estado) as temporario:
             inicio_copia = time.monotonic()
-            copia = preparar_copia(raiz, Path(temporario) / "projeto")
+            try:
+                copia = preparar_copia(raiz, Path(temporario) / "projeto")
+            except OSError as erro:
+                copia = None
+                resumo["copia"].update(status="falhou", motivo=str(erro))
+                resumo["problemas"].append({**resumo["copia"], "fase": "copia"})
+                resumo["suites"] = [{**suite, "status": "bloqueado", "verificacoes": 0,
+                                     "motivo": "Cópia isolada falhou"} for suite in suites]
             resumo["segundos_copia"] = round(time.monotonic() - inicio_copia, 3)
-            checkpoint("importacao")
-            importacao = executar_processo([str(godot), "--headless", "--path", str(copia), "--editor", "--import",
-                                          "--log-file", str(resultados / "import-engine.log")], copia, limite_importacao, resultados / "import.log")
-            erros_importacao = re.findall(r"(?mi)^\s*(?:SCRIPT ERROR:|ERROR:|Parse Error:).*$", importacao["texto"])
-            importacao_ok = importacao["codigo"] == 0 and not importacao["timeout"] and not erros_importacao
-            resumo["importacao"] = {
-                "status": "aprovado" if importacao_ok else "falhou",
-                "codigo_processo": importacao["codigo"], "timeout": importacao["timeout"],
-                "segundos": importacao["segundos"], "erros": erros_importacao,
-                "log": str(resultados / "import.log"),
-            }
-            if not importacao_ok:
-                resumo["problemas"].append({"status": "falhou", "motivo": "Importação Godot falhou", "erros": erros_importacao})
-            checkpoint("suites")
-            for suite in suites:
-                checkpoint("suites", suite)
-                if suite["motor"] == "godot" and not importacao_ok:
-                    resumo["suites"].append({**suite, "status": "bloqueado", "verificacoes": 0,
-                                             "motivo": "Importação Godot falhou; consulte import.log"})
-                    checkpoint("suites")
-                    print(suite["nome"] + ": bloqueado; importação inválida", flush=True)
-                    continue
-                if suite["motor"] == "blender":
-                    executavel = blender or os.environ.get("BLENDER_EXE") or shutil.which("blender")
-                    if not executavel or not Path(executavel).is_file():
-                        resumo["suites"].append({**suite, "status": "bloqueado", "verificacoes": 0,
-                                                 "motivo": "Blender/bpy indisponível; configure BLENDER_EXE"})
-                        checkpoint("suites")
-                        print(suite["nome"] + ": bloqueado; Blender/bpy indisponível", flush=True)
-                        continue
-                    comando = comando_blender(executavel, suite["script"])
-                else:
-                    comando = [str(godot), "--path", str(copia), "--fixed-fps", "60", "--audio-driver", "Dummy"]
-                    if not suite["grafico"]:
-                        comando.append("--headless")
-                    comando += ["--script", "res://" + suite["script"], "--log-file", str(resultados / (suite["nome"] + "-engine.log"))]
-                    if suite["argumentos"]:
-                        comando += ["--", *suite["argumentos"]]
-                primeira = executar_tentativa(comando, copia, resultados, suite, 1)
-                tentativas = [primeira]
-                diagnostico = primeira["natureza"]
-                if diagnostico == "verificacao":
-                    diagnostico = "nao_repetido"
-                    for numero in range(2, repeticoes + 2):
-                        checkpoint("suites", {**suite, "tentativas": tentativas, "tentativa_atual": numero})
-                        tentativa = executar_tentativa(comando, copia, resultados, suite, numero)
-                        tentativas.append(tentativa)
-                        if tentativa["natureza"] == "aprovado":
-                            diagnostico = "intermitente"
-                            break
-                        if tentativa["natureza"] != "verificacao":
-                            diagnostico = "inconclusivo"
-                            break
-                        diagnostico = "persistente"
-                # O resultado principal e as contagens continuam sendo os da
-                # primeira tentativa, mesmo quando uma repetição passa.
-                item = {**suite, **primeira, "tentativas": tentativas, "diagnostico": diagnostico}
-                resumo["suites"].append(item)
+            if copia is not None:
+                resumo["copia"]["status"] = "aprovado"
+                importacao_ok = True
+                if precisa_godot:
+                    checkpoint("importacao")
+                    importacao = executar_processo([str(godot), "--headless", "--path", str(copia), "--editor", "--import",
+                                                  "--log-file", str(resultados / "import-engine.log")], copia, limite_importacao, resultados / "import.log")
+                    erros_importacao = re.findall(r"(?mi)^\s*(?:SCRIPT ERROR:|ERROR:|Parse Error:).*$", importacao["texto"])
+                    importacao_ok = importacao["codigo"] == 0 and not importacao["timeout"] and not erros_importacao
+                    resumo["importacao"] = {
+                        "status": "aprovado" if importacao_ok else "falhou",
+                        "codigo_processo": importacao["codigo"], "timeout": importacao["timeout"],
+                        "segundos": importacao["segundos"], "erros": erros_importacao,
+                        "log": str(resultados / "import.log"),
+                    }
+                    if not importacao_ok:
+                        resumo["problemas"].append({"status": "falhou", "motivo": "Importação Godot falhou", "erros": erros_importacao})
                 checkpoint("suites")
-                print(f'{suite["nome"]}: {item["status"]}; {item["verificacoes"]} verificações; {item["falhas"]} falhas; diagnóstico={diagnostico}', flush=True)
-            checkpoint("artefatos")
-            artefatos = copia / "output/validation"
-            if any(artefatos.iterdir()):
-                shutil.copytree(artefatos, resultados / "artefatos")
+                for suite in suites:
+                    checkpoint("suites", suite)
+                    if suite["motor"] == "godot" and not importacao_ok:
+                        resumo["suites"].append({**suite, "status": "bloqueado", "verificacoes": 0,
+                                                 "motivo": "Importação Godot falhou; consulte import.log"})
+                        checkpoint("suites")
+                        print(suite["nome"] + ": bloqueado; importação inválida", flush=True)
+                        continue
+                    if suite["motor"] == "blender":
+                        executavel = blender or os.environ.get("BLENDER_EXE") or shutil.which("blender")
+                        if not executavel or not Path(executavel).is_file():
+                            resumo["suites"].append({**suite, "status": "bloqueado", "verificacoes": 0,
+                                                     "motivo": "Blender/bpy indisponível; configure BLENDER_EXE"})
+                            checkpoint("suites")
+                            print(suite["nome"] + ": bloqueado; Blender/bpy indisponível", flush=True)
+                            continue
+                        comando = comando_blender(executavel, suite["script"])
+                    else:
+                        comando = [str(godot), "--path", str(copia), "--fixed-fps", "60", "--audio-driver", "Dummy"]
+                        if not suite["grafico"]:
+                            comando.append("--headless")
+                        comando += ["--script", "res://" + suite["script"], "--log-file", str(resultados / (suite["nome"] + "-engine.log"))]
+                        if suite["argumentos"]:
+                            comando += ["--", *suite["argumentos"]]
+                    primeira = executar_tentativa(comando, copia, resultados, suite, 1)
+                    tentativas = [primeira]
+                    diagnostico = primeira["natureza"]
+                    if diagnostico == "verificacao":
+                        diagnostico = "nao_repetido"
+                        for numero in range(2, repeticoes + 2):
+                            checkpoint("suites", {**suite, "tentativas": tentativas, "tentativa_atual": numero})
+                            tentativa = executar_tentativa(comando, copia, resultados, suite, numero)
+                            tentativas.append(tentativa)
+                            if tentativa["natureza"] == "aprovado":
+                                diagnostico = "intermitente"
+                                break
+                            if tentativa["natureza"] != "verificacao":
+                                diagnostico = "inconclusivo"
+                                break
+                            diagnostico = "persistente"
+                    # O resultado principal e as contagens continuam sendo os da
+                    # primeira tentativa, mesmo quando uma repetição passa.
+                    item = {**suite, **primeira, "tentativas": tentativas, "diagnostico": diagnostico}
+                    resumo["suites"].append(item)
+                    checkpoint("suites")
+                    print(f'{suite["nome"]}: {item["status"]}; {item["verificacoes"]} verificações; {item["falhas"]} falhas; diagnóstico={diagnostico}', flush=True)
+                checkpoint("artefatos")
+                artefatos = copia / "output/validation"
+                if any(artefatos.iterdir()):
+                    shutil.copytree(artefatos, resultados / "artefatos")
     atualizar_contagens(resumo)
     estados = [item["status"] for item in resumo["suites"] + resumo["problemas"]]
     codigo = 1 if "falhou" in estados or not suites else 2 if "bloqueado" in estados else 0
@@ -343,14 +374,45 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     return codigo, resumo
 
 
+DIRETORIOS_COPIA = ("assets", "cenas", "codigo", "dados", "ferramentas", "testes", "tests", "tools")
+ARQUIVOS_COPIA = ("project.godot", "icon.svg", "icon.svg.import")
+IGNORAR_COPIA = shutil.ignore_patterns("*.blend", "*.blend1", "*.blend.import", "__pycache__", ".godot")
+
+
+def estimar_copia(origem):
+    """Limite inferior em bytes lógicos; não inclui blocos do FS ou cache de importação."""
+    arquivos = total = 0
+
+    def visitar(caminho):
+        nonlocal arquivos, total
+        if caminho.is_symlink() or getattr(caminho, "is_junction", lambda: False)():
+            raise OSError(f"Link não permitido na cópia isolada: {caminho}")
+        if caminho.is_dir():
+            entradas = list(caminho.iterdir())
+            ignorados = IGNORAR_COPIA(str(caminho), [p.name for p in entradas])
+            for entrada in entradas:
+                if entrada.name not in ignorados:
+                    visitar(entrada)
+        elif caminho.is_file():
+            arquivos += 1
+            total += caminho.stat().st_size
+        else:
+            raise OSError(f"Entrada não regular: {caminho}")
+
+    for nome in DIRETORIOS_COPIA + ARQUIVOS_COPIA:
+        caminho = origem / nome
+        if caminho.exists() or caminho.is_symlink():
+            visitar(caminho)
+    return {"arquivos": arquivos, "bytes": total}
+
+
 def preparar_copia(origem, destino):
     """Copia recursos de execução; nunca reaproveita relatórios antigos."""
     destino.mkdir(parents=True, exist_ok=True)
-    for nome in ("assets", "cenas", "codigo", "dados", "ferramentas", "testes", "tests", "tools"):
+    for nome in DIRETORIOS_COPIA:
         if (origem / nome).is_dir():
-            shutil.copytree(origem / nome, destino / nome,
-                            ignore=shutil.ignore_patterns("*.blend", "*.blend1", "*.blend.import", "__pycache__"))
-    for nome in ("project.godot", "icon.svg", "icon.svg.import"):
+            shutil.copytree(origem / nome, destino / nome, ignore=IGNORAR_COPIA)
+    for nome in ARQUIVOS_COPIA:
         if (origem / nome).is_file():
             shutil.copy2(origem / nome, destino / nome)
     (destino / "output/validation").mkdir(parents=True)

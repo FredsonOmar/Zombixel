@@ -82,6 +82,75 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_blender_isolado_nao_consulta_nem_importa_godot(self):
+        import tempfile
+        import sys
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tests/modelo_checks.py").write_text("import bpy", encoding="utf-8")
+            calls = []
+            def execute(command, cwd, limit, log):
+                calls.append(command)
+                return {"codigo": 0, "texto": "Ran 1 test in 0.1s\nOK\n",
+                        "timeout": False, "segundos": 0.1}
+            with patch.object(runner, "executar_processo", side_effect=execute):
+                code, report = runner.executar_regressao(root, "godot-ausente.exe", blender=sys.executable)
+            self.assertEqual(code, 0, report)
+            self.assertEqual(len(calls), 1)
+            self.assertIn("--python-expr", calls[0])
+            self.assertEqual(report["importacao"]["status"], "dispensada")
+            self.assertEqual(report["verificacoes_gameplay"], 0)
+            self.assertEqual(report["verificacoes_recursos"], 1)
+
+    def test_preflight_copia_exclui_cache_e_bloqueia_disco_insuficiente(self):
+        import tempfile
+        import shutil
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            (root / "tests/a_checks.gd").write_bytes(b"extends SceneTree")
+            (root / "assets/.godot").mkdir(parents=True)
+            (root / "assets/.godot/cache.bin").write_bytes(b"x" * 1024)
+            (root / "assets/fonte.blend").write_bytes(b"x" * 2048)
+            (root / "assets/modelo.glb").write_bytes(b"x" * 64)
+            plano = runner.estimar_copia(root)
+            self.assertEqual(plano["arquivos"], 2)
+            self.assertEqual(plano["bytes"], 64 + len(b"extends SceneTree"))
+            destino = root / "copia-teste"
+            runner.preparar_copia(root, destino)
+            self.assertFalse((destino / "assets/.godot").exists())
+            self.assertTrue((destino / "assets/modelo.glb").exists())
+            def execute(command, cwd, limit, log):
+                self.assertIn("--version", command)
+                return {"codigo": 0, "texto": "4.7.2.stable", "timeout": False, "segundos": 0.01}
+            with patch.object(runner, "executar_processo", side_effect=execute), \
+                 patch.object(runner.shutil, "disk_usage", return_value=shutil._ntuple_diskusage(100, 99, 1)), \
+                 patch.object(runner, "preparar_copia") as copiar:
+                code, report = runner.executar_regressao(root, "fixture-godot.exe")
+            copiar.assert_not_called()
+            self.assertEqual(code, 2, report)
+            self.assertEqual(report["copia"]["status"], "bloqueado")
+            self.assertEqual(report["suites"][0]["status"], "bloqueado")
+            self.assertEqual(report["verificacoes"], 0)
+            with patch.object(runner, "executar_processo", side_effect=execute), \
+                 patch.object(runner, "preparar_copia", side_effect=OSError("fixture: falha de escrita")):
+                code, report = runner.executar_regressao(root, "fixture-godot.exe")
+            self.assertEqual(code, 1, report)
+            self.assertEqual(report["copia"]["status"], "falhou")
+            self.assertEqual(report["suites"][0]["status"], "bloqueado")
+            self.assertTrue(report["completo"])
+            self.assertTrue(Path(report["relatorio"]).is_file())
+            self.assertFalse(Path(report["relatorio"]).with_name("partial.json").exists())
+
     def test_comparacao_desempenho_filtra_amostras_e_sinaliza_variacoes(self):
         spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
         runner = importlib.util.module_from_spec(spec)
