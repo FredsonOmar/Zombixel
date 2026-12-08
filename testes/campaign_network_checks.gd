@@ -79,6 +79,7 @@ func run() -> void:
 	await connection_quality_checks()
 	await bandwidth_checks()
 	await host_bandwidth_checks()
+	await adaptive_host_bandwidth_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
 	await entity_delta_checks()
@@ -485,6 +486,9 @@ func connection_quality_checks() -> void:
 		var real: Dictionary = host.get_connection_quality(id)
 		check(real.has("rtt_ms") and real.get("rtt_ms", -1) >= 0 and real.get("rtt_variation_ms", -1) >= 0 and client.get_connection_quality().has("rtt_ms"), "both endpoints sample native ENet statistics")
 		check(host.get_connection_quality(1).is_empty() and client.get_connection_quality(id).is_empty(), "local player is not a network measurement")
+		if host.has_method("_adapt_host_wire"):
+			var budget: Dictionary = host.get_host_snapshot_bandwidth()
+			check(budget.guests == 1 and budget.sampled == 1 and budget.ceiling == 131072 and budget.target_bytes_per_second <= budget.ceiling, "native ENet quality sampling drives host bandwidth policy")
 		# Disable automatic resampling while injecting deterministic degraded metrics.
 		host._quality_next_sample = Time.get_ticks_msec() + 10000
 		host._quality.clear()
@@ -695,6 +699,75 @@ func host_bandwidth_checks() -> void:
 		print("HOST_WIRE_BUDGET ", JSON.stringify({"packets": total.packets, "bytes": total.bytes, "target": total.target_bytes_per_second, "burst": total.burst_bytes}))
 	for client in clients:
 		client.queue_free()
+	host.queue_free()
+	await process_frame
+
+func adaptive_host_bandwidth_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_adapt_host_wire"):
+		check(false, "adaptive shared bandwidth policy exists")
+		host.queue_free()
+		await process_frame
+		return
+	var now := Time.get_ticks_msec()
+	var ids := [21, 22, 23, 24, 25, 26, 27]
+	for id in ids:
+		host.peers[id] = str(id)
+		host._record_quality(id, 350.0, 5.0, 0.0, true, 0)
+	host._adapt_host_wire(now, ids)
+	check(host._host_wire_target == 393216 and host._host_wire_policy.pressured == 0, "high RTT alone cannot cut shared capacity")
+	host._record_quality(21, 30.0, 5.0, 10.0, true, 0)
+	host._adapt_host_wire(now, ids)
+	check(host._host_wire_target == 393216 and host._host_wire_policy.severe == 1, "one bad guest cannot throttle six others globally")
+	for id in [21, 22, 23, 24]:
+		host._record_quality(id, 30.0, 5.0, 4.0, true, 0)
+	host._adapt_host_wire(now, ids)
+	check(host._host_wire_target == 393216 and host._host_wire_bad_samples == 1, "moderate majority pressure requires confirmation")
+	host._adapt_host_wire(now, ids)
+	check(host._host_wire_target == 294912, "sustained moderate majority cuts rate by one quarter")
+	for id in [21, 22, 23, 24]:
+		host._quality[id]["snapshot_ack_ms"] = 500
+		host._quality[id]["snapshot_ack_at"] = now
+		host._record_quality(id, 30.0, 5.0, 0.0, true, 0)
+	host._host_wire_credit = -1000.0
+	host._host_wire_refill_ms = now
+	host._adapt_host_wire(now, ids)
+	check(host._host_wire_target == 147456 and host._host_wire_credit == -1000.0, "fresh excess ACK delay halves rate without forgiving debt")
+	host._adapt_host_wire(now, ids)
+	check(host._host_wire_target == 98304, "repeated severe pressure respects rate floor")
+	host._refill_host_wire(now + 100)
+	check(is_equal_approx(host._host_wire_credit, -1000.0 + 9830.4), "refill uses reduced rate prospectively")
+	now += 2500
+	for id in ids:
+		host._record_quality(id, 30.0, 5.0, 0.0, true, 0)
+	for i in range(3):
+		host._adapt_host_wire(now, ids)
+	check(host._host_wire_target == 98304 and host._host_wire_policy.pressured == 0, "expired ACK delay does not block recovery but three samples are insufficient")
+	host._adapt_host_wire(now, [21, 22, 23])
+	check(host._host_wire_healthy_samples == 0 and host._host_wire_target == 98304, "missing observations cannot authorize recovery")
+	for i in range(4):
+		host._adapt_host_wire(now, ids)
+	check(host._host_wire_target == 147456, "four healthy samples restore rate additively")
+	for id in [21, 22, 23, 24]:
+		host._snapshot_sent_at[id] = now - 1500
+	host._adapt_host_wire(now, ids)
+	check(host._host_wire_target == 98304 and host._host_wire_policy.severe == 4, "majority snapshot stalls trigger immediate backoff")
+	host._snapshot_sent_at.clear()
+	for id in [23, 24, 25, 26, 27]:
+		host._disconnected(id)
+	for i in range(24):
+		host._adapt_host_wire(now, [21, 22])
+	check(host._host_wire_target == 262144 and host._host_wire_policy.ceiling == 262144, "two guests recover only to their combined ceiling")
+	host._disconnected(22)
+	host._adapt_host_wire(now, [21])
+	check(host._host_wire_target == 131072, "one remaining guest reduces ceiling without resetting credit")
+	var stats: Dictionary = host.get_host_snapshot_bandwidth()
+	stats.target_bytes_per_second = 0
+	check(host.get_host_snapshot_bandwidth().target_bytes_per_second == 131072, "adaptive telemetry is detached")
+	host._teardown()
+	check(host._host_wire_target == 393216 and host._host_wire_healthy_samples == 0 and host._host_wire_bad_samples == 0, "teardown resets adaptive policy")
+	print("HOST_WIRE_ADAPTIVE ", JSON.stringify({"initial_kib": 384, "moderate_kib": 288, "severe_kib": 144, "floor_kib": 96, "recovery_kib": 144, "two_guest_ceiling_kib": 256, "one_guest_ceiling_kib": 128}))
 	host.queue_free()
 	await process_frame
 

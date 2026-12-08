@@ -109,6 +109,10 @@ const SNAPSHOT_BYTE_MAX_MS := 1500
 const HOST_WIRE_TARGET := 393216 # 384 KiB/s application snapshots.
 const HOST_WIRE_BURST := 65536
 const HOST_WIRE_MIN_ADMISSION := 1024
+const HOST_WIRE_MIN_TARGET := 98304
+const HOST_WIRE_PEER_CEILING := 131072
+const HOST_WIRE_RECOVERY_SAMPLES := 4
+const HOST_WIRE_ACK_FRESH_MS := 2000
 const SNAPSHOT_STALL_MS := 1500
 const QUALITY_RECOVERY_SAMPLES := 3
 const RECONNECT_DELAYS_MS := [500, 1000, 2000, 4000]
@@ -182,6 +186,10 @@ var _host_wire_credit := float(HOST_WIRE_BURST)
 var _host_wire_refill_ms := -1
 var _host_wire_bytes := 0
 var _host_wire_packets := 0
+var _host_wire_target := HOST_WIRE_TARGET
+var _host_wire_healthy_samples := 0
+var _host_wire_bad_samples := 0
+var _host_wire_policy := {"guests": 0, "sampled": 0, "pressured": 0, "severe": 0, "ceiling": HOST_WIRE_TARGET}
 var _quality: Dictionary = {}
 var _quality_next_sample := 0
 var _input_sequence := 0
@@ -1835,6 +1843,7 @@ func _ack_snapshot(peer_id: int, sequence: int) -> void:
 	var quality: Dictionary = _quality.get(peer_id, {})
 	if _snapshot_sent_at.has(peer_id):
 		quality["snapshot_ack_ms"] = now - int(_snapshot_sent_at[peer_id])
+		quality["snapshot_ack_at"] = now
 		_quality[peer_id] = quality
 	_snapshot_sent_at.erase(peer_id)
 	# The central scheduler drains after polling, never recursively in ACKs.
@@ -1918,9 +1927,11 @@ func get_connection_quality(peer_id: int = 1) -> Dictionary:
 		result["snapshot_min_interval_ms"] = _snapshot_interval(peer_id)
 		result["snapshot_inflight_ms"] = maxi(0, Time.get_ticks_msec() - int(_snapshot_sent_at[peer_id])) if _snapshot_sent_at.has(peer_id) else 0
 	result.erase("recovery_samples")
+	result.erase("snapshot_ack_at")
 	return result
 
 func _sample_quality(now: int) -> void:
+	var sampled := []
 	for id in peers.keys():
 		if id == (1 if is_host else _enet.get_unique_id()) or (not is_host and id != 1):
 			continue
@@ -1933,6 +1944,9 @@ func _sample_quality(now: int) -> void:
 		var loss_ready := peer.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS_EPOCH) > 0.0
 		var age := maxi(0, now - int(_snapshot_sent_at[id])) if _snapshot_sent_at.has(id) else 0
 		_record_quality(id, rtt, variation, loss, loss_ready, age)
+		sampled.append(id)
+	if is_host:
+		_adapt_host_wire(now, sampled)
 
 func _record_quality(id: int, rtt: float, variation: float, loss: float, loss_ready: bool, inflight_age: int) -> void:
 	var record: Dictionary = _quality.get(id, {})
@@ -2003,7 +2017,7 @@ func _refill_host_wire(now: int) -> void:
 	if _host_wire_refill_ms < 0:
 		_host_wire_refill_ms = now
 	elif now > _host_wire_refill_ms:
-		_host_wire_credit = minf(float(HOST_WIRE_BURST), _host_wire_credit + float(now - _host_wire_refill_ms) * HOST_WIRE_TARGET / 1000.0)
+		_host_wire_credit = minf(float(HOST_WIRE_BURST), _host_wire_credit + float(now - _host_wire_refill_ms) * _host_wire_target / 1000.0)
 		_host_wire_refill_ms = now
 
 func _host_wire_admits(id: int, now: int) -> bool:
@@ -2017,9 +2031,69 @@ func _charge_host_wire(wire_bytes: int, now: int) -> void:
 	_host_wire_bytes += wire_bytes
 	_host_wire_packets += 1
 
+# Use only fresh host observations. High RTT alone does not imply a
+# saturated shared uplink. A majority of connected guests must exhibit
+# loss, excess ACK delay or a snapshot stall before cutting the budget.
+func _adapt_host_wire(now: int, sampled: Array) -> void:
+	var guests := 0
+	var measured := 0
+	var pressured := 0
+	var severe := 0
+	for id in peers:
+		if id == 1:
+			continue
+		guests += 1
+		if not sampled.has(id):
+			continue
+		var quality: Dictionary = _quality.get(id, {})
+		if not quality.has("rtt_ms"):
+			continue
+		measured += 1
+		var rtt := float(quality.rtt_ms)
+		var loss := float(quality.get("reliable_loss_percent", 0.0)) if quality.get("reliable_loss_percent") != null else 0.0
+		var ack_at := int(quality.get("snapshot_ack_at", -1))
+		var ack := float(quality.get("snapshot_ack_ms", 0)) if ack_at >= 0 and now >= ack_at and now - ack_at <= HOST_WIRE_ACK_FRESH_MS else 0.0
+		var age := maxi(0, now - int(_snapshot_sent_at[id])) if _snapshot_sent_at.has(id) else 0
+		if age >= SNAPSHOT_STALL_MS or loss >= 8.0 or ack >= maxf(350.0, rtt * 2.0 + 150.0):
+			severe += 1
+			pressured += 1
+		elif loss >= 3.0 or ack >= maxf(200.0, rtt * 1.5 + 100.0):
+			pressured += 1
+	var ceiling := mini(HOST_WIRE_TARGET, maxi(1, guests) * HOST_WIRE_PEER_CEILING)
+	if guests == 0:
+		ceiling = HOST_WIRE_TARGET
+	var quorum := maxi(1, (guests / 2) + 1)
+	_host_wire_policy = {"guests": guests, "sampled": measured, "pressured": pressured, "severe": severe, "ceiling": ceiling}
+	# Refill at the previous rate before applying the new rate. Never
+	# discard debt or retroactively mint credit when capacity changes.
+	_refill_host_wire(now)
+	_host_wire_target = mini(_host_wire_target, ceiling)
+	if guests == 0:
+		_host_wire_healthy_samples = 0
+		_host_wire_bad_samples = 0
+		return
+	if pressured >= quorum:
+		_host_wire_healthy_samples = 0
+		_host_wire_bad_samples += 1
+		if severe >= quorum or _host_wire_bad_samples >= 2:
+			var multiplier := 0.5 if severe >= quorum else 0.75
+			_host_wire_target = maxi(HOST_WIRE_MIN_TARGET, int(_host_wire_target * multiplier))
+			_host_wire_bad_samples = 0
+	elif measured == guests and pressured == 0:
+		_host_wire_bad_samples = 0
+		_host_wire_healthy_samples += 1
+		if _host_wire_healthy_samples >= HOST_WIRE_RECOVERY_SAMPLES:
+			_host_wire_target = mini(ceiling, _host_wire_target + mini(guests, 3) * 16384)
+			_host_wire_healthy_samples = 0
+	else:
+		_host_wire_bad_samples = 0
+		_host_wire_healthy_samples = 0
+
 func get_host_snapshot_bandwidth() -> Dictionary:
 	_refill_host_wire(Time.get_ticks_msec())
-	return {"target_bytes_per_second": HOST_WIRE_TARGET, "burst_bytes": HOST_WIRE_BURST, "credit_bytes": _host_wire_credit, "bytes": _host_wire_bytes, "packets": _host_wire_packets}
+	var result := _host_wire_policy.duplicate()
+	result.merge({"target_bytes_per_second": _host_wire_target, "burst_bytes": HOST_WIRE_BURST, "credit_bytes": _host_wire_credit, "bytes": _host_wire_bytes, "packets": _host_wire_packets, "healthy_samples": _host_wire_healthy_samples, "bad_samples": _host_wire_bad_samples})
+	return result
 
 func get_snapshot_bandwidth(id: int) -> Dictionary:
 	if id == 1 or not peers.has(id):
@@ -2327,6 +2401,10 @@ func _teardown() -> void:
 	_host_wire_refill_ms = -1
 	_host_wire_bytes = 0
 	_host_wire_packets = 0
+	_host_wire_target = HOST_WIRE_TARGET
+	_host_wire_healthy_samples = 0
+	_host_wire_bad_samples = 0
+	_host_wire_policy = {"guests": 0, "sampled": 0, "pressured": 0, "severe": 0, "ceiling": HOST_WIRE_TARGET}
 	_quality.clear()
 	_quality_next_sample = 0
 	_input_sequence = 0
