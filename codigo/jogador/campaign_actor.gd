@@ -18,6 +18,8 @@ var footstep_remaining: float = 0.0
 var attack_windup: float = 0.7
 var charge_direction: Vector3 = Vector3.ZERO
 var investigation_arrived: bool = false
+var investigation_noise_strength: float = 0.0
+var investigation_scan_time: float = 0.0
 const STEP_HEIGHT: float = 0.28
 
 func _ready() -> void:
@@ -51,8 +53,12 @@ func take_damage(amount: int) -> void:
 			stun_time = 0.22
 			attack_pending = false
 			attack_time = 0.0
-		alert_state = "chase"
-		memory_time = 4.0
+		# Damage alone supplies no attacker position. Never pursue an old/default point.
+		if can_see_player():
+			_remember_visible_target()
+			alert_state = "chase"
+		elif alert_state == "idle":
+			_begin_investigation(global_position, 0.0)
 	sprite.modulate = Color("#ff8d88")
 	if health == 0:
 		active = false
@@ -79,23 +85,40 @@ func can_see_player() -> bool:
 	var ray := PhysicsRayQueryParameters3D.create(global_position + height, home.player.global_position + height, 1)
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
+func _remember_visible_target() -> void:
+	investigation_target = home.player.global_position
+	memory_time = 4.0
+	investigation_arrived = false
+	investigation_noise_strength = 0.0
+	investigation_scan_time = 0.0
+
+func _begin_investigation(origin: Vector3, strength: float) -> void:
+	alert_state = "investigate"
+	investigation_target = origin
+	investigation_arrived = false
+	investigation_scan_time = 0.0
+	investigation_noise_strength = strength
+	# Use actual investigation speed, including crawlers. Bound unreachable trips.
+	var distance: float = Vector2(global_position.x - origin.x, global_position.z - origin.z).length()
+	memory_time = clampf(distance / minf(chase_speed, 0.85) * 1.5 + 6.0, 6.0, 90.0)
+
 func hear_noise(origin: Vector3, radius: float) -> void:
-	if not home.authoritative or not active:
+	if not home.authoritative or not active or not origin.is_finite() or not is_finite(radius) or radius <= 0.0:
 		return
-	var audible: bool = global_position.distance_to(origin) <= radius
-	super.hear_noise(origin, radius)
-	if audible and alert_state == "investigate":
-		# Hearing starts a trip, not a six-second walk irrespective of distance.
-		# Allow a bounded detour budget; a blocked destination still expires.
-		var distance: float = Vector2(global_position.x - origin.x, global_position.z - origin.z).length()
-		memory_time = clampf(distance / 0.85 * 1.5 + 6.0, 6.0, 90.0)
-		investigation_arrived = false
+	var distance: float = global_position.distance_to(origin)
+	if distance > radius or alert_state in ["chase", "confirm"] or attack_pending:
+		return
+	# Remaining audible radius approximates stimulus strength. A quiet step
+	# cannot immediately divert an infected already investigating a loud sound.
+	var strength: float = radius - distance
+	if alert_state == "investigate" and strength < investigation_noise_strength:
+		return
+	_begin_investigation(origin, strength)
 
 func _enemy_direction(delta: float) -> Vector3:
 	var visible_target: bool = can_see_player()
 	if visible_target:
-		investigation_target = home.player.global_position
-		memory_time = 4.0
+		_remember_visible_target()
 		if infected_type == "runner" and alert_state != "chase":
 			alert_state = "confirm"
 			confirm_time += delta
@@ -105,10 +128,12 @@ func _enemy_direction(delta: float) -> Vector3:
 	else:
 		confirm_time = 0.0
 		memory_time = maxf(0.0, memory_time - delta)
+		investigation_noise_strength = maxf(0.0, investigation_noise_strength - delta * 2.0)
 		if alert_state == "confirm" or memory_time == 0.0:
 			alert_state = "idle"
 		elif alert_state == "chase" and not attack_pending:
-			alert_state = "investigate"
+			# Last sighting is a fixed point, never the hidden survivor's current position.
+			_begin_investigation(investigation_target, 0.0)
 	if alert_state == "idle":
 		return Vector3.ZERO
 	var offset: Vector3 = investigation_target - global_position
@@ -123,9 +148,15 @@ func _enemy_direction(delta: float) -> Vector3:
 	if attack_time > 0.0:
 		return charge_direction * 1.7 if infected_type == "special" and attack_time <= 0.24 else Vector3.ZERO
 	if offset.length() < 0.35:
-		if not visible_target and alert_state == "investigate" and not investigation_arrived:
-			investigation_arrived = true
-			memory_time = minf(memory_time, 6.0)
+		if not visible_target and alert_state == "investigate":
+			if not investigation_arrived:
+				investigation_arrived = true
+				memory_time = minf(memory_time, 6.0)
+				investigation_noise_strength = 0.0
+			investigation_scan_time += delta
+			if investigation_scan_time >= 0.75:
+				investigation_scan_time -= 0.75
+				aim_at(global_position + aim_direction.rotated(Vector3.UP, PI / 2.0))
 		return Vector3.ZERO
 	var desired: Vector3 = offset.normalized()
 	var start: Vector3 = global_position + Vector3(0, 0.4, 0)
