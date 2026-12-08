@@ -493,7 +493,9 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		lean += 0.10*action_load
 		twist = -0.18*action_load
 	elif action.x==2.0:
-		lean = 0.18+0.48*smoothstep(0.62,0.92,action.y)
+		# Lower the shoulder through a supported forward bend instead of
+		# translating the character or stretching the arm.
+		lean = 0.18+0.78*smoothstep(0.62,0.92,action.y)
 		twist = -0.28*(1.0-smoothstep(0.62,0.90,action.y))
 	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
 	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing-dodge_local.x*0.38*dodge_load)+inertial,upper_blend)
@@ -508,8 +510,9 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		var knee := maxf(0.0,-gait) * (0.95 if running else 0.60) + (1.55 if crouched else 0.05)
 		if action.x==2.0:
 			var bend := smoothstep(0.10,0.45,action.y)
-			hip -= 0.40*bend
-			knee += 0.82*bend
+			var finish_load := smoothstep(0.55,0.92,action.y)
+			hip -= 0.40*bend+0.40*finish_load
+			knee += 0.82*bend+0.80*finish_load
 		if dodge_load>0.0:
 			# Split the stance into a leading and trailing leg. For side steps,
 			# select the leg on the direction of travel; for sagittal steps,
