@@ -65,9 +65,52 @@ def atualizar_contagens(resumo):
     resumo["verificacoes_recursos"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "recursos")
 
 
-def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
-    """Importa cópia isolada e executa todas as suítes, mesmo após falhas."""
+def selecionar_suites(raiz, suites, nomes=None, reexecutar=None):
+    """Seleciona somente suítes descobertas; nunca executa comandos de relatórios."""
+    if nomes is not None and reexecutar is not None:
+        raise ValueError("Use seleção explícita ou reexecução, não ambas")
+    if nomes is None and reexecutar is None:
+        return suites
+    por_nome = {}
+    for suite in suites:
+        por_nome.setdefault(suite["nome"], []).append(suite)
+    if reexecutar is not None:
+        try:
+            anterior = json.loads(Path(reexecutar).read_text(encoding="utf-8"))
+            if (anterior["versao"] != 1 or anterior.get("completo", True) is not True
+                    or anterior["codigo"] not in (0, 1, 2)
+                    or anterior["status"] not in ("aprovado", "falhou", "bloqueado")
+                    or Path(anterior["projeto"]).resolve() != raiz
+                    or not isinstance(anterior["suites"], list)):
+                raise ValueError("Relatório final incompatível ou de outro projeto")
+            nomes = []
+            for item in anterior["suites"]:
+                if item["status"] not in ("aprovado", "falhou", "bloqueado"):
+                    raise ValueError("Estado de suíte inválido no relatório")
+                if item["status"] == "aprovado":
+                    continue
+                nome = item["nome"]
+                atuais = por_nome.get(nome, [])
+                if len(atuais) != 1 or any(item[k] != atuais[0][k] for k in ("script", "argumentos", "motor")):
+                    raise ValueError(f"Suíte anterior ausente, alterada ou ambígua: {nome}")
+                nomes.append(nome)
+        except (OSError, KeyError, TypeError) as erro:
+            raise ValueError(f"Relatório anterior inválido: {erro}") from erro
+    if not nomes:
+        raise ValueError("Nenhuma suíte selecionada para executar")
+    for nome in nomes:
+        if len(por_nome.get(nome, [])) != 1:
+            raise ValueError(f"Suíte inexistente ou ambígua: {nome}")
+    selecionados = set(nomes)
+    return [suite for suite in suites if suite["nome"] in selecionados]
+
+
+def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nomes=None, reexecutar=None):
+    """Importa cópia isolada e executa as suítes selecionadas, mesmo após falhas."""
     raiz = Path(raiz).resolve()
+    descobertas = descobrir_testes(raiz)
+    suites = selecionar_suites(raiz, descobertas, nomes, reexecutar)
+    seletivo = nomes is not None or reexecutar is not None
     identificador = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     resultados = raiz / ".regression/results" / identificador
     resultados.mkdir(parents=True)
@@ -75,10 +118,13 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
     estado.mkdir(parents=True, exist_ok=True)
     resumo = {"versao": 1, "execucao": identificador, "projeto": str(raiz), "godot": str(godot),
               "suites": [], "problemas": [], "verificacoes": 0, "relatorio": str(resultados / "summary.json")}
-    suites = descobrir_testes(raiz)
     parcial = resultados / "partial.json"
     resumo.update(completo=False, status="em_andamento", codigo=None,
-                  suites_total=len(suites), suite_atual=None)
+                  escopo="seletivo" if seletivo else "integral",
+                  suites_descobertas=len(descobertas), suites_total=len(suites),
+                  suites_selecionadas=[suite["nome"] for suite in suites],
+                  relatorio_origem=str(Path(reexecutar).resolve()) if reexecutar is not None else None,
+                  suite_atual=None)
 
     def checkpoint(fase, suite_atual=None):
         atualizar_contagens(resumo)
@@ -160,7 +206,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900):
                   atualizado_em=datetime.now(timezone.utc).isoformat())
     gravar_json_atomico(resultados / "summary.json", resumo)
     parcial.unlink(missing_ok=True)
-    print(f'REGRESSÃO: {resumo["status"]}; relatório: {resumo["relatorio"]}', flush=True)
+    print(f'REGRESSÃO ({resumo["escopo"]}): {resumo["status"]}; relatório: {resumo["relatorio"]}', flush=True)
     return codigo, resumo
 
 
@@ -264,9 +310,24 @@ if __name__ == "__main__":
     parser.add_argument("--godot", default=os.environ.get("GODOT_EXE") or os.environ.get("GODOT_BIN") or "C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe")
     parser.add_argument("--blender", default=os.environ.get("BLENDER_EXE"))
     parser.add_argument("--import-timeout", type=int, default=900, help="Limite finito da importação fria em segundos (padrão: 900).")
+    selecao = parser.add_mutually_exclusive_group()
+    selecao.add_argument("--suite", action="append", help="Nome exato da suíte; repita para selecionar várias.")
+    selecao.add_argument("--rerun-failed", type=Path, help="Reexecuta suítes falhas ou bloqueadas de um summary.json final do mesmo projeto.")
+    selecao.add_argument("--list-suites", action="store_true", help="Lista suítes descobertas sem importar nem executar.")
     argumentos = parser.parse_args()
     if argumentos.import_timeout <= 0:
         parser.error("--import-timeout deve ser positivo")
-    codigo, _ = executar_regressao(Path(__file__).resolve().parents[1], argumentos.godot, argumentos.blender, argumentos.import_timeout)
+    raiz = Path(__file__).resolve().parents[1]
+    if argumentos.list_suites:
+        suites = descobrir_testes(raiz)
+        for suite in suites:
+            print(f'{suite["nome"]} | {suite["script"]} | {suite["motor"]} {" ".join(suite["argumentos"])}')
+        print(f"Total: {len(suites)}")
+        raise SystemExit(0 if suites else 1)
+    try:
+        codigo, _ = executar_regressao(raiz, argumentos.godot, argumentos.blender, argumentos.import_timeout,
+                                       nomes=argumentos.suite, reexecutar=argumentos.rerun_failed)
+    except ValueError as erro:
+        parser.error(str(erro))
     raise SystemExit(codigo)
 

@@ -82,6 +82,84 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_selecao_exata_executa_apenas_suites_solicitadas(self):
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            for nome in ("a_checks", "b_checks", "cart_physics_checks"):
+                (root / "tests" / (nome + ".gd")).write_text("extends SceneTree", encoding="utf-8")
+            executed = []
+            def execute(command, cwd, limit, log):
+                if "--script" in command:
+                    executed.append(command[command.index("--script") + 1])
+                    self.assertEqual(command[-2:], ["--", "--loaded"])
+                texto = "4.7.2.stable" if "--version" in command else "" if "--import" in command else "PASS um\nCHECKS: 1 | FAILURES: 0"
+                return {"codigo": 0, "texto": texto, "timeout": False, "segundos": 0.01}
+            with patch.object(runner, "executar_processo", side_effect=execute):
+                code, report = runner.executar_regressao(root, "fixture-godot.exe", nomes=["cart_physics_checks_loaded"])
+                self.assertEqual(code, 0)
+                self.assertEqual(executed, ["res://tests/cart_physics_checks.gd"])
+                self.assertEqual(report["escopo"], "seletivo")
+                self.assertEqual(report["suites_descobertas"], 4)
+                self.assertEqual(report["suites_total"], 1)
+                self.assertEqual(report["suites"][0]["nome"], "cart_physics_checks_loaded")
+                with self.assertRaises(ValueError):
+                    runner.executar_regressao(root, "fixture-godot.exe", nomes=["a_checks", "nao_existe"])
+                with self.assertRaises(ValueError):
+                    runner.executar_regressao(root, "fixture-godot.exe", nomes=[])
+                self.assertEqual(len(executed), 1)
+
+    def test_reexecuta_falhas_e_bloqueios_sem_reaproveitar_aprovacoes(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as directory:
+            root = Path(directory).resolve()
+            (root / "tests").mkdir()
+            for nome in ("a_checks", "b_checks", "c_checks"):
+                (root / "tests" / (nome + ".gd")).write_text("extends SceneTree", encoding="utf-8")
+            anteriores = runner.descobrir_testes(root)
+            for suite, status in zip(anteriores, ("aprovado", "falhou", "bloqueado")):
+                suite["status"] = status
+            origem = root / "summary.json"
+            anterior = {"versao": 1, "projeto": str(root), "completo": True, "codigo": 1,
+                        "status": "falhou", "suites": anteriores}
+            origem.write_text(json.dumps(anterior), encoding="utf-8")
+            def execute(command, cwd, limit, log):
+                texto = "4.7.2.stable" if "--version" in command else "" if "--import" in command else "PASS um\nCHECKS: 1 | FAILURES: 0"
+                return {"codigo": 0, "texto": texto, "timeout": False, "segundos": 0.01}
+            with patch.object(runner, "executar_processo", side_effect=execute):
+                code, report = runner.executar_regressao(root, "fixture-godot.exe", reexecutar=origem)
+                self.assertEqual(code, 0)
+                self.assertEqual(report["escopo"], "seletivo")
+                self.assertEqual(report["relatorio_origem"], str(origem))
+                self.assertEqual([s["nome"] for s in report["suites"]], ["b_checks", "c_checks"])
+                self.assertEqual(report["verificacoes"], 2)
+                self.assertEqual(json.loads(origem.read_text(encoding="utf-8")), anterior)
+                anterior["completo"] = False
+                origem.write_text(json.dumps(anterior), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    runner.executar_regressao(root, "fixture-godot.exe", reexecutar=origem)
+                anterior["completo"] = True
+                anterior["suites"][1]["script"] = "tests/antigo_checks.gd"
+                origem.write_text(json.dumps(anterior), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    runner.executar_regressao(root, "fixture-godot.exe", reexecutar=origem)
+                anterior["suites"][1]["script"] = "tests/b_checks.gd"
+                for suite in anterior["suites"]:
+                    suite["status"] = "aprovado"
+                origem.write_text(json.dumps(anterior), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    runner.executar_regressao(root, "fixture-godot.exe", reexecutar=origem)
+
     def test_relatorio_parcial_preserva_progresso_apos_interrupcao(self):
         import json
         import tempfile

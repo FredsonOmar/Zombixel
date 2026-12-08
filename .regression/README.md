@@ -15,6 +15,18 @@ Contrato do executor central: `.regression/project.json`; `{python}` é resolvid
 
 Motor encontrado e exercitado: Godot **4.7.2.stable.steam.ed1daf0bf**, em `C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe`. A resolução atual aceita, em ordem, `--godot`, `GODOT_EXE`, `GODOT_BIN` (CommandDeck) e o caminho Steam histórico. O contrato central não fixa mais um caminho Steam que pode não existir.
 
+## Execução seletiva e reexecução
+
+```powershell
+python .regression/run.py --list-suites
+python .regression/run.py --suite campaign_checkpoint_checks --suite campaign_state_checks
+python .regression/run.py --rerun-failed '.regression/results/<UTC>/summary.json'
+```
+
+A seleção usa nomes exatos, inclusive variantes com argumentos próprios. A reexecução usa apenas suítes falhas ou bloqueadas de um relatório final do mesmo worktree; não executa comandos armazenados no relatório, nem reutiliza aprovações anteriores. Suítes removidas, identidades incompatíveis, nomes ambíguos e seleção vazia são rejeitados antes de importar (erro de argumentos, código 2). Relatórios antigos de versão 1 continuam aceitos se forem finais e tiverem a identidade das suítes. Relatórios parciais não servem de entrada para reexecução.
+
+Os relatórios parcial e final informam `escopo` (integral/seletivo), `suites_descobertas`, `suites_total`, `suites_selecionadas` e `relatorio_origem`. Código 0 de uma rodada seletiva aprova somente as suítes escolhidas, nunca toda a regressão. A seleção não reduz a cópia de recursos nem elimina a importação fria. O contrato central continua executando a rodada integral sem filtros.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.
