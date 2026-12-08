@@ -805,6 +805,140 @@ compare.addEventListener('close',()=>{
 """
 
 
+ANIMATION_CONTROLS = """
+<div class="clip-controls">
+  <div class="clip-buttons">
+    <button type="button" data-clip-action="prev" aria-label="Quadro anterior">&#9664;</button>
+    <button type="button" data-clip-action="toggle" aria-label="Reproduzir ou pausar">Reproduzir</button>
+    <button type="button" data-clip-action="next" aria-label="Pr&#243;ximo quadro">&#9654;</button>
+  </div>
+  <label class="clip-timeline">Quadro <input type="range" min="0" max="0" value="0" step="1" aria-label="Linha do tempo"></label>
+  <output class="clip-frame">0 / 0</output>
+  <label>Velocidade <select class="clip-speed"><option value=".25">0,25x</option><option value=".5" selected>0,5x</option><option value="1">1x</option><option value="2">2x</option></select></label>
+  <label><input type="checkbox" class="clip-loop"> Repetir</label>
+  <small class="clip-info"></small>
+</div>
+"""
+
+ANIMATION_STYLE = """
+<style>
+.clip-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
+.clip-controls{display:grid;gap:6px;font-size:.78rem;padding:8px 0}
+.clip-buttons{display:grid;grid-template-columns:32px minmax(0,1fr) 32px;gap:4px}
+.clip-buttons button{border:1px solid var(--border);background:var(--card);color:var(--foreground);border-radius:4px;padding:5px 3px;font:inherit;cursor:pointer}
+.clip-controls button:disabled,.clip-controls input:disabled,.clip-controls select:disabled{opacity:.5;cursor:default}
+.clip-controls :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.clip-controls label{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.clip-controls select{font:inherit;margin:0;padding:3px}
+.clip-timeline input{width:100%;accent-color:var(--accent);margin:0}
+.clip-frame{font-variant-numeric:tabular-nums;color:var(--foreground)}
+.clip-info{overflow-wrap:anywhere}
+</style>
+"""
+
+ANIMATION_SCRIPT = r"""
+const players=[];
+let animationFrame=0,lastAnimationTime=null;
+const animationPanel=document.getElementById('panel-personagens');
+const numberFormat=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:2});
+function renderClip(player){
+  const m=player.meta;
+  if(!m)return;
+  const frame=Math.min(m.frames-1,Math.floor(player.position));
+  player.sprite.style.backgroundPosition=(-frame*atlasWidth)+'px '+(-m.row*atlasHeight)+'px';
+  player.slider.value=frame;
+  player.slider.setAttribute('aria-valuetext',(frame+1)+' / '+m.frames);
+  player.counter.textContent=(frame+1)+' / '+m.frames;
+  player.toggle.textContent=player.playing?'Pausar':'Reproduzir';
+  player.info.textContent=numberFormat.format(m.fps*player.speed)+' fps / atlas: '+m.fps+' fps / '+numberFormat.format(m.frames/m.fps)+' s';
+}
+function validClip(m){
+  return m&&Number.isInteger(m.row)&&m.row>=0&&Number.isInteger(m.frames)&&m.frames>0&&Number.isFinite(m.fps)&&m.fps>0;
+}
+function loadClip(player,direction){
+  const m=clips[player.sprite.dataset.action+'_'+direction];
+  player.meta=validClip(m)?m:null;
+  player.position=0;
+  player.playing=!!player.meta;
+  player.loop.checked=!!player.meta?.loop;
+  player.controls.querySelectorAll('button,input,select').forEach(el=>el.disabled=!player.meta);
+  player.sprite.style.animation='none';
+  if(!player.meta){
+    player.sprite.style.visibility='hidden';
+    player.counter.textContent='0 / 0';
+    player.toggle.textContent='Reproduzir';
+    player.info.textContent='Metadados indispon\u00edveis';
+    return;
+  }
+  player.sprite.style.visibility='';
+  player.slider.max=m.frames-1;
+  renderClip(player);
+}
+function activePlayers(){
+  return document.hidden||animationPanel.hidden?[]:players.filter(p=>p.playing&&!p.block.hidden&&p.meta);
+}
+function scheduleAnimations(){
+  if(!animationFrame&&activePlayers().length){
+    lastAnimationTime=null;
+    animationFrame=requestAnimationFrame(tickAnimations);
+  }
+}
+function tickAnimations(now){
+  animationFrame=0;
+  const dt=lastAnimationTime===null?0:Math.max(0,now-lastAnimationTime)/1000;
+  lastAnimationTime=now;
+  for(const p of activePlayers()){
+    const m=p.meta;
+    p.position+=dt*m.fps*p.speed;
+    if(p.position>=m.frames){
+      if(p.loop.checked)p.position%=m.frames;
+      else{p.position=m.frames-1;p.playing=false;}
+    }
+    renderClip(p);
+  }
+  if(activePlayers().length)animationFrame=requestAnimationFrame(tickAnimations);
+  else lastAnimationTime=null;
+}
+for(const block of document.querySelectorAll('.actor-block')){
+  const direction=block.querySelector('.direction');
+  const local=[];
+  for(const figure of block.querySelectorAll('.clip')){
+    const controls=figure.querySelector('.clip-controls');
+    const player={block,controls,sprite:figure.querySelector('.sprite'),slider:controls.querySelector('input[type=range]'),counter:controls.querySelector('.clip-frame'),toggle:controls.querySelector('[data-clip-action=toggle]'),speedSelect:controls.querySelector('.clip-speed'),loop:controls.querySelector('.clip-loop'),info:controls.querySelector('.clip-info'),position:0,speed:1/previewSlowdown,playing:false,meta:null};
+    local.push(player);players.push(player);
+    loadClip(player,direction.value);
+    player.toggle.addEventListener('click',()=>{
+      if(!player.meta)return;
+      if(!player.playing&&!player.loop.checked&&player.position>=player.meta.frames-1)player.position=0;
+      player.playing=!player.playing;renderClip(player);scheduleAnimations();
+    });
+    function seek(value){
+      if(!player.meta)return;
+      player.playing=false;
+      player.position=Math.min(player.meta.frames-1,Math.max(0,value));
+      renderClip(player);
+    }
+    player.slider.addEventListener('input',()=>seek(Number(player.slider.value)));
+    controls.querySelector('[data-clip-action=prev]').addEventListener('click',()=>seek(Math.floor(player.position)-1));
+    controls.querySelector('[data-clip-action=next]').addEventListener('click',()=>seek(Math.floor(player.position)+1));
+    player.speedSelect.addEventListener('change',()=>{player.speed=Number(player.speedSelect.value);renderClip(player);});
+  }
+  direction.addEventListener('change',()=>{for(const player of local)loadClip(player,direction.value);scheduleAnimations();});
+}
+const animationVisibility=new MutationObserver(()=>{
+  if(!activePlayers().length&&animationFrame){cancelAnimationFrame(animationFrame);animationFrame=0;lastAnimationTime=null;}
+  scheduleAnimations();
+});
+animationVisibility.observe(animationPanel,{attributes:true,attributeFilter:['hidden']});
+for(const block of document.querySelectorAll('.actor-block'))animationVisibility.observe(block,{attributes:true,attributeFilter:['hidden']});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&animationFrame){cancelAnimationFrame(animationFrame);animationFrame=0;lastAnimationTime=null;}
+  scheduleAnimations();
+});
+scheduleAnimations();
+"""
+
+
 def make_page(state: PreviewState, lightweight: bool = True) -> str:
     ASSETS = state.project_root / "assets"
     image_inventory = classify_images(state.project_root)
@@ -851,7 +985,11 @@ def make_page(state: PreviewState, lightweight: bool = True) -> str:
         clips_html: list[str] = []
         for action, action_label in (("idle", "Parado"), ("walk", "Caminhada"), ("attack", "Ataque"), ("hurt", "Ferido")):
             clip = animations.get(f"{action}_south", {"row": 0, "frames": 1, "fps": 1})
-            row, frames, fps = int(clip["row"]), int(clip["frames"]), int(clip["fps"])
+            if (not isinstance(clip,dict) or type(clip.get("row")) is not int or clip["row"]<0
+                    or type(clip.get("frames")) is not int or clip["frames"]<1
+                    or not isinstance(clip.get("fps"),(int,float)) or not 0<clip["fps"]<float("inf")):
+                clip = {"row":0,"frames":1,"fps":1}
+            row, frames, fps = clip["row"], clip["frames"], clip["fps"]
             # steps(n,end) samples 0..n-1; the endpoint is one cell beyond
             # the final frame, otherwise each step splits neighbouring poses.
             end_x = -(frames * frame_w)
@@ -859,7 +997,7 @@ def make_page(state: PreviewState, lightweight: bool = True) -> str:
                 f'<figure class="clip"><div class="stage"><div class="sprite" '
                 f'data-action="{action}" style="--sheet:url(\'{atlas_url}\');--y:{-row * frame_h}px;'
                 f'--end:{end_x}px;--steps:{frames};--duration:{1000 * frames / fps * PREVIEW_SLOWDOWN:.3f}ms"></div></div>'
-                f'<figcaption><strong>{action_label}</strong><small>{frames} quadros · {fps / PREVIEW_SLOWDOWN:g} fps na prévia · atlas: {fps} fps</small></figcaption></figure>'
+                f'<figcaption><strong>{action_label}</strong><small>{frames} quadros · {fps / PREVIEW_SLOWDOWN:g} fps na prévia inicial · atlas: {fps} fps</small>{ANIMATION_CONTROLS}</figcaption></figure>'
             )
         actors_html.append(
             f'<section class="actor-block" data-search="{html.escape(label + ' assets/' + atlas_rel + ' parado caminhada ataque ferido idle walk attack hurt')}"><div class="section-head"><h3>{label}</h3>'
@@ -879,7 +1017,7 @@ def make_page(state: PreviewState, lightweight: bool = True) -> str:
     category_panels = ''.join(f'<section class="catalog-panel" id="panel-{category}" role="tabpanel" aria-labelledby="tab-{category}" data-tab-panel="{category}" hidden><h2>{label}</h2><div class="tiles">{"".join(image_tile(item) for item in grouped[category])}</div></section>'
                               for category, label in labels.items() if grouped[category])
     error_html = f'<p class="warning">Metadados de animação indisponíveis: {html.escape(animation_error)}</p>' if animation_error else ""
-    animation_json = json.dumps(animations, ensure_ascii=False, separators=(",", ":"))
+    animation_json = json.dumps(animations, ensure_ascii=False, separators=(",", ":")).replace("<","\\u003c")
     try:
         viewer_template = "" if lightweight else state.interactive_viewer.read_text(encoding="utf-8")
         models_match = True if lightweight else re.search(
@@ -965,7 +1103,7 @@ body{{--foreground:#eaf2ff;--muted-foreground:#aec2d9;--accent:#82c5ff;--border:
 </nav>
 <section class="catalog-panel" id="panel-modelos" role="tabpanel" aria-labelledby="tab-modelos" data-tab-panel="modelos"><h2>Modelos 3D</h2>{viewer_error}<button type="button" id="compare-open" class="compare-button" hidden>Comparar modelos 3D</button><p class="note">Edifícios da campanha: malhas procedurais reais, materiais PBR aproximados sem triplanar Godot. Modelos anteriores preservados.{residential_note}</p><div class="model-grid">{model_cards}</div></section>
 <section class="catalog-panel" id="panel-cena" role="tabpanel" aria-labelledby="tab-cena" data-tab-panel="cena" hidden><h2>Cena completa em jogo</h2><div {'data-search="Cena principal runtime scene"' if state.scene_image.is_file() else ''}>{scene}<p class="caption">Captura do runtime da cena principal configurada.</p></div>{campaign_scenes}{residential_scene}</section>
-<section class="catalog-panel" id="panel-personagens" role="tabpanel" aria-labelledby="tab-personagens" data-tab-panel="personagens" hidden><h2>Personagens e animações</h2>{error_html}<p class="note">Animações derivadas dos atlases; prévia em 50% da velocidade indicada nos metadados.</p>{''.join(actors_html)}<h2>Arte e props de personagem</h2><div class="tiles">{actor_props_html}</div></section>
+<section class="catalog-panel" id="panel-personagens" role="tabpanel" aria-labelledby="tab-personagens" data-tab-panel="personagens" hidden><h2>Personagens e animações</h2>{error_html}<p class="note">Animações derivadas dos atlases; velocidade inicial de 50%; pausa, quadro a quadro e repetição ajustáveis.</p>{''.join(actors_html)}<h2>Arte e props de personagem</h2><div class="tiles">{actor_props_html}</div></section>
 {category_panels}
 <dialog id="model-inspector" aria-labelledby="inspector-title">
 <div class="inspector-header"><h2 id="inspector-title">Modelo 3D</h2><button type="button" class="inspector-close" autofocus>Fechar</button></div>
@@ -974,6 +1112,7 @@ body{{--foreground:#eaf2ff;--muted-foreground:#aec2d9;--accent:#82c5ff;--border:
 <p>Visualização no navegador; a iluminação do jogo pode ser diferente.</p>
 </dialog>
 {COMPARISON_MARKUP}
+{ANIMATION_STYLE}
 </main><script>
 const clips={animation_json};let previous="";let busy=false;
 const search=document.getElementById('catalog-search');
@@ -1040,7 +1179,8 @@ inspector.addEventListener('close',()=>{{
   inspectorTrigger=null;
 }});
 {COMPARISON_SCRIPT}
-document.querySelectorAll('.actor-block').forEach(block=>{{const select=block.querySelector('.direction');function update(){{block.querySelectorAll('.sprite').forEach(sprite=>{{const m=clips[sprite.dataset.action+'_'+select.value];if(!m)return;sprite.style.setProperty('--y',(-m.row*{frame_h})+'px');sprite.style.setProperty('--end',(-(m.frames*{frame_w}))+'px');sprite.style.setProperty('--steps',m.frames);sprite.style.setProperty('--duration',(1000*m.frames/m.fps*{PREVIEW_SLOWDOWN})+'ms');sprite.style.animation='none';void sprite.offsetWidth;sprite.style.animation='';}})}}select.addEventListener('change',update)}});
+const atlasWidth={frame_w},atlasHeight={frame_h},previewSlowdown={PREVIEW_SLOWDOWN};
+{ANIMATION_SCRIPT}
 window.addEventListener('message',event=>{{if(event.source!==parent||event.data?.type!=='asset-preview-theme')return;const vars=event.data.variables||{{}};for(const name of ['foreground','muted-foreground','accent','border','card'])document.documentElement.style.setProperty('--'+name,vars[name]||'')}});
 {polling_script}
 function reportHeight(){{parent.postMessage({{type:'asset-preview-height',height:document.documentElement.scrollHeight}},'*')}};window.addEventListener('load',reportHeight);new ResizeObserver(reportHeight).observe(document.body);

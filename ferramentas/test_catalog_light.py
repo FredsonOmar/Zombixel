@@ -346,6 +346,88 @@ class LightCatalogTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_animation_controls_seek_speed_direction_and_nonloop_playback(self):
+        try:
+            from playwright.sync_api import sync_playwright, Error, expect
+        except ImportError:
+            self.skipTest('Playwright not installed')
+        from PIL import Image
+        import json
+        root,state,manifest=self.exported_fixture()
+        metadata={"size":[40,48],"animations":{
+            "walk_south":{"row":4,"frames":8,"fps":12,"loop":True},
+            "walk_east":{"row":5,"frames":4,"fps":8,"loop":True},
+            "attack_south":{"row":8,"frames":6,"fps":20,"loop":False},
+            "attack_east":{"row":9,"frames":3,"fps":20,"loop":False}}}
+        (root/'assets/actors/animations.json').write_text(json.dumps(metadata))
+        for name in ('survivor','infected'):
+            Image.new('RGBA',(320,480),(20,40,60,255)).save(root/f'assets/actors/{name}_atlas.png')
+        page_html=preview.make_light_page(state)
+        with sync_playwright() as api:
+            try:
+                browser=api.chromium.launch(channel='msedge',headless=True)
+            except Error:
+                try:
+                    browser=api.chromium.launch(headless=True)
+                except Error:
+                    self.skipTest('Chromium browser not installed')
+            try:
+                page=browser.new_page(viewport={'width':1200,'height':900})
+                errors=[]
+                page.on('pageerror',lambda error:errors.append(str(error)))
+                page.route('**/*',lambda route:route.abort())
+                page.set_content(page_html)
+                page.locator('#tab-personagens').click()
+                actor=page.locator('.actor-block').first
+                walk=actor.locator('.clip').filter(has=page.locator('[data-action=walk]'))
+                attack=actor.locator('.clip').filter(has=page.locator('[data-action=attack]'))
+                slider=walk.get_by_label('Linha do tempo')
+                def seek(clip,index):
+                    clip.get_by_label('Linha do tempo').evaluate("(el,n)=>{el.value=n;el.dispatchEvent(new Event('input',{bubbles:true}))}",index)
+                seek(walk,3)
+                self.assertEqual(walk.locator('.clip-frame').inner_text(),'4 / 8')
+                self.assertEqual(walk.locator('.sprite').evaluate('(el)=>el.style.backgroundPosition'),'-120px -192px')
+                self.assertEqual(walk.locator('[data-clip-action=toggle]').inner_text(),'Reproduzir')
+                walk.get_by_label('Quadro anterior').click()
+                self.assertEqual(slider.input_value(),'2')
+                walk.get_by_label('Pr\u00f3ximo quadro').click()
+                self.assertEqual(slider.input_value(),'3')
+                walk.locator('.clip-speed').select_option('2')
+                self.assertIn('24 fps',walk.locator('.clip-info').inner_text())
+                self.assertTrue(walk.locator('.clip-loop').is_checked())
+                seek(walk,7)
+                walk.locator('[data-clip-action=toggle]').click()
+                expect(walk.locator('.clip-frame')).not_to_have_text('8 / 8',timeout=2000)
+                seek(walk,1)
+                actor.locator('.direction').select_option('east')
+                seek(walk,2)
+                self.assertEqual(slider.get_attribute('max'),'3')
+                self.assertEqual(walk.locator('.sprite').evaluate('(el)=>el.style.backgroundPosition'),'-80px -240px')
+                self.assertIn('16 fps',walk.locator('.clip-info').inner_text())
+                self.assertFalse(attack.locator('.clip-loop').is_checked())
+                seek(attack,0)
+                attack.locator('.clip-speed').select_option('2')
+                attack.locator('[data-clip-action=toggle]').click()
+                expect(attack.locator('.clip-frame')).to_have_text('3 / 3',timeout=2000)
+                expect(attack.locator('[data-clip-action=toggle]')).to_have_text('Reproduzir',timeout=2000)
+                attack.locator('[data-clip-action=toggle]').click()
+                expect(attack.locator('[data-clip-action=toggle]')).to_have_text('Reproduzir',timeout=2000)
+                self.assertEqual(attack.locator('.clip-frame').inner_text(),'3 / 3')
+                seek(walk,0)
+                walk.locator('[data-clip-action=toggle]').click()
+                page.locator('#tab-modelos').click()
+                frozen=slider.input_value()
+                page.wait_for_timeout(200)
+                self.assertEqual(slider.input_value(),frozen)
+                page.locator('#tab-personagens').click()
+                actor.locator('.direction').select_option('north')
+                self.assertTrue(slider.is_disabled())
+                self.assertEqual(walk.locator('.clip-frame').inner_text(),'0 / 0')
+                self.assertEqual(walk.locator('.sprite').evaluate('(el)=>el.style.visibility'),'hidden')
+                self.assertEqual(errors,[])
+            finally:
+                browser.close()
+
     def test_allowlist_serves_only_manifest_assets_and_local_ui(self):
         import importlib.util
         self.assertIsNotNone(importlib.util.find_spec('light_asset_catalog'),'window-scoped server is missing')
