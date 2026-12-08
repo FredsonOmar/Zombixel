@@ -482,6 +482,11 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	var action := Vector2.ZERO
 	if alive and state not in ["hurt","dodge"] and is_instance_valid(actor) and actor.has_method("voxel_context_action_pose"):
 		action = actor.voxel_context_action_pose()
+	var finish_reach := 1.0
+	if action.x==2.0 and actor.has_method("voxel_finish_visual_distance"):
+		# Use stable actor spacing for posture; the fallen torso may extend
+		# beyond its capsule and remains the separate visual aim reference.
+		finish_reach = smoothstep(0.48,0.80,actor.voxel_finish_visual_distance())
 	var action_load := sin(PI*action.y) if action.x>0.0 else 0.0
 	var upper_blend := maxf(blend,1.0-exp(-maxf(delta,0.0)*50.0)) if strike or dodge_load>0.0 or hurt_load>0.0 or action.x>0.0 else blend
 	var strike_pose := Vector4.ZERO
@@ -495,7 +500,7 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	elif action.x==2.0:
 		# Lower the shoulder through a supported forward bend instead of
 		# translating the character or stretching the arm.
-		lean = 0.18+0.78*smoothstep(0.62,0.92,action.y)
+		lean = 0.18+lerpf(0.40,0.78,finish_reach)*smoothstep(0.62,0.92,action.y)
 		twist = -0.28*(1.0-smoothstep(0.62,0.90,action.y))
 	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
 	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing-dodge_local.x*0.38*dodge_load)+inertial,upper_blend)
@@ -511,8 +516,9 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		if action.x==2.0:
 			var bend := smoothstep(0.10,0.45,action.y)
 			var finish_load := smoothstep(0.55,0.92,action.y)
-			hip -= 0.40*bend+0.40*finish_load
-			knee += 0.82*bend+0.80*finish_load
+			var depth := lerpf(0.10,0.40,finish_reach)
+			hip -= 0.40*bend+depth*finish_load
+			knee += 0.82*bend+2.0*depth*finish_load
 		if dodge_load>0.0:
 			# Split the stance into a leading and trailing leg. For side steps,
 			# select the leg on the direction of travel; for sagittal steps,

@@ -184,6 +184,12 @@ func voxel_context_action_pose() -> Vector2:
 		return Vector2(2.0,clampf(1.0-home.combat.action_remaining/maxf(home.session.execution_duration(),0.001),0.0,1.0))
 	return Vector2.ZERO
 
+func voxel_finish_visual_distance() -> float:
+	if home == null or home.player != self or home.combat.mode!="finish" or not is_instance_valid(home.combat.action_target):
+		return 1.0
+	var offset: Vector3 = home.combat.action_target.global_position-global_position
+	return Vector2(offset.x,offset.z).length()
+
 func voxel_finish_visual_anchor() -> Node3D:
 	if home == null or home.player != self or not active or stun_time>0.0 or home.combat.mode!="finish" or home.combat.action_remaining<=0.0:
 		return null
