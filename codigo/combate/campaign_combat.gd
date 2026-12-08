@@ -247,7 +247,7 @@ func attack_pressed() -> void:
 		_start_swing("normal")
 
 func attack_released() -> void:
-	if mode != "charge":
+	if not world.authoritative or mode != "charge":
 		return
 	mode = "idle"
 	if _available() and _same_weapon("melee", melee_weapon_id):
@@ -406,6 +406,13 @@ func tick(delta: float) -> void:
 	feedback_remaining = maxf(0.0, feedback_remaining - delta)
 	if feedback_remaining == 0.0:
 		_clear_feedback()
+	# A remote panel, stun or inactive owner can invalidate an action between inputs.
+	# A live struggle still runs under panels; opening a menu is not an escape.
+	if mode == "struggle" and not world.player.active:
+		_end_execution()
+	elif mode != "struggle" and not _available() and (mode != "idle" or swing_remaining > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or counter_remaining > 0.0):
+		interrupt()
+		return
 	melee_cooldown = maxf(0.0, melee_cooldown - delta)
 	if melee_cooldown <= 0.0:
 		heavy_recovery = false
@@ -607,7 +614,7 @@ func dodge() -> void:
 
 func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
 	# Called by the authoritative world BEFORE applying damage. This never subtracts health.
-	if not world.authoritative or not world.player.active:
+	if not _available():
 		return false
 	if dodge_remaining <= 0.0:
 		return false

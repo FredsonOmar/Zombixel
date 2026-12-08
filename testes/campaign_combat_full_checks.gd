@@ -1547,3 +1547,73 @@ func execution_outcome_checks() -> void:
 	game.combat.tick(1.2)
 	check(not victim.active and game.combat.prompt().contains("Execução furtiva") and game.last_noise_radius == 1.8, "confirmed stealth reports distinct quiet kill")
 	game.combat.reset()
+	integration_guard_checks()
+
+func integration_guard_checks() -> void:
+	game.session = SessionFixture.new()
+	game.player.stun_time = 0.0
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.network_input = {}
+	var victim = enemy(Vector3(1, 0, 0))
+	game.combat.attack_pressed()
+	game.map_open = true
+	game.combat.tick(0.2)
+	check(victim.health == victim.max_health and game.combat.swing_remaining == 0.0 and game.session.weapon_durability("melee") == 100.0, "panel opening cancels pending melee before contact")
+	game.map_open = false
+	game.combat.reset()
+	game.combat.magazine = 0
+	game.combat.reload()
+	game.player.stun_time = 0.3
+	game.combat.tick(3.0)
+	check(game.combat.reload_remaining == 0.0 and game.combat.magazine == 0 and game.session.inventory.ammo == 12, "stun cancels pending reload before ammo transfer")
+	game.player.stun_time = 0.0
+	game.combat.reset()
+	game.combat.dodge()
+	game.map_open = true
+	check(not game.combat.receive_attack(victim, 12), "blocked owner cannot avoid attack before next combat tick")
+	game.combat.tick(0.01)
+	check(game.combat.dodge_remaining == 0.0, "blocked owner loses pending dodge")
+	game.map_open = false
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills.combat_heavy = true
+	game.combat.attack_pressed()
+	game.authoritative = false
+	game.combat.attack_released()
+	check(game.combat.mode == "charge" and game.combat.swing_remaining == 0.0, "replica release cannot mutate authoritative charge state")
+	game.authoritative = true
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.paused = true
+	game.combat.tick(1.0)
+	check(game.combat.mode == "charge" and game.combat.charge_elapsed == 0.0, "global pause freezes charge rather than cancelling it")
+	game.paused = false
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills = {}
+	victim.knock_down(3.5)
+	game.combat.contextual()
+	var second := WorldFixture.new()
+	game.add_child(second)
+	second.enemies = game.enemies
+	second.player = load("res://codigo/jogador/campaign_actor.gd").new()
+	second.add_child(second.player)
+	second.player.set_physics_process(false)
+	second.player.position = Vector3(-0.1, 0, 0)
+	second.player.aim_direction = Vector3.RIGHT
+	second.combat = load("res://codigo/combate/campaign_combat.gd").new()
+	second.combat.world = second
+	second.add_child(second.combat)
+	second.combat.contextual()
+	check(game.combat.mode == "finish" and second.combat.mode == "finish", "two authoritative owners can begin independent actions on shared target")
+	game.combat.tick(1.1)
+	second.combat.tick(1.1)
+	check(not victim.active and game.session.weapon_durability("melee") == 92.0 and second.session.weapon_durability("melee") == 100.0 and second.combat.mode == "idle", "shared target death cancels second execution without duplicate wear")
+	second.combat.magazine = 0
+	second.combat.reload()
+	second.combat.tick(3.0)
+	check(second.combat.magazine == 4 and second.session.inventory.ammo == 8 and game.combat.magazine == 0 and game.session.inventory.ammo == 12, "independent combat owners never transfer another survivor's ammunition")
+	second.combat.reset()
+	second.queue_free()
+	game.combat.reset()
