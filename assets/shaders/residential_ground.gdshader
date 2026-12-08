@@ -29,6 +29,8 @@ uniform float crack_strength : hint_range(0.0, 1.0, 0.01) = 0.6;
 uniform float crack_scale : hint_range(0.3, 3.0, 0.05) = 1.1;
 uniform float crack_relief : hint_range(0.0, 0.025, 0.001) = 0.008;
 uniform float crack_branches : hint_range(0.0, 1.0, 0.01) = 0.55;
+uniform int crack_pattern : hint_enum("Asphalt fatigue", "Concrete fractures") = 0;
+uniform float crack_spalling : hint_range(0.0, 1.0, 0.01) = 0.45;
 group_uniforms;
 varying vec3 world_at;
 
@@ -90,6 +92,37 @@ float fracture_distance(vec2 p) {
 	return max(second - first, 0.0) / max(2.0 * length(b - a), 0.001);
 }
 
+float segment_distance(vec2 p, vec2 a, vec2 b) {
+	vec2 ab = b - a;
+	float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 0.000001), 0.0, 1.0);
+	return length(p - a - ab * t);
+}
+
+// Sparse finite fracture paths: adjacent cells overlap, but do not force closed polygons.
+float concrete_distance(vec2 p) {
+	vec2 cell = floor(p);
+	vec2 local = fract(p);
+	float nearest = 10.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 o = vec2(float(x), float(y));
+			vec2 seed = offset_for(cell + o + vec2(91.0, 37.0)) / 17.0;
+			if (seed.x > 0.30) {
+				vec2 mid = o + mix(vec2(0.25), vec2(0.75), seed);
+				float angle = seed.y * 6.2831853;
+				vec2 axis = vec2(cos(angle), sin(angle));
+				vec2 across = vec2(-axis.y, axis.x);
+				float span = mix(0.24, 0.68, seed.x);
+				vec2 a = mid - axis * span;
+				vec2 b = mid + across * (seed.x - 0.65) * 0.28;
+				vec2 c = mid + axis * span + across * (seed.y - 0.5) * 0.28;
+				nearest = min(nearest, min(segment_distance(local, a, b), segment_distance(local, b, c)));
+			}
+		}
+	}
+	return nearest;
+}
+
 void vertex() {
 	world_at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
@@ -142,10 +175,14 @@ void fragment() {
 			vec2 warp = vec2(filtered_noise(p * 3.7 + vec2(11.2), fp * 3.7),
 				filtered_noise(p * 3.7 + vec2(39.7), fp * 3.7));
 			vec2 warped = p + (warp - 0.5) * 0.27;
-			float edge = fracture_distance(warped);
-			float gate = smoothstep(0.40, 0.68, filtered_noise(p * 0.36 + vec2(83.1), fp * 0.36));
+			bool concrete = crack_pattern == 1;
+			float edge = concrete ? concrete_distance(warped) : fracture_distance(warped * vec2(1.25, 0.83));
+			float cluster = filtered_noise(p * 0.36 + vec2(83.1), fp * 0.36);
+			float breaks = filtered_noise(p * 1.8 + vec2(46.2, 17.8), fp * 1.8);
+			// Asphalt fatigue is localized into broken clusters, not an all-over mosaic.
+			float gate = concrete ? smoothstep(0.28, 0.60, cluster) : smoothstep(0.42, 0.70, cluster) * smoothstep(0.30, 0.57, breaks);
 			float chips = filtered_noise(p * 16.0 + vec2(27.0, 63.0), fp * 16.0);
-			float width = mix(0.003, 0.012, age) * mix(0.65, 1.55, chips);
+			float width = mix(0.003, concrete ? 0.010 : 0.008, age) * mix(0.60, 1.55, chips);
 			float aa = clamp(fp * 0.48, 0.001, 0.07);
 			float core = 1.0 - smoothstep(max(width - aa, 0.0), width + aa, edge);
 			float shoulder = 1.0 - smoothstep(width, width * 3.2 + aa, edge);
@@ -157,12 +194,15 @@ void fragment() {
 			float visible = 1.0 - smoothstep(0.025, 0.13, fp);
 			float crack = max(core, branch * 0.68) * strength * visible;
 			float rim = max(shoulder - core, 0.0) * strength * visible * chips;
-			ALBEDO *= 1.0 - crack * 0.66 + rim * 0.13;
-			ROUGHNESS = mix(ROUGHNESS, 0.96, clamp(crack + rim * 0.4, 0.0, 1.0));
+			float chip_field = filtered_noise(p * 31.0 + vec2(9.0, 57.0), fp * 31.0);
+			float spall = shoulder * smoothstep(0.57, 0.82, chip_field) * strength * visible
+				* clamp(crack_spalling, 0.0, 1.0) * (concrete ? 1.0 : 0.55);
+			ALBEDO *= 1.0 - crack * 0.66 + rim * 0.13 + spall * 0.20;
+			ROUGHNESS = mix(ROUGHNESS, 0.96, clamp(crack + rim * 0.4 + spall, 0.0, 1.0));
 			crack_retention = crack;
 			// Perturb the geometric normal by the screen derivatives of a shallow
 			// virtual depression. No displacement, collision or new texture reads.
-			float h = -clamp(crack_relief, 0.0, 0.025) * shoulder * strength * visible;
+			float h = -clamp(crack_relief, 0.0, 0.025) * (shoulder * strength * visible + spall * 0.35);
 			vec3 dpdx = dFdx(VERTEX);
 			vec3 dpdy = dFdy(VERTEX);
 			vec3 n = normalize(NORMAL);
