@@ -412,7 +412,7 @@ func _update_hud() -> void:
 	for sign in get_tree().get_nodes_in_group("poi_signs"):
 		if sign.get_parent() == self:
 			sign.visible = exploration.discovered.has(str(sign.get_meta("poi")))
-	aim_marker.visible = not controls_blocked() and mouse_aiming
+	aim_marker.visible = not controls_blocked() and not map_open and mouse_aiming
 	if notice_time <= 0 and not finished:
 		var item := nearest_loot()
 		if is_home():

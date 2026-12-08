@@ -65,6 +65,7 @@ func _check_fractional_health(passed: Array[String], failed: Array[String]) -> v
 	world.consume("water")
 	_check(world.session.health == 42.0, "external integer damage remains authoritative on mismatch", passed, failed)
 	_check_checkpoint_guards(world, passed, failed)
+	await _check_exploration(world, passed, failed)
 	_check_action_transitions(world, passed, failed)
 	world.queue_free()
 	await process_frame
@@ -113,6 +114,40 @@ func _check_checkpoint_guards(world, passed: Array[String], failed: Array[String
 	world.player.health = int(precise)
 	_check(world.save_game(path) == OK and world.load_game(path) == OK and world.session.health == precise, "checkpoint round trip preserves full floating point precision", passed, failed)
 	_check(DirAccess.remove_absolute(path) == OK, "checkpoint guard test removes its owned fixture", passed, failed)
+
+func _check_exploration(world, passed: Array[String], failed: Array[String]) -> void:
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	await physics_frame
+	for edge in [[Vector3(-16, 0, 12), Vector3(-2, 0, 0)], [Vector3(16, 0, 12), Vector3(2, 0, 0)], [Vector3(16.5, 0, -13), Vector3(0, 0, -2)], [Vector3(16.5, 0, 13), Vector3(0, 0, 4)]]:
+		var origin := Transform3D(Basis.IDENTITY, edge[0])
+		_check(world.player.test_move(origin, edge[1]), "world boundary blocks escape at " + str(edge[0]), passed, failed)
+	# A pickup inside the car footprint must not be collected through its body.
+	world._add_resource("task23_probe", "food", Vector3(-9, 0, 1.8))
+	var probe: Node3D = world.pickups.back()
+	world.player.position = Vector3(-9, 0, 2.9)
+	await physics_frame
+	_check(world.nearest_loot() != probe, "solid vehicle blocks pickup interaction", passed, failed)
+	probe.position = Vector3(-9, 0, 3.4)
+	await physics_frame
+	_check(world.nearest_loot() == probe, "nearby unobstructed pickup remains accessible", passed, failed)
+	world.pickups.erase(probe)
+	probe.queue_free()
+	world.mouse_aiming = true
+	world.toggle_map()
+	_check(world.map_open and not world.aim_marker.visible, "map hides combat aim marker", passed, failed)
+	world.toggle_map()
+	_check(not world.map_open and world.aim_marker.visible, "closing map restores combat aim marker", passed, failed)
+	world.player.position = Vector3(11, 0, 1)
+	var previous_xp: int = world.session.xp
+	world._physics_process(0.01)
+	_check(world.exploration.discovered.has("industrial") and world.session.xp > previous_xp, "physical region discovery grants exploration experience", passed, failed)
+	var discovered_xp: int = world.session.xp
+	world._physics_process(0.01)
+	_check(world.session.xp == discovered_xp, "revisiting known terrain does not duplicate discovery experience", passed, failed)
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.interact_nearest()
 
 func _check_action_transitions(world, passed: Array[String], failed: Array[String]) -> void:
 	var session = world.session

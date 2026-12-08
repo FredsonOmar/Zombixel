@@ -158,6 +158,19 @@ func _build_arena() -> void:
 		_add_box(self, "SafehouseBeacon", BASE + Vector3(float(x)*1.15, 0.8, 0.05), Vector3(0.08, 1.5, 0.12), _material(Color("#815140"),0.82,0.08))
 	_add_box(self, "NorthBoundary", Vector3(0, 1, -14.5), Vector3(32, 2, 0.5), dark_concrete, true)
 	_add_box(self, "SouthBoundary", Vector3(0, 1, 14.5), Vector3(32, 2, 0.5), dark_concrete, true)
+	# Close the actual ground perimeter; the decorative walls leave corner gaps.
+	for edge in [[Vector3(-17.25, 1, 1), Vector3(0.5, 2, 31)], [Vector3(17.25, 1, 1), Vector3(0.5, 2, 31)], [Vector3(0, 1, -14.25), Vector3(34, 2, 0.5)], [Vector3(0, 1, 16.25), Vector3(34, 2, 0.5)]]:
+		var boundary := StaticBody3D.new()
+		boundary.name = "GroundPerimeter"
+		boundary.position = edge[0]
+		boundary.collision_layer = 1
+		boundary.collision_mask = 0
+		var collider := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = edge[1]
+		collider.shape = shape
+		boundary.add_child(collider)
+		add_child(boundary)
 
 func _build_car(at: Vector3, paint_color: Color, rust: Material) -> void:
 	var group := Node3D.new()
@@ -358,6 +371,12 @@ func nearest_loot() -> Node3D:
 			continue
 		var dist := Vector2(player.global_position.x-item.global_position.x, player.global_position.z-item.global_position.z).length()
 		if dist < best:
+			# Test the interaction line above ground against the same solid scenery as combat.
+			var height := Vector3(0, 0.4, 0)
+			var ray := PhysicsRayQueryParameters3D.create(player.global_position + height, item.global_position + height, 1)
+			ray.hit_from_inside = true
+			if not get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+				continue
 			best = dist
 			nearest = item
 	return nearest
