@@ -23,6 +23,10 @@ var investigation_scan_time: float = 0.0
 const STEP_HEIGHT: float = 0.28
 const InfectedSteering = preload("res://codigo/inimigos/infected_steering_3d.gd")
 var infected_steering = InfectedSteering.new()
+const InfectedCombat = preload("res://codigo/inimigos/infected_combat_profile.gd")
+var attack_profile: Dictionary
+var attack_target: CharacterBody3D
+var attack_recovery: float = 0.0
 
 func _ready() -> void:
 	super._ready()
@@ -30,6 +34,8 @@ func _ready() -> void:
 	floor_constant_speed = true
 	if is_player:
 		health = int(ceil(home.session.health))
+	else:
+		attack_profile = InfectedCombat.for_type(infected_type)
 
 func is_crouching() -> bool:
 	return Input.is_key_pressed(KEY_CTRL) if controlled_locally else network_input.get("crouch", false) == true
@@ -141,16 +147,20 @@ func _enemy_direction(delta: float) -> Vector3:
 		return Vector3.ZERO
 	var offset: Vector3 = investigation_target - global_position
 	offset.y = 0.0
-	var reach: float = 2.2 if infected_type == "special" else 0.95
-	if visible_target and offset.length() <= reach and cooldown <= 0.0 and not attack_pending:
-		attack_windup = 0.75 if infected_type == "special" else 0.85 if infected_type == "crawler" else 0.6 if infected_type == "runner" else 0.7
+	if visible_target and offset.length() <= float(attack_profile.reach) and cooldown <= 0.0 and not attack_pending:
+		attack_windup = float(attack_profile.windup)
 		attack_time = attack_windup
 		attack_pending = true
-		cooldown = attack_windup + 0.9
-		charge_direction = offset.normalized()
-	if attack_time > 0.0:
+		cooldown = attack_windup + float(attack_profile.recovery)
+		attack_target = home.player
+		charge_direction = offset.normalized() if offset.length_squared() > 0.01 else aim_direction.normalized()
+		aim_at(global_position + charge_direction)
+	if attack_pending:
 		infected_steering.reset()
-		return charge_direction * 1.7 if infected_type == "special" and attack_time <= 0.24 else Vector3.ZERO
+		return charge_direction * float(attack_profile.lunge) if attack_time <= 0.24 else Vector3.ZERO
+	if attack_time > 0.0 or attack_recovery > 0.0:
+		infected_steering.reset()
+		return Vector3.ZERO
 	if offset.length() < 0.35:
 		infected_steering.reset()
 		if not visible_target and alert_state == "investigate":
@@ -164,6 +174,12 @@ func _enemy_direction(delta: float) -> Vector3:
 				aim_at(global_position + aim_direction.rotated(Vector3.UP, PI / 2.0))
 		return Vector3.ZERO
 	return infected_steering.direction(self, investigation_target, delta)
+
+func _attack_connects() -> bool:
+	if not is_instance_valid(attack_target) or attack_target != home.player or not attack_target.active:
+		return false
+	var offset := attack_target.global_position - global_position
+	return offset.length() < float(attack_profile.impact) and InfectedCombat.contains(charge_direction, offset, float(attack_profile.arc_dot)) and can_see_player()
 
 func _player_motion() -> Vector3:
 	sprinting = false
@@ -226,6 +242,9 @@ func _physics_process(delta: float) -> void:
 	knockdown_time = maxf(0.0, knockdown_time - delta)
 	if not is_player:
 		attack_time = maxf(0.0, attack_time - delta)
+		attack_recovery = maxf(0.0, attack_recovery - delta)
+		if not attack_pending:
+			attack_target = null
 	footstep_remaining = maxf(0.0, footstep_remaining - delta)
 	var desired := Vector3.ZERO
 	if active:
@@ -237,7 +256,9 @@ func _physics_process(delta: float) -> void:
 				aim_at(global_position + desired)
 			if attack_pending and attack_time <= 0.12:
 				attack_pending = false
-				if is_instance_valid(home.player) and home.player.active and global_position.distance_to(home.player.global_position) < (1.45 if infected_type == "special" else 1.15) and can_see_player():
+				attack_recovery = float(attack_profile.pause)
+				desired = Vector3.ZERO
+				if _attack_connects():
 					last_attacker = home.player
 					if home.has_method("enemy_attack"):
 						home.enemy_attack(self)
