@@ -4,6 +4,9 @@ const CampaignReplication = preload("res://codigo/sistema/campaign_replication.g
 const CampaignIdentity = preload("res://codigo/sistema/campaign_identity.gd")
 const CHECKPOINT_BACKUP_SUFFIX := ".backup.json"
 const CHECKPOINT_MAX_BYTES := 33554432
+const AUTOSAVE_INTERVAL := 120.0
+const AUTOSAVE_UNSAFE_RECHECK := 5.0
+const AUTOSAVE_RETRY_INTERVAL := 30.0
 ## Integrated presentation of the host-owned campaign. Legacy scenes stay unchanged.
 var seed_override: int = 0
 var automatic_persistence: bool = true
@@ -55,6 +58,8 @@ var remote_panels: Dictionary = {}
 var taken_weapons: Dictionary = {}
 var load_dialog: FileDialog
 var _close_checkpoint_saved: bool = false
+var _autosave_remaining: float = AUTOSAVE_INTERVAL
+var _autosave_terminal_saved: bool = false
 var _shelter_feedback: Dictionary = {}
 var _remote_shelter_context: Dictionary = {}
 var allies
@@ -401,6 +406,9 @@ func _physics_process(delta: float) -> void:
 			sync_actor(identity)
 		_select_enemy_target()
 		_damage_closed_entries(delta)
+		# A newly terminal campaign should be persisted immediately, once.
+		if campaign.ended and not finished and not _autosave_terminal_saved:
+			_autosave_remaining = 0.0
 		finished = campaign.ended
 		observation_clock -= delta
 		if observation_clock <= 0:
@@ -419,6 +427,7 @@ func _physics_process(delta: float) -> void:
 			snapshot_clock = 0.05
 			var movement: Vector2 = Vector2.ZERO if not hud.active_tab.is_empty() else Input.get_vector("move_left", "move_right", "move_up", "move_down")
 			network.submit({"op": "input", "move": movement, "sprint": Input.is_key_pressed(KEY_SHIFT), "crouch": Input.is_key_pressed(KEY_CTRL), "aim": player.aim_direction})
+	_tick_autosave(delta)
 	_follow_camera(delta)
 	_update_grass_contact(delta)
 	scene_lighting.set_time(campaign.minute)
@@ -1618,6 +1627,35 @@ func _prepare_new_campaign() -> bool:
 			return false
 	return true
 
+## Safe checkpoints use the host-owned state of every connected survivor.
+func _autosave_safe() -> bool:
+	for identity: String in campaign.players:
+		var record: Dictionary = campaign.players[identity]
+		if not record.connected: continue
+		if record.status == "downed" or not str(record.revive_target).is_empty(): return false
+		if record.status != "active": continue
+		if not contexts.has(identity) or threat_at(record.position): return false
+		if contexts[identity].combat.provisions_blocked(): return false
+	return true
+
+func _tick_autosave(delta: float) -> void:
+	if not automatic_persistence or _developer_mode or not authoritative or campaign == null: return
+	if not is_finite(delta) or delta <= 0.0: return
+	if campaign.ended:
+		if _autosave_terminal_saved: return
+	elif simulation_paused(): return
+	_autosave_remaining = maxf(0.0, _autosave_remaining - delta)
+	if _autosave_remaining > 0.0: return
+	if not campaign.ended and not _autosave_safe():
+		_autosave_remaining = AUTOSAVE_UNSAFE_RECHECK
+		return
+	var error: Error = save_campaign(checkpoint_path)
+	if error != OK:
+		_autosave_remaining = AUTOSAVE_RETRY_INTERVAL
+		_show_notice("Falha no salvamento automático: " + error_string(error) + ". Tentaremos novamente; F5 para salvar manualmente.")
+	else:
+		_show_notice("Campanha encerrada salva." if campaign.ended else "Salvamento automático concluído.")
+
 func save_campaign(path: String) -> Error:
 	if _developer_mode: return ERR_UNAUTHORIZED
 	if not authoritative: return ERR_UNAUTHORIZED
@@ -1632,7 +1670,11 @@ func save_campaign(path: String) -> Error:
 	if candidate.apply_dict(document.campaign) != OK or _validate_private_data(sidecar, candidate) != OK: return ERR_INVALID_DATA
 	var ally_candidate = load("res://codigo/sistema/ally_travel_state.gd").new()
 	if not ally_candidate.from_dict(document.allies, candidate.layout, candidate.players.keys()): return ERR_INVALID_DATA
-	return _write_checkpoint_pair(path, JSON.stringify(document, "", true, true))
+	var error: Error = _write_checkpoint_pair(path, JSON.stringify(document, "", true, true))
+	if error == OK and path == checkpoint_path:
+		_autosave_remaining = AUTOSAVE_INTERVAL
+		_autosave_terminal_saved = campaign.ended
+	return error
 
 ## Publish a verified, self-contained recovery copy before replacing the primary.
 ## If the primary write fails, the recovery copy still contains the attempted
@@ -1834,6 +1876,8 @@ func load_campaign(path: String) -> Error:
 		checkpoint_path = _new_checkpoint_path(local_identity + "_recovered_" + Crypto.new().generate_random_bytes(8).hex_encode())
 	else:
 		checkpoint_path = path
+	_autosave_remaining = AUTOSAVE_INTERVAL
+	_autosave_terminal_saved = campaign.ended and not _is_checkpoint_backup(path)
 	_reset_ally_runtime()
 	return OK
 

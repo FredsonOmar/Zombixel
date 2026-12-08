@@ -69,6 +69,7 @@ func _run() -> void:
 		stale.store_string("{}"); stale.close()
 		check(game.load_campaign(PATH) == OK, "new envelope never mixes an obsolete separate sidecar into its generation")
 		DirAccess.remove_absolute(PATH + ".host.json")
+	_autosave_lifecycle()
 	_observation_xp()
 	_magazine_lifecycle()
 	await _disconnect_lifecycle()
@@ -78,6 +79,60 @@ func _run() -> void:
 	game.free()
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
+
+func _autosave_lifecycle() -> void:
+	var path := "res://output/validation/autosave-lifecycle.json"
+	var prior_path: String = game.checkpoint_path
+	game.checkpoint_path = path
+	game._autosave_remaining = 1.0
+	game._tick_autosave(2.0)
+	check(not FileAccess.file_exists(path) and game._autosave_remaining == 1.0, "automatic persistence opt-out freezes autosave clock and disk writes")
+	game.automatic_persistence = true
+	game.paused = true
+	game._tick_autosave(2.0)
+	check(not FileAccess.file_exists(path) and game._autosave_remaining == 1.0, "paused simulation does not consume autosave interval")
+	game.paused = false
+	game.authoritative = false
+	game._tick_autosave(2.0)
+	check(not FileAccess.file_exists(path) and game._autosave_remaining == 1.0, "guest never writes authoritative autosave")
+	game.authoritative = true
+	game._developer_mode = true
+	game._tick_autosave(2.0)
+	check(not FileAccess.file_exists(path) and game._autosave_remaining == 1.0, "DEV cannot autosave even if persistence is erroneously enabled")
+	game._developer_mode = false
+	var own: Dictionary = game.local_record()
+	var original_position: Vector3 = own.position
+	# Find a threat-free legal position for the isolated timer fixture.
+	for offset: Vector3 in [Vector3.ZERO, Vector3(30, 0, 0), Vector3(-30, 0, 0), Vector3(0, 0, 30), Vector3(0, 0, -30)]:
+		var point: Vector3 = original_position + offset
+		if game.campaign.layout.bounds.has_point(Vector2(point.x, point.z)) and not game.threat_at(point):
+			own.position = point
+			break
+	game.combat.reload_remaining = 1.0
+	game._tick_autosave(1.0)
+	check(not FileAccess.file_exists(path) and game._autosave_remaining == game.AUTOSAVE_UNSAFE_RECHECK, "reload defers due checkpoint without retrying every frame")
+	game.combat.reload_remaining = 0.0
+	check(game._autosave_safe(), "quiet survivor allows periodic checkpoint")
+	game._tick_autosave(game.AUTOSAVE_UNSAFE_RECHECK)
+	check(FileAccess.file_exists(path) and FileAccess.file_exists(path + game.CHECKPOINT_BACKUP_SUFFIX) and game._autosave_remaining == game.AUTOSAVE_INTERVAL, "safe interval writes complete mirrored checkpoint and rearms timer")
+	var previous: String = FileAccess.get_file_as_string(path)
+	game._tick_autosave(1.0)
+	check(FileAccess.get_file_as_string(path) == previous and game._autosave_remaining == game.AUTOSAVE_INTERVAL - 1.0, "next frame does not repeat completed checkpoint")
+	game._autosave_remaining = 1.0
+	check(game.save_campaign(path) == OK and game._autosave_remaining == game.AUTOSAVE_INTERVAL, "manual checkpoint postpones redundant automatic save")
+	game.checkpoint_path = path.get_base_dir()
+	game._autosave_remaining = 0.0
+	game._tick_autosave(0.1)
+	check(game._autosave_remaining == game.AUTOSAVE_RETRY_INTERVAL and game.notice_text.contains("Falha"), "failed autosave surfaces error and backs off")
+	game.checkpoint_path = path
+	game._tick_autosave(game.AUTOSAVE_RETRY_INTERVAL)
+	check(game._autosave_remaining == game.AUTOSAVE_INTERVAL, "autosave retries after the failure interval and recovers")
+	own.position = original_position
+	game.automatic_persistence = false
+	game.checkpoint_path = prior_path
+	game._autosave_remaining = game.AUTOSAVE_INTERVAL
+	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX]:
+		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
 
 func _observation_xp() -> void:
 	var remote := "c".repeat(32)
@@ -143,6 +198,14 @@ func _permanent_load_guard() -> void:
 	check(not isolated._prepare_new_campaign() and isolated.campaign.ended and FileAccess.get_file_as_string(path) == previous and isolated.notice_text.contains("salvar"), "failed terminal checkpoint blocks new campaign and preserves previous complete bytes")
 	isolated.checkpoint_path = path
 	check(isolated._prepare_new_campaign(), "terminal campaign permits restart only after successful final checkpoint")
+	check(isolated._autosave_terminal_saved, "manual terminal save also prevents repeated automatic terminal saves")
+	isolated._autosave_terminal_saved = false
+	isolated._autosave_remaining = 0.0
+	isolated._tick_autosave(0.1)
+	check(isolated._autosave_terminal_saved and isolated.notice_text.contains("encerrada salva"), "due terminal checkpoint bypasses active danger checks and writes final state")
+	isolated._autosave_remaining = 0.0
+	isolated._tick_autosave(1.0)
+	check(isolated._autosave_remaining == 0.0, "already persisted terminal campaign does not write again every frame")
 	var terminal = JSON.parse_string(FileAccess.get_file_as_string(path))
 	check(terminal is Dictionary and terminal.get("campaign", {}).get("ended", false) and terminal.get("campaign", {}).get("players", {}).get(guest, {}).get("status") == "dead", "final checkpoint records terminal party instead of leaving an earlier living generation")
 	isolated.automatic_persistence = false
