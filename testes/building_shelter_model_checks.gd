@@ -54,6 +54,7 @@ func _run() -> void:
 			_test_team_maintenance(c)
 			_test_resilience(c)
 			_test_egress(c)
+			_test_team_egress(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1576,6 +1577,76 @@ func _test_egress(c) -> void:
 	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_return_access_status(id).geometry_reachable and not restored.shelter_return_access_status(id).can_exit_now, "checkpoint restores geometry but not previously confirmed clearance")
 	restored.building_threat = func(_id: String) -> bool: return false
 	check(restored.shelter_return_access_status(id).can_exit_now, "fresh clearance restores open entry recommendation")
+
+func _test_team_egress(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var d: Dictionary = c.add_player("d")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.medicine = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	var rear: Vector3 = c.layout.room_position(building, building.rooms[1])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	check(c.shelter_team_egress_status().reason == "no_shelter", "team egress requires active base")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.enter_shelter("a")
+	c.set_position("b", p + Vector3(1, 0, 0))
+	c.set_position("d", p - Vector3(1, 0, 0))
+	var before: Dictionary = c.to_dict()
+	var report: Dictionary = c.shelter_team_egress_status()
+	check(report.valid and report.can_exit_now and report.members.size() == 3 and report.outside == ["scout"], "team survey distinguishes occupants from remote scout")
+	check(report.all_routes_found and report.cargo == c.shelter_evacuation_status() and c.to_dict() == before, "people and cargo reports remain distinct and read-only")
+	c.set_position("b", rear)
+	var half: Vector2 = building.size * 0.5
+	building.walls.append({"floor": 0, "rect": Rect2(-half.x, 0.0, building.size.x, 0.3)})
+	report = c.shelter_team_egress_status()
+	check(report.isolated == ["b"] and not report.all_routes_found and not report.can_exit_now and report.members.a.route.geometry_reachable, "team survey identifies isolated rear room without blocking unaffected occupants")
+	building.walls.pop_back()
+	c.set_position("b", p + Vector3(1, 0, 0))
+	c.start_sleep("b")
+	c.set_connected("d", false)
+	report = c.shelter_team_egress_status()
+	check(report.needs_wake == ["b"] and report.disconnected == ["d"] and report.all_routes_found and not report.can_exit_now, "sleep and disconnection remain blockers even with valid geometry")
+	c.stop_sleep("b")
+	c.set_connected("d", true)
+	c.damage("b", 200.0)
+	report = c.shelter_team_egress_status()
+	check(report.needs_assistance == ["b"] and report.assistance.b == {"helper": "a", "action": "revive"} and not report.can_exit_now, "nearby medic is suggested for downed occupant")
+	c.damage("d", 200.0)
+	c.tick(1.0)
+	b.down_remaining = 2.0
+	report = c.shelter_team_egress_status()
+	check(report.assistance.b == {"helper": "a", "action": "carry"} and report.unassigned == ["d"], "shorter casualty timer gets priority without duplicating helper")
+	check(c.carry("a", "b"), "suggested immediate carry agrees with authoritative action")
+	report = c.shelter_team_egress_status()
+	check(report.members.b.status == "carried" and report.members.a.carrying == "b" and report.unassigned == ["d"], "already occupied carrier cannot assist another casualty")
+	c.drop_carried("a")
+	c.set_position("a", rear)
+	report = c.shelter_team_egress_status()
+	check(report.assistance.is_empty() and report.unassigned == ["b", "d"], "remote helper cannot be assigned immediate rescue")
+	c.set_position("a", p)
+	c.set_position("a", building.entrance)
+	c.set_entry_closed("a", id, building.entrance, true)
+	c.set_position("a", p)
+	report = c.shelter_team_egress_status()
+	check(report.all_routes_found and not report.can_exit_now and report.members.a.route.entry_action == "open_door", "closed entrance blocks team readiness independently of individual routes")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_team_egress_status().members.b.status == "needs_assistance", "team egress reconstructs casualties after checkpoint")
+	restored.building_threat = func(_id: String) -> bool: return false
+	restored.entry_under_attack = func(_id: String) -> bool: return false
+	check(restored.shelter_team_egress_status() == report, "fresh clearance reproduces collective plan without saved reservations")
+	c.setup(812)
+	check(not c.shelter_team_egress_status().valid, "new campaign clears collective evacuation context")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

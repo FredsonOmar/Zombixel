@@ -1474,6 +1474,103 @@ func shelter_evacuation_status() -> Dictionary:
 	result.can_abandon_after_load = result.can_empty_in_one_load and not bed_carrier.is_empty()
 	return result
 
+## Survey the people separately from cargo evacuation. A missing sampled
+## route is a planning blocker, not proof that the physics engine traps them.
+## Assistance suggestions are immediate local opportunities, not reservations.
+func shelter_team_egress_status() -> Dictionary:
+	var result := {"valid": false, "reason": "no_shelter", "members": {}, "outside": [], "excluded": [], "isolated": [], "unassessed": [], "needs_assistance": [], "needs_wake": [], "disconnected": [], "assistance": {}, "unassigned": [], "can_exit_now": false, "all_routes_found": false, "cargo": {}}
+	if shelter.is_empty():
+		return result
+	if shelter.get("legacy", false):
+		result.reason = "legacy_shelter"
+		return result
+	var id: String = str(shelter.get("building", ""))
+	if layout == null or ended or _building(id).is_empty():
+		result.reason = "unavailable"
+		return result
+	result.valid = true
+	result.cargo = shelter_evacuation_status()
+	var ids: Array = players.keys()
+	ids.sort()
+	var carrying: Dictionary = {}
+	for who: String in ids:
+		var carrier: String = players[who].carried_by
+		if not carrier.is_empty():
+			carrying[carrier] = who
+	for who: String in ids:
+		var record: Dictionary = players[who]
+		if record.status not in ["active", "downed"] or record.session.permadead:
+			result.excluded.append(who)
+			continue
+		if not _shelter_contains(record.position):
+			result.outside.append(who)
+			continue
+		var route: Dictionary = shelter_egress_status(id, record.position)
+		var member := {"route": route, "status": "ready", "carrier": record.carried_by, "carrying": carrying.get(who, ""), "down_remaining": record.down_remaining, "terminal_infection": record.session.infection >= 80.0}
+		result.members[who] = member
+		if not route.valid or route.reason == "origin_obstructed":
+			result.unassessed.append(who)
+		elif not route.geometry_reachable:
+			result.isolated.append(who)
+		if not record.connected:
+			result.disconnected.append(who)
+		if record.sleeping:
+			result.needs_wake.append(who)
+		if not record.carried_by.is_empty():
+			member.status = "carried"
+		elif record.status == "downed":
+			member.status = "needs_assistance"
+			result.needs_assistance.append(who)
+		elif not record.connected:
+			member.status = "disconnected"
+		elif record.sleeping:
+			member.status = "sleeping"
+		elif not route.geometry_reachable:
+			member.status = "route_unconfirmed"
+		elif not route.can_exit_now:
+			member.status = "exit_blocked"
+	# Assign at most one nearby casualty per available helper. Prefer the
+	# shortest remaining down timer, then stable identities. Never imply
+	# that a helper can reach someone through a wall or another floor.
+	var casualties: Array = result.needs_assistance.duplicate()
+	casualties.sort_custom(func(a: String, b: String) -> bool:
+		var ta: float = players[a].down_remaining
+		var tb: float = players[b].down_remaining
+		return a < b if ta == tb else ta < tb)
+	var used: Dictionary = {}
+	var building: Dictionary = _building(id)
+	var centre: Vector3 = building.position
+	for target: String in casualties:
+		var casualty: Dictionary = players[target]
+		var assigned := false
+		for helper: String in ids:
+			if helper == target or used.has(helper) or carrying.has(helper) or not result.members.has(helper) or not _actor_ready(helper):
+				continue
+			var a: Vector3 = players[helper].position - centre
+			var b: Vector3 = casualty.position - centre
+			var floor_index: int = roundi(a.y / 3.2)
+			if absf(a.y - b.y) > 0.25 or not _near(a, b) or not result.members[helper].route.geometry_reachable:
+				continue
+			if not _egress_segment_clear(building, floor_index, Vector2(a.x, a.z), Vector2(b.x, b.z)):
+				continue
+			result.assistance[target] = {"helper": helper, "action": "revive" if _can_revive(helper, target) and casualty.down_remaining > 3.0 else "carry"}
+			used[helper] = true
+			assigned = true
+			break
+		if not assigned:
+			result.unassigned.append(target)
+	result.all_routes_found = not result.members.is_empty() and result.isolated.is_empty() and result.unassessed.is_empty()
+	result.can_exit_now = result.all_routes_found and result.needs_assistance.is_empty() and result.needs_wake.is_empty() and result.disconnected.is_empty()
+	for who: String in result.members:
+		var member: Dictionary = result.members[who]
+		if not member.route.can_exit_now:
+			result.can_exit_now = false
+		if member.status == "carried":
+			if not result.members.has(member.carrier) or result.members[member.carrier].status != "ready":
+				result.can_exit_now = false
+	result.reason = "ready" if result.can_exit_now else "no_occupants" if result.members.is_empty() else "attention_required"
+	return result
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:
