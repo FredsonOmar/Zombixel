@@ -27,6 +27,8 @@ uniform float grime_strength : hint_range(0.0, 1.0, 0.01) = 0.65;
 uniform vec4 grime_tint : source_color = vec4(0.66, 0.59, 0.48, 1.0);
 uniform float crack_strength : hint_range(0.0, 1.0, 0.01) = 0.6;
 uniform float crack_scale : hint_range(0.3, 3.0, 0.05) = 1.1;
+uniform float crack_relief : hint_range(0.0, 0.025, 0.001) = 0.008;
+uniform float crack_branches : hint_range(0.0, 1.0, 0.01) = 0.55;
 group_uniforms;
 varying vec3 world_at;
 
@@ -57,6 +59,35 @@ vec4 irregular_sample(sampler2D map, vec2 uv, vec2 dx, vec2 dy, vec2 cell, vec2 
 // This limits shimmering at a distant/oblique isometric camera angle.
 float filtered_noise(vec2 at, float footprint) {
 	return mix(value_noise(at), 0.5, smoothstep(0.35, 1.0, footprint));
+}
+
+// Approximate cell boundaries using the two nearest jittered sites. The
+// normalized distance is locally a bisector distance, not a texture stamp.
+float fracture_distance(vec2 p) {
+	vec2 cell = floor(p);
+	vec2 local = fract(p);
+	float first = 100.0;
+	float second = 100.0;
+	vec2 a = vec2(0.0);
+	vec2 b = vec2(0.0);
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 offset = vec2(float(x), float(y));
+			vec2 site = offset + mix(vec2(0.22), vec2(0.78), offset_for(cell + offset) / 17.0);
+			vec2 delta = site - local;
+			float d = dot(delta, delta);
+			if (d < first) {
+				second = first;
+				b = a;
+				first = d;
+				a = delta;
+			} else if (d < second) {
+				second = d;
+				b = delta;
+			}
+		}
+	}
+	return max(second - first, 0.0) / max(2.0 * length(b - a), 0.001);
 }
 
 void vertex() {
@@ -93,6 +124,7 @@ void fragment() {
 	ROUGHNESS = clamp(irregular_sample(rough_map, uv, dx, dy, cell, weight).r, 0.65, 1.0);
 	SPECULAR = 0.25;
 	float age = clamp(ageing, 0.0, 1.0);
+	float crack_retention = 0.0;
 	if (age > 0.0) {
 		// Broad stains with a broken edge, not repeating decals or uniform tint.
 		float stain = filtered_noise(at * 0.31 + vec2(91.4, 13.7), footprint * 0.31) * 0.72
@@ -104,21 +136,43 @@ void fragment() {
 		float wear = smoothstep(0.57, 0.85, noise) * age * (1.0 - grime);
 		ALBEDO *= 1.0 + wear * 0.12;
 		if (crack_strength > 0.0) {
-			// Sparse warped contour fissures, in world space. Width is filtered by
-			// pixel footprint and fades below resolvable scale to avoid distant moire.
 			float scale_c = clamp(crack_scale, 0.3, 3.0);
 			vec2 p = at * scale_c;
 			float fp = footprint * scale_c;
-			vec2 warp = vec2(filtered_noise(p * 2.7 + vec2(11.2), fp * 2.7),
-				filtered_noise(p * 2.7 + vec2(39.7), fp * 2.7));
-			float contour = abs(value_noise(p + (warp - 0.5) * 0.24) - 0.5);
-			float width = mix(0.006, 0.018, age);
-			float aa = clamp(fp * 0.7, 0.002, 0.06);
-			float fissure = 1.0 - smoothstep(max(width - aa, 0.0), width + aa, contour);
-			float gate = smoothstep(0.50, 0.72, filtered_noise(p * 0.38 + vec2(83.1), fp * 0.38));
-			float crack = fissure * gate * age * clamp(crack_strength, 0.0, 1.0) * (1.0 - smoothstep(0.035, 0.16, fp));
-			ALBEDO *= 1.0 - crack * 0.65;
-			ROUGHNESS = mix(ROUGHNESS, 0.96, crack);
+			vec2 warp = vec2(filtered_noise(p * 3.7 + vec2(11.2), fp * 3.7),
+				filtered_noise(p * 3.7 + vec2(39.7), fp * 3.7));
+			vec2 warped = p + (warp - 0.5) * 0.27;
+			float edge = fracture_distance(warped);
+			float gate = smoothstep(0.40, 0.68, filtered_noise(p * 0.36 + vec2(83.1), fp * 0.36));
+			float chips = filtered_noise(p * 16.0 + vec2(27.0, 63.0), fp * 16.0);
+			float width = mix(0.003, 0.012, age) * mix(0.65, 1.55, chips);
+			float aa = clamp(fp * 0.48, 0.001, 0.07);
+			float core = 1.0 - smoothstep(max(width - aa, 0.0), width + aa, edge);
+			float shoulder = 1.0 - smoothstep(width, width * 3.2 + aa, edge);
+			// Short, thinner secondary fractures remain near the primary network.
+			float secondary = abs(value_noise(warped * 2.4 + vec2(35.2, 8.1)) - 0.5);
+			float branch = (1.0 - smoothstep(width * 0.22, width * 0.65 + aa, secondary))
+				* (1.0 - smoothstep(0.02, 0.14, edge)) * clamp(crack_branches, 0.0, 1.0);
+			float strength = gate * age * clamp(crack_strength, 0.0, 1.0);
+			float visible = 1.0 - smoothstep(0.025, 0.13, fp);
+			float crack = max(core, branch * 0.68) * strength * visible;
+			float rim = max(shoulder - core, 0.0) * strength * visible * chips;
+			ALBEDO *= 1.0 - crack * 0.66 + rim * 0.13;
+			ROUGHNESS = mix(ROUGHNESS, 0.96, clamp(crack + rim * 0.4, 0.0, 1.0));
+			crack_retention = crack;
+			// Perturb the geometric normal by the screen derivatives of a shallow
+			// virtual depression. No displacement, collision or new texture reads.
+			float h = -clamp(crack_relief, 0.0, 0.025) * shoulder * strength * visible;
+			vec3 dpdx = dFdx(VERTEX);
+			vec3 dpdy = dFdy(VERTEX);
+			vec3 n = normalize(NORMAL);
+			vec3 r1 = cross(dpdy, n);
+			vec3 r2 = cross(n, dpdx);
+			float det = dot(dpdx, r1);
+			float safe_det = (det < 0.0 ? -1.0 : 1.0) * max(abs(det), 0.00000001);
+			vec3 grad = (r1 * dFdx(h) + r2 * dFdy(h)) / safe_det;
+			grad /= max(1.0, length(grad) / 0.75);
+			NORMAL = normalize(n - grad);
 		}
 	}
 	// Apply moisture after weathering so the film responds to the aged substrate.
@@ -134,6 +188,7 @@ void fragment() {
 		// Rough scan regions retain a little more moisture than smooth regions.
 		float dry_roughness = ROUGHNESS;
 		retention = mix(retention, dry_roughness, 0.15);
+		retention = mix(retention, 1.0, crack_retention * 0.55);
 		float onset = mix(0.02, 0.38, porosity);
 		float film = smoothstep(onset, onset + 0.38, moisture - (1.0 - retention) * 0.38);
 		film *= clamp(wet_film_strength, 0.0, 1.0) * mix(1.0, 0.48, porosity);
