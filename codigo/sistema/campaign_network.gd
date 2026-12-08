@@ -87,6 +87,7 @@ const SNAPSHOT_CRITICAL_ROWS_NORMAL := 4096
 const SNAPSHOT_CRITICAL_ROWS_SLOW := 2048
 const SNAPSHOT_CRITICAL_USEC_NORMAL := 1000
 const SNAPSHOT_CRITICAL_USEC_SLOW := 500
+const SNAPSHOT_CRITICAL_SLICE_ROWS := 64
 const SNAPSHOT_COMPARE_MAX_BYTES := 65536
 const SNAPSHOT_COMPARE_MIN_WIRE := 512
 const SNAPSHOT_COMPARE_SOFT_USEC := 1500
@@ -166,6 +167,9 @@ var _snapshot_critical_boost_at: Dictionary = {}
 # Only immutable, host-owned sent/acknowledged states may be cached.
 var _snapshot_critical_indexes: Dictionary = {}
 var _snapshot_critical_deferred: Dictionary = {}
+var _snapshot_critical_jobs: Dictionary = {}
+var _critical_slices := 0
+var _critical_resumes := 0
 var _critical_ticket := 0
 var _critical_frame := -1
 var _critical_rows := 0
@@ -510,6 +514,7 @@ func _disconnected(id: int) -> void:
 	_snapshot_critical_boost_at.erase(id)
 	_snapshot_critical_indexes.erase(id)
 	_snapshot_critical_deferred.erase(id)
+	_snapshot_critical_jobs.erase(id)
 	_snapshot_build_cost.erase(id)
 	_snapshot_sent_at.erase(id)
 	_snapshot_baseline.erase(id)
@@ -635,6 +640,9 @@ func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
 		_snapshot_queue_since[peer_id] = Time.get_ticks_msec()
 		_snapshot_queue_bypasses[peer_id] = 0
 	_snapshot_pending[peer_id] = owned_state
+	# Discard only the superseded current cursor. A partial immutable
+	# baseline index can still be completed by the replacement.
+	_snapshot_critical_jobs.erase(peer_id)
 	# Compare the newest queued state with the state already sent (or
 	# acknowledged), not the obsolete state replaced in the queue.
 	var previous: Dictionary = _snapshot_sent_state.get(peer_id, _snapshot_baseline.get(peer_id, {}))
@@ -666,21 +674,10 @@ func _refresh_critical_budget() -> void:
 		_critical_rows = 0
 		_critical_usec = 0
 		_critical_scans = 0
+		_critical_slices = 0
 
 func _critical_row_limit() -> int:
 	return SNAPSHOT_CRITICAL_ROWS_SLOW if _host_frame_ms >= HOST_SNAPSHOT_SLOW_FRAME_MS else SNAPSHOT_CRITICAL_ROWS_NORMAL
-
-func _critical_scan_cost(before: Dictionary, after: Dictionary, cache: Dictionary) -> int:
-	var rows := 0
-	for collection in ["survivors", "infected"]:
-		var old: Variant = before.get(collection, [])
-		var current: Variant = after.get(collection, [])
-		if not old is Array or not current is Array or old.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT or current.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT:
-			continue
-		rows += current.size()
-		if not cache.has(collection) or not is_same(cache[collection].source, old):
-			rows += old.size()
-	return rows
 
 func _drain_critical_scans() -> void:
 	_refresh_critical_budget()
@@ -690,6 +687,7 @@ func _drain_critical_scans() -> void:
 	for id in ids:
 		if not _snapshot_pending.has(id) or not peers.has(id):
 			_snapshot_critical_deferred.erase(id)
+			_snapshot_critical_jobs.erase(id)
 			continue
 		var before: Dictionary = _snapshot_sent_state.get(id, _snapshot_baseline.get(id, {}))
 		var after: Dictionary = _snapshot_pending[id]
@@ -697,19 +695,36 @@ func _drain_critical_scans() -> void:
 		if not is_same(cache.get("baseline"), before):
 			cache = {"baseline": before}
 			_snapshot_critical_indexes[id] = cache
-		var cost := _critical_scan_cost(before, after, cache)
-		if _critical_rows + cost > _critical_row_limit() or (_critical_scans > 0 and _critical_usec >= usec_limit):
+		if _critical_rows >= _critical_row_limit() or (_critical_slices > 0 and _critical_usec >= usec_limit):
 			break
+		var job: Dictionary = _snapshot_critical_jobs.get(id, {})
+		if not is_same(job.get("before"), before) or not is_same(job.get("after"), after):
+			job = _new_critical_job(before, after)
+			_snapshot_critical_jobs[id] = job
+		elif int(job.get("last_frame", -1)) != _critical_frame:
+			_critical_resumes += 1
+		job.last_frame = _critical_frame
 		var started := Time.get_ticks_usec()
-		_snapshot_queue_critical[id] = _critical_personal(before, after) or (not before.is_empty() and _critical_entities(before, after, cache))
+		if before.is_empty() or _critical_personal(before, after):
+			job.done = true
+			job.critical = not before.is_empty()
 		_critical_usec += Time.get_ticks_usec() - started
-		_critical_rows += cost
+		while not job.done and _critical_rows < _critical_row_limit() and (_critical_slices == 0 or _critical_usec < usec_limit):
+			var allowance := mini(SNAPSHOT_CRITICAL_SLICE_ROWS, _critical_row_limit() - _critical_rows)
+			started = Time.get_ticks_usec()
+			_critical_rows += _critical_step(job, cache, allowance)
+			_critical_usec += Time.get_ticks_usec() - started
+			_critical_slices += 1
+		if not job.done:
+			break # Preserve the oldest scan's turn across frames.
+		_snapshot_queue_critical[id] = job.critical
 		_critical_scans += 1
 		_snapshot_critical_deferred.erase(id)
+		_snapshot_critical_jobs.erase(id)
 
 func get_critical_scan_budget() -> Dictionary:
 	_refresh_critical_budget()
-	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count}
+	return {"rows": _critical_rows, "limit": _critical_row_limit(), "usec": _critical_usec, "scans": _critical_scans, "deferred": _snapshot_critical_deferred.size(), "deferred_publications": _critical_deferred_count, "slices": _critical_slices, "resumes": _critical_resumes, "partial_jobs": _snapshot_critical_jobs.size()}
 
 func _critical_fields(before: Dictionary, after: Dictionary, fields: Array) -> bool:
 	for field in fields:
@@ -727,21 +742,6 @@ func _critical_timer(before: Dictionary, after: Dictionary, key: String) -> bool
 
 func get_snapshot_critical_stats() -> Dictionary:
 	return _snapshot_critical_stats.duplicate()
-
-# A lookup-only index avoids the ordered ID list used by delta encoding.
-# Keep the same validation of stable IDs and duplicate rejection.
-func _critical_index(old: Array, id_field: String) -> Dictionary:
-	var records := {}
-	_snapshot_critical_stats.index_builds += 1
-	_snapshot_critical_stats.indexed_rows += old.size()
-	for record in old:
-		if not record is Dictionary:
-			return {}
-		var id: Variant = record.get(id_field)
-		if not (id is String or id is StringName or id is int) or records.has(id):
-			return {}
-		records[id] = record
-	return records
 
 func _critical_snapshot(before: Dictionary, after: Dictionary, cache: Dictionary = {}) -> bool:
 	return _critical_personal(before, after) or (not before.is_empty() and _critical_entities(before, after, cache))
@@ -769,48 +769,102 @@ func _critical_personal(before: Dictionary, after: Dictionary) -> bool:
 	return false
 
 func _critical_entities(before: Dictionary, after: Dictionary, cache: Dictionary) -> bool:
-	var observer: Variant = after.get("position")
-	if not observer is Vector3:
-		return false
-	# Match by stable IDs. Membership changes from visibility alone are
-	# not critical; only nearby actors already present in the baseline.
-	for collection in ["survivors", "infected"]:
-		var old: Variant = before.get(collection, [])
-		var current: Variant = after.get(collection, [])
+	var job := _new_critical_job(before, after)
+	while not job.done:
+		_critical_step(job, cache, SNAPSHOT_CRITICAL_SLICE_ROWS)
+	return job.critical
+
+func _new_critical_job(before: Dictionary, after: Dictionary) -> Dictionary:
+	return {"before": before, "after": after, "collection": 0, "cursor": 0, "loaded": false, "indexing": false, "done": not after.get("position") is Vector3, "critical": false}
+
+func _critical_next_collection(job: Dictionary) -> void:
+	job.collection += 1
+	job.cursor = 0
+	job.loaded = false
+	job.indexing = false
+	job.done = job.collection >= 2
+
+# Each step consumes at most the supplied number of actual record visits.
+# Partial indexes are validated completely before any match can be used.
+func _critical_step(job: Dictionary, cache: Dictionary, allowance: int) -> int:
+	var visits := 0
+	while not job.done and visits < allowance:
+		var collection: String = ["survivors", "infected"][job.collection]
+		var old: Variant = job.before.get(collection, [])
+		var current: Variant = job.after.get(collection, [])
 		if not old is Array or not current is Array or old.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT or current.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT:
+			_critical_next_collection(job)
 			continue
 		var id_field := "identity" if collection == "survivors" else "id"
-		var records := {}
-		var loaded := false
-		for actor in current:
-			if not actor is Dictionary or not actor.get("position") is Vector3 or actor.position.distance_squared_to(observer) > SNAPSHOT_CRITICAL_RADIUS_SQUARED:
-				continue
-			# No nearby actors: do not index the old collection at all.
-			# The first nearby actor lazily loads a recipient-local index.
-			if not loaded:
-				loaded = true
-				if cache.has(collection) and is_same(cache[collection].source, old):
-					records = cache[collection].records
-					_snapshot_critical_stats.index_hits += 1
-				else:
-					records = _critical_index(old, id_field)
-					cache[collection] = {"source": old, "records": records}
-				if records.is_empty():
+		if job.indexing:
+			var entry: Dictionary = cache[collection]
+			var index_cursor: int = entry.cursor
+			var indexed: Dictionary = entry.records
+			var end := mini(old.size(), index_cursor + allowance - visits)
+			while index_cursor < end:
+				var record: Variant = old[index_cursor]
+				index_cursor += 1
+				visits += 1
+				_snapshot_critical_stats.indexed_rows += 1
+				var id: Variant = record.get(id_field) if record is Dictionary else null
+				if not (id is String or id is StringName or id is int) or indexed.has(id):
+					indexed.clear()
+					index_cursor = old.size()
 					break
-			var id: Variant = actor.get(id_field)
-			if not records.has(id):
+				indexed[id] = record
+			entry.cursor = index_cursor
+			if index_cursor >= old.size():
+				entry.complete = true
+				job.indexing = false
+				job.loaded = true
+				if indexed.is_empty():
+					_critical_next_collection(job)
+			continue
+		var cursor: int = job.cursor
+		var loaded: bool = job.loaded
+		var records: Dictionary = cache[collection].records if loaded else {}
+		var observer: Vector3 = job.after.position
+		while cursor < current.size() and visits < allowance:
+			var actor: Variant = current[cursor]
+			visits += 1
+			if not actor is Dictionary or not actor.get("position") is Vector3 or actor.position.distance_squared_to(observer) > SNAPSHOT_CRITICAL_RADIUS_SQUARED:
+				cursor += 1
 				continue
-			var previous: Dictionary = records[id]
-			if _critical_health(previous.get("health"), actor.get("health"), 1.0) or _critical_fields(previous, actor, ["active", "attack_pending"]):
-				return true
-			if collection == "survivors" and _critical_fields(previous, actor, ["status"]):
-				return true
-			if collection == "infected":
-				for key in ["knockdown_time", "stun_time", "attack_time"]:
-					if _critical_timer(previous, actor, key):
-						return true
-		if not loaded:
-			_snapshot_critical_stats.no_nearby += 1
+			if not loaded:
+				if not cache.has(collection) or not is_same(cache[collection].source, old):
+					cache[collection] = {"source": old, "records": {}, "cursor": 0, "complete": false}
+					_snapshot_critical_stats.index_builds += 1
+				if not cache[collection].complete:
+					job.indexing = true
+					break # Resume this actor once its baseline is validated.
+				loaded = true
+				records = cache[collection].records
+				_snapshot_critical_stats.index_hits += 1
+			if records.is_empty():
+				cursor = current.size()
+				break
+			cursor += 1
+			var id: Variant = actor.get(id_field)
+			if records.has(id) and _critical_actor_changed(records[id], actor, collection):
+				job.done = true
+				job.critical = true
+				break
+		job.cursor = cursor
+		job.loaded = loaded
+		if not job.done and cursor >= current.size():
+			if not loaded:
+				_snapshot_critical_stats.no_nearby += 1
+			_critical_next_collection(job)
+	return visits
+
+func _critical_actor_changed(previous: Dictionary, actor: Dictionary, collection: String) -> bool:
+	if _critical_health(previous.get("health"), actor.get("health"), 1.0) or _critical_fields(previous, actor, ["active", "attack_pending"]):
+		return true
+	if collection == "survivors":
+		return _critical_fields(previous, actor, ["status"])
+	for key in ["knockdown_time", "stun_time", "attack_time"]:
+		if _critical_timer(previous, actor, key):
+			return true
 	return false
 
 func _snapshot_due(id: int, now: int) -> bool:
@@ -2120,6 +2174,7 @@ func _record_snapshot_dispatch(id: int, now: int) -> void:
 	_snapshot_queue_bypasses.erase(id)
 	_snapshot_queue_critical.erase(id)
 	_snapshot_critical_deferred.erase(id)
+	_snapshot_critical_jobs.erase(id)
 	_snapshot_repairs.erase(id)
 
 func get_peer_snapshot_schedule(id: int) -> Dictionary:
@@ -2676,6 +2731,9 @@ func _teardown() -> void:
 	_snapshot_critical_boost_at.clear()
 	_snapshot_critical_indexes.clear()
 	_snapshot_critical_deferred.clear()
+	_snapshot_critical_jobs.clear()
+	_critical_slices = 0
+	_critical_resumes = 0
 	_critical_ticket = 0
 	_critical_frame = -1
 	_critical_rows = 0

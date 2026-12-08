@@ -85,6 +85,7 @@ func run() -> void:
 	await critical_snapshot_checks()
 	await critical_index_checks()
 	await critical_budget_checks()
+	await critical_slice_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -983,6 +984,15 @@ func critical_snapshot_checks() -> void:
 	host.queue_free()
 	await process_frame
 
+func finish_critical_fixture(host, id: int) -> void:
+	if not host.has_method("get_critical_scan_budget"):
+		return
+	for frame in range(64):
+		if not host._snapshot_critical_deferred.has(id):
+			break
+		host._critical_frame = -1
+		host._drain_critical_scans()
+
 func critical_index_checks() -> void:
 	var host = load("res://codigo/sistema/campaign_network.gd").new()
 	root.add_child(host)
@@ -999,6 +1009,7 @@ func critical_index_checks() -> void:
 	host._snapshot_baseline[21] = before
 	var current := before.duplicate(true)
 	host._queue_snapshot(21, current)
+	finish_critical_fixture(host, 21)
 	var distant: Dictionary = host.get_snapshot_critical_stats()
 	check(distant.index_builds == 0 and distant.indexed_rows == 0 and not host.get_peer_snapshot_schedule(21).critical, "distant horde requires no baseline index")
 	current.infected[0].position = Vector3(5, 0, 0)
@@ -1007,6 +1018,7 @@ func critical_index_checks() -> void:
 		if host.has_method("get_critical_scan_budget"):
 			host._critical_frame = -1
 		host._queue_snapshot(21, current.duplicate(true))
+		finish_critical_fixture(host, 21)
 	var repeated: Dictionary = host.get_snapshot_critical_stats()
 	check(repeated.index_builds == 1 and repeated.indexed_rows == 512 and repeated.index_hits == 9, "ten coalesced large snapshots reuse one baseline lookup")
 	check(not host.get_peer_snapshot_schedule(21).critical, "moving into range is not itself a critical event")
@@ -1014,24 +1026,28 @@ func critical_index_checks() -> void:
 	if host.has_method("get_critical_scan_budget"):
 		host._critical_frame = -1
 	host._queue_snapshot(21, current.duplicate(true))
+	finish_critical_fixture(host, 21)
 	check(host.get_peer_snapshot_schedule(21).critical, "cached lookup detects new nearby damage")
 	host._snapshot_baseline[22] = before.duplicate(true)
 	host._snapshot_baseline[22].infected[0].health = 5.0
 	if host.has_method("get_critical_scan_budget"):
 		host._critical_frame = -1
 	host._queue_snapshot(22, current.duplicate(true))
+	finish_critical_fixture(host, 22)
 	check(not host.get_peer_snapshot_schedule(22).critical and host.get_peer_snapshot_schedule(21).critical, "recipient lookup caches remain isolated")
 	host._snapshot_sent_state[21] = current.duplicate(true)
 	host._snapshot_inflight[21] = 123
 	if host.has_method("get_critical_scan_budget"):
 		host._critical_frame = -1
 	host._queue_snapshot(21, current.duplicate(true))
+	finish_critical_fixture(host, 21)
 	check(not host.get_peer_snapshot_schedule(21).critical, "new in-flight reference invalidates cached baseline")
 	var sent_stats: Dictionary = host.get_snapshot_critical_stats()
 	host._ack_snapshot(21, 123)
 	if host.has_method("get_critical_scan_budget"):
 		host._critical_frame = -1
 	host._queue_snapshot(21, current.duplicate(true))
+	finish_critical_fixture(host, 21)
 	var ack_stats: Dictionary = host.get_snapshot_critical_stats()
 	check(ack_stats.index_builds == sent_stats.index_builds and ack_stats.index_hits == sent_stats.index_hits + 1, "ACK retains lookup for same immutable baseline")
 	var malformed := before.duplicate(true)
@@ -1040,11 +1056,13 @@ func critical_index_checks() -> void:
 	if host.has_method("get_critical_scan_budget"):
 		host._critical_frame = -1
 	host._queue_snapshot(21, current.duplicate(true))
+	finish_critical_fixture(host, 21)
 	check(not host.get_peer_snapshot_schedule(21).critical, "duplicate baseline IDs remain rejected")
 	var bad_stats: Dictionary = host.get_snapshot_critical_stats()
 	if host.has_method("get_critical_scan_budget"):
 		host._critical_frame = -1
 	host._queue_snapshot(21, current.duplicate(true))
+	finish_critical_fixture(host, 21)
 	check(host.get_snapshot_critical_stats().index_builds == bad_stats.index_builds, "invalid index is cached without repeated validation")
 	var oversized := before.duplicate(true)
 	oversized.infected.append({"id": "overflow", "position": Vector3.ZERO, "health": 10.0})
@@ -1079,14 +1097,15 @@ func critical_budget_checks() -> void:
 		host._snapshot_baseline[id] = before.duplicate(true)
 		host._queue_snapshot(id, before.duplicate(true))
 	var initial: Dictionary = host.get_critical_scan_budget()
-	check(initial.limit == 2048 and initial.rows <= 2048 and initial.scans >= 1 and initial.scans <= 2 and initial.deferred >= 5, "slow frame bounds seven large recipient scans")
+	check(initial.limit == 2048 and initial.rows <= 2048 and initial.rows > 0 and initial.scans <= 2 and initial.deferred >= 5, "slow frame bounds seven large recipient scans")
 	var latest := before.duplicate(true)
 	latest.infected[511].health = 5.0
 	var deferred_ticket: int = host._snapshot_critical_deferred[27]
 	host._queue_snapshot(27, latest)
 	check(host._snapshot_critical_deferred.get(27) == deferred_ticket, "coalesced deferred recipient keeps newest state and scan ticket")
+	var first_ticket: int = host._snapshot_critical_deferred.get(21, 0)
 	host._queue_snapshot(21, before.duplicate(true))
-	check(int(host._snapshot_critical_deferred.get(21, 0)) > deferred_ticket, "previously scanned recipient rejoins behind waiting scans")
+	check(int(host._snapshot_critical_deferred.get(21, 0)) == first_ticket if first_ticket > 0 else int(host._snapshot_critical_deferred.get(21, 0)) > deferred_ticket, "replacement preserves waiting ticket or rejoins behind waiting scans")
 	var personal := before.duplicate(true)
 	personal.magazine = 3
 	host._queue_snapshot(26, personal)
@@ -1095,7 +1114,7 @@ func critical_budget_checks() -> void:
 	check(last_ticket > int(host._snapshot_queue_order[23]), "deferred coalescing preserves original publication ticket")
 	var frames := 0
 	var bounded := true
-	while not host._snapshot_critical_deferred.is_empty() and frames < 7:
+	while not host._snapshot_critical_deferred.is_empty() and frames < 128:
 		await process_frame
 		host._drain_critical_scans()
 		var budget: Dictionary = host.get_critical_scan_budget()
@@ -1121,6 +1140,87 @@ func critical_budget_checks() -> void:
 	print("CRITICAL_BUDGET ", JSON.stringify({"first_rows": initial.rows, "first_scans": initial.scans, "first_deferred": initial.deferred, "drain_frames": frames}))
 	host._teardown()
 	check(host.get_critical_scan_budget().deferred == 0 and host.get_critical_scan_budget().deferred_publications == 0, "teardown resets classification budget")
+	host.queue_free()
+	await process_frame
+
+func critical_slice_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_critical_step"):
+		check(false, "incremental critical scan exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "magazine": 4, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(5, 0, 0), "health": 10.0})
+	var after := before.duplicate(true)
+	after.infected[511].health = 5.0
+	var cache := {}
+	var job: Dictionary = host._new_critical_job(before, after)
+	var visits: int = host._critical_step(job, cache, 64)
+	check(visits == 64 and job.indexing and not job.done and cache.infected.cursor == 63, "first slice pauses during index construction")
+	var slices := 1
+	var bounded := true
+	while not job.done and slices < 64:
+		var count: int = host._critical_step(job, cache, 64)
+		bounded = bounded and count <= 64
+		visits += count
+		slices += 1
+	check(bounded and job.done and job.critical, "sliced scan finds damage at final record")
+	check(visits == 1025 and host.get_snapshot_critical_stats().indexed_rows == 512, "index and scan resume without revisiting completed rows")
+	var second: Dictionary = host._new_critical_job(before, before)
+	var second_visits := 0
+	while not second.done:
+		second_visits += host._critical_step(second, cache, 64)
+	check(not second.critical and second_visits == 512 and host.get_snapshot_critical_stats().index_builds == 1, "completed immutable index is reused across scans")
+	var broken := before.duplicate(true)
+	broken.infected[511].id = broken.infected[0].id
+	var invalid: Dictionary = host._new_critical_job(broken, after)
+	var broken_cache := {}
+	while not invalid.done:
+		host._critical_step(invalid, broken_cache, 64)
+	check(not invalid.critical and broken_cache.infected.complete and broken_cache.infected.records.is_empty(), "late duplicate invalidates whole partial index")
+	host.peers[21] = "21"
+	host._snapshot_baseline[21] = before
+	host._host_frame_ms = 35.0
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit() - 64
+	host._queue_snapshot(21, after)
+	var partial: Dictionary = host._snapshot_critical_indexes[21].infected
+	check(host._snapshot_critical_jobs.has(21) and partial.cursor == 63 and not partial.complete, "production scheduler pauses a partial job at row budget")
+	var original_ticket: int = host._snapshot_critical_deferred[21]
+	var latest := before.duplicate(true)
+	host._queue_snapshot(21, latest)
+	check(not host._snapshot_critical_jobs.has(21) and host._snapshot_critical_deferred[21] == original_ticket and partial.cursor == 63, "replacement discards obsolete scan cursor but preserves partial baseline index")
+	finish_critical_fixture(host, 21)
+	check(not host.get_peer_snapshot_schedule(21).critical and partial.complete and partial.cursor == 512, "replacement finishes shared index without stale damage priority")
+	host._critical_frame = -1
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit() - 64
+	host._queue_snapshot(21, after)
+	check(host._snapshot_critical_jobs.has(21) and int(host._snapshot_critical_jobs[21].cursor) == 64, "cached index allows current scan to pause independently")
+	await process_frame
+	host._drain_critical_scans()
+	check(host.get_critical_scan_budget().resumes >= 1, "scheduler resumes partial job in a later frame")
+	finish_critical_fixture(host, 21)
+	check(host.get_peer_snapshot_schedule(21).critical and not host._snapshot_critical_jobs.has(21), "resumed scan publishes correct critical classification")
+	host._critical_frame = -1
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit() - 64
+	host._queue_snapshot(21, after)
+	host._snapshot_baseline[21] = after.duplicate(true)
+	finish_critical_fixture(host, 21)
+	check(not host.get_peer_snapshot_schedule(21).critical, "changed baseline restarts stale job against new state")
+	host._critical_frame = -1
+	host._refresh_critical_budget()
+	host._critical_rows = host._critical_row_limit() - 64
+	host._queue_snapshot(21, latest)
+	host._disconnected(21)
+	check(host._snapshot_critical_jobs.is_empty() and host._snapshot_critical_indexes.is_empty(), "disconnect removes partial job and index")
+	print("CRITICAL_SLICES ", JSON.stringify({"visits": visits, "slices": slices, "slice_limit": 64, "cached_visits": second_visits}))
+	host._teardown()
+	check(host.get_critical_scan_budget().resumes == 0 and host.get_critical_scan_budget().partial_jobs == 0, "teardown clears incremental telemetry")
 	host.queue_free()
 	await process_frame
 
