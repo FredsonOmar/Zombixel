@@ -95,6 +95,12 @@ func _credentials() -> void:
 	check(restarted.load_saved_credentials() == ERR_INVALID_DATA and restarted.saved_credentials == before, "unknown credential-store version is rejected without changing live credentials")
 	write_json(CREDENTIAL_FIXTURE, {"version": 1, "credentials": {"127.0.0.1:27970": {"identity": "a".repeat(32), "token": "invalid"}}})
 	check(restarted.load_saved_credentials() == ERR_INVALID_DATA and restarted.saved_credentials == before, "malformed credential data is rejected atomically without exposing token contents")
+	var archive: Dictionary = {"127.0.0.1:27970": {"identity": "e".repeat(32), "token": "f".repeat(64)}, "127.0.0.1:27972": {"identity": "a".repeat(32), "token": "b".repeat(64)}}
+	var merged: Dictionary = restarted._merge_checkpoint_credentials(archive)
+	check(merged.size() == 3 and merged["127.0.0.1:27970"] == before["127.0.0.1:27970"] and merged["127.0.0.1:27971"] == before["127.0.0.1:27971"] and merged["127.0.0.1:27972"] == archive["127.0.0.1:27972"], "older campaign credentials fill missing endpoints without replacing newer device identities")
+	check(restarted.saved_credentials == before, "credential merge does not mutate device store during construction")
+	merged["127.0.0.1:27972"].token = "0".repeat(64)
+	check(archive["127.0.0.1:27972"].token == "b".repeat(64), "recovered credentials are detached from archive data")
 	restarted.free()
 	DirAccess.remove_absolute(CREDENTIAL_FIXTURE)
 

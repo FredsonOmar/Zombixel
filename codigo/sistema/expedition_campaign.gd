@@ -1504,6 +1504,17 @@ func _network_command(peer_id: int, payload: Dictionary) -> void:
 	if not authoritative or not network.peers.has(peer_id): return
 	_apply_command(str(network.peers[peer_id]), payload)
 
+## A campaign can contain older client reconnect credentials than this device.
+## Local credentials win conflicts; checkpoint recovery only fills missing slots.
+func _merge_checkpoint_credentials(archived: Dictionary) -> Dictionary:
+	var merged: Dictionary = saved_credentials.duplicate(true)
+	var endpoints: Array = archived.keys()
+	endpoints.sort()
+	for endpoint: String in endpoints:
+		if merged.size() >= 1024: break
+		if not merged.has(endpoint): merged[endpoint] = archived[endpoint].duplicate(true)
+	return merged
+
 func _credential_data_valid(data: Variant) -> bool:
 	return CampaignIdentity.credential_data_valid(data)
 
@@ -2106,7 +2117,7 @@ func load_campaign(path: String) -> Error:
 			record.position = Vector3(record.position[0], record.position[1], record.position[2])
 			infected_state[id] = record
 	network.local_identity = local_identity
-	saved_credentials = private_data.get("credentials", {})
+	saved_credentials = _merge_checkpoint_credentials(private_data.get("credentials", {}))
 	taken_weapons = private_data.get("taken_weapons", {})
 	_spawn_survivors()
 	for id: String in contexts:
