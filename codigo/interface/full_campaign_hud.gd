@@ -266,6 +266,11 @@ func _button(parent: Node, at: Vector2, dimensions: Vector2, text: String, actio
 	button.pressed.connect(action)
 	return button
 
+## Keep the explanation and the displayed permission in sync, without changing root authority.
+func _action_feedback(button: Button, description: String, reason: String = "") -> void:
+	button.disabled = not reason.is_empty()
+	button.tooltip_text = description if reason.is_empty() else description + "\nIndisponível: " + reason
+
 func _bar(at: Vector2, color: Color) -> ProgressBar:
 	var bar := ProgressBar.new()
 	bar.show_percentage = false
@@ -715,7 +720,11 @@ func _refresh_shelter() -> void:
 func _refresh_workshop() -> void:
 	var s = world.session
 	var developer := _is_developer_mode()
-	var available: bool = (developer or (s.shelter_built and s.in_shelter)) and not s.permadead
+	var facility_reason := ""
+	if s.permadead:
+		facility_reason = "Personagem morto."
+	elif not developer and not (s.shelter_built and s.in_shelter):
+		facility_reason = "Construa e entre no abrigo."
 	var scrap: int = s.stash.get("scrap", 0)
 	workshop_stock.text = "DEV  /  reparos grátis em qualquer lugar • restaura 100%" if developer else "SUCATA NO DEPÓSITO %d  /  reparo proporcional • restaura 100%%" % scrap
 	for kind in repair_buttons:
@@ -725,13 +734,37 @@ func _refresh_workshop() -> void:
 		repair_buttons[kind].text = "Reparar • %d sucata" % cost if exists else "Destruída • reparo indisponível"
 		if developer and exists:
 			repair_buttons[kind].text = "Reparar · grátis (DEV)"
-		repair_buttons[kind].disabled = not available or not exists or s.weapon_durability(kind) >= 100 or (not developer and (cost == 0 or scrap < cost))
+		var repair_reason := facility_reason
+		if repair_reason.is_empty():
+			if not exists:
+				repair_reason = "Arma destruída ou ausente."
+			elif s.weapon_durability(kind) >= 100:
+				repair_reason = "Durabilidade já está em 100%."
+			elif not developer and cost == 0:
+				repair_reason = "Não há reparo disponível."
+			elif not developer and scrap < cost:
+				repair_reason = "Faltam %d sucata no depósito." % (cost - scrap)
+		_action_feedback(repair_buttons[kind], repair_buttons[kind].text, repair_reason)
 		var upgraded: bool = exists and s.weapons[kind].handling > 0
 		upgrade_buttons[kind].text = "Manuseio aplicado ✓" if upgraded else "Manuseio desta arma • 4 sucata"
-		upgrade_buttons[kind].disabled = not available or not exists or upgraded or scrap < 4
+		var upgrade_reason := facility_reason
+		if upgrade_reason.is_empty():
+			if not exists:
+				upgrade_reason = "Arma destruída ou ausente."
+			elif upgraded:
+				upgrade_reason = "Aprimoramento já aplicado."
+			elif scrap < 4:
+				upgrade_reason = "Faltam %d sucata no depósito." % (4 - scrap)
+		_action_feedback(upgrade_buttons[kind], upgrade_buttons[kind].text, upgrade_reason)
 	var expansion: int = s.storage_expansion_cost()
 	expand_button.text = "Depósito no nível máximo" if expansion == 0 else "Ampliar depósito • %d sucata" % expansion
-	expand_button.disabled = not available or expansion == 0 or scrap < expansion
+	var expansion_reason := facility_reason
+	if expansion_reason.is_empty():
+		if expansion == 0:
+			expansion_reason = "Capacidade máxima atingida."
+		elif scrap < expansion:
+			expansion_reason = "Faltam %d sucata no depósito." % (expansion - scrap)
+	_action_feedback(expand_button, expand_button.text, expansion_reason)
 
 func show_tab(tab: String) -> void:
 	if tab == "allies" and not _has_ally_api():
@@ -823,7 +856,6 @@ func _build_skills() -> void:
 		var manual: String = definition.get("manual", "")
 		var callback := _invoke.bind("buy_skill", [id]) if manual.is_empty() else _invoke.bind("study_manual", [manual])
 		skill_buttons[id] = _button(card, Vector2(434, 3), Vector2(119, 24), "", callback)
-		skill_buttons[id].tooltip_text = String(id) + "\n" + String(definition.description)
 	show_skill_tree(active_skill_tree)
 
 func show_skill_tree(tree: String) -> void:
@@ -859,7 +891,22 @@ func _refresh_skills() -> void:
 			skill_buttons[id].text = "Adquirida ✓" if learned else "Aprender • %d XP" % definition.cost
 		skill_requirements[id].text = "Requer: " + " + ".join(requirements) if not requirements.is_empty() else "Sem pré-requisito • habilidade do sobrevivente"
 		skill_requirements[id].add_theme_color_override("font_color", MUTED if learned else GOLD if not ready else INK)
-		skill_buttons[id].disabled = learned or not ready or s.permadead
+		var description := String(definition.title) + "\n" + String(definition.description) + "\n" + String(skill_buttons[id].text)
+		if learned:
+			skill_buttons[id].disabled = true
+			skill_buttons[id].tooltip_text = description
+		else:
+			var reason := ""
+			if s.permadead:
+				reason = "Personagem morto."
+			elif not ready:
+				var missing: Array[String] = []
+				if not requirements.is_empty():
+					missing.append(skill_requirements[id].text)
+				if manual.is_empty() and s.xp < int(definition.cost):
+					missing.append("Faltam %d XP." % (int(definition.cost) - s.xp))
+				reason = "\n".join(missing)
+			_action_feedback(skill_buttons[id], description, reason)
 
 func _line_input(parent: Node, at: Vector2, dimensions: Vector2, hint: String) -> LineEdit:
 	var field := LineEdit.new()
@@ -975,7 +1022,6 @@ func _build_stock() -> void:
 				_refresh_stock())
 		quantity_inputs[kind] = spin
 		withdraw_buttons[kind] = _button(row, Vector2(225, 0), Vector2(47, 25), "Ret. 1", _invoke.bind("withdraw", [kind]))
-		withdraw_buttons[kind].tooltip_text = "Retirar 1 " + String(ITEM_NAMES[kind]) + " do depósito"
 	var review_list := _scroll(page, Vector2(306, 25), Vector2(274, 119))
 	review_label = _label(review_list, Vector2.ZERO, Vector2(250, 100), "", 11)
 	review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -998,12 +1044,23 @@ func _refresh_stock() -> void:
 	if world == null or not _built:
 		return
 	var s = world.session
+	var access_reason := ""
+	if s.permadead:
+		access_reason = "Personagem morto."
+	elif not s.shelter_built or not s.in_shelter:
+		access_reason = "Construa e entre no abrigo."
 	_sync_quantities = true
 	for kind in quantity_inputs:
 		quantity_inputs[kind].max_value = int(s.inventory.get(kind, 0))
 		stock_counts[kind].text = "%s  %d → %d" % [ITEM_NAMES[kind], s.inventory.get(kind, 0), s.stash.get(kind, 0)]
 		stock_counts[kind].tooltip_text = stock_counts[kind].text
-		withdraw_buttons[kind].disabled = not s.shelter_built or not s.in_shelter or s.permadead or s.bag_count() >= s.capacity or int(s.stash.get(kind, 0)) == 0
+		var reason := access_reason
+		if reason.is_empty():
+			if s.bag_count() >= s.capacity:
+				reason = "Mochila cheia."
+			elif int(s.stash.get(kind, 0)) == 0:
+				reason = "Nenhuma unidade no depósito."
+		_action_feedback(withdraw_buttons[kind], "Retirar 1 " + String(ITEM_NAMES[kind]) + " do depósito", reason)
 	_sync_quantities = false
 	deposit_preview = s.preview_deposit(selected_quantities())
 	stock_title.text = "DEPÓSITO %d/%d slots  /  mochila → guardado  /  escolha quantidades" % [s.stash_count(), s.stash_capacity()]
@@ -1025,7 +1082,10 @@ func _refresh_stock() -> void:
 	review_label.text = "\n".join(lines)
 	# A clipped/autowrapped Label inside VBox can otherwise collapse to zero height.
 	review_label.custom_minimum_size.y = maxf(100.0, lines.size() * 16.0)
-	confirm_button.disabled = total == 0 or not s.shelter_built or not s.in_shelter or s.permadead
+	var deposit_reason := access_reason
+	if deposit_reason.is_empty() and total == 0:
+		deposit_reason = "Nenhum item cabe nesta seleção." if not selected_quantities().is_empty() else "Selecione pelo menos um item."
+	_action_feedback(confirm_button, "Confirmar depósito • %d unidades aceitas" % total, deposit_reason)
 
 func _ensure_maps() -> void:
 	if minimap != null or not ResourceLoader.exists("res://codigo/mundo/campaign_map_view.gd"):
@@ -1187,9 +1247,14 @@ func refresh() -> void:
 	_refresh_critical_state()
 	for kind in inventory_counts:
 		inventory_counts[kind].text = "%s  ×%d" % [ITEM_NAMES[kind], s.inventory.get(kind, 0)]
-		transfer_buttons[kind].disabled = int(s.inventory.get(kind, 0)) == 0 or s.permadead
+		var reason := ""
+		if s.permadead:
+			reason = "Personagem morto."
+		elif int(s.inventory.get(kind, 0)) == 0:
+			reason = "Nenhuma unidade na mochila."
+		_action_feedback(transfer_buttons[kind], "Passar 1 %s a um aliado próximo" % ITEM_NAMES[kind], reason)
 		if consume_buttons.has(kind):
-			consume_buttons[kind].disabled = int(s.inventory.get(kind, 0)) == 0 or s.permadead
+			_action_feedback(consume_buttons[kind], "Usar: " + String(ITEM_NAMES[kind]), reason)
 	footer.text = "Mundo ativo • vulnerável. Comer/beber: caminhar sim; correr/lutar não."
 	footer.tooltip_text = ""
 	modal_title.text = "HABILIDADES  /  Campanha pausada" if active_tab == "skills" else "SOBREVIVENTE  /  O mundo continua ativo"

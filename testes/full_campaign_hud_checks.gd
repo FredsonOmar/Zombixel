@@ -142,6 +142,7 @@ func run() -> void:
 	hud.close_panels()
 	hud.show_tab("stock")
 	check(hud.quantity_inputs.food.value <= world.session.inventory.food and hud.confirm_button.disabled, "full storage remains reviewable without enabling empty confirmation")
+	check(hud.confirm_button.tooltip_text.contains("Indisponível") and hud.confirm_button.tooltip_text.contains("cabe"), "deposit confirmation explains when no selected item fits")
 	_test_workshop(hud, world)
 	_test_network(hud, world)
 	_test_skills(hud, world)
@@ -162,6 +163,7 @@ func _test_workshop(hud, world) -> void:
 	hud.show_tab("workshop")
 	check(hud.repair_buttons.melee.text.contains(str(world.session.repair_cost("melee"))), "repair quotes the actual proportional selected-weapon cost")
 	check(hud.repair_buttons.firearm.disabled, "intact weapon repair is disabled")
+	check(hud.repair_buttons.melee.tooltip_text.contains(str(world.session.repair_cost("melee"))) and hud.repair_buttons.firearm.tooltip_text.contains("100%"), "workshop tooltips show current repair cost and intact weapon reason")
 	hud.repair_buttons.melee.pressed.emit()
 	check(world.calls.back() == ["repair", "melee"] and world.session.weapon_durability("melee") == 100, "weapon-specific repair uses production root callback")
 	hud.upgrade_buttons.firearm.pressed.emit()
@@ -169,12 +171,14 @@ func _test_workshop(hud, world) -> void:
 	world.session.damage_weapon("melee", 100)
 	hud.refresh()
 	check(hud.repair_buttons.melee.disabled and hud.upgrade_buttons.melee.disabled, "destroyed weapon cannot be repaired or modified in workshop")
+	check(hud.repair_buttons.melee.tooltip_text.contains("Destruída") and hud.upgrade_buttons.firearm.tooltip_text.contains("aplicado"), "workshop feedback reflects destroyed and upgraded weapon states")
 	var old_capacity: int = world.session.stash_capacity()
 	hud.expand_button.pressed.emit()
 	check(world.session.stash_capacity() > old_capacity and world.calls.back() == ["expand"], "storage expansion spends scrap through real callback and updates capacity")
 	world.session.in_shelter = false
 	hud.refresh()
 	check(hud.expand_button.disabled and hud.repair_buttons.firearm.disabled and hud.upgrade_buttons.firearm.disabled, "workshop facilities are disabled outside the constructed shelter")
+	check(hud.expand_button.tooltip_text.contains("abrigo"), "workshop expansion explains the shelter restriction")
 
 func _test_network(hud, world) -> void:
 	check(hud.get("address_input") != null, "private team UI provides real IP port and access code inputs")
@@ -219,11 +223,13 @@ func _test_skills(hud, world) -> void:
 	world.session.xp = 100
 	hud.show_tab("skills")
 	check(hud.skill_buttons.combat_wear.disabled and hud.skill_requirements.combat_wear.text.contains("Contra-ataque") and hud.skill_requirements.combat_wear.text.contains("Empurrão"), "multi-parent skill visibly requires both prerequisites")
+	check(hud.skill_buttons.combat_wear.tooltip_text.contains("Contra-ataque") and hud.skill_buttons.combat_wear.tooltip_text.contains("Empurrão") and hud.skill_buttons.combat_wear.tooltip_text.contains("Indisponível"), "skill tooltip explains both unmet prerequisites in player-facing language")
 	hud.skill_buttons.combat_counter.pressed.emit()
 	hud.skill_buttons.combat_push.pressed.emit()
 	check(not hud.skill_buttons.combat_wear.disabled and world.session.has_skill("combat_counter") and world.session.has_skill("combat_push"), "buying prerequisite skills unlocks their dependent control")
 	hud.skill_buttons.combat_wear.pressed.emit()
 	check(world.session.has_skill("combat_wear") and hud.skill_buttons.combat_wear.disabled, "skill purchase spends XP and marks acquired node")
+	check(hud.skill_buttons.combat_wear.tooltip_text.contains("Adquirida") and not hud.skill_buttons.combat_wear.tooltip_text.contains("Indisponível"), "acquired skill replaces unavailable feedback with completion")
 	hud.show_skill_tree("survival")
 	check(hud.active_skill_tree == "survival" and hud.skill_lists.survival.get_parent().visible and not hud.skill_lists.combat.get_parent().visible, "four tree tabs show their complete scroll list independently")
 	world.session.inventory.manual_survival = 1
@@ -265,6 +271,7 @@ func _test_withdraw(hud, world) -> void:
 	world.session.in_shelter = false
 	hud.refresh()
 	check(hud.withdraw_buttons.water.disabled, "withdrawal is disabled outside the shelter")
+	check(hud.withdraw_buttons.water.tooltip_text.contains("Indisponível") and hud.withdraw_buttons.water.tooltip_text.contains("abrigo"), "withdrawal tooltip explains shelter access restriction")
 
 func _test_map(hud, world) -> void:
 	check(hud.minimap != null and hud.map_panel != null and hud.minimap != hud.map_panel, "HUD dynamically creates distinct production map and minimap views")
@@ -376,14 +383,17 @@ func _test_focus_recovery(hud, world) -> void:
 	await process_frame
 	hud.refresh()
 	check(root.gui_get_focus_owner() == hud.consume_buttons.food, "ordinary refresh preserves a valid focused action")
+	check(hud.consume_buttons.food.tooltip_text.contains("Comida") and not hud.consume_buttons.food.tooltip_text.contains("Indisponível"), "inventory tooltip identifies the available resource")
 	var food: int = world.session.inventory.food
 	world.session.inventory.food = 0
 	hud.refresh()
 	check(hud.consume_buttons.food.disabled and root.gui_get_focus_owner() == hud.nav_buttons.inventory, "resource depletion returns focus to the current tab instead of a disabled action")
+	check(hud.consume_buttons.food.tooltip_text.contains("Indisponível") and hud.transfer_buttons.food.tooltip_text.contains("mochila"), "empty resource explains why use and transfer are disabled")
 	await tap_controller(JOY_BUTTON_A)
 	check(world.calls == calls_before and hud.active_tab == "inventory", "confirm after focus recovery cannot execute another resource action")
 	world.session.inventory.food = food
 	hud.refresh()
+	check(not hud.consume_buttons.food.disabled and not hud.consume_buttons.food.tooltip_text.contains("Indisponível"), "restoring resource clears stale disabled feedback")
 	hud.show_tab("settings")
 	await process_frame
 	check(root.gui_get_focus_owner() == hud.minimap_orientation, "minimap settings opens with focus on its actual option, not the close button")
