@@ -1652,6 +1652,114 @@ func barricade_maintenance_status(identity: String, id: String) -> Dictionary:
 			result.can_repair = true
 	return result
 
+## Stage cooperative repairs: use complete carried recipes first, then
+## propose explicit depot withdrawals followed by individual repair actions.
+## A recipe is never split between actors; the preview reserves nothing.
+func barricade_team_maintenance_status(identities: Array, id: String) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_team", "members": {}, "steps": [], "batch_cost": {}, "required_batches": 0, "carried_batches": 0, "planned_batches": 0, "remaining_batches": 0, "depot_load": {}, "projected_integrity": 0.0, "can_restore": false}
+	if identities.is_empty() or identities.size() > MAX_PLAYERS:
+		return result
+	var seen: Dictionary = {}
+	for identity: Variant in identities:
+		if not identity is String or identity.is_empty() or seen.has(identity) or not players.has(identity):
+			return result
+		seen[identity] = true
+	if layout == null or _building(id).is_empty():
+		result.reason = "invalid_building"
+		return result
+	var entry: Dictionary = barricades.get(id, {})
+	if entry.is_empty() or not entry.get("reinforced", false):
+		result.reason = "reinforcement_required"
+		return result
+	if not _number(entry.health, ENTRY_MIN_INTEGRITY, BARRICADE_MAX_INTEGRITY):
+		result.reason = "invalid_integrity"
+		return result
+	result.valid = true
+	var health: float = float(entry.health)
+	var batches: int = ceili((BARRICADE_MAX_INTEGRITY - health) / BARRICADE_REPAIR_POINTS)
+	result.required_batches = batches
+	result.remaining_batches = batches
+	result.projected_integrity = health
+	if batches == 0:
+		result.reason = "full_integrity"
+		result.can_restore = true
+		return result
+	var recipe: Variant = construction_rules.get("repair")
+	if not _cost_valid(recipe, false):
+		result.reason = "recipe_pending"
+		return result
+	var batch_size := 0
+	for kind: String in recipe:
+		result.batch_cost[kind] = int(recipe[kind])
+		batch_size += int(recipe[kind])
+	var ids: Array = identities.duplicate()
+	ids.sort()
+	var working: Dictionary = {}
+	var local_depot: bool = not shelter.is_empty() and shelter.get("building", "") == id
+	for identity: String in ids:
+		var record: Dictionary = players[identity]
+		var reason := "ready"
+		if not _actor_ready(identity):
+			reason = "invalid_actor"
+		elif not _valid_entry(identity, id, entry.position):
+			reason = "too_far"
+		var access: bool = reason == "ready" and local_depot and record.session.in_shelter and _shelter_contains(record.position)
+		result.members[identity] = {"reason": reason, "depot_access": access, "batches": 0}
+		if reason == "ready":
+			working[identity] = {"inventory": record.session.inventory.duplicate(true), "free": maxi(0, record.session.capacity - record.session.bag_count())}
+	if working.is_empty():
+		result.reason = "no_ready_members"
+		return result
+	if not entry_under_attack.is_valid():
+		result.reason = "attack_unknown"
+		return result
+	var attacked: Variant = entry_under_attack.call(id)
+	if not attacked is bool or attacked:
+		result.reason = "under_attack" if attacked is bool else "attack_unknown"
+		return result
+	var stock: Dictionary = shelter.stash.duplicate(true) if local_depot else {}
+	# A second phase may load materials only at the same active base and only
+	# after the earlier carried batches have freed backpack slots.
+	for allow_depot: bool in [false, true]:
+		for identity: String in ids:
+			if not working.has(identity):
+				continue
+			if allow_depot and not result.members[identity].depot_access:
+				continue
+			var state: Dictionary = working[identity]
+			while result.planned_batches < batches:
+				var load_items: Dictionary = {}
+				var load_count := 0
+				var possible := true
+				for kind: String in recipe:
+					var missing: int = maxi(0, int(recipe[kind]) - int(state.inventory[kind]))
+					if missing > 0:
+						if not allow_depot or missing > int(stock.get(kind, 0)):
+							possible = false
+							break
+						load_items[kind] = missing
+						load_count += missing
+				if not possible or load_count > int(state.free):
+					break
+				for kind: String in load_items:
+					stock[kind] -= load_items[kind]
+					state.inventory[kind] += load_items[kind]
+					result.depot_load[kind] = int(result.depot_load.get(kind, 0)) + int(load_items[kind])
+				for kind: String in recipe:
+					state.inventory[kind] -= int(recipe[kind])
+				state.free += batch_size - load_count
+				var gain: float = minf(BARRICADE_REPAIR_POINTS, BARRICADE_MAX_INTEGRITY - result.projected_integrity)
+				result.projected_integrity += gain
+				result.steps.append({"identity": identity, "withdraw": load_items, "gain": gain})
+				result.members[identity].batches += 1
+				result.planned_batches += 1
+				if not allow_depot:
+					result.carried_batches += 1
+	result.remaining_batches = batches - int(result.planned_batches)
+	result.can_restore = result.remaining_batches == 0
+	result.reason = "ready" if result.can_restore else "partial" if result.planned_batches > 0 else "materials_required"
+	return result
+
 func repair_barricade(identity: String, id: String) -> bool:
 	var status: Dictionary = barricade_maintenance_status(identity, id)
 	if not status.can_repair:

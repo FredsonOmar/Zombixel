@@ -51,6 +51,7 @@ func _run() -> void:
 			_test_site_comparison(c)
 			_test_space_planning(c)
 			_test_bed_move(c)
+			_test_team_maintenance(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1371,6 +1372,84 @@ func _test_bed_move(c) -> void:
 	check(b.status == "waiting" and not c.respawn("b"), "renovated return point remains subject to invasion guard")
 	threats.inside = false
 	check(c.respawn("b") and b.position == target, "future respawn resolves relocated bed instead of original position")
+
+func _test_team_maintenance(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	for record: Dictionary in [a, b, scout]:
+		_empty(record.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	var near_entry: Vector3 = building.entrance - Vector3(0, 0, 1.0)
+	var threats := {"attack": false}
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return threats.attack
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	check(c.barricade_team_maintenance_status(["a", "b"], id).reason == "reinforcement_required", "team repair needs existing reinforcement")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.set_position("a", near_entry)
+	c.set_barricade("a", id, building.entrance)
+	c.enter_shelter("a")
+	c.set_position("b", near_entry)
+	c.enter_shelter("b")
+	check(c.barricade_team_maintenance_status(["a"], id).reason == "full_integrity", "team repair does not spend materials on intact defense")
+	c.damage_barricade(id, 85.0)
+	check(c.barricade_team_maintenance_status(["a"], id).reason == "recipe_pending", "cooperative maintenance respects pending recipe")
+	c.construction_rules.repair = {"scrap": 2, "paper": 1}
+	a.session.inventory.scrap = 4
+	a.session.inventory.paper = 1
+	a.session.inventory.ammo = 7
+	b.session.inventory.scrap = 1
+	b.session.inventory.paper = 1
+	scout.session.inventory.scrap = 6
+	scout.session.inventory.paper = 3
+	c.shelter.stash.scrap = 1
+	c.shelter.stash.paper = 1
+	var before: Dictionary = c.to_dict()
+	var report: Dictionary = c.barricade_team_maintenance_status(["b", "a", "scout"], id)
+	check(report.valid and report.required_batches == 3 and report.carried_batches == 1 and report.planned_batches == 3 and report.can_restore, "cooperative plan combines carried and depot-assisted repair batches")
+	check(report.steps == [{"identity": "a", "withdraw": {}, "gain": 35.0}, {"identity": "a", "withdraw": {"paper": 1}, "gain": 35.0}, {"identity": "b", "withdraw": {"scrap": 1}, "gain": 15.0}], "staged plan frees backpack space before withdrawing complete recipes")
+	check(report.depot_load == {"scrap": 1, "paper": 1} and report.projected_integrity == 100.0 and report.members.scout.reason == "too_far", "shared materials counted once and remote inventory excluded")
+	check(c.to_dict() == before and c.barricade_team_maintenance_status(["scout", "a", "b"], id) == report, "maintenance forecast is read-only and deterministic")
+	check(not c.barricade_team_maintenance_status(["a", "a"], id).valid and not c.barricade_team_maintenance_status(["a", "missing"], id).valid and not c.barricade_team_maintenance_status([], id).valid, "invalid cooperative maintenance teams rejected")
+	threats.attack = true
+	check(c.barricade_team_maintenance_status(["a", "b"], id).reason == "under_attack" and not c.repair_barricade("a", id), "live assault invalidates cooperative repair forecast")
+	threats.attack = false
+	c.entry_under_attack = func(_id: String) -> Variant: return null
+	check(c.barricade_team_maintenance_status(["a", "b"], id).reason == "attack_unknown", "unknown entry threat blocks cooperative repair")
+	c.entry_under_attack = func(_id: String) -> bool: return threats.attack
+	c.set_connected("b", false)
+	var partial: Dictionary = c.barricade_team_maintenance_status(["a", "b"], id)
+	check(partial.remaining_batches == 1 and partial.projected_integrity == 85.0 and partial.members.b.reason == "invalid_actor", "disconnected teammate contributes no repair capacity")
+	c.set_connected("b", true)
+	c.enter_shelter("b")
+	c.leave_shelter("a")
+	partial = c.barricade_team_maintenance_status(["a", "b"], id)
+	check(partial.carried_batches == 1 and partial.remaining_batches == 1 and not partial.members.a.depot_access, "closing depot access removes assisted loads but not carried repairs")
+	c.enter_shelter("a")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK, "cooperative maintenance scenario survives checkpoint")
+	restored.entry_under_attack = func(_id: String) -> bool: return false
+	check(restored.barricade_team_maintenance_status(["a", "b", "scout"], id) == report, "restored maintenance plan uses live observation and saved resources")
+	var executed := true
+	for step: Dictionary in report.steps:
+		if not step.withdraw.is_empty():
+			var load: Dictionary = c.withdraw_shelter_supplies(step.identity, step.withdraw)
+			executed = executed and load.taken == step.withdraw
+		executed = executed and c.repair_barricade(step.identity, id)
+	check(executed and c.barricades[id].health == report.projected_integrity, "individual authoritative actions achieve cooperative integrity estimate")
+	check(a.session.inventory.ammo == 7 and a.session.inventory.scrap == 0 and b.session.inventory.scrap == 0 and c.shelter.stash.scrap == 0 and c.shelter.stash.paper == 0 and scout.session.inventory.scrap == 6, "repair sequence conserves unrelated inventories and consumes exact assigned materials")
+	check(not c.repair_barricade("a", id) and c.barricade_team_maintenance_status(["a", "b"], id).steps.is_empty(), "completed repair cannot consume another batch")
+	c.damage_barricade(id, 100.0)
+	check(c.barricade_team_maintenance_status(["a", "b"], id).reason == "reinforcement_required", "destroyed defense requires reconstruction instead of stale repair plan")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
