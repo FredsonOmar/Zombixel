@@ -95,6 +95,7 @@ func run() -> void:
 	await critical_direct_dispatch_checks()
 	await critical_ack_pause_checks()
 	await critical_ack_prepare_checks()
+	await critical_ack_learning_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1776,6 +1777,12 @@ func critical_ack_pause_checks() -> void:
 	host.queue_free()
 	await process_frame
 
+func seed_critical_ack_fixture(host, id: int, at: int, elapsed: int) -> void:
+	# Stable history fixture for boundary tests; older versions use last ACK.
+	host._quality[id] = {"snapshot_ack_at": at, "snapshot_ack_ms": elapsed, "tier": 0}
+	if host.has_method("get_critical_ack_prediction"):
+		host._critical_ack_history[id] = {"mean": float(elapsed), "error": 0.0, "samples": 3, "at": at}
+
 func critical_ack_prepare_checks() -> void:
 	var host = load("res://codigo/sistema/campaign_network.gd").new()
 	root.add_child(host)
@@ -1799,7 +1806,7 @@ func critical_ack_prepare_checks() -> void:
 		host._snapshot_inflight[id] = id + 100
 		host._queue_snapshot(id, after.duplicate(true))
 	var now := Time.get_ticks_msec() + 10000
-	host._quality[21] = {"snapshot_ack_at": now - 200, "snapshot_ack_ms": 100, "tier": 0}
+	seed_critical_ack_fixture(host, 21, now - 200, 100)
 	host._snapshot_sent_at[21] = now - 69
 	check(not host._critical_ack_prepare_candidate(21, now), "too early for preparation")
 	host._snapshot_sent_at[21] = now - 70
@@ -1807,18 +1814,18 @@ func critical_ack_prepare_checks() -> void:
 	host._snapshot_sent_at[21] = now - 116
 	check(not host._critical_ack_prepare_candidate(21, now), "overdue ACK remains parked")
 	host._snapshot_sent_at[21] = now - 90
-	host._quality[21].snapshot_ack_at = now - 10000
+	seed_critical_ack_fixture(host, 21, now - 10000, 100)
 	check(not host._critical_ack_prepare_candidate(21, now), "stale estimate cannot admit preparation")
-	host._quality[21].snapshot_ack_at = now + 1
+	seed_critical_ack_fixture(host, 21, now + 1, 100)
 	check(not host._critical_ack_prepare_candidate(21, now), "future estimate cannot admit preparation")
-	host._quality[21].snapshot_ack_at = now - 200
+	seed_critical_ack_fixture(host, 21, now - 200, 100)
 	host._quality[21].tier = 2
 	check(not host._critical_ack_prepare_candidate(21, now), "poor link does not speculate")
 	host._quality[21].tier = 0
 	host._host_frame_ms = 35.0
 	check(not host._critical_ack_prepare_candidate(21, now), "slow host does not speculate")
 	host._host_frame_ms = 16.0
-	host._quality[21].snapshot_ack_ms = 301
+	seed_critical_ack_fixture(host, 21, now - 200, 301)
 	check(not host._critical_ack_prepare_candidate(21, now), "long predicted ACK does not speculate")
 	var tiny := {"position": Vector3.ZERO, "infected": [{"id": "ready", "position": Vector3.ZERO, "health": 10.0}]}
 	host.peers[23] = "23"
@@ -1828,14 +1835,14 @@ func critical_ack_prepare_checks() -> void:
 	host._queue_snapshot(23, damaged)
 	for id in [21, 22]:
 		now = Time.get_ticks_msec()
-		host._quality[id] = {"snapshot_ack_at": now - 100, "snapshot_ack_ms": 100, "tier": 0}
+		seed_critical_ack_fixture(host, id, now - 100, 100)
 		host._snapshot_sent_at[id] = now - 90
 	host._critical_frame = -1
 	host._drain_critical_scans()
 	check(host.get_peer_snapshot_schedule(23).critical and host.get_critical_scan_budget().ack_prepare_slices == 0, "ready work takes precedence over speculative work")
 	for id in [21, 22]:
 		now = Time.get_ticks_msec()
-		host._quality[id].snapshot_ack_at = now - 100
+		seed_critical_ack_fixture(host, id, now - 100, 100)
 		host._snapshot_sent_at[id] = now - 90
 	host._critical_frame = -1
 	host._drain_critical_scans()
@@ -1848,7 +1855,7 @@ func critical_ack_prepare_checks() -> void:
 	check(host.get_critical_scan_budget().ack_prepare_slices == 1, "repeated scheduler call cannot prepare another slice in same frame")
 	await process_frame
 	now = Time.get_ticks_msec()
-	host._quality[other].snapshot_ack_at = now - 100
+	seed_critical_ack_fixture(host, other, now - 100, 100)
 	host._snapshot_sent_at[other] = now - 90
 	host._drain_critical_scans()
 	check(host.get_critical_scan_budget().ack_prepare_slices == 2 and host._critical_ack_prepared.size() == 2, "next frame can prepare different recipient")
@@ -1869,6 +1876,73 @@ func critical_ack_prepare_checks() -> void:
 	print("CRITICAL_ACK_PREPARE ", JSON.stringify({"prepared_slices": stats.ack_prepare_slices, "prepared_rows": stats.ack_prepare_rows, "partial_index_rows": cursor, "total_prepared": host.get_critical_scan_budget().ack_prepare_slices}))
 	host._teardown()
 	check(host.get_critical_scan_budget().ack_prepare_slices == 0 and host._critical_ack_prepared.is_empty(), "teardown clears speculative state")
+	host.queue_free()
+	await process_frame
+
+func critical_ack_learning_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("get_critical_ack_prediction"):
+		check(false, "adaptive ACK history exists")
+		host.queue_free()
+		await process_frame
+		return
+	var now := Time.get_ticks_msec() + 10000
+	host._host_frame_ms = 16.0
+	host._refresh_critical_budget()
+	for id in [21, 22]:
+		host.peers[id] = str(id)
+		host._snapshot_sent_state[id] = {"position": Vector3.ZERO}
+		host._snapshot_inflight[id] = id
+		host._snapshot_sent_at[id] = now - 100
+		host._quality[id] = {"tier": 0}
+	host._record_critical_ack_history(21, 100, now - 300)
+	host._record_critical_ack_history(21, 100, now - 200)
+	check(not host._critical_ack_prepare_candidate(21, now), "two ACKs insufficient for prediction")
+	host._record_critical_ack_history(21, 100, now - 100)
+	var stable: Dictionary = host.get_critical_ack_prediction(21)
+	check(stable.samples == 3 and stable.mean == 100.0 and stable.error == 0.0, "stable ACK history learns exact mean")
+	host._snapshot_sent_at[21] = now - 70
+	check(host._critical_ack_prepare_candidate(21, now), "stable history admits full lead window")
+	host._record_critical_ack_history(21, 140, now - 50)
+	var varied: Dictionary = host.get_critical_ack_prediction(21)
+	check(is_equal_approx(varied.mean, 110.0) and is_equal_approx(varied.error, 10.0), "history learns weighted mean and absolute error")
+	host._snapshot_sent_at[21] = now - 80
+	check(not host._critical_ack_prepare_candidate(21, now), "moderate variation narrows lead window")
+	host._snapshot_sent_at[21] = now - 90
+	check(host._critical_ack_prepare_candidate(21, now), "narrowed lead window remains available")
+	host._snapshot_sent_at[21] = now - 121
+	check(not host._critical_ack_prepare_candidate(21, now), "variation also narrows overdue grace")
+	for value in [20, 280, 20, 280, 20, 280]:
+		host._record_critical_ack_history(22, value, now - 30)
+	var unstable: Dictionary = host.get_critical_ack_prediction(22)
+	host._snapshot_sent_at[22] = now - roundi(unstable.mean)
+	check(unstable.error > 30.0 and not host._critical_ack_prepare_candidate(22, now), "unstable history suppresses speculation even at predicted ACK")
+	for i in range(24):
+		host._record_critical_ack_history(22, 120, now - 20)
+	var recovered: Dictionary = host.get_critical_ack_prediction(22)
+	host._snapshot_sent_at[22] = now - roundi(recovered.mean)
+	check(recovered.error < 30.0 and host._critical_ack_prepare_candidate(22, now), "stable samples restore prediction after instability")
+	check(host.get_critical_ack_prediction(21) == varied, "learning is isolated per recipient")
+	varied.mean = -1.0
+	check(host.get_critical_ack_prediction(21).mean == 110.0, "prediction telemetry is detached")
+	host._record_critical_ack_history(21, 100, now + 10000)
+	check(host.get_critical_ack_prediction(21).samples == 1, "stale history resets learning")
+	host._record_critical_ack_history(21, 1500, now + 10001)
+	check(host.get_critical_ack_prediction(21).is_empty(), "stalled ACK discards stale prediction")
+	# Actual ACK handler accepts only the matching sequence.
+	host._snapshot_sent_at[21] = Time.get_ticks_msec() - 100
+	host._ack_snapshot(21, -1)
+	check(host.get_critical_ack_prediction(21).is_empty(), "wrong ACK cannot train predictor")
+	host._ack_snapshot(21, 21)
+	check(host.get_critical_ack_prediction(21).samples == 1, "exact ACK trains predictor")
+	host._ack_snapshot(21, 21)
+	check(host.get_critical_ack_prediction(21).samples == 1, "duplicate ACK cannot train twice")
+	host._disconnected(22)
+	check(host.get_critical_ack_prediction(22).is_empty(), "disconnect releases history")
+	print("CRITICAL_ACK_LEARNING ", JSON.stringify({"stable_error": stable.error, "moderate_error": 10.0, "unstable_error": unstable.error, "recovered_error": recovered.error}))
+	host._teardown()
+	check(host.get_critical_ack_prediction(21).is_empty(), "teardown releases predictor")
 	host.queue_free()
 	await process_frame
 

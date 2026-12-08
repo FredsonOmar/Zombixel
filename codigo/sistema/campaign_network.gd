@@ -94,6 +94,9 @@ const SNAPSHOT_CRITICAL_URGENT_WINDOW_MS := 100
 const SNAPSHOT_CRITICAL_ACK_PREPARE_LEAD_MS := 30
 const SNAPSHOT_CRITICAL_ACK_PREPARE_GRACE_MS := 15
 const SNAPSHOT_CRITICAL_ACK_PREPARE_MAX_MS := 300
+const SNAPSHOT_CRITICAL_ACK_HISTORY_MIN := 3
+const SNAPSHOT_CRITICAL_ACK_ERROR_MAX_MS := 30.0
+const SNAPSHOT_CRITICAL_ACK_HISTORY_WEIGHT := 0.25
 const SNAPSHOT_CRITICAL_NEAR_SQUARED := 100.0
 const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
 const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
@@ -193,6 +196,7 @@ var _critical_estimate_reuses := 0
 var _critical_direct_dispatches := 0
 var _critical_ack_pauses := 0
 var _critical_ack_prepared: Dictionary = {}
+var _critical_ack_history: Dictionary = {}
 var _critical_ack_prepare_frame := -1
 var _critical_ack_prepare_slices := 0
 var _critical_ack_prepare_rows := 0
@@ -542,6 +546,7 @@ func _disconnected(id: int) -> void:
 	_snapshot_critical_jobs.erase(id)
 	_snapshot_critical_strategy.erase(id)
 	_critical_ack_prepared.erase(id)
+	_critical_ack_history.erase(id)
 	_snapshot_build_cost.erase(id)
 	_snapshot_sent_at.erase(id)
 	_snapshot_baseline.erase(id)
@@ -781,6 +786,26 @@ func _critical_turn_limit(mode: String) -> int:
 		return 1
 	return SNAPSHOT_CRITICAL_URGENT_SLICES if mode == "urgent" else SNAPSHOT_CRITICAL_TURN_SLICES
 
+# Learn only from exact ACKs observed by the host. The deviation is an
+# EWMA of absolute prediction error, not a transport RTT measurement.
+func _record_critical_ack_history(id: int, elapsed: int, now: int) -> void:
+	if elapsed < 0 or elapsed >= SNAPSHOT_STALL_MS:
+		_critical_ack_history.erase(id)
+		return
+	var history: Dictionary = _critical_ack_history.get(id, {})
+	var last := int(history.get("at", -1))
+	if history.is_empty() or now < last or now - last > HOST_WIRE_ACK_FRESH_MS:
+		_critical_ack_history[id] = {"mean": float(elapsed), "error": 0.0, "samples": 1, "at": now}
+		return
+	var mean: float = history.mean
+	history.error = lerpf(float(history.error), absf(float(elapsed) - mean), SNAPSHOT_CRITICAL_ACK_HISTORY_WEIGHT)
+	history.mean = lerpf(mean, float(elapsed), SNAPSHOT_CRITICAL_ACK_HISTORY_WEIGHT)
+	history.samples = mini(32, int(history.samples) + 1)
+	history.at = now
+
+func get_critical_ack_prediction(id: int) -> Dictionary:
+	return _critical_ack_history.get(id, {}).duplicate()
+
 # A recent measured ACK is only an estimate, never permission to send.
 # Speculate once per in-flight sequence, and only on healthy idle scan
 # capacity in a narrow window around the last measured completion time.
@@ -792,12 +817,18 @@ func _critical_ack_prepare_candidate(id: int, now: int) -> bool:
 	if _critical_ack_prepared.get(id) == _snapshot_inflight[id]:
 		return false
 	var quality: Dictionary = _quality.get(id, {})
-	var measured_at := int(quality.get("snapshot_ack_at", -1))
-	var expected := int(quality.get("snapshot_ack_ms", 0))
-	if measured_at < 0 or now < measured_at or now - measured_at > HOST_WIRE_ACK_FRESH_MS or expected <= 0 or expected > SNAPSHOT_CRITICAL_ACK_PREPARE_MAX_MS or int(quality.get("tier", 0)) >= 2:
+	var history: Dictionary = _critical_ack_history.get(id, {})
+	var measured_at := int(history.get("at", -1))
+	var expected := roundi(float(history.get("mean", 0.0)))
+	var error := float(history.get("error", INF))
+	if int(history.get("samples", 0)) < SNAPSHOT_CRITICAL_ACK_HISTORY_MIN or error > SNAPSHOT_CRITICAL_ACK_ERROR_MAX_MS or measured_at < 0 or now < measured_at or now - measured_at > HOST_WIRE_ACK_FRESH_MS or expected <= 0 or expected > SNAPSHOT_CRITICAL_ACK_PREPARE_MAX_MS or int(quality.get("tier", 0)) >= 2:
 		return false
+	# Stable histories keep the full window. As uncertainty increases,
+	# narrow the speculative opportunity instead of spending more CPU.
+	var lead := maxi(5, SNAPSHOT_CRITICAL_ACK_PREPARE_LEAD_MS - roundi(error))
+	var grace := maxi(0, SNAPSHOT_CRITICAL_ACK_PREPARE_GRACE_MS - roundi(error * 0.5))
 	var age := now - int(_snapshot_sent_at[id])
-	return age >= maxi(0, expected - SNAPSHOT_CRITICAL_ACK_PREPARE_LEAD_MS) and age <= expected + SNAPSHOT_CRITICAL_ACK_PREPARE_GRACE_MS
+	return age >= maxi(0, expected - lead) and age <= expected + grace
 
 func _drain_critical_scans() -> void:
 	_refresh_critical_budget()
@@ -2380,6 +2411,7 @@ func _resync_snapshot(peer_id: int, sequence: int) -> void:
 	_snapshot_critical_indexes.erase(peer_id)
 	_snapshot_critical_strategy.erase(peer_id)
 	_critical_ack_prepared.erase(peer_id)
+	_critical_ack_history.erase(peer_id)
 	_snapshot_baseline_sequence.erase(peer_id)
 	_snapshot_full_at.erase(peer_id)
 	# Repair respects the same frame budget, but not obsolete link pacing.
@@ -2402,7 +2434,9 @@ func _ack_snapshot(peer_id: int, sequence: int) -> void:
 	var now := Time.get_ticks_msec()
 	var quality: Dictionary = _quality.get(peer_id, {})
 	if _snapshot_sent_at.has(peer_id):
-		quality["snapshot_ack_ms"] = now - int(_snapshot_sent_at[peer_id])
+		var elapsed := now - int(_snapshot_sent_at[peer_id])
+		_record_critical_ack_history(peer_id, elapsed, now)
+		quality["snapshot_ack_ms"] = elapsed
 		quality["snapshot_ack_at"] = now
 		_quality[peer_id] = quality
 	_snapshot_sent_at.erase(peer_id)
@@ -3041,6 +3075,7 @@ func _teardown() -> void:
 	_critical_direct_dispatches = 0
 	_critical_ack_pauses = 0
 	_critical_ack_prepared.clear()
+	_critical_ack_history.clear()
 	_critical_ack_prepare_frame = -1
 	_critical_ack_prepare_slices = 0
 	_critical_ack_prepare_rows = 0
