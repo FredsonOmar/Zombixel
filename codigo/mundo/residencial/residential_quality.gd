@@ -181,7 +181,7 @@ func toggle_door_at_cursor(action: String = "toggle") -> void:
 		"ajar": best.call("toggle_ajar")
 		_: best.call("toggle")
 
-func toggle_light_at_cursor() -> void:
+func toggle_light_at_cursor(action: String = "switch") -> void:
 	if interior_view == "Exterior" or not is_instance_valid(room_lighting):
 		return
 	var pointer: Vector2 = get_viewport().get_mouse_position()
@@ -189,6 +189,8 @@ func toggle_light_at_cursor() -> void:
 	var best_distance: float = 20.0
 	for key: String in room_lighting.switches:
 		var fixture: Node3D = room_lighting.switches[key]
+		if action == "breaker":
+			fixture = room_lighting.breaker_handles[key]
 		if not fixture.is_visible_in_tree():
 			continue
 		var distance: float = pointer.distance_to(camera.unproject_position(fixture.global_position))
@@ -196,19 +198,39 @@ func toggle_light_at_cursor() -> void:
 			best_distance = distance
 			best = key
 	if not best.is_empty():
-		room_lighting.toggle_circuit(best)
+		match action:
+			"breaker", "breaker_switch": room_lighting.toggle_breaker(best)
+			"fault": room_lighting.set_fault(best, not room_lighting.faults[best])
+			"unstable": room_lighting.set_unstable(best, not room_lighting.unstable[best])
+			_: room_lighting.toggle_circuit(best)
 		update_power_status()
 
 func update_power_status() -> void:
 	if not is_instance_valid(power_status) or not is_instance_valid(room_lighting):
 		return
 	var count: int = 0
+	var isolated: int = 0
+	var fault_count: int = 0
+	var backup: int = 0
 	for key: String in room_lighting.requested:
 		if room_lighting.is_energized(key):
 			count += 1
-	power_status.text = "Energia: %s | %d/10 circuitos ativos" % ["Ligada" if room_lighting.powered else "Desligada", count]
+		if not room_lighting.breaker_closed[key]:
+			isolated += 1
+		if room_lighting.faults[key]:
+			fault_count += 1
+	for unit: Dictionary in room_lighting.emergency:
+		if unit.light.visible:
+			backup += 1
+	power_status.text = "Energia: %s | %d/10 ativos | %d isolados | %d falhas | %d emergenciais" % ["Ligada" if room_lighting.powered else "Desligada", count, isolated, fault_count, backup]
+
+var power_status_timer: float = 0.0
 
 func _process(_delta: float) -> void:
+	power_status_timer += _delta
+	if power_status_timer >= 0.25:
+		power_status_timer = 0.0
+		update_power_status()
 	if not is_instance_valid(door_status) or not is_instance_valid(selected_door):
 		return
 	if interior_view == "Exterior" or not selected_door.is_visible_in_tree():
@@ -234,6 +256,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F: toggle_door_at_cursor("ajar" if event.shift_pressed else "toggle")
 			KEY_L: toggle_door_at_cursor("lock")
 			KEY_E: toggle_light_at_cursor()
+			KEY_B: toggle_light_at_cursor("breaker_switch" if event.shift_pressed else "breaker")
+			KEY_G: toggle_light_at_cursor("fault")
+			KEY_X: toggle_light_at_cursor("unstable")
 			KEY_P:
 				room_lighting.set_power(not room_lighting.powered)
 				update_power_status()
@@ -294,7 +319,7 @@ func _build_controls() -> void:
 	update_power_status()
 	var power_hint := Label.new()
 	power_hint.position = Vector2(10, 266)
-	power_hint.text = "Luzes: cursor + E acionar interruptor | P desligar/religar energia"
+	power_hint.text = "E: luz | P: energia | B: quadro | Shift+B: disjuntor via interruptor | G: falha | X: oscilacao"
 	power_hint.add_theme_font_size_override("font_size", 11)
 	power_hint.add_theme_color_override("font_color", Color("e5e7de"))
 	power_hint.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))

@@ -329,6 +329,60 @@ func run() -> void:
 	upper_floor.show()
 	check(bedroom_light.is_visible_in_tree(), "returning to upper floor restores requested visibility")
 	lighting.toggle_circuit("bedroom_two")
+	check(lighting.breaker_handles.size() == 10 and lighting.breaker_indicators.size() == 10, "distribution panel contains ten independent breakers")
+	var panel: Node3D = interior.get_node("Garage/DistributionPanel")
+	check(not ray(space, panel.global_position + Vector3.RIGHT * 0.05, panel.global_position - Vector3.RIGHT * 0.20).is_empty(), "distribution panel is mounted to a real wall")
+	var technologies: Dictionary = {}
+	for key: String in lighting.fixtures:
+		for fixture: Dictionary in lighting.fixtures[key]:
+			technologies[fixture.technology] = true
+	check(technologies.size() == 3, "incandescent fluorescent and LED fixture families are present")
+	lighting.set_process(false)
+	lighting.toggle_circuit("garage")
+	lighting.toggle_circuit("bath_ground")
+	check(lighting.toggle_breaker("garage") and not lighting.is_energized("garage") and lighting.is_energized("bath_ground"), "breaker isolates only its own circuit")
+	check(lighting.requested["garage"] and lighting.breaker_handles["garage"].rotation.x < 0.0, "open breaker preserves switch request and moves its handle")
+	check(lighting.toggle_breaker("garage") and lighting.is_energized("garage"), "breaker reconnect restores requested light")
+	for key: String in lighting.requested:
+		lighting.set_fault(key, true)
+		check(lighting.faults[key] and not lighting.breaker_closed[key] and not lighting.is_energized(key), "fault trips local breaker: " + key)
+		check(not lighting.toggle_breaker(key), "active fault rejects unsafe reset: " + key)
+		lighting.set_fault(key, false)
+		check(not lighting.breaker_closed[key] and not lighting.is_energized(key), "repair leaves breaker isolated until reset: " + key)
+		check(lighting.toggle_breaker(key) and lighting.supply_available(key), "manual reset restores supply: " + key)
+	check(lighting.is_energized("garage") and lighting.is_energized("bath_ground"), "requested circuits recover independently")
+	var fluorescent: Dictionary = lighting.fixtures["garage"][0]
+	lighting.set_unstable("garage",true)
+	var before: float = fluorescent.light.light_energy
+	lighting.advance_power(0.53)
+	var after: float = fluorescent.light.light_energy
+	check(absf(before-after) > 0.001 and after >= fluorescent.energy*0.60-0.001 and after <= fluorescent.energy*0.96+0.001, "damaged lamp varies within bounded intensity")
+	check(is_equal_approx(lighting.fixtures["bath_ground"][0].light.light_energy, lighting.fixtures["bath_ground"][0].energy), "instability does not spread to healthy circuit")
+	lighting.set_unstable("garage",false)
+	check(is_equal_approx(fluorescent.light.light_energy,fluorescent.energy), "repair restores nominal light energy")
+	check(lighting.emergency.size() == 3 and house.find_children("EmergencyLight","OmniLight3D",true,false).size() == 3, "three battery emergency luminaires installed")
+	lighting.set_fault("garage",true)
+	for unit: Dictionary in lighting.emergency:
+		check(unit.light.visible == (unit.circuit == "garage") and unit.surface.emission_enabled == unit.light.visible, "local outage activates only its emergency unit: " + unit.circuit)
+	lighting.set_fault("garage",false)
+	lighting.toggle_breaker("garage")
+	lighting.set_power(false)
+	for unit: Dictionary in lighting.emergency:
+		check(unit.light.visible and unit.charge > 0.0, "global blackout activates charged emergency unit: " + unit.circuit)
+	lighting.advance_power(121.0)
+	for unit: Dictionary in lighting.emergency:
+		check(not unit.light.visible and unit.charge == 0.0, "emergency battery exhausts after demo duration: " + unit.circuit)
+	lighting.set_power(true)
+	lighting.advance_power(60.0)
+	for unit: Dictionary in lighting.emergency:
+		check(not unit.light.visible and is_equal_approx(unit.charge,15.0), "battery recharges under mains without emitting: " + unit.circuit)
+	lighting.set_power(false)
+	lighting.advance_power(10.0)
+	for unit: Dictionary in lighting.emergency:
+		check(unit.light.visible and is_equal_approx(unit.charge,5.0), "partial charge provides proportional emergency runtime: " + unit.circuit)
+	lighting.set_power(true)
+	lighting.toggle_circuit("garage")
+	lighting.toggle_circuit("bath_ground")
 	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "interior does not replace campaign entry or player controller")
 	var hoop: Node3D = house.get_node("GarageBasketballHoop")
 	check(hoop.position == Vector3(2.6, -0.21, -0.075) and hoop.get_child_count() == 5, "approved exterior hoop placement and assembly retained")
