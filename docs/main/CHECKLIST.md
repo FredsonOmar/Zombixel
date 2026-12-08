@@ -621,3 +621,41 @@ desempenho e aprovação estética humana. Não declarar asset
 aprovado por ausência de erro headless, nem transformar
 captura de protótipo em aceite da campanha integrada. Não
 modificar assets, manifesto ou regras de autoria na TASK-024.
+
+
+## Roteiro de revisão física (TASK-024)
+
+**Estado: proposto; sem execução de física ou gameplay na V16.**
+Registrar revisão, semente, frequência de atualização, delta,
+ator, estado, posição, direção, velocidade alvo e deslocamento
+efetivo. Separar percurso por colisão real de consulta geométrica
+e distinguir simulação autoritativa de apresentação.
+
+| ID | Cenário | Evidência esperada | Contrato de referência |
+|---|---|---|---|
+| FIS-01 | Caminhar, correr, agachar e esquivar em piso livre | Velocidades e modificadores coerentes; sem duplicar movimento | `campaign_playable_combat_checks.gd`, `full_session_checks.gd` (parcial) |
+| FIS-02 | Percorrer degraus, rampas e obstáculos baixos/altos | Subida dentro do limite; sem atravessar teto ou parede | `world_layout_checks.gd` (parcial); ensaio de limiares novo |
+| FIS-03 | Subir e descer os dois lances do hospital com jogador e aliado | Apoio contínuo, pavimento correto, ausência de teleporte | `world_layout_checks.gd`, `ally_travel_stairs_checks.gd` |
+| FIS-04 | Cruzar ponte, vau e passarela; tentar água profunda | Suporte e barreiras coerentes com geometria e passagem | `world_layout_checks.gd`, `asset_integration_checks.gd` |
+| FIS-05 | Interagir próximo a paredes, pisos sobrepostos e objetos concorrentes | Alvo real, distância e autorização coerentes; registrar lacuna de oclusão | `building_shelter_runtime_checks.gd`, `physical_personal_loot_checks.gd` (parcial) |
+| FIS-06 | Parar, afastar e retomar contato com vegetação | Resposta local e recuperação; não confundir deformação com bloqueio | `campaign_grass_contact_checks.gd`, `campaign_shrub_contact_checks.gd`, `grass_capsule_exclusion_checks.gd` |
+| FIS-07 | Atravessar fronteira de chunks, pausar e replicar movimento | Suporte sem lacunas, timers coerentes e nenhuma física duplicada no cliente | `campaign_coop_runtime_checks.gd`, `world_layout_checks.gd` |
+| FIS-08 | Comparar cena integrada com novos objetos e água dinâmica | Colisão, interação, estado, custo e persistência consistentes | Ensaio novo na revisão efetivamente integrada |
+
+### Registro de movimento e aceite
+
+Amostrar posição e suporte por passo de física; registrar
+deslocamento máximo, erro de altura, contato, duração sem
+suporte, transição de pavimento e motivo de bloqueio.
+Comparar velocidades apenas em percurso compatível com
+a hipótese de velocidade nominal. Repetir com ator de
+referência, aliado e cliente replicado, sem equiparar seus
+controladores. Para interação, registrar candidato selecionado,
+distâncias, diferença vertical, oclusão quando aplicável
+e efeito realmente autorizado.
+
+Validar separadamente geometria, colisão, animação e estado
+persistente. Captura visual ou teste de modelo isolado não
+prova ausência de clipping físico. Definir tolerâncias e
+orçamento de desempenho com medições da versão integrada,
+não como promessa desta rodada documental.

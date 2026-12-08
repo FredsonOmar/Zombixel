@@ -1932,3 +1932,145 @@ Fontes: [câmera](../../codigo/apresentacao/camera_isometrica.gd),
 [streaming](../../codigo/sistema/streamed_environment.gd),
 [integração de assets](../../testes/asset_integration_checks.gd).
 Ver [roteiro de revisão artística](CHECKLIST.md#roteiro-de-revisão-artística-task-024).
+
+
+## Física, movimento e consistência espacial (TASK-024, rodada 16)
+
+Direção proposta: o mundo deve responder de forma previsível ao
+movimento e às interações. Priorizar consistência entre geometria,
+colisão, animação e regras de sobrevivência antes de acrescentar
+simulações mais complexas. Referência funcional: revisão `5d41b19`.
+
+### Movimento físico existente
+
+O ator da campanha é CharacterBody3D, controlado por intenção
+de movimento e move_and_slide(), não um corpo rígido dirigido
+por forças. A cápsula de referência tem raio 0,24 m, altura
+0,8 m e centro local a 0,4 m. O ator da campanha usa snap de
+piso de 0,3 m e velocidade constante em piso inclinado.
+A entrada horizontal é limitada à magnitude unitária.
+
+| Estado isolado | Fator nominal | Velocidade nominal |
+|---|---:|---:|
+| Caminhada saudável | 1 | 3,60 m/s |
+| Corrida saudável | 1,65 | 5,94 m/s |
+| Agachamento saudável | 0,5 | 1,80 m/s |
+| Preparação de golpe pesado | 0,25 | 0,90 m/s |
+| Recarga ou golpe em andamento | 0,4 | 1,44 m/s |
+| Caminhada, infecção a partir de 35% | 0,7 | 2,52 m/s |
+| Caminhada, infecção a partir de 80% | 0,3 | 1,08 m/s |
+| Esquiva | Velocidade própria | 9,50 m/s |
+
+Os fatores de infecção e postura podem se combinar com
+modificadores de ação; esquiva retorna velocidade própria antes
+das demais reduções de ação. Valores são alvos horizontais,
+não deslocamento efetivo garantido. Colisão, estado, bloqueio
+de controle, vigor e movimento real alteram o resultado.
+
+A campanha aplica velocidade vertical de -0,5 m/s quando
+apoiada, ou gravidade de 18 m/s² com limite inferior de
+-35 m/s quando no ar. Não inferir dano de queda, ragdoll,
+massa corporal ou impulso físico a partir desses parâmetros.
+Aliados usam controlador próprio, com -0,2 m/s no piso e
+gravidade de 20 m/s²; essa diferença deve ser considerada
+na comparação de travessias, não corrigida arbitrariamente.
+
+### Degraus, rampas e pavimentos
+
+O passo auxiliar da campanha admite subida positiva maior
+que 0,005 m e até 0,28 m, somente quando movimento encontra
+obstáculo e ator está no chão. Verifica subida livre, avanço
+livre e superfície de aterrissagem com normal aceitável.
+É reposicionamento limitado por consultas de colisão, não
+uma simulação biomecânica de subida de degrau.
+
+O hospital usa pavimentos a cada 3,2 m. Seus lances definidos
+sobem 3,2 m em 32 m de extensão, com 32 degraus visuais:
+desnível nominal de 0,10 m por degrau e inclinação de suporte
+aproximada de 5,71 graus. O suporte físico é uma cunha convexa
+contínua sob os degraus, para evitar que a cápsula emperre.
+O aliado percorre esse suporte usando seu próprio movimento,
+sem depender do solver de degraus do jogador.
+
+Portas, vãos, pisos e escadas devem ser testados com corpos
+reais. Alterar a visibilidade de telhados ou andares não deve
+desativar paredes e suporte. Não exigir colisão por degrau
+visual se a aproximação contínua preserva o percurso e a
+experiência; registrar discrepâncias visuais de apoio.
+
+### Interações e colisão
+
+| Elemento | Contrato a preservar |
+|---|---|
+| Terreno e edifícios | Suporte físico contínuo e limites consistentes com passagem consultada |
+| Água e travessias | Água profunda bloqueada; pontes e vaus utilizáveis conforme geração |
+| Atores | Camadas e máscaras compatíveis com papéis; distinguir movimento próprio e réplica |
+| Portas e barricadas | Estado de abertura, dano e colisão coerentes |
+| Recipientes | Coleta autorizada pelo host e posição real |
+| Vegetação | Deformação local não equivale a corpo rígido nem novo obstáculo |
+| Armas e bolsas | Interação física por proximidade; não implica inventário espacial ou arremesso |
+
+A consulta comum _near usa distância horizontal de até 2,5 m
+por padrão e diferença vertical de até 1 m. O controlador de
+interação também usa distância tridimensional inferior a 2 m
+para bolsas e armas no cenário, e inferior a 2,5 m na seleção
+de recipiente mais próximo. Nem toda interação passa pelo
+mesmo teste espacial, e proximidade não equivale a linha de
+visão. O resgate de NPC possui verificação adicional conforme
+V14. Não documentar oclusão universal onde ela não existe.
+
+Revisar ambiguidades quando vários objetos competem pelo mesmo
+comando, especialmente em interiores ou perto de paredes:
+a ordem existente prioriza aliado NPC, contexto de abrigo,
+sobrevivente caído, bolsa, arma e recipiente. A interface deve
+comunicar o alvo efetivo antes de mudanças irreversíveis.
+Qualquer filtro novo de oclusão ou seleção depende de aprovação
+da frente responsável e testes de acessibilidade.
+
+### Evolução física proposta
+
+| Camada | Proposta | Condição para evolução |
+|---|---|---|
+| Locomoção | Apoio, aceleração e desaceleração visual coerentes | Preservar distância, colisão e resposta ao comando |
+| Objetos | Interações previsíveis com portas, móveis e estruturas | Definir autoridade, massa se pertinente, limites e persistência |
+| Superfícies | Diferenciar piso seco, molhado e terreno irregular | Não atribuir atrito ou dano só pela aparência |
+| Contato | Melhorar resposta de vegetação e materiais | Não alterar passagem sem contrato explícito |
+| Dinâmica | Avaliar objetos móveis e impactos quando úteis | Limitar custo, replicação e estados persistentes |
+
+Não introduzir automaticamente ragdoll, destruição integral,
+flutuabilidade, veículos, empilhamento físico ou dano por queda.
+Cada candidato precisa demonstrar uma decisão útil, comportamento
+em limites, segurança de carregamento de chunks e custo real.
+A simulação deve preservar o controle do host e evitar que
+a apresentação local se torne fonte de deslocamento ou dano.
+
+### Frentes relacionadas e limites
+
+Na consulta de 2026-12-07, não foi localizada branch dedicada
+com nome física/physics na lista de branches e worktrees do
+repositório. Não atribuir a esta revisão resultados de uma
+frente de física externa sem identificar sua referência.
+Foram observadas as seguintes evoluções independentes:
+
+- `multi-ia/predios-interiores`, `b64fbb7`: janelas operáveis,
+  vidro quebrável e cortinas, com testes próprios.
+- `multi-ia/agua-canal`, `75a6302`: construção a frio e travessia
+  de chunk do protótipo de inundação V105.
+- `multi-ia/personagem-animacao`, `ea7a18a`: refinamento de
+  braços e cotovelos na representação voxel.
+
+Não houve merge, execução de testes ou alteração desses
+worktrees nesta rodada. A combinação exige revisão das
+interfaces entre movimento, geometria, estado de objetos,
+água, apresentação e replicação.
+
+Fontes: [ator de campanha](../../codigo/jogador/campaign_actor.gd),
+[ator base](../../codigo/jogador/isometric_actor_3d.gd),
+[ator aliado](../../codigo/jogador/ally_travel_actor.gd),
+[sessão](../../codigo/sistema/full_session.gd),
+[layout](../../codigo/mundo/world_layout.gd),
+[streaming](../../codigo/sistema/streamed_environment.gd),
+[estado](../../codigo/sistema/campaign_state.gd),
+[interação](../../codigo/sistema/expedition_campaign.gd),
+[escadas de aliados](../../testes/ally_travel_stairs_checks.gd).
+Ver [roteiro de revisão física](CHECKLIST.md#roteiro-de-revisão-física-task-024).
