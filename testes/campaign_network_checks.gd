@@ -108,6 +108,7 @@ func run() -> void:
 	await critical_shifted_threat_checks()
 	await critical_threat_direction_checks()
 	await critical_threat_stride_checks()
+	await critical_shared_shift_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -2847,6 +2848,89 @@ func critical_threat_stride_checks() -> void:
 	host._remember_critical_threat(learning, before.infected[480], 480)
 	check(host._snapshot_critical_threat[21][0].stride == 0, "expired stride resets upon relearning")
 	host._teardown()
+	host.queue_free()
+	await process_frame
+
+func critical_shared_shift_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0})
+	for slot in [100, 200, 300, 400, 511]:
+		before.infected[slot].position = Vector3(5, 0, 0)
+	var cache := {}
+	host._critical_entities(before, before, cache)
+	var seed := []
+	for i in range(4):
+		var slot := 400 - i * 100
+		seed.append({"id": str(slot), "slot": slot, "at": Time.get_ticks_msec(), "remaining": 3, "score": 4 - i})
+	var shifted := before.duplicate(true)
+	for slot in [100, 200, 300, 400]:
+		var actor: Dictionary = shifted.infected[slot]
+		shifted.infected[slot] = shifted.infected[slot + 2]
+		shifted.infected[slot + 2] = actor
+	shifted.infected[102].health = 5.0
+	host._snapshot_critical_threat[21] = seed.duplicate(true)
+	host._snapshot_critical_strategy[21] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+	var job: Dictionary = host._new_critical_job(before, shifted)
+	job.peer_id = 21
+	var initial: Dictionary = host.get_snapshot_critical_stats()
+	var visits := 0
+	var bounded := true
+	while not job.done:
+		var used: int = host._critical_step(job, cache, 1)
+		visits += used
+		bounded = bounded and used <= 1
+	print("CRITICAL_SHARED_SHIFT ", JSON.stringify({"visits": visits}))
+	check(job.critical and bounded and visits == 15, "shared displacement accelerates four ranked threats under single-row budget")
+	if not host.has_method("_critical_threat_offset"):
+		host.queue_free()
+		await process_frame
+		return
+	var stats: Dictionary = host.get_snapshot_critical_stats()
+	check(stats.threat_shared_hits - initial.threat_shared_hits == 3 and stats.actor_comparisons - initial.actor_comparisons == 4, "three subsequent identities reuse validated displacement")
+	var all_orders := true
+	for direction in [-3, 0, 3]:
+		for stride in [-3, 0, 3]:
+			for shared in [-2, -1, 0, 1, 2]:
+				var order := []
+				for probe in range(5):
+					order.append(host._critical_threat_offset({"direction": direction, "stride": stride}, probe, shared))
+				all_orders = all_orders and order[0] == 0 and (shared == 0 or order[1] == shared)
+				order.sort()
+				all_orders = all_orders and order == [-2, -1, 0, 1, 2]
+	check(all_orders, "all 45 ordering combinations preserve the five unique local slots")
+	# Opposite shifts must remain detectable after the shared prediction misses.
+	var mixed := before.duplicate(true)
+	var first: Dictionary = mixed.infected[400]
+	mixed.infected[400] = mixed.infected[402]
+	mixed.infected[402] = first
+	var second: Dictionary = mixed.infected[300]
+	mixed.infected[300] = mixed.infected[298]
+	mixed.infected[298] = second
+	second.health = 5.0
+	host._snapshot_critical_threat[21] = seed.duplicate(true)
+	host._snapshot_critical_strategy[21] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+	var opposite: Dictionary = host._new_critical_job(before, mixed)
+	opposite.peer_id = 21
+	visits = 0
+	while not opposite.done:
+		visits += host._critical_step(opposite, cache, 1)
+	check(opposite.critical and visits <= 12 and host._snapshot_critical_threat[21].any(func(h): return h.id == "300" and h.slot == 298), "wrong shared direction falls back within the same bounded neighborhood")
+	# A fully stable reordered publication must visit every identity once.
+	shifted.infected[102].health = 10.0
+	host._snapshot_critical_threat[21] = seed.duplicate(true)
+	host._snapshot_critical_strategy[21] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+	var stable: Dictionary = host._new_critical_job(before, shifted)
+	stable.peer_id = 21
+	check(not stable.has("threat_shared_offset"), "new job never inherits shared offset")
+	initial = host.get_snapshot_critical_stats()
+	while not stable.done:
+		host._critical_step(stable, cache, 64)
+	check(not stable.critical and host.get_snapshot_critical_stats().actor_comparisons - initial.actor_comparisons == 512, "shared shift does not duplicate or omit stable actors")
+	host._teardown()
+	check(host.get_snapshot_critical_stats().threat_shared_hits == 0, "teardown resets shared shift telemetry")
 	host.queue_free()
 	await process_frame
 

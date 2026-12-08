@@ -220,7 +220,7 @@ var _critical_rows := 0
 var _critical_usec := 0
 var _critical_scans := 0
 var _critical_deferred_count := 0
-var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0, "threat_probes": 0, "threat_hits": 0, "threat_shift_probes": 0, "threat_shift_hits": 0}
+var _snapshot_critical_stats := {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0, "threat_probes": 0, "threat_hits": 0, "threat_shift_probes": 0, "threat_shift_hits": 0, "threat_shared_hits": 0}
 var _snapshot_build_cost: Dictionary = {}
 var _snapshot_queue_serial := 0
 var _host_snapshot_frame := -1
@@ -1110,6 +1110,7 @@ func _critical_next_collection(job: Dictionary) -> void:
 	job.erase("threat_candidates")
 	job.erase("threat_cursor")
 	job.erase("threat_shift")
+	job.erase("threat_shared_offset")
 	job.erase("threat_priority")
 	job.erase("priority_skip")
 	job.done = job.collection >= 2
@@ -1175,6 +1176,28 @@ func _remember_critical_threat(job: Dictionary, actor: Dictionary, slot: int) ->
 		hints.pop_back()
 	_snapshot_critical_threat[peer_id] = hints
 
+# A verified displacement of one actor can suggest a common list shift
+# for the next actor in this same immutable publication. Keep slot zero
+# first and preserve all four neighbors, even when the suggestion is wrong.
+func _critical_threat_offset(hint: Dictionary, shift: int, shared: int) -> int:
+	if shift == 0:
+		return 0
+	var preferred := 1 if int(hint.get("direction", 0)) > 0 else -1
+	var wide_first := int(hint.get("stride", 0)) > 0
+	if shared != 0 and absi(shared) <= SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS:
+		if shift == 1:
+			return shared
+		var shared_distance := absi(shared)
+		if wide_first:
+			shared_distance = SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS + 1 - shared_distance
+		var shared_rank := 2 * shared_distance - (1 if signi(shared) == preferred else 0)
+		if shift <= shared_rank:
+			shift -= 1
+	var distance := (shift + 1) >> 1
+	if wide_first:
+		distance = SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS + 1 - distance
+	return distance * (preferred if shift % 2 == 1 else -preferred)
+
 func _probe_critical_threat(job: Dictionary, current: Array, allowance: int = 1) -> int:
 	var peer_id: int = job.get("peer_id", 0)
 	if not job.has("threat_candidates") and not _snapshot_critical_threat.has(peer_id):
@@ -1198,14 +1221,7 @@ func _probe_critical_threat(job: Dictionary, current: Array, allowance: int = 1)
 				job.threat_cursor += 1
 				continue
 			hint.remaining -= 1
-		# Always check the remembered slot first. Two bounded scores
-		# reorder the four neighbors without omitting any candidate.
-		# Neither score changes until this identity's search ends.
-		var preferred := 1 if int(hint.get("direction", 0)) > 0 else -1
-		var distance := (shift + 1) >> 1
-		if shift > 0 and int(hint.get("stride", 0)) > 0:
-			distance = SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS + 1 - distance
-		var offset := 0 if shift == 0 else distance * (preferred if shift % 2 == 1 else -preferred)
+		var offset := _critical_threat_offset(hint, shift, int(job.get("threat_shared_offset", 0)))
 		var slot: int = int(hint.slot) + offset
 		job.threat_shift = shift + 1
 		var finished := shift >= 2 * SNAPSHOT_CRITICAL_THREAT_SHIFT_RADIUS
@@ -1219,6 +1235,9 @@ func _probe_critical_threat(job: Dictionary, current: Array, allowance: int = 1)
 				finished = true
 				if actor.get("position") is Vector3 and actor.position.distance_squared_to(job.after.position) <= SNAPSHOT_CRITICAL_NEAR_SQUARED:
 					hint.slot = slot
+					if shift > 0 and shift == 1 and offset == int(job.get("threat_shared_offset", 0)):
+						_snapshot_critical_stats.threat_shared_hits += 1
+					job.threat_shared_offset = offset
 					_snapshot_critical_stats.threat_hits += 1
 					if shift > 0:
 						_snapshot_critical_stats.threat_shift_hits += 1
@@ -3407,7 +3426,7 @@ func _teardown() -> void:
 	_critical_usec = 0
 	_critical_scans = 0
 	_critical_deferred_count = 0
-	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0, "threat_probes": 0, "threat_hits": 0, "threat_shift_probes": 0, "threat_shift_hits": 0}
+	_snapshot_critical_stats = {"index_builds": 0, "indexed_rows": 0, "index_hits": 0, "no_nearby": 0, "actor_comparisons": 0, "medium_deferred": 0, "spatial_samples": 0, "direct_scans": 0, "near_first_scans": 0, "strategy_reuses": 0, "sample_priority_visits": 0, "threat_probes": 0, "threat_hits": 0, "threat_shift_probes": 0, "threat_shift_hits": 0, "threat_shared_hits": 0}
 	_snapshot_build_cost.clear()
 	_snapshot_queue_serial = 0
 	_host_snapshot_frame = -1
