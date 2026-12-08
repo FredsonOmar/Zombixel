@@ -6,6 +6,7 @@ const FOLLOW_HALF_LIFE := 0.10
 const MAX_LAG := 1.6
 const REST_EPSILON := 0.005
 const MOVING_DEAD_ZONE := 0.04
+const HEIGHT_DEAD_ZONE := 0.12
 const TELEPORT_DISTANCE := 5.0
 const TARGET_ID := &"isometric_follow_target_id"
 const LAST_TARGET := &"isometric_follow_last_target"
@@ -41,20 +42,26 @@ static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> voi
 		var step := camera.get_physics_process_delta_time() if delta < 0.0 else delta
 		var weight := 1.0 - exp(-log(2.0) * step / FOLLOW_HALF_LIFE)
 		var current := camera.global_position - VIEW_OFFSET
-		# Ignore tiny moving-target corrections without introducing a jump
-		# at the edge of the dead zone. At rest, converge to the exact target.
-		var error := target - current
-		if previous != target:
-			error *= smoothstep(MOVING_DEAD_ZONE, MOVING_DEAD_ZONE * 2.0, error.length())
-		focus = current + error * weight
-		# During a reversal, let the actor catch up instead of panning
-		# against its new motion. Keep smoothing perpendicular to that motion.
+		# Keep height corrections independent from the horizontal follow.
 		var movement := target - previous
-		if movement.length_squared() > 0.00000001:
-			var direction := movement.normalized()
-			var opposing := (focus - current).dot(direction)
+		var error := target - current
+		var planar_error := Vector3(error.x, 0.0, error.z)
+		var height_error := error.y
+		if previous != target:
+			planar_error *= smoothstep(MOVING_DEAD_ZONE, MOVING_DEAD_ZONE * 2.0, planar_error.length())
+			height_error *= smoothstep(HEIGHT_DEAD_ZONE, HEIGHT_DEAD_ZONE * 2.0, absf(height_error))
+		var planar_step := planar_error * weight
+		var height_step := height_error * weight
+		# Do not pan against new movement on either independent axis.
+		var planar_movement := Vector3(movement.x, 0.0, movement.z)
+		if planar_movement.length_squared() > 0.00000001:
+			var direction := planar_movement.normalized()
+			var opposing := planar_step.dot(direction)
 			if opposing < 0.0:
-				focus -= direction * opposing
+				planar_step -= direction * opposing
+		if absf(movement.y) > 0.0001 and height_step * movement.y < 0.0:
+			height_step = 0.0
+		focus = current + planar_step + Vector3.UP * height_step
 		focus = target + (focus - target).limit_length(MAX_LAG)
 		# Stop sub-centimeter drift only when the tracked target is stationary.
 		if previous == target and focus.distance_to(target) <= REST_EPSILON:

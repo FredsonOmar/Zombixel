@@ -126,6 +126,52 @@ func _camera_checks() -> void:
 	check(slow_tracking_ok, "camera tracks sustained slow motion beyond the small dead zone")
 	check(small_stop_ok, "camera still settles to exact framing after a small adjustment")
 
+	# Height noise should not disturb lateral tracking or shake the view.
+	var level_actor := Node3D.new()
+	rig.add_child(level_actor)
+	actor.position = Vector3.ZERO
+	var level_camera: Camera3D = controller.build(rig)
+	var hill_camera: Camera3D = controller.build(rig)
+	controller.follow(level_camera, level_actor, 1.0 / 60.0)
+	controller.follow(hill_camera, actor, 1.0 / 60.0)
+	var height_origin := hill_camera.global_position.y
+	var height_noise_ok := true
+	var lateral_ok := true
+	for i in range(120):
+		level_actor.position.x += 0.05
+		actor.position = level_actor.position + Vector3.UP * (0.10 if i % 2 == 0 else -0.10)
+		controller.follow(level_camera, level_actor, 1.0 / 60.0)
+		controller.follow(hill_camera, actor, 1.0 / 60.0)
+		height_noise_ok = height_noise_ok and absf(hill_camera.global_position.y - height_origin) < 0.001
+		lateral_ok = lateral_ok and absf(hill_camera.global_position.x - level_camera.global_position.x) < 0.001
+	check(height_noise_ok, "small alternating height changes do not shake the camera")
+	check(lateral_ok, "height noise does not perturb horizontal tracking")
+	var ramp_ok := true
+	for i in range(60):
+		var before := hill_camera.global_position.y
+		actor.position += Vector3(0.05, 0.04, 0.0)
+		controller.follow(hill_camera, actor, 1.0 / 60.0)
+		ramp_ok = ramp_ok and hill_camera.global_position.y >= before - 0.00001
+	check(ramp_ok and hill_camera.global_position.y > height_origin + 1.5, "camera follows a sustained uphill ramp monotonically")
+	var step_start := hill_camera.global_position.y
+	actor.position.y += 0.20
+	controller.follow(hill_camera, actor, 1.0 / 60.0)
+	check(hill_camera.global_position.y > step_start and hill_camera.global_position.y - step_start < 0.20, "camera eases through a stair rise")
+	for i in range(90):
+		controller.follow(hill_camera, actor, 1.0 / 60.0)
+	check(hill_camera.global_position.is_equal_approx(actor.global_position + offset), "camera settles exactly at the new elevation")
+
+	var descent_ok := true
+	for i in range(60):
+		var before := hill_camera.global_position.y
+		actor.position += Vector3(0.05, -0.04, 0.0)
+		controller.follow(hill_camera, actor, 1.0 / 60.0)
+		descent_ok = descent_ok and hill_camera.global_position.y <= before + 0.00001
+	check(descent_ok and hill_camera.global_position.y < height_origin + 0.8, "camera follows a downhill ramp without upward bounce")
+	actor.position.y += 6.0
+	controller.follow(hill_camera, actor, 1.0 / 60.0)
+	check(hill_camera.global_position.is_equal_approx(actor.global_position + offset), "camera snaps after vertical teleport")
+
 	rig.free()
 
 func _run() -> void:
