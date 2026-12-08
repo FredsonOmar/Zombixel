@@ -405,3 +405,41 @@ O aceite funcional exige que diferenças sejam explicadas por
 operações previstas; o aceite econômico exige avaliação humana de
 escassez, variedade de decisões e custos. Não modificar oferta,
 receitas ou capacidade com base em uma única expedição.
+
+
+## Roteiro de revisão da exploração (TASK-024)
+
+**Estado: proposto; nenhuma geração ou sessão de gameplay
+foi executada na V10.** Registrar revisão, versão de geração,
+semente, ponto de retorno, posse de mapa e identidade. Fixar
+três sementes para percurso humano e uma amostra determinística
+maior para análise da diversidade. Não mudar sementes após
+observar um resultado desfavorável sem registrar a seleção.
+
+| ID | Cenário | Evidência esperada | Contrato de referência |
+|---|---|---|---|
+| EXP-M01 | Repetir semente/versão e comparar versão diferente | Layout, IDs, loot e versão reproduzíveis; saves antigos preservados | `world_layout_checks.gd`, `procedural_refinement_checks.gd` |
+| EXP-M02 | Amostrar regiões opcionais, lotes e marcos | Cinco essenciais sempre presentes; variação condicional sem bloquear recursos | `world_layout_checks.gd`, `procedural_refinement_checks.gd` |
+| EXP-M03 | Consultar rotas dos oito retornos e caminhar até hospital | Rede conectada; porta, escada e sala da cura fisicamente acessíveis | `world_layout_checks.gd`, `procedural_network_checks.gd` |
+| EXP-M04 | Comparar exploração antes/depois do primeiro mapa | XP pessoal sem duplicação; conhecimento não revelado retroativamente | `physical_map_progression_checks.gd`, `physical_map_crafting_checks.gd` |
+| EXP-M05 | Visitar edifício, piso e salas; marcar destino | Registro conforme visita; seta não promete rota; sem revelar outro piso | `campaign_map_full_checks.gd`, `physical_map_model_checks.gd` |
+| EXP-M06 | Comparar informação recente, obsoleta e estado real | Idade da observação correta; testar diferença entre proximidade e visão | `campaign_map_full_checks.gd` (cobertura parcial) |
+| EXP-M07 | Separar host e convidado, afastar e retomar chunks | Conhecimento pessoal; suporte físico e estado preservado | `physical_map_coop_checks.gd`, `world_layout_checks.gd`, `clean_client_stream_checks.gd` |
+| EXP-M08 | Fazer rotas alternativas sem mapa, depois com mapa | Medir desvio, orientação, risco, recursos e retorno; identificar sinais enganosos | Ensaio humano novo |
+
+### Protocolo de diversidade e legibilidade
+
+Registrar presença por região, número de repetições condicionadas,
+distâncias e conectividade. Para amostra automatizada, guardar
+lista de sementes e número de casos; reportar contagens e
+frequências observadas, não exigir coincidência exata com
+probabilidades nominais. Uma região rara ausente em amostra
+pequena não prova defeito. Um retorno inacessível é uma falha
+reproduzível, independentemente da frequência.
+
+Em percurso humano, registrar rota pretendida, rota real,
+desvios, marcos reconhecidos, tempo simulado e motivo de
+mudança de plano. Registrar separadamente mapa do avaliador
+técnico e informação disponível ao jogador. Validar prefetch,
+persistência e orçamento de streaming na revisão integrada,
+sem atribuir resultados de branches isoladas à campanha.

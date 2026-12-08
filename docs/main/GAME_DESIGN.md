@@ -969,7 +969,7 @@ Não introduz moeda, comércio, produção automática ou receitas novas.
 
 ### Classificação dos recursos
 
-O catálogo possui 15 tipos de itens carregáveis/armazenáveis. Armas
+O catálogo possui 16 tipos de itens carregáveis/armazenáveis. Armas
 equipadas têm instâncias próprias, separadas das unidades da mochila.
 
 | Grupo | Tipos existentes | Papel econômico |
@@ -1097,3 +1097,143 @@ Fontes: [dados](../../dados/itens/conteudo_sessao.gd),
 [combate](../../codigo/combate/campaign_combat.gd),
 [saque pessoal](../../testes/physical_personal_loot_checks.gd).
 Ver [roteiro econômico](CHECKLIST.md#roteiro-de-revisão-econômica-task-024).
+
+
+## Exploração, geração procedural e orientação (TASK-024, rodada 10)
+
+Direção proposta: conhecer o mundo deve ser parte da sobrevivência.
+Variar a geografia sem perder rotas possíveis, referências espaciais
+ou recursos essenciais. A exploração deve produzir decisões, não
+apenas preencher porcentagens. Referência funcional: revisão
+`5d41b19`, geração v6.
+
+### Escala e identidade do mundo
+
+O mapa mede 8.192 × 8.192 m (67,108864 km² de área nominal),
+dividido em chunks de 128 m, ou 64 × 64 = 4.096 chunks teóricos.
+A área urbana nominal mede 2.560 × 2.048 m; seu deslocamento
+varia em múltiplos de 128 m. Há oito locais de retorno rodoviário
+distintos, e o hospital pode ocupar o lado norte ou sul da cidade.
+Não interpretar área total como área efetivamente caminhável.
+
+Semente e versão de geração são parte da identidade persistente.
+O gerador oferece as versões 1 a 6; semente zero solicita uma
+semente automática não nula. Uma mesma semente e versão devem
+reproduzir geografia, edifícios, conteúdo inicial e marcos
+compatíveis. Uma alteração que muda a geografia persistida não
+deve ser distribuída como mera substituição cosmética.
+
+### Diversidade condicionada
+
+Mata, campos, vila residencial, centro comercial e Hospital
+Santa Luz são regiões garantidas. As condições abaixo são
+probabilidades nominais do código, não frequências observadas
+em uma amostra de mundos.
+
+| Região opcional | Primeiro sorteio | Segundo sorteio condicionado | Chance marginal do segundo |
+|---|---:|---:|---:|
+| Transporte | 55% | Depósito ferroviário: 40% | 22% |
+| Segurança | 12% | Quartel: 15% | 1,8% |
+| Serviços públicos | 65% | Segundo distrito: 45% | 29,25% |
+| Rural | 60% | Fazendas do sul: 45% | 27% |
+| Rio | 60% | Várzea: 45% | 27% |
+| Litoral | 30% | — | — |
+| Lago | 35% | — | — |
+
+Clínica de bairro e pátio industrial têm sorteios próprios de
+60% cada. A oficina periférica e a casa rural são garantidas
+como referências de suprimentos. A cura inicial do hospital
+fica em uma sala médica/laboratório de piso superior escolhida
+pela semente. Esses dados servem à revisão interna, não devem
+ser expostos como coordenadas ou spoilers no mapa do jogador.
+
+Variar a exploração pela combinação de presença de regiões,
+lotes, caminhos, travessias, conteúdo e risco. Não confundir
+variação estatística com qualidade espacial: um lote diferente
+que impede uma passagem necessária é falha, não diversidade.
+
+### Garantias de navegabilidade
+
+O gerador mantém rede arterial, ruas, caminhos e travessias,
+com consultas de passagem e rota. Em distâncias inferiores a
+240 m pode aceitar rota local válida; a consulta de longa
+distância usa acesso à rede rodoviária. Isso não equivale a
+um itinerário de navegação exibido ao jogador nem garante
+passagem após qualquer mudança dinâmica futura.
+
+A rota para o hospital deve ser possível a partir dos oito
+retornos, com portas, corredores e escadas fisicamente
+utilizáveis. Travessias de rio têm alternativas conforme
+geografia; árvores, paredes e penhascos não devem contradizer
+a consulta de passagem. Marcos da v4–v6 são posicionados
+após os refinamentos de lotes; não deslocar conteúdo
+persistente para encaixar um asset sem avaliar geração.
+
+### Cartografia: conhecimento versus progressão
+
+| Camada | Regra existente |
+|---|---|
+| Progressão física | Célula de exploração de 16 m e POIs próximos até 32 m da área do edifício; recompensa pessoal independente da posse de mapa |
+| Registro pessoal | Requer mapa físico carregado; registra terreno percorrido e traços de ruas/interiores |
+| Interior | Registro de sala por posição e piso válidos; traço interno em células de 2 m |
+| Observações | Informação com horário; obsoleta após mais de 60 minutos de jogo |
+| Anotações | Até 10 pontos, um destino ativo; direção geométrica, não rota calculada |
+
+Sem mapa, a exploração física continua válida para progressão,
+mas não acumula conhecimento cartográfico oculto a liberar
+depois. Proximidade que concede XP de POI não é necessariamente
+descoberta de interior no mapa: a visita registra edifício e
+sala conforme posição/piso. A consulta de regiões conhecidas
+não fornece geografia previamente revelada.
+
+O runtime conta infectados num raio de 20 m para a observação
+regional quando o ator carrega mapa; essa rotina não verifica
+linha de visão para cada contado. Registrar a diferença entre
+contagem de proximidade e observação sensorial: se a proposta
+exigir apenas ameaças efetivamente vistas, isso precisa de
+revisão de gameplay, não mudança de texto que prometa oclusão.
+A observação envelhecida não é localização em tempo real.
+
+A seta de destino aponta na direção direta do ponto marcado.
+Não promete caminho livre, ponte disponível ou interior
+acessível. O mapa deve deixar claro seu caráter de referência
+pessoal; evitar introduzir GPS, radar de inimigos ou descoberta
+automática do mapa inteiro.
+
+### Experiência de exploração proposta
+
+Três escalas devem cooperar: no horizonte, referências de
+distrito e marcos; no trajeto, estradas, cruzamentos e
+mudanças de terreno; no local, portas, corredores, placas e
+suprimentos. A orientação deve funcionar mesmo antes de
+fabricar mapa, sem revelar informações fora do campo de
+conhecimento previsto. Registrar desorientação produtiva
+(uma escolha) separadamente de desorientação por ilegibilidade
+ou geometria incoerente.
+
+Comparar rotas alternativas por tempo ativo, distância
+percorrida, desvios, suprimentos encontrados, exposição,
+facilidade de retorno e conhecimento adquirido. Não exigir
+que todos os distritos opcionais estejam presentes ou que
+todas as saídas tenham igual rendimento. Não acrescentar
+novos biomas, veículos ou missões por esta documentação.
+
+### Streaming e integração
+
+A frente independente `multi-ia/mundo-streaming` foi observada
+em `648ce6b`, com prefetch de grids de terreno dentro de
+orçamento limitado e testes adicionais de refinamento.
+Essa revisão não foi integrada aqui. Streaming deve preservar
+suporte físico sob atores, identidade da composição estática,
+estado dinâmico autorizado e capacidade de liberar chunks.
+Não confundir área carregada com área descoberta, nem usar
+prefetch para antecipar conhecimento cartográfico.
+
+Fontes: [gerador](../../codigo/mundo/world_layout.gd),
+[dados do mundo](../../dados/mundo/conteudo_mundo.gd),
+[cartografia](../../codigo/mundo/campaign_map.gd),
+[runtime](../../codigo/sistema/expedition_campaign.gd),
+[streaming](../../codigo/sistema/streamed_environment.gd),
+[refinamento procedural](../../testes/procedural_refinement_checks.gd),
+[progressão física](../../testes/physical_map_progression_checks.gd).
+Ver [roteiro de exploração](CHECKLIST.md#roteiro-de-revisão-da-exploração-task-024).
