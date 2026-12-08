@@ -73,6 +73,7 @@ func run() -> void:
 	await process_frame
 	await reconnect_lifecycle_checks()
 	await snapshot_backpressure_checks()
+	await input_stream_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -182,6 +183,85 @@ func snapshot_backpressure_checks() -> void:
 		check(not host.peers.has(slow_id) and not host._snapshot_inflight.has(slow_id) and not host._snapshot_pending.has(slow_id), "disconnect clears all queued private snapshots")
 	for node in [slow, fast, host]:
 		node.queue_free()
+	await process_frame
+
+func input_stream_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var client = script.new()
+	root.add_child(host)
+	root.add_child(client)
+	var port := 33000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "input-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "input-fixture") == OK, "input fixture connects real ENet peers")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "input fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var id: int = client._enet.get_unique_id()
+		var inputs: Array = []
+		var actions: Array = []
+		host.command_received.connect(func(_id, data):
+			if data.get("op") == "input": inputs.append(data)
+			else: actions.append(data))
+		var held := {"op": "input", "move": Vector2(3, 0), "aim": Vector3.RIGHT, "sprint": true, "crouch": true}
+		check(client.submit(held) == OK, "movement is accepted on the separate stream")
+		deadline = Time.get_ticks_msec() + 1000
+		while inputs.is_empty() and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(inputs.size() == 1 and inputs[0].move == Vector2.RIGHT and inputs[0].sprint and inputs[0].crouch, "host receives normalized full input state")
+		check(client.submit({"op": "input", "move": "invalid"}) == ERR_INVALID_DATA, "invalid movement rejected before sending")
+		check(client.submit({"op": "reload"}) == OK, "reliable action can coexist with movement")
+		var count := inputs.size()
+		deadline = Time.get_ticks_msec() + 1200
+		while inputs.size() == count and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(inputs.size() == count + 1 and inputs.back().move is Vector2 and inputs.back().move == Vector2.ZERO and not inputs.back().get("sprint", false) and not inputs.back().get("crouch", false) and inputs.back().get("aim") == Vector3.RIGHT, "silent client releases movement modifiers once and keeps aim")
+		check(actions.size() == 1 and actions[0].op == "reload", "reliable action still arrives during input silence")
+		count = inputs.size()
+		# Deterministic delayed, duplicate and out-of-order packet injection at the real host.
+		host._packet(id, var_to_bytes({"type": "input", "sequence": 1, "data": held}))
+		await process_frame
+		await process_frame
+		check(inputs.size() == count, "expired duplicate cannot revive old movement")
+		if host.has_method("_flush_inputs"):
+			host._flush_inputs(Time.get_ticks_msec() + 2000)
+			check(inputs.size() == count, "watchdog does not repeatedly emit releases")
+			check(client.submit({"op": "input", "move": Vector2.DOWN}) == OK, "fresh movement can resume after watchdog")
+			deadline = Time.get_ticks_msec() + 1500
+			var next_send := Time.get_ticks_msec() + 50
+			while inputs.size() == count and Time.get_ticks_msec() < deadline:
+				if Time.get_ticks_msec() >= next_send:
+					client.submit({"op": "input", "move": Vector2.DOWN})
+					next_send = Time.get_ticks_msec() + 50
+				await process_frame
+			check(inputs.size() == count + 1 and inputs.back().move == Vector2.DOWN, "actual guest resumes movement after interruption")
+			count = inputs.size()
+			var base: int = client._input_sequence
+			var packet := {"type": "input", "sequence": base + 1, "data": held}
+			host._packet(id, var_to_bytes(packet))
+			packet.sequence = base + 3
+			packet.data = {"op": "input", "move": Vector2.LEFT}
+			host._packet(id, var_to_bytes(packet))
+			packet.sequence = base + 2
+			packet.data = held
+			host._packet(id, var_to_bytes(packet))
+			host._flush_inputs(Time.get_ticks_msec())
+			check(inputs.size() == count + 1 and inputs.back().move == Vector2.LEFT, "only newest movement survives burst and reordering")
+			count = inputs.size()
+			host._packet(id, var_to_bytes({"type": "command", "data": held}))
+			await process_frame
+			check(inputs.size() == count, "reliable command envelope cannot bypass movement ordering")
+			host._packet(id, var_to_bytes({"type": "input", "sequence": base + 4, "data": held}))
+			client.close_session()
+			deadline = Time.get_ticks_msec() + 1500
+			while host.peers.has(id) and Time.get_ticks_msec() < deadline:
+				await process_frame
+			check(not host.peers.has(id) and not host._input_received.has(id) and not host._input_pending.has(id) and not host._input_deadlines.has(id), "disconnect clears movement stream state")
+		else:
+			check(false, "host exposes coalesced movement stream")
+	client.queue_free()
+	host.queue_free()
 	await process_frame
 
 func voice_checks() -> void:

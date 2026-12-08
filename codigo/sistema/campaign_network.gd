@@ -40,7 +40,10 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 2 # Snapshot acknowledgment and latest-state coalescing.
+const PROTOCOL := 3 # Dedicated sequenced movement stream.
+const INPUT_CHANNEL := 3
+const INPUT_TIMEOUT_MS := 650
+const INPUT_RATE := 60
 
 var is_host := false
 var active := false
@@ -63,6 +66,11 @@ var _snapshot_inflight: Dictionary = {}
 var _snapshot_pending: Dictionary = {}
 var _snapshot_sequence := 0
 var _snapshot_received_sequence := 0
+var _input_sequence := 0
+var _input_received: Dictionary = {}
+var _input_pending: Dictionary = {}
+var _input_deadlines: Dictionary = {}
+var _input_aims: Dictionary = {}
 var _joining := false
 var _deadline := 0
 var _closing := false
@@ -83,7 +91,7 @@ func host(port: int = 27970, code: String = "", bind_address: String = "*") -> E
 	_port = port
 	_prepare(true)
 	_enet.set_bind_ip(bind_address)
-	var result := _enet.create_server(port, MAX_PLAYERS - 1, 3)
+	var result := _enet.create_server(port, MAX_PLAYERS - 1, 4)
 	if result != OK:
 		_teardown()
 		return _fail(result, "Cannot create ENet host")
@@ -107,7 +115,7 @@ func join(address: String, port: int, code: String, identity: String = "") -> Er
 	local_identity = identity
 	_code = code
 	_prepare(false)
-	var result := _enet.create_client(address, port, 3)
+	var result := _enet.create_client(address, port, 4)
 	if result != OK:
 		_teardown()
 		return _fail(result, "Cannot create ENet client")
@@ -153,6 +161,9 @@ func _process(_delta: float) -> void:
 	if _joining and Time.get_ticks_msec() >= _deadline:
 		_fail(ERR_TIMEOUT, "Connection/authentication timed out or session full")
 		_end_if_current(polled_api, "Connection timed out")
+		return
+	if is_host and active and not _closing:
+		_flush_inputs(Time.get_ticks_msec())
 
 func _authenticating(id: int) -> void:
 	if not is_host:
@@ -297,6 +308,11 @@ func _disconnected(id: int) -> void:
 	_rates.erase(str(id) + ":voice")
 	_snapshot_inflight.erase(id)
 	_snapshot_pending.erase(id)
+	_input_received.erase(id)
+	_input_pending.erase(id)
+	_input_deadlines.erase(id)
+	_input_aims.erase(id)
+	_rates.erase(str(id) + ":input")
 	if identity != "":
 		peer_left.emit(id, identity)
 	if is_host and not _closing:
@@ -323,7 +339,61 @@ func submit(command: Dictionary) -> Error:
 	if is_host:
 		command_received.emit(1, command.duplicate(true))
 		return OK
+	if command.get("op") == "input":
+		var input := _normalized_input(command)
+		if input.is_empty():
+			return _fail(ERR_INVALID_DATA, "Invalid movement input")
+		_input_sequence += 1
+		return _send(1, {"type": "input", "sequence": _input_sequence, "data": input}, INPUT_CHANNEL, true)
 	return _send(1, {"type": "command", "data": command})
+
+func _normalized_input(command: Dictionary) -> Dictionary:
+	var move: Variant = command.get("move", Vector2.ZERO)
+	var aim: Variant = command.get("aim", Vector3.FORWARD)
+	if command.get("op") != "input" or not move is Vector2 or not move.is_finite() or not aim is Vector3 or not aim.is_finite() or aim.length() > 1.1:
+		return {}
+	return {"op": "input", "move": move.limit_length(1.0), "aim": aim,
+		"sprint": command.get("sprint", false) == true, "crouch": command.get("crouch", false) == true}
+
+func _receive_input(id: int, packet: Dictionary) -> void:
+	var sequence: Variant = packet.get("sequence")
+	if not sequence is int or sequence <= 0 or not packet.get("data") is Dictionary:
+		_fail(ERR_INVALID_DATA, "Invalid movement envelope")
+		return
+	if sequence <= int(_input_received.get(id, 0)):
+		return
+	if not _rate(id, "input", INPUT_RATE):
+		return
+	var input := _normalized_input(packet.data)
+	if input.is_empty():
+		_fail(ERR_INVALID_DATA, "Invalid movement input")
+		return
+	_input_received[id] = sequence
+	_input_pending[id] = input
+
+func _flush_inputs(now: int) -> void:
+	# Consume at most the latest input per peer per poll, not every queued frame.
+	var source := _api
+	var pending := _input_pending
+	_input_pending = {}
+	for id in pending:
+		if source != _api or not active or _closing:
+			return
+		if not peers.has(id):
+			continue
+		var input: Dictionary = pending[id]
+		_input_aims[id] = input.aim
+		_input_deadlines[id] = now + INPUT_TIMEOUT_MS
+		command_received.emit(id, input)
+	for id in _input_deadlines.keys():
+		if source != _api or not active or _closing:
+			return
+		if not peers.has(id) or now < int(_input_deadlines[id]):
+			continue
+		_input_deadlines.erase(id)
+		# Release movement and modifiers once, while retaining the last aim.
+		command_received.emit(id, {"op": "input", "move": Vector2.ZERO,
+			"sprint": false, "crouch": false, "aim": _input_aims.get(id, Vector3.FORWARD)})
 
 func send_snapshot(peer_id: int, state: Dictionary) -> Error:
 	# Personalized fog/session/chunks belong only to this authenticated recipient.
@@ -424,7 +494,9 @@ func _packet(id: int, bytes: PackedByteArray) -> void:
 	if is_host:
 		if kind == "snapshot_ack" and data.get("sequence") is int and data.sequence > 0:
 			_ack_snapshot(id, data.sequence)
-		elif kind == "command" and data.get("data") is Dictionary and var_to_bytes(data.data).size() <= MAX_COMMAND_BYTES and _rate(id, "command", 90):
+		elif kind == "input":
+			_receive_input(id, data)
+		elif kind == "command" and data.get("data") is Dictionary and data.data.get("op") != "input" and var_to_bytes(data.data).size() <= MAX_COMMAND_BYTES and _rate(id, "command", 90):
 			# Identity/position in payload have NO authority; world uses peers[id].
 			command_received.emit(id, data.data)
 		elif kind == "voice" and data.get("pcm") is PackedByteArray and data.get("radio") is bool and _valid_pcm(data.pcm) and _rate(id, "voice", 65):
@@ -577,6 +649,11 @@ func _teardown() -> void:
 	_snapshot_pending.clear()
 	_snapshot_sequence = 0
 	_snapshot_received_sequence = 0
+	_input_sequence = 0
+	_input_received.clear()
+	_input_pending.clear()
+	_input_deadlines.clear()
+	_input_aims.clear()
 
 func _exit_tree() -> void:
 	if _enet != null:
