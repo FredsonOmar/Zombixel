@@ -172,6 +172,28 @@ func _camera_checks() -> void:
 	controller.follow(hill_camera, actor, 1.0 / 60.0)
 	check(hill_camera.global_position.is_equal_approx(actor.global_position + offset), "camera snaps after vertical teleport")
 
+	# Compare the same continuous trajectory sampled at different physics rates.
+	var rate_positions: Array[Vector3] = []
+	var rate_stops := true
+	var rate_bounds := true
+	for hz: int in [30, 60, 120]:
+		var rate_camera: Camera3D = controller.build(rig)
+		actor.position = Vector3.ZERO
+		controller.follow(rate_camera, actor, 1.0 / hz)
+		for i in range(hz * 2):
+			actor.position = Vector3(4.0, 2.0, 2.0) * (float(i + 1) / hz)
+			controller.follow(rate_camera, actor, 1.0 / hz)
+			rate_bounds = rate_bounds and rate_camera.global_position.distance_to(actor.global_position + offset) <= 1.601
+		rate_positions.append(rate_camera.global_position)
+		for i in range(hz * 2):
+			controller.follow(rate_camera, actor, 1.0 / hz)
+		rate_stops = rate_stops and rate_camera.global_position.is_equal_approx(actor.global_position + offset)
+	var rate_spread := maxf(rate_positions[0].distance_to(rate_positions[1]), rate_positions[0].distance_to(rate_positions[2]))
+	print("Continuous trajectory rate spread (m): ", rate_spread)
+	check(rate_spread < 0.015, "continuous ramp tracking agrees within 1.5 cm at 30 60 and 120 Hz")
+	check(rate_stops, "all physics rates converge to exact framing after stopping")
+	check(rate_bounds, "all physics rates preserve the maximum tracking lag")
+
 	rig.free()
 
 func _run() -> void:

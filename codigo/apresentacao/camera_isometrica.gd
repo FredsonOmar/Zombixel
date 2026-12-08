@@ -10,6 +10,7 @@ const HEIGHT_DEAD_ZONE := 0.12
 const TELEPORT_DISTANCE := 5.0
 const TARGET_ID := &"isometric_follow_target_id"
 const LAST_TARGET := &"isometric_follow_last_target"
+const LAST_MOVEMENT := &"isometric_follow_last_movement"
 
 static func build(parent: Node3D) -> Camera3D:
 	var rig := Node3D.new()
@@ -35,15 +36,18 @@ static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> voi
 	var previous: Vector3 = camera.get_meta(LAST_TARGET, target)
 	var snap := not camera.has_meta(TARGET_ID) or int(camera.get_meta(TARGET_ID, 0)) != player_id
 	snap = snap or previous.distance_to(target) >= TELEPORT_DISTANCE
+	var movement := target - previous
+	var prior_movement: Vector3 = camera.get_meta(LAST_MOVEMENT, Vector3.ZERO)
+	camera.set_meta(LAST_MOVEMENT, Vector3.ZERO if snap else movement)
 	camera.set_meta(TARGET_ID, player_id)
 	camera.set_meta(LAST_TARGET, target)
 	var focus := target
 	if not snap:
 		var step := camera.get_physics_process_delta_time() if delta < 0.0 else delta
-		var weight := 1.0 - exp(-log(2.0) * step / FOLLOW_HALF_LIFE)
+		var decay := log(2.0) * step / FOLLOW_HALF_LIFE
+		var weight := 1.0 - exp(-decay)
 		var current := camera.global_position - VIEW_OFFSET
 		# Keep height corrections independent from the horizontal follow.
-		var movement := target - previous
 		var error := target - current
 		var planar_error := Vector3(error.x, 0.0, error.z)
 		var height_error := error.y
@@ -54,6 +58,17 @@ static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> voi
 		var height_step := height_error * weight
 		# Do not pan against new movement on either independent axis.
 		var planar_movement := Vector3(movement.x, 0.0, movement.z)
+		# Integrate a linearly moving target over the tick, rather than
+		# treating each sampled position as an instantaneous step.
+		# First movement samples and small dead-zone corrections retain the
+		# existing response; only sustained movement uses the correction.
+		if decay > 0.0001:
+			var correction := 1.0 - weight / decay
+			var prior_planar := Vector3(prior_movement.x, 0.0, prior_movement.z)
+			if planar_movement.dot(prior_planar) > 0.00000001 and Vector3(error.x, 0.0, error.z).length() >= MOVING_DEAD_ZONE * 2.0:
+				planar_step -= planar_movement * correction
+			if movement.y * prior_movement.y > 0.00000001 and absf(error.y) >= HEIGHT_DEAD_ZONE * 2.0:
+				height_step -= movement.y * correction
 		if planar_movement.length_squared() > 0.00000001:
 			var direction := planar_movement.normalized()
 			var opposing := planar_step.dot(direction)
