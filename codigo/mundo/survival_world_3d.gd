@@ -162,12 +162,23 @@ func can_melee() -> bool:
 	return not controls_blocked() and reload_remaining <= 0
 
 func emit_noise(origin: Vector3, radius: float) -> void:
+	if controls_blocked() or not origin.is_finite() or not is_finite(radius) or radius <= 0.0:
+		return
 	last_noise_radius = radius
 	var effective := radius * (0.7 if session.condition_index == 1 else 1.0) * (1.2 if session.is_night() else 1.0)
 	if skill_active("stealth_1"):
 		effective *= 0.8
+	var height := Vector3(0, 0.45, 0)
 	for enemy in enemies:
-		enemy.hear_noise(origin, effective)
+		if not is_instance_valid(enemy) or not enemy.active or enemy.global_position.distance_to(origin) > effective:
+			continue
+		var audible := effective
+		# Occlusion muffles sound rather than making solid scenery soundproof.
+		var query := PhysicsRayQueryParameters3D.create(origin + height, enemy.global_position + height, 1)
+		query.hit_from_inside = true
+		if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+			audible *= 0.6
+		enemy.hear_noise(origin, audible)
 
 func player_attack(attacker: CharacterBody3D, _direction: Vector2) -> void:
 	if controls_blocked():
@@ -192,7 +203,15 @@ func _remove_if_dead(enemy: CharacterBody3D) -> void:
 		_show_notice("Infectado eliminado")
 
 func enemy_attack(enemy: CharacterBody3D) -> void:
-	if not controls_blocked():
+	if not controls_blocked() and is_instance_valid(enemy) and enemy in enemies and enemy.active and enemy.knockdown_time <= 0.0:
+		# Contextual struggle attacks can resolve slightly farther away than normal melee.
+		if enemy.global_position.distance_to(player.global_position) > 1.65:
+			return
+		var height := Vector3(0, 0.45, 0)
+		var query := PhysicsRayQueryParameters3D.create(enemy.global_position + height, player.global_position + height, 1)
+		query.hit_from_inside = true
+		if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+			return
 		var before: int = player.health
 		player.take_damage(20 if enemy.infected_type == "special" else 18 if enemy.infected_type == "runner" else 12)
 		if enemy.infected_type == "special" and player.health < before and player.active:
@@ -276,6 +295,19 @@ func _clear_player_actions() -> void:
 		tracer.queue_free()
 	tracer = null
 
+## The safehouse ends an encounter without respawning or healing infected.
+func _clear_enemy_actions() -> void:
+	for enemy in enemies:
+		if not is_instance_valid(enemy):
+			continue
+		enemy.alert_state = "idle"
+		enemy.attack_pending = false
+		enemy.attack_time = 0.0
+		enemy.confirm_time = 0.0
+		enemy.memory_time = 0.0
+		enemy.investigation_target = enemy.global_position
+		enemy.velocity = Vector3.ZERO
+
 func player_died() -> void:
 	if finished:
 		return
@@ -284,6 +316,7 @@ func player_died() -> void:
 	player.health = 0
 	session.die()
 	_clear_player_actions()
+	_clear_enemy_actions()
 	if session.permadead:
 		permanent_end()
 		return
@@ -321,6 +354,7 @@ func interact_nearest() -> void:
 		_sync_health_from_actor()
 		session.return_home()
 		_clear_player_actions()
+		_clear_enemy_actions()
 		damage_time = 0.0
 		damage_overlay.color.a = 0.0
 		_update_hud()
@@ -543,6 +577,7 @@ func permanent_end() -> void:
 	player.active = false
 	player.health = 0
 	_clear_player_actions()
+	_clear_enemy_actions()
 	map_open = false
 	skills_open = false
 	map_panel.visible = false

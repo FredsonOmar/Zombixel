@@ -67,6 +67,7 @@ func _check_fractional_health(passed: Array[String], failed: Array[String]) -> v
 	_check_checkpoint_guards(world, passed, failed)
 	await _check_exploration(world, passed, failed)
 	await _check_dynamic_finds(world, passed, failed)
+	await _check_infected_perception(world, passed, failed)
 	_check_action_transitions(world, passed, failed)
 	world.queue_free()
 	await process_frame
@@ -212,6 +213,62 @@ func _check_dynamic_finds(world, passed: Array[String], failed: Array[String]) -
 		DirAccess.remove_absolute(path)
 	for enemy in world.enemies:
 		enemy.set_physics_process(false)
+
+func _check_infected_perception(world, passed: Array[String], failed: Array[String]) -> void:
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.session.minute = 12 * 60
+	world.session.condition_index = 0
+	var enemy = world.find_infected("walker")
+	var origin := Vector3(-9, 0, 3.8)
+	enemy.position = Vector3(-9, 0, -0.2)
+	enemy.alert_state = "idle"
+	await physics_frame
+	world.emit_noise(origin, 5.0)
+	_check(enemy.alert_state == "idle", "solid vehicle attenuates otherwise audible sound", passed, failed)
+	world.emit_noise(origin, 12.0)
+	_check(enemy.alert_state == "investigate" and enemy.investigation_target == origin, "loud sound remains audible behind solid scenery", passed, failed)
+	enemy.position = Vector3(-5, 0, 8)
+	origin = Vector3(-1, 0, 8)
+	enemy.alert_state = "idle"
+	await physics_frame
+	world.emit_noise(origin, 5.0)
+	_check(enemy.alert_state == "investigate" and enemy.investigation_target == origin, "unobstructed sound retains full effective range", passed, failed)
+	enemy.alert_state = "chase"
+	var old_target: Vector3 = enemy.investigation_target
+	world.emit_noise(origin + Vector3.RIGHT, 12.0)
+	_check(enemy.investigation_target == old_target, "sound does not replace a confirmed chase target", passed, failed)
+	world.player.position = Vector3(8, 0, 8)
+	world.player.immunity = 0.0
+	var before: int = world.player.health
+	world.enemy_attack(enemy)
+	_check(world.player.health == before, "distant infected callback cannot damage survivor", passed, failed)
+	world.player.health = before
+	world.session.health = float(before)
+	world.player.immunity = 0.0
+	world.player.position = Vector3(-5, 0, 8)
+	enemy.position = Vector3(-4, 0, 8)
+	await physics_frame
+	world.enemy_attack(enemy)
+	_check(world.player.health == before - 12, "nearby active infected retains its normal attack damage", passed, failed)
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	enemy.alert_state = "chase"
+	enemy.attack_pending = true
+	enemy.attack_time = 0.5
+	enemy.confirm_time = 0.4
+	enemy.memory_time = 4.0
+	enemy.velocity = Vector3.RIGHT
+	var enemy_position: Vector3 = enemy.position
+	var enemy_health: int = enemy.health
+	world.interact_nearest()
+	_check(world.is_home() and enemy.alert_state == "idle" and not enemy.attack_pending and enemy.attack_time == 0 and enemy.confirm_time == 0 and enemy.memory_time == 0 and enemy.velocity == Vector3.ZERO, "shelter transition clears pursuit and pending enemy attacks", passed, failed)
+	world.emit_noise(enemy.position, 25.0)
+	_check(enemy.alert_state == "idle", "shelter cannot emit a stale investigation event", passed, failed)
+	world.start_outing()
+	_check(enemy.position == enemy_position and enemy.health == enemy_health and not enemy.attack_pending, "next outing preserves infected location and health without stale strike", passed, failed)
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.interact_nearest()
 
 func _check_action_transitions(world, passed: Array[String], failed: Array[String]) -> void:
 	var session = world.session
