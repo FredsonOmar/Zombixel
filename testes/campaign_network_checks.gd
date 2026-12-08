@@ -85,6 +85,7 @@ func run() -> void:
 	await indexed_delta_checks()
 	await grouped_delta_checks()
 	await numeric_delta_checks()
+	await compact_integer_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -324,20 +325,30 @@ func input_stream_checks() -> void:
 		var held := {"op": "input", "move": Vector2(3, 0), "aim": Vector3.RIGHT, "sprint": true, "crouch": true}
 		check(client.submit(held) == OK, "movement is accepted on the separate stream")
 		deadline = Time.get_ticks_msec() + 1000
+		var next_held_send := Time.get_ticks_msec() + 50
+		# Movement is an unreliable ordered stream. Mirror the actual
+		# campaign's periodic publication rather than assuming one datagram arrives.
 		while inputs.is_empty() and Time.get_ticks_msec() < deadline:
+			if Time.get_ticks_msec() >= next_held_send:
+				client.submit(held)
+				next_held_send = Time.get_ticks_msec() + 50
 			await process_frame
-		check(inputs.size() == 1 and inputs[0].move == Vector2.RIGHT and inputs[0].sprint and inputs[0].crouch, "host receives normalized full input state")
+		check(not inputs.is_empty() and inputs[0].move == Vector2.RIGHT and inputs[0].sprint and inputs[0].crouch, "host receives normalized full input state")
 		check(client.submit({"op": "input", "move": "invalid"}) == ERR_INVALID_DATA, "invalid movement rejected before sending")
 		check(client.submit({"op": "reload"}) == OK, "reliable action can coexist with movement")
 		var count := inputs.size()
-		deadline = Time.get_ticks_msec() + 1200
-		while inputs.size() == count and Time.get_ticks_msec() < deadline:
+		deadline = Time.get_ticks_msec() + 1500
+		while (inputs.is_empty() or inputs.back().move != Vector2.ZERO) and Time.get_ticks_msec() < deadline:
 			await process_frame
-		check(inputs.size() == count + 1 and inputs.back().move is Vector2 and inputs.back().move == Vector2.ZERO and not inputs.back().get("sprint", false) and not inputs.back().get("crouch", false) and inputs.back().get("aim") == Vector3.RIGHT, "silent client releases movement modifiers once and keeps aim")
+		var releases := 0
+		for input in inputs:
+			if input.move == Vector2.ZERO:
+				releases += 1
+		check(releases == 1 and inputs.back().move is Vector2 and inputs.back().move == Vector2.ZERO and not inputs.back().get("sprint", false) and not inputs.back().get("crouch", false) and inputs.back().get("aim") == Vector3.RIGHT, "silent client releases movement modifiers once and keeps aim")
 		check(actions.size() == 1 and actions[0].op == "reload", "reliable action still arrives during input silence")
 		count = inputs.size()
 		# Deterministic delayed, duplicate and out-of-order packet injection at the real host.
-		host._packet(id, var_to_bytes({"type": "input", "sequence": 1, "data": held}))
+		host._packet(id, var_to_bytes({"type": "input", "sequence": host._input_received.get(id, 0), "data": held}))
 		await process_frame
 		await process_frame
 		check(inputs.size() == count, "expired duplicate cannot revive old movement")
@@ -1044,7 +1055,8 @@ func indexed_delta_checks() -> void:
 	var sparse := before.duplicate(true)
 	sparse.infected[0].health -= 1
 	var small: Dictionary = host._build_entity_patch(before.infected, sparse.infected, "id")
-	check(small.has("fields") and not small.has("slots"), "sparse update avoids digest overhead when textual ID is smaller")
+	var textual: Dictionary = host._build_entity_patch(before.infected, sparse.infected, "id", true, true, false)
+	check(var_to_bytes(small).size() <= var_to_bytes(textual).size() and host._apply_entity_patch(before.infected, small, "id").get("value") == sparse.infected, "sparse update selects a representation no larger than textual fields")
 	var port := 42000 + int(Time.get_ticks_msec() % 1000)
 	check(host.host(port, "slot-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "slot-fixture") == OK, "indexed fixture starts real ENet session")
 	var deadline := Time.get_ticks_msec() + 2500
@@ -1184,6 +1196,62 @@ func numeric_delta_checks() -> void:
 	var corrupt := patch.duplicate(true)
 	corrupt.slots[1][0] = 255
 	check(host._apply_entity_patch(before.infected, corrupt, "id").is_empty(), "invalid numeric stream rejected without changing base")
+	host.queue_free()
+	await process_frame
+
+func compact_integer_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not "SLOT_VARINT" in host:
+		check(false, "compact integer codec exists")
+		host.queue_free()
+		await process_frame
+		return
+	var boundaries := [-9223372036854775807 - 1, -2147483649, -1048577, -1048576, -8193, -8192, -65, -64, -1, 0, 1, 63, 64, 8191, 8192, 1048575, 1048576, 2147483648, 9223372036854775807]
+	var packed: PackedByteArray = host._pack_numeric_values(boundaries)
+	check(var_to_bytes(host._unpack_numeric_values(packed, boundaries.size()).get("values")) == var_to_bytes(boundaries), "zigzag integers preserve signed boundaries and 64-bit extremes")
+	check(host._pack_numeric_values([-64]).size() == 2 and host._pack_numeric_values([63]).size() == 2 and host._pack_numeric_values([64]).size() == 3 and host._pack_numeric_values([8192]).size() == 4, "variable integers use canonical one to three payload bytes")
+	check(host._pack_numeric_values([1048576]).size() == 5 and host._pack_numeric_values([2147483648]).size() == 9, "large integers retain fixed width fallback")
+	var repeated: Array = []
+	for i in range(600):
+		repeated.append(true)
+	for i in range(300):
+		repeated.append(3)
+	for i in range(4):
+		repeated.append(null)
+	repeated.append_array([0, false, 0.0, -0.0, 1, true, 1.0])
+	var old_stream: PackedByteArray = host._pack_numeric_values(repeated, false)
+	var new_stream: PackedByteArray = host._pack_numeric_values(repeated)
+	check(var_to_bytes(host._unpack_numeric_values(new_stream, repeated.size()).get("values")) == var_to_bytes(repeated), "scalar runs split at bounded count and retain distinct types")
+	check(new_stream.size() < old_stream.size() / 10, "long scalar runs eliminate redundant values")
+	print("SCALAR_RUN_BYTES ", JSON.stringify({"values": repeated.size(), "v27": old_stream.size(), "v28": new_stream.size()}))
+	for invalid in [[host.SLOT_VARINT, 128], [host.SLOT_VARINT, 128, 0], [host.SLOT_VARINT, 128, 128, 128, 1], [host.SLOT_REPEAT, 3], [host.SLOT_TRUE, host.SLOT_REPEAT], [host.SLOT_TRUE, host.SLOT_REPEAT, 2], [host.SLOT_TRUE, host.SLOT_REPEAT, 255]]:
+		check(host._unpack_numeric_values(PackedByteArray(invalid), 4).is_empty(), "invalid variable integer or repeat stream rejected")
+	var floating: PackedByteArray = host._pack_numeric_values([0.5])
+	floating.append_array(PackedByteArray([host.SLOT_REPEAT, 3]))
+	check(host._unpack_numeric_values(floating, 4).is_empty(), "repeat cannot expand floating point tokens")
+	var before := {"infected": [], "revision": 1}
+	for i in range(180):
+		before.infected.append(_pose_fixture("persistent_infected_%032x" % i, float(i), true))
+	var after := before.duplicate(true)
+	after.revision = 2
+	for record in after.infected:
+		record.position.x += 0.15
+		record.frame = 1
+	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	var patch: Dictionary = delta.entities.infected
+	check(patch.slots is Array and patch.slots[1] is PackedByteArray, "compact stream selected for moving horde")
+	var flat: Array = []
+	for slot in host._unpack_slot_batch(patch.slots, 180).values():
+		flat.append_array(slot[1])
+	var previous := delta.duplicate(true)
+	previous.entities.infected.slots[1] = host._pack_numeric_values(flat, false)
+	var old_raw := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": previous.changes, "removed": previous.removed, "entities": previous.entities})
+	var new_raw := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": delta.changes, "removed": delta.removed, "entities": delta.entities})
+	var old_wire: PackedByteArray = host._pack_snapshot_bytes(old_raw)
+	var new_wire: PackedByteArray = host._pack_snapshot_bytes(new_raw)
+	check(new_raw.size() < old_raw.size() and var_to_bytes(host._apply_entity_patch(before.infected, patch, "id").get("value")) == var_to_bytes(after.infected), "variable integer horde patch is smaller and exact")
+	print("VARINT_DELTA_BYTES ", JSON.stringify({"entities": 180, "v27_raw": old_raw.size(), "v28_raw": new_raw.size(), "v27_wire": old_wire.size(), "v28_wire": new_wire.size()}))
 	host.queue_free()
 	await process_frame
 

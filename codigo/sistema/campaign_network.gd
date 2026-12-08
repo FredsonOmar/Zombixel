@@ -43,7 +43,7 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 11 # Exact specialized numeric slot values.
+const PROTOCOL := 12 # Bounded variable integers and scalar runs.
 # Value tags are protocol constants. Float32 is used only when lossless.
 const SLOT_FALSE := 0
 const SLOT_TRUE := 1
@@ -56,6 +56,8 @@ const SLOT_VECTOR3_32 := 7
 const SLOT_VECTOR2_64 := 8
 const SLOT_VECTOR3_64 := 9
 const SLOT_NIL := 10
+const SLOT_VARINT := 11 # Zigzag, at most three payload bytes.
+const SLOT_REPEAT := 12 # Repeat previous scalar, 3..255 extra copies.
 const SLOT_HEADER_BYTES := 6 # uint16 baseline index + uint32 property mask.
 const SLOT_BATCH_MAX_VALUES := 8192
 # Protocol order is immutable. IDs are never included in this list.
@@ -996,7 +998,7 @@ func _fits_float32(value: float, scratch: PackedByteArray) -> bool:
 	scratch.encode_float(0, value)
 	return scratch.decode_float(0) == value and is_finite(scratch.decode_float(0))
 
-func _pack_numeric_values(values: Array) -> PackedByteArray:
+func _pack_numeric_values(values: Array, compact: bool = true) -> PackedByteArray:
 	if values.is_empty() or values.size() > SLOT_BATCH_MAX_VALUES:
 		return PackedByteArray()
 	var result := PackedByteArray()
@@ -1005,7 +1007,9 @@ func _pack_numeric_values(values: Array) -> PackedByteArray:
 	var scratch := PackedByteArray()
 	scratch.resize(4)
 	var cursor := 0
-	for value in values:
+	var index := 0
+	while index < values.size():
+		var value: Variant = values[index]
 		match typeof(value):
 			TYPE_NIL:
 				result[cursor] = SLOT_NIL
@@ -1014,7 +1018,17 @@ func _pack_numeric_values(values: Array) -> PackedByteArray:
 				result[cursor] = SLOT_TRUE if value else SLOT_FALSE
 				cursor += 1
 			TYPE_INT:
-				if value >= -2147483648 and value <= 2147483647:
+				if compact and value >= -1048576 and value <= 1048575:
+					var zigzag: int = value * 2 if value >= 0 else -value * 2 - 1
+					result[cursor] = SLOT_VARINT
+					cursor += 1
+					while zigzag >= 128:
+						result[cursor] = (zigzag & 127) | 128
+						cursor += 1
+						zigzag >>= 7
+					result[cursor] = zigzag
+					cursor += 1
+				elif value >= -2147483648 and value <= 2147483647:
 					result[cursor] = SLOT_INT32
 					result.encode_s32(cursor + 1, value)
 					cursor += 5
@@ -1051,19 +1065,63 @@ func _pack_numeric_values(values: Array) -> PackedByteArray:
 						cursor += 8
 			_:
 				return PackedByteArray()
+		# Restrict runs to immutable, type-exact scalar values. Floats and
+		# vectors keep their original bit patterns (including signed zero).
+		if compact and typeof(value) in [TYPE_NIL, TYPE_BOOL, TYPE_INT]:
+			var extra := 0
+			while extra < 255 and index + extra + 1 < values.size():
+				var next: Variant = values[index + extra + 1]
+				if typeof(next) != typeof(value) or next != value:
+					break
+				extra += 1
+			if extra >= 3:
+				result[cursor] = SLOT_REPEAT
+				result[cursor + 1] = extra
+				cursor += 2
+				index += extra
+		index += 1
 	if cursor > MAX_SNAPSHOT_BYTES:
 		return PackedByteArray()
 	result.resize(cursor)
 	return result
 
 func _unpack_numeric_values(bytes: PackedByteArray, expected: int) -> Dictionary:
-	if expected <= 0 or expected > SLOT_BATCH_MAX_VALUES or bytes.size() < expected or bytes.size() > MAX_SNAPSHOT_BYTES:
+	if expected <= 0 or expected > SLOT_BATCH_MAX_VALUES or bytes.is_empty() or bytes.size() > MAX_SNAPSHOT_BYTES:
 		return {}
 	var values := []
 	var cursor := 0
 	while cursor < bytes.size() and values.size() < expected:
 		var tag := bytes[cursor]
 		cursor += 1
+		if tag == SLOT_REPEAT:
+			if cursor >= bytes.size() or values.is_empty():
+				return {}
+			var count := int(bytes[cursor])
+			cursor += 1
+			var previous: Variant = values.back()
+			if count < 3 or values.size() + count > expected or not typeof(previous) in [TYPE_NIL, TYPE_BOOL, TYPE_INT]:
+				return {}
+			for i in range(count):
+				values.append(previous)
+			continue
+		if tag == SLOT_VARINT:
+			var zigzag := 0
+			var complete := false
+			for i in range(3):
+				if cursor >= bytes.size():
+					return {}
+				var digit := int(bytes[cursor])
+				cursor += 1
+				zigzag |= (digit & 127) << (7 * i)
+				if (digit & 128) == 0:
+					if i > 0 and digit == 0:
+						return {} # Noncanonical overlong representation.
+					complete = true
+					break
+			if not complete:
+				return {}
+			values.append(-(zigzag >> 1) - 1 if (zigzag & 1) else zigzag >> 1)
+			continue
 		var width := 0
 		match tag:
 			SLOT_FALSE, SLOT_TRUE, SLOT_NIL: width = 0
