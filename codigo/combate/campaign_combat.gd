@@ -16,6 +16,7 @@ var melee_cooldown: float = 0.0
 var heavy_recovery: bool = false
 var effort_remaining: float = 0.0
 var charge_elapsed: float = 0.0
+var melee_pose_owned: bool = false
 var counter_target: CharacterBody3D
 var swing_target: CharacterBody3D
 var dodge_elapsed: float = 0.0
@@ -127,7 +128,38 @@ func _contact_point(target: CharacterBody3D) -> Vector3:
 	toward.y = 0.0
 	return point + toward.normalized() * 0.12
 
+## The existing six-frame atlas has anticipation at frame 1 and contact at 2–3.
+## Drive only melee poses from the authoritative action clock, not sprite playback.
+func _set_melee_pose(frame_index: int) -> void:
+	var actor = world.player
+	if not actor.active or actor.stun_time > 0.0 or not is_instance_valid(actor.sprite):
+		_release_melee_pose()
+		return
+	actor.animate_actor("attack", actor.facing)
+	actor.sprite.pause()
+	actor.sprite.set_frame_and_progress(frame_index, 0.0)
+	melee_pose_owned = true
+
+func _release_melee_pose() -> void:
+	if not melee_pose_owned:
+		return
+	melee_pose_owned = false
+	if is_instance_valid(world) and is_instance_valid(world.player) and is_instance_valid(world.player.sprite):
+		var sprite: AnimatedSprite3D = world.player.sprite
+		if str(sprite.animation).begins_with("attack_"):
+			sprite.play()
+
+func _sync_swing_pose() -> void:
+	if swing_remaining <= 0.0:
+		_release_melee_pose()
+		charge_elapsed = 0.0
+	elif swing_pending:
+		_set_melee_pose(1 if charge_elapsed >= 0.10 or swing_remaining <= 0.29 else 0)
+	else:
+		_set_melee_pose(clampi(2 + int((0.20 - swing_remaining) / 0.05), 2, 5))
+
 func reset() -> void:
+	_release_melee_pose()
 	mode = "idle"
 	reload_remaining = 0.0
 	shot_cooldown = 0.0
@@ -208,6 +240,7 @@ func attack_pressed() -> void:
 			melee_weapon_id = _weapon_id("melee")
 			charge_elapsed = 0.0
 			world.player.attack_time = 0.6
+			_set_melee_pose(0)
 		return
 	if _pay("attack"):
 		_start_swing("normal")
@@ -235,6 +268,7 @@ func _start_swing(kind: String) -> void:
 		effort_remaining = maxf(effort_remaining, melee_cooldown)
 	world.player.attack_time = swing_remaining
 	world.player.attack_pending = true
+	_sync_swing_pose()
 	_emit_action_noise(3.5)
 
 func _emit_action_noise(radius: float) -> void:
@@ -377,6 +411,8 @@ func tick(delta: float) -> void:
 		world.player.attack_time = 0.6
 		if world.controls_blocked() or not world.player.active:
 			interrupt()
+		else:
+			_set_melee_pose(1 if charge_elapsed >= 0.10 else 0)
 	effort_remaining = maxf(0.0, effort_remaining - delta)
 	shot_cooldown = maxf(0.0, shot_cooldown - delta)
 	var recovery: float = 0.3 * world.session.stability_recovery_scale() if world.session.has_method("stability_recovery_scale") else (0.65 if world.session.has_skill("combat_recover") else 0.3)
@@ -401,6 +437,7 @@ func tick(delta: float) -> void:
 		world.player.attack_time = swing_remaining
 		if swing_pending and swing_remaining <= 0.20:
 			_impact()
+		_sync_swing_pose()
 	_tick_execution(delta)
 
 func _crouched() -> bool:
@@ -563,6 +600,7 @@ func push() -> void:
 	_recoil(target, 0.32)
 
 func interrupt() -> void:
+	_release_melee_pose()
 	_clear_feedback()
 	_hide_impact()
 	_stop_sound()

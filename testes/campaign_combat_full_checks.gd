@@ -1265,3 +1265,59 @@ func sound_checks() -> void:
 	game.combat.shoot()
 	check(not sound_is("firearm_shot") and game.combat.magazine == 4, "replica does not generate authoritative shot audio")
 	game.authoritative = true
+	await melee_pose_checks()
+
+func melee_pose_checks() -> void:
+	for actor in game.get_node("Actors").get_children():
+		if actor != game.player:
+			actor.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	game.combat.reset()
+	var sprite: AnimatedSprite3D = game.player.sprite
+	var victim = enemy(Vector3.RIGHT, "runner")
+	victim.health = 100
+	game.combat.attack_pressed()
+	check(str(sprite.animation).begins_with("attack_") and sprite.frame == 0 and not sprite.is_playing(), "normal swing starts at controlled anticipation pose")
+	game.combat.tick(0.10)
+	check(sprite.frame == 1 and victim.health == 100, "raised weapon pose precedes damage")
+	game.paused = true
+	game.combat.tick(0.5)
+	await frames(20)
+	check(sprite.frame == 1 and victim.health == 100, "paused simulation holds anticipation frame")
+	game.paused = false
+	game.combat.tick(0.09)
+	check(sprite.frame == 2 and victim.health == 75, "contact frame coincides with one damage event")
+	game.combat.tick(0.10)
+	check(sprite.frame == 4 and victim.health == 75, "follow-through advances without repeated damage")
+	game.combat.tick(0.10)
+	check(sprite.is_playing() and game.player.attack_time == 0.0, "completed swing releases animation playback")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills.combat_heavy = true
+	game.combat.attack_pressed()
+	game.combat.tick(0.45)
+	await frames(20)
+	check(sprite.frame == 1 and not sprite.is_playing() and game.combat.mode == "charge", "held heavy charge stays in anticipation instead of finishing attack animation")
+	game.player.aim_at(Vector3.BACK)
+	game.combat.tick(0.01)
+	check(sprite.frame == 1 and str(sprite.animation).begins_with("attack_") and not sprite.is_playing(), "turning during charge retains the preparation frame")
+	game.combat.attack_released()
+	check(sprite.frame == 1 and game.combat.swing_kind == "heavy", "heavy release continues from held pose")
+	game.combat.interrupt()
+	check(sprite.is_playing() and game.player.attack_time == 0.0, "interrupt releases controlled pose")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.combat.attack_pressed()
+	game.combat.tick(0.15)
+	game.combat.attack_released()
+	check(sprite.frame == 1 and game.combat.swing_kind == "normal", "early charge release does not rewind anticipation")
+	game.combat.reset()
+	check(sprite.is_playing(), "reset restores normal sprite playback")
+	game.authoritative = false
+	game.combat.attack_pressed()
+	check(sprite.is_playing() and game.combat.mode == "idle", "replica does not acquire melee pose")
+	game.authoritative = true
