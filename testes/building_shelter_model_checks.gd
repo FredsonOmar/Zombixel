@@ -47,6 +47,7 @@ func _run() -> void:
 			_test_team_expedition(c)
 			_test_expedition_reserves(c)
 			_test_emergency_report(c)
+			_test_recovery_plan(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -1109,6 +1110,74 @@ func _test_emergency_report(c) -> void:
 	check(c.shelter_emergency_status("a").security.entry_state == "open" and c.beds.has(id), "breach diagnosis preserves physical base")
 	c.setup(812)
 	check(not c.shelter_emergency_status("a").valid, "new campaign resets emergency diagnosis")
+
+func _test_recovery_plan(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	a.session.inventory.scrap = 1
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = c.layout.room_position(building, building.rooms[0])
+	var threats := {"inside": false, "attack": false}
+	c.building_threat = func(_id: String) -> bool: return threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return threats.attack
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	check(c.shelter_recovery_status("a").reason == "no_shelter", "recovery report requires a physical active base")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", id)
+	c.set_position("a", building.entrance)
+	var quote: Dictionary = c.barricade_construction_status("a", id, building.entrance)
+	check(quote.can_build and quote.cost == {"scrap": 1} and quote.projected_integrity == 100.0, "construction quote matches configured reinforcement recipe")
+	check(c.set_barricade("a", id, building.entrance) and c.barricades[id].health == quote.projected_integrity and a.session.inventory.scrap == 0, "actual reinforcement consumes quoted materials and achieves quoted integrity")
+	c.set_position("a", p)
+	c.enter_shelter("a")
+	c.set_position("b", p)
+	c.enter_shelter("b")
+	check(c.shelter_recovery_status("a").ready, "intact inspected provisioned base meets recovery target")
+	threats.inside = true
+	c.damage_barricade(id, 100.0)
+	b.session.thirst = 0.0
+	var before: Dictionary = c.to_dict()
+	var report: Dictionary = c.shelter_recovery_status("a")
+	check(report.stage == "clear_threats" and report.remaining_rooms.size() == building.rooms.size() and report.defense_action == "reinforce", "breach recovery prioritizes live threat and invalidated inspections")
+	check(not report.steps[1].complete and report.construction.missing_materials == {"scrap": 1} and report.resupply.water > 0, "recovery exposes casualty construction and provision needs together")
+	check(c.to_dict() == before, "recovery checklist does not consume or move resources")
+	threats.inside = false
+	check(c.shelter_recovery_status("a").stage == "stabilize_survivors", "clearing threats exposes next urgent survivor need")
+	b.session.inventory.water = 1
+	b.session.consume("water")
+	check(c.shelter_recovery_status("a").stage == "restore_defense", "stabilized survivor allows defense recovery planning")
+	c.set_position("a", building.entrance)
+	c.set_entry_closed("a", id, building.entrance, true)
+	c.damage_barricade(id, 24.0)
+	a.session.inventory.scrap = 1
+	quote = c.barricade_construction_status("a", id, building.entrance)
+	check(quote.can_build and quote.projected_integrity == 76.0, "reconstruction quote preserves ordinary door damage")
+	c.set_barricade("a", id, building.entrance)
+	report = c.shelter_recovery_status("a")
+	check(report.stage == "restore_defense" and report.defense_action == "repair" and report.maintenance.missing_integrity == 24.0 and not report.maintenance.recipe_known, "partially damaged reinforcement still requires configured maintenance")
+	c.construction_rules.repair = {"scrap": 1}
+	a.session.inventory.scrap = 1
+	check(c.repair_barricade("a", id) and c.shelter_recovery_status("a").stage == "reinspect_rooms", "completed physical repair advances recovery to room inspection")
+	_inspect(c, "a", building)
+	c.set_position("a", p)
+	c.enter_shelter("a")
+	b.session.thirst = 20.0
+	report = c.shelter_recovery_status("a")
+	check(report.stage == "replenish_supplies" and report.remaining_rooms.is_empty() and report.resupply.water == 1, "fresh inspections expose remaining local water shortfall")
+	c.shelter.stash.water = 1
+	check(c.shelter_recovery_status("a").ready and c.shelter_recovery_status("a").stage == "operational", "replenishment completes the recovery checklist")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.shelter_recovery_status("a").stage == "clear_threats", "saved recovery requires fresh live clearance")
+	restored.building_threat = func(_id: String) -> bool: return false
+	restored.entry_under_attack = func(_id: String) -> bool: return false
+	check(restored.shelter_recovery_status("a").ready, "restored recovery derives from physical state without saved completion flag")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

@@ -987,6 +987,60 @@ func shelter_emergency_status(identity: String, horizon_minutes: float = 360.0) 
 	result.priority = "none" if ordered.is_empty() else ordered[0].code
 	return result
 
+## Ordered recovery checklist for the active building shelter. This is a
+## stricter planning target than the existing sleep/depot access rules.
+## Threat clearance is live; no permanent "recovered" flag is serialized.
+func shelter_recovery_status(identity: String, horizon_minutes: float = 360.0) -> Dictionary:
+	var result := {"valid": false, "reason": "no_shelter", "ready": false, "stage": "unavailable", "remaining_rooms": [], "defense_action": "none", "construction": {}, "maintenance": {}, "resupply": {"food": 0, "water": 0}, "emergency": {}, "steps": []}
+	if shelter.is_empty():
+		return result
+	if shelter.get("legacy", false):
+		result.reason = "legacy_shelter"
+		return result
+	var report: Dictionary = shelter_emergency_status(identity, horizon_minutes)
+	if not report.valid:
+		result.reason = report.reason
+		return result
+	var id: String = str(shelter.get("building", ""))
+	var inspection: Dictionary = shelter_room_status(identity, id)
+	if not inspection.valid:
+		result.reason = "invalid_building"
+		return result
+	result.valid = true
+	result.reason = "ready"
+	result.emergency = report
+	for room: Dictionary in inspection.rooms:
+		if not room.checked:
+			result.remaining_rooms.append(room)
+	var security: Dictionary = report.security
+	if security.entry_state in ["open", "door"] or not barricades.get(id, {}).get("reinforced", false):
+		result.defense_action = "reinforce"
+		result.construction = barricade_construction_status(identity, id, _entry_position(id))
+	elif security.integrity_ratio < 1.0:
+		result.defense_action = "repair"
+		result.maintenance = report.maintenance
+	var casualties := false
+	for issue: Dictionary in report.issues:
+		if issue.code in ["survivor_downed", "survivor_depleted"]:
+			casualties = true
+		if issue.code == "food_shortage":
+			result.resupply.food = issue.amount
+		elif issue.code == "water_shortage":
+			result.resupply.water = issue.amount
+	var steps: Array = result.steps
+	steps.append({"code": "clear_threats", "complete": security.alert == "clear"})
+	steps.append({"code": "stabilize_survivors", "complete": not casualties})
+	steps.append({"code": "restore_defense", "complete": result.defense_action == "none"})
+	steps.append({"code": "reinspect_rooms", "complete": inspection.complete})
+	steps.append({"code": "replenish_supplies", "complete": result.resupply.food == 0 and result.resupply.water == 0})
+	result.stage = "operational"
+	for step: Dictionary in steps:
+		if not step.complete:
+			result.stage = step.code
+			break
+	result.ready = result.stage == "operational"
+	return result
+
 ## An evacuation snapshot assigns only currently accessible physical capacity.
 ## Reserve one backpack slot for the bed before distributing stored items.
 ## The assignment is advice, not an inventory reservation or a remote command.
@@ -1234,15 +1288,46 @@ func set_entry_closed(identity: String, id: String, position: Vector3, closed: b
 		barricades[id] = {"position": _entry_position(id), "health": DOOR_MAX_INTEGRITY, "closed": closed, "reinforced": false}
 	return true
 
+## Quote the real construction action, including inherited damage.
+func barricade_construction_status(identity: String, entry_id: String, position: Vector3) -> Dictionary:
+	var result := {"reason": "invalid_building", "can_build": false, "recipe_known": false, "cost": {}, "missing_materials": {}, "projected_integrity": 0.0}
+	if layout == null or not _entry_position(entry_id) is Vector3:
+		return result
+	var entry: Dictionary = barricades.get(entry_id, {})
+	if entry.get("reinforced", false):
+		result.reason = "already_reinforced"
+		return result
+	var existing_health: float = float(entry.get("health", DOOR_MAX_INTEGRITY))
+	result.projected_integrity = clampf(existing_health, 0.0, DOOR_MAX_INTEGRITY) + BARRICADE_MAX_INTEGRITY - DOOR_MAX_INTEGRITY
+	var cost: Variant = construction_rules.get("barricade")
+	result.recipe_known = _cost_valid(cost, false)
+	if result.recipe_known:
+		for kind: String in cost:
+			var required: int = int(cost[kind])
+			var carried: int = int(players[identity].session.inventory.get(kind, 0)) if players.has(identity) else 0
+			result.cost[kind] = required
+			if carried < required:
+				result.missing_materials[kind] = required - carried
+	if not _actor_ready(identity):
+		result.reason = "invalid_actor"
+	elif not _valid_entry(identity, entry_id, position):
+		result.reason = "invalid_position"
+	elif not result.recipe_known:
+		result.reason = "recipe_pending"
+	elif not result.missing_materials.is_empty():
+		result.reason = "materials_required"
+	else:
+		result.reason = "ready"
+		result.can_build = true
+	return result
+
 func set_barricade(identity: String, entry_id: String, position: Vector3) -> bool:
-	if not _valid_entry(identity, entry_id, position) or not _can_pay(identity, "barricade"):
-		return false
-	if barricades.has(entry_id) and barricades[entry_id].get("reinforced", true):
+	var status: Dictionary = barricade_construction_status(identity, entry_id, position)
+	if not status.can_build:
 		return false
 	_pay(identity, "barricade")
 	var entrance: Vector3 = _entry_position(entry_id)
-	var existing_health: float = float(barricades.get(entry_id, {}).get("health", DOOR_MAX_INTEGRITY))
-	var reinforced_health: float = clampf(existing_health, 0.0, DOOR_MAX_INTEGRITY) + BARRICADE_MAX_INTEGRITY - DOOR_MAX_INTEGRITY
+	var reinforced_health: float = status.projected_integrity
 	barricades[entry_id] = {"position": entrance, "health": reinforced_health, "closed": true, "reinforced": true}
 	if noise.is_valid():
 		noise.call(entrance, 20.0)
