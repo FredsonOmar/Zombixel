@@ -17,6 +17,7 @@ var curtain_closed: bool = false
 var curtain_fraction: float = 0.0
 var obstructed: bool = false
 var wear: float = 0.0
+var breeze_active: bool = false
 var floor_name: String
 var sweep := BoxShape3D.new()
 
@@ -137,6 +138,18 @@ func update_curtains() -> void:
 		var side: float = -1.0 if i == 0 else 1.0
 		curtain_panels[i].scale.x = spread
 		curtain_panels[i].position = Vector3(side*width*0.5*(1.0-spread),0,-0.18)
+
+func apply_breeze(strength: float, time: float) -> void:
+	# Fabric motion is decorative and remains independent of sash collision.
+	var amplitude: float = clampf(strength,0.0,1.0)*0.045
+	if amplitude <= 0.00001 and not breeze_active:
+		return
+	breeze_active = amplitude > 0.00001
+	for panel in curtain_panels:
+		for i: int in range(panel.get_child_count()):
+			var fold: MeshInstance3D = panel.get_child(i)
+			fold.position.z = 0.013*cos(float(i)*PI) + amplitude*sin(time*2.1+float(i)*0.71)
+			fold.rotation.x = amplitude*2.0*sin(time*1.7+float(i)*0.63)
 
 func _physics_process(delta: float) -> void:
 	var goal: float = OPEN_ANGLE if target_open else 0.0

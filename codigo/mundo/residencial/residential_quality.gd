@@ -25,6 +25,9 @@ var room_lighting: Node
 var power_status: Label
 var room_weathering: Node
 var weather_status: Label
+var indoor_climate: Node
+var climate_status: Label
+var climate_mode: int = 0
 
 func _ready() -> void:
 	materials = load("res://codigo/mundo/residencial/residential_materials.gd").create()
@@ -38,6 +41,7 @@ func _ready() -> void:
 	residence = load("res://codigo/mundo/residencial/residential_house_detail.gd").build(self, materials)
 	room_lighting = load("res://codigo/mundo/residencial/residential_room_lighting.gd").install(residence)
 	room_weathering = load("res://codigo/mundo/residencial/residential_room_weathering.gd").install(residence)
+	indoor_climate = load("res://codigo/mundo/residencial/residential_indoor_climate.gd").install(residence,room_weathering)
 	landscape = load("res://codigo/mundo/residencial/residential_landscape_detail.gd").build(self, materials, 17321)
 	load("res://codigo/mundo/residencial/residential_botanical_detail.gd").build(self, 17321)
 	if not load("res://codigo/mundo/residencial/residential_garden_composition.gd").apply(self):
@@ -257,6 +261,7 @@ func _process(_delta: float) -> void:
 	if power_status_timer >= 0.25:
 		power_status_timer = 0.0
 		update_power_status()
+		update_climate_status()
 	if not is_instance_valid(door_status) or not is_instance_valid(selected_door):
 		return
 	if interior_view == "Exterior" or not selected_door.is_visible_in_tree():
@@ -288,6 +293,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_J: interact_window("break" if event.shift_pressed else "open")
 			KEY_C: interact_window("curtain")
 			KEY_N: interact_window("wear")
+			KEY_T:
+				if is_instance_valid(indoor_climate):
+					climate_mode = (climate_mode+1)%4
+					match climate_mode:
+						0: indoor_climate.set_weather(0.0,Vector2.ZERO)
+						1: indoor_climate.set_weather(1.0,Vector2(0,-1))
+						2: indoor_climate.set_weather(1.0,Vector2(1,0))
+						3: indoor_climate.set_weather(0.0,Vector2(0.7,0.7))
+					update_climate_status()
 			KEY_M:
 				if is_instance_valid(room_weathering):
 					room_weathering.set_profile((room_weathering.profile + 1) % 3)
@@ -310,6 +324,10 @@ func _notification(what: int) -> void:
 func update_weather_status() -> void:
 	if is_instance_valid(weather_status) and is_instance_valid(room_weathering):
 		weather_status.text = "M: estado dos interiores | %s" % ["Conservado", "Desgastado", "Abandonado"][room_weathering.profile]
+
+func update_climate_status() -> void:
+	if is_instance_valid(climate_status) and is_instance_valid(indoor_climate):
+		climate_status.text = "T: clima interno | %s | agua retida %.2f L" % [["Seco/calmo","Chuva do sul","Chuva do oeste","Ventilacao seca"][climate_mode],indoor_climate.stored_litres()]
 
 func _build_controls() -> void:
 	controls = CanvasLayer.new()
@@ -384,3 +402,13 @@ func _build_controls() -> void:
 	window_hint.add_theme_constant_override("shadow_offset_y",1)
 	window_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	controls.add_child(window_hint)
+	climate_status = Label.new()
+	climate_status.position = Vector2(10,212)
+	climate_status.add_theme_font_size_override("font_size",11)
+	climate_status.add_theme_color_override("font_color",Color("e5e7de"))
+	climate_status.add_theme_color_override("font_shadow_color",Color(0,0,0,0.9))
+	climate_status.add_theme_constant_override("shadow_offset_x",1)
+	climate_status.add_theme_constant_override("shadow_offset_y",1)
+	climate_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls.add_child(climate_status)
+	update_climate_status()

@@ -517,6 +517,78 @@ func run() -> void:
 		textures_valid = textures_valid and opaque_pixels > 0 and opaque_pixels < 1024 and img.get_pixel(0,0).a == 0.0
 	check(textures_valid, "procedural patches contain visible detail and transparent edges")
 	weather.set_profile(0)
+	var climate_script: GDScript = load("res://codigo/mundo/residencial/residential_indoor_climate.gd")
+	var climate = climate_script.install(house,weather)
+	climate.set_process(false)
+	check(climate_script.install(house,weather) == climate, "climate install is idempotent")
+	check(climate.zones.size() == 18 and climate.rooms.size() == 13, "climate tracks every aperture and authored room")
+	var mapped: bool = true
+	var wet_geometry: int = 0
+	var geometry_safe: bool = true
+	for zone: Dictionary in climate.zones:
+		mapped = mapped and not zone.room.is_empty()
+		if zone.visual != null:
+			wet_geometry += 1
+			var bounds: Rect2 = weather.ROOMS[zone.room][1]
+			bounds.position += Vector2(2,-9)
+			for vertex: Vector3 in zone.visual.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+				geometry_safe = geometry_safe and bounds.has_point(Vector2(vertex.x,vertex.z))
+				geometry_safe = geometry_safe and (zone.floor != "UpperFloor" or not Rect2(6.35,-3.45,2.70,4.85).has_point(Vector2(vertex.x,vertex.z)))
+	check(mapped and wet_geometry == 18 and geometry_safe, "wet surfaces follow real rooms and exclude stair void")
+	var zone: Dictionary = climate.zones[0]
+	var window = zone.window
+	var normal := Vector2(zone.normal.x,zone.normal.z)
+	climate.set_weather(1.0,-normal)
+	climate.advance(60.0)
+	check(climate.stored_litres() == 0.0 and climate.received_litres == 0.0, "sealed glazing excludes rainfall")
+	window.toggle()
+	for i in range(65):
+		await physics_frame
+	climate.advance(60.0)
+	check(zone.water > 0.0 and zone.visual.visible and climate.rooms[zone.room].ventilation > 0.0, "open windward window admits rain and ventilates")
+	var isolated_rain: bool = true
+	for other: Dictionary in climate.zones:
+		if other.window != window:
+			isolated_rain = isolated_rain and other.water == 0.0
+	check(isolated_rain, "water stays localized to exposed aperture")
+	check(climate.rooms[zone.room].humidity > 0.40, "rain and ventilation increase local humidity")
+	var wet_material: Material = zone.visual.mesh.surface_get_material(0)
+	weather.set_profile(2)
+	check(zone.visual.visible and zone.visual.mesh.surface_get_material(0) == wet_material, "wet overlay remains independent of room aging profile")
+	weather.set_profile(0)
+	var fold: MeshInstance3D = window.curtain_panels[0].get_child(0)
+	check(absf(fold.position.z-0.013)>0.0001 or absf(fold.rotation.x)>0.0001, "wind animates fabric through open window")
+	var wet_before: float = zone.water
+	climate.set_weather(0.0,-normal)
+	climate.advance(30.0)
+	check(zone.water < wet_before and zone.water >= 0.0, "dry ventilation gradually removes retained water")
+	var before_leeward: float = climate.received_litres
+	climate.set_weather(1.0,normal)
+	climate.advance(30.0)
+	var leeward: float = climate.received_litres-before_leeward
+	var before_windward: float = climate.received_litres
+	climate.set_weather(1.0,-normal)
+	climate.advance(30.0)
+	check(climate.received_litres-before_windward > leeward*5.0, "windward rain ingress exceeds leeward ingress")
+	check(not climate.set_weather(NAN,Vector2.ZERO) and climate.rain == 1.0, "nonfinite weather inputs leave last valid state intact")
+	window.toggle()
+	for i in range(65):
+		await physics_frame
+	window.set_broken(true)
+	await physics_frame
+	climate.set_weather(1.0,-normal)
+	var incoming_before: float = climate.received_litres
+	climate.advance(3600.0)
+	check(climate.received_litres > incoming_before and zone.water == climate.CAPACITY_LITRES and climate.overflow_litres > 0.0, "broken closed window admits rain with bounded storage and accounted overflow")
+	check(absf(climate.received_litres-climate.evaporated_litres-climate.overflow_litres-climate.stored_litres())<0.0001, "water budget conserves received retained evaporated and excess litres")
+	window.set_broken(false)
+	await physics_frame
+	climate.set_weather(0.0,Vector2.ZERO)
+	climate.advance(3600.0)
+	check(climate.stored_litres() == 0.0 and not zone.visual.visible, "drying removes wet overlay without replacing floor material")
+	check(absf(fold.position.z-0.013)<0.0001 and absf(fold.rotation.x)<0.0001, "sealed calm window restores curtain rest pose")
+	check(house.find_children("*","CollisionShape3D",true,false).size() == before_collisions, "climate creates no additional collision")
+	print("CLIMATE_COUNTS zones=",climate.zones.size()," wet_geometry=",wet_geometry," rooms=",climate.rooms.size())
 	check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "interior does not replace campaign entry or player controller")
 	var hoop: Node3D = house.get_node("GarageBasketballHoop")
 	check(hoop.position == Vector3(2.6, -0.21, -0.075) and hoop.get_child_count() == 5, "approved exterior hoop placement and assembly retained")
@@ -537,6 +609,9 @@ func run() -> void:
 	check(deterministic, "equal seeds reproduce patch locations and types")
 	other_weather.set_profile(2)
 	check(weather.profile == 0 and not weather.patches[0].mesh.visible and other_weather.patches[0].mesh.visible, "weathering states and materials are independent between houses")
+	var other_climate = climate_script.install(rebuilt,other_weather)
+	other_climate.set_weather(1.0,Vector2.RIGHT)
+	check(climate.rain == 0.0 and other_climate.rain == 1.0 and other_climate.stored_litres() == 0.0, "climate and water reservoirs are owned per house")
 	print("WEATHER_COUNTS patches=",weather.patches.size()," boards=",weather.boards.size()," rooms=",room_coverage.size())
 	holder.free()
 	await process_frame
