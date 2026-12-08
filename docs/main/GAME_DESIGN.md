@@ -596,3 +596,122 @@ Fontes da base: [ator da campanha](../../codigo/jogador/campaign_actor.gd),
 [combate](../../testes/campaign_combat_full_checks.gd),
 [percepção de aliados](../../testes/ally_travel_perception_checks.gd).
 Ver [roteiro de revisão dos infectados](CHECKLIST.md#roteiro-de-revisão-dos-infectados-task-024).
+
+
+## Ecossistema ambiental, clima e ciclos naturais (TASK-024, rodada 6)
+
+Direção proposta: o ambiente deve oferecer condições legíveis que
+influenciem a escolha de rota, horário e abrigo. Realismo visual não
+implica, sozinho, uma nova regra de sobrevivência. A base verificada
+é `5d41b19`; melhorias paralelas são identificadas separadamente.
+
+### Calendário e condições existentes
+
+O relógio compartilhado avança 1,5 minuto de jogo por segundo simulado
+em velocidade normal. Um dia corresponde a 960 segundos simulados
+(16 minutos); seis horas correspondem a 240 segundos (4 minutos).
+Pausas e aceleração do sono alteram a relação com o tempo de parede.
+
+A condição ambiental é calculada por
+`posmod(seed + floor(elapsed_minutes / 360), 3)` e alterna
+entre calma, vento e agitação em intervalos de seis horas do jogo.
+É reproduzível por semente e tempo acumulado, sem sorteio independente
+no cliente. Não constitui um simulador meteorológico.
+
+| Condição | Raio efetivo do ruído | Alcance visual nominal do infectado |
+|---|---:|---:|
+| Calma, dia | 1,00 × raio base | 6,5 m |
+| Vento, dia | 0,70 × raio base | 6,5 m |
+| Agitação, dia | 1,00 × raio base | 7,7 m |
+| Calma, noite | 1,20 × raio base | 8,5 m |
+| Vento, noite | 0,84 × raio base | 8,5 m |
+| Agitação, noite | 1,20 × raio base | 9,7 m |
+
+A janela noturna dessa regra é das 18h às 6h. Os alcances são
+anteriores aos demais fatores de exposição, postura, oclusão e
+diferença de altura; não são distâncias garantidas de detecção.
+A iluminação tem contrato próprio de sol, lua e sombras, e não
+deve ser confundida com a fórmula de percepção.
+
+### Água, solo e vegetação na base
+
+A geografia v6 define corpos d'água, canal e travessias. A rotina
+de streaming cria superfícies e barreiras de água profunda,
+subtraindo as áreas de travessia; pontes, vau e passarela têm
+tratamento específico. A consulta de passagem considera água,
+paredes, penhascos, limites e árvores. Não deduzir possibilidade
+de nadar, beber diretamente do rio, correnteza que arraste
+personagens ou mudança dinâmica de navegabilidade a partir
+da mera aparência da superfície.
+
+Grama e arbustos reagem localmente à cápsula real do personagem,
+mantendo raízes e conexões. A deformação temporária se recupera,
+respeita pausa e é liberada junto ao chunk. Na base essa interação
+não concede coleta, dano ou novas regras de deslocamento. A
+reconstrução do chunk preserva a composição estática da semente,
+não acumula deformação visual histórica.
+
+Não foram encontrados campos de temperatura corporal, hipotermia
+ou umidade do personagem nos modelos de sessão e campanha
+inspecionados. Isso não exclui efeitos visuais de água ou chuva
+em outras frentes; não documentá-los como mecânicas fisiológicas.
+
+### Frentes paralelas consultadas em 2026-12-07
+
+| Frente | Revisão observada | Evidência e limite |
+|---|---|---|
+| Água e canal | `0e6857c` | V101: grid de inundação, adaptador de streaming, perfil/empacotamento de texturas e testes novos no protótipo |
+| Vegetação | `8cbf5d9` | Refinamento de gradiente e translucidez no shader de grama |
+| Iluminação | `4b6fa93` | Referência ancestral da base; não representa por si só todas as alterações locais |
+| Materiais e efeitos | `6bbf019` | Topologia de fraturas e relevo aparente de solo no shader residencial |
+
+São revisões de branches locais, não uma composição integrada
+validada. O [GDD Vivo](../GDD.md) deve ser consultado para mudanças
+posteriores. Esta tarefa não importa assets nem modifica os
+worktrees responsáveis.
+
+### Proposta de integração ambiental
+
+| Camada | Consequência desejada | Condição para evoluir |
+|---|---|---|
+| Iluminação e clima | Hora e exposição reconhecíveis por sinais coerentes | Preservar leitura e autoridade do relógio; não alterar regras por um shader |
+| Chuva e umidade | Superfícies respondem de modo gradual e localizado | Distinguir água superficial, umidade residual e efeito transitório |
+| Hidrologia | Água pode ocupar áreas baixas e alterar rotas, se aprovada | Provar continuidade entre chunks, balanço hídrico e passagem efetiva |
+| Vento e vegetação | Movimento natural e resposta localizada ao contato | Não criar deslocamento, dano ou coleta sem contrato de gameplay |
+| Temperatura | Possível incentivo para buscar proteção ou planejar horário | Só introduzir se houver decisão útil; validar causa, feedback, recursos e recuperação |
+| Abrigo e exposição | Diferenciar local protegido de exterior | Não confundir cobertura visual com proteção funcional; exigir regra verificável |
+
+Temperatura e umidade corporal, se forem aprovadas, exigem definição
+de unidade, fontes, limites, atualização pelo relógio, proteção,
+recuperação, persistência e comportamento em coop. Não estabelecer
+estações, temperaturas reais, taxas de chuva, punições ou custos
+antes de medir e aprovar o efeito na experiência.
+
+### Contrato de integração e continuidade
+
+Separar três níveis de responsabilidade:
+
+1. **Apresentação:** luz, reflexos, chuva, umidade aparente, vento e
+   deformações transitórias. Não escrevem saúde, inventário ou passagem.
+2. **Ambiente simulado:** parâmetros compartilhados, estado físico
+   persistente quando necessário e consulta de condições locais.
+   Qualquer dado que altere gameplay deve ter autoridade definida.
+3. **Gameplay:** consequências verificáveis sobre deslocamento,
+   exposição ou recursos. Depende de critérios aprovados e não de
+   aparência da superfície ou leitura direta de uma textura.
+
+O jogador precisa perceber uma mudança que afete decisões antes
+de sofrer sua consequência. Se uma inundação futura bloquear
+uma passagem, a navegação, a colisão e o feedback devem concordar;
+se o efeito for apenas visual, a travessia original deve continuar
+válida. Evitar duplicação de relógios, clima local divergente em
+coop e persistência de deformações que deveriam ser transitórias.
+
+Fontes da base: [campanha](../../codigo/sistema/expedition_campaign.gd),
+[percepção](../../codigo/sistema/campaign_avatar_context.gd),
+[sessão](../../codigo/sistema/full_session.gd),
+[dados de sessão](../../dados/itens/conteudo_sessao.gd),
+[geografia](../../codigo/mundo/world_layout.gd),
+[streaming](../../codigo/sistema/streamed_environment.gd),
+[perfil de iluminação](../../dados/iluminacao/campanha.tres).
+Ver [roteiro de revisão ambiental integrada](CHECKLIST.md#roteiro-de-revisão-ambiental-integrada-task-024).

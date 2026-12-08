@@ -261,3 +261,45 @@ Cenários forçados não equivalem a frequência de encontros naturais.
 
 A V5 é uma especificação e roteiro de avaliação, sem alteração do
 runtime, da configuração de IA ou do balanceamento.
+
+
+## Roteiro de revisão ambiental integrada (TASK-024)
+
+**Estado: proposto; nenhuma simulação de clima ou regressão visual
+foi executada na V6.** Registrar revisão, branch, versão de geração,
+semente, tempo acumulado, resolução, hardware e modo de renderização.
+Fixar uma travessia, um local aberto e uma área construída para
+comparação. Separar evidência da base, protótipo e composição integrada.
+
+| ID | Cenário | Resultado esperado ou hipótese | Contrato de referência |
+|---|---|---|---|
+| ECO-01 | Acompanhar mudança de condição e passagem dia/noite | Relógio e condição reproduzíveis; ruído e visibilidade coerentes | `campaign_state_checks.gd`, `campaign_noise_travel_checks.gd` (parcial) |
+| ECO-02 | Comparar a mesma vista diurna e noturna | Luz real, direção e sombras coerentes; leitura da rota | `lighting_profile_checks.gd`, `lighting_runtime_checks.gd` |
+| ECO-03 | Percorrer ponte, vau e área de água profunda | Superfície, barreira e navegação concordam; travessia preservada | `world_layout_checks.gd` |
+| ECO-04 | Atravessar grama e arbustos, parar e sair | Contato localizado, raízes fixas e recuperação sem dano | `campaign_grass_contact_checks.gd`, `campaign_shrub_contact_checks.gd` |
+| ECO-05 | Pausar e retornar a chunk natural | Sem avanço indevido ou deformação acumulada | `campaign_grass_contact_checks.gd`, `campaign_shrub_contact_checks.gd` |
+| ECO-06 | Simular chuva, cheia e vazante em protótipo isolado | Continuidade entre chunks, volume, umidade e tempo de recuperação mensuráveis | Evidência da frente de água na revisão efetivamente testada |
+| ECO-07 | Comparar host/convidado e recarregar estado em mudança ambiental | Tempo comum e estado autoritativo; apresentação não altera gameplay | `campaign_coop_runtime_checks.gd`, `campaign_checkpoint_checks.gd` (parcial) |
+| ECO-08 | Comparar exterior, abrigo e exposição em eventual sistema de temperatura | Causa, consequência e recuperação legíveis; nenhuma punição sem regra aprovada | Hipótese futura; não há teste de temperatura na base inspecionada |
+
+### Medidas e portas de integração
+
+- Registrar hora do jogo, condição, visibilidade, raio de ruído,
+  estado da travessia, posição e amostras de contato antes/depois.
+- Para água dinâmica, registrar separadamente entrada, saída,
+  armazenamento, variação de volume e erro residual; não tratar
+  mudança de cor como prova de conservação.
+- Para umidade, distinguir superfície seca, molhada, submersa e
+  vazante; para vegetação, separar geometria, colisão e resposta visual.
+- Antes de combinar branches, verificar arquivos sobrepostos,
+  propriedade do relógio, ordem de atualização, versão de geração,
+  compatibilidade de checkpoint e autoridade em coop.
+- Medir p50/p95 de frame, memória e custo de atualização sob as
+  mesmas condições quando houver uma versão integrada; não extrapolar
+  resultados de cena isolada para campanha completa.
+- Executar regressão central e obter aceite humano somente na
+  revisão que de fato integra os recursos. Falta de evidência,
+  incompatibilidade de assets ou execução incompleta não é aprovação.
+
+A V6 não autoriza mudanças fisiológicas, clima novo, natação,
+colisão de vegetação adicional ou ativação de inundação na campanha.
