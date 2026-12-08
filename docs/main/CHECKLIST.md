@@ -514,3 +514,39 @@ O aceite deve distinguir protocolo, reprodução sintética,
 dispositivo real, composição integrada e avaliação humana.
 Não abrir microfone em execução automatizada. Não atribuir
 resultados de um probe isolado a uma sessão de rede real.
+
+
+## Roteiro de revisão multiplayer (TASK-024)
+
+**Estado: proposto; nenhuma conexão ou sessão de gameplay
+foi executada na V13.** Registrar revisão, semente, topologia,
+identidades fictícias, número de registros e conexões, configuração
+de rede, relógio e checkpoint isolado. Não incluir código de
+acesso, tokens ou voz de participantes nas evidências.
+
+| ID | Cenário | Evidência esperada | Contrato de referência |
+|---|---|---|---|
+| COOP-01 | Abrir sessão privada, conectar novo convidado e reconectar existente | Autenticação, limite total, kit inicial não duplicado e identidade preservada | `campaign_network_checks.gd`, `campaign_coop_runtime_checks.gd` |
+| COOP-02 | Enviar ações válidas e inválidas com estado desatualizado | Autoridade do peer, recusa sem mutação indevida e retorno legível | `campaign_integration_guards_checks.gd`, `campaign_coop_runtime_checks.gd` |
+| COOP-03 | Explorar separadamente e coletar recurso pessoal/comum | Mapas e estoque pessoal isolados; arma e depósito comuns únicos | `physical_map_coop_checks.gd`, `physical_personal_loot_checks.gd`, `building_shelter_coop_checks.gd` |
+| COOP-04 | Transferir item, reanimar e carregar sob interrupção | Quantidade, custo, proximidade, tempo e estado corretos | `campaign_state_checks.gd`, `campaign_coop_runtime_checks.gd` |
+| COOP-05 | Desconectar em ação, manter outro conectado e retomar | Entrada limpa, estado continua conforme relógio; nenhuma identidade nova | `campaign_coop_runtime_checks.gd`, `campaign_authority_lifecycle_checks.gd` |
+| COOP-06 | Variar atraso, perda e volume de atualizações em rede isolada | Medir cadência, tamanho, rejeições e divergência visual; sem autoridade duplicada | `campaign_snapshot_codec_checks.gd`, `campaign_network_checks.gd` (parcial) |
+| COOP-07 | Fechar host, simular falha de save e restaurar checkpoint | Falha comunicada; sem migração ou reversão de morte definitiva | `campaign_checkpoint_checks.gd`, `campaign_authority_lifecycle_checks.gd` |
+| COOP-08 | Realizar expedição com 2 e depois grupo maior até o limite permitido | Avaliar logística, divisão voluntária de papéis, fuga e comunicação | Ensaio humano novo; reconexão automática exige revisão integrada |
+
+### Registro de rede e continuidade
+
+Anotar instantes de comando, decisão autoritativa e apresentação,
+tamanho e cadência de snapshots, erros, estados divergentes e
+primeira operação que os produz. Comparar contagem de identidades
+persistidas e peers conectados. Registrar saúde, inventário,
+posição, mapa, estado de aliados, relógio e estoque comum antes
+da desconexão e após retomada. Simular perda de rede somente
+em ambiente de teste autorizado, sem afetar sessões reais.
+
+Executar separadamente testes de protocolo, integração do
+controlador e jogo humano. A reconexão automática da frente
+paralela não é requisito já aprovado na base; validar opt-in,
+cancelamento, exaustão, identidade e retomada da cena na
+revisão que efetivamente incorpora a mudança.

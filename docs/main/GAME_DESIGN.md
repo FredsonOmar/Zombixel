@@ -982,7 +982,7 @@ equipadas têm instâncias próprias, separadas das unidades da mochila.
 | Cartografia | paper, pencil, pen, map | Fabricação e acesso ao mapa pessoal |
 | Infraestrutura | bed | Instalação de abrigo |
 
-O sobrevivente começa com 2 alimentos, 2 águas, 1 medicamento e
+O sobrevivente inicial solo começa com 2 alimentos, 2 águas, 1 medicamento e
 4 unidades de munição de reserva: 9 das 12 unidades da mochila,
 além de duas armas equipadas. O carregador inicial de quatro
 munições é estado separado do combate, não parte das nove unidades.
@@ -1501,3 +1501,155 @@ Fontes: [voz](../../codigo/sistema/campaign_voice.gd),
 [ruído](../../testes/campaign_noise_travel_checks.gd),
 [rede e voz](../../testes/campaign_network_checks.gd).
 Ver [roteiro de revisão sonora](CHECKLIST.md#roteiro-de-revisão-sonora-task-024).
+
+
+## Multiplayer, cooperação e continuidade da campanha (TASK-024, rodada 13)
+
+Direção proposta: cooperar deve ampliar as escolhas de sobrevivência,
+sem eliminar escassez, responsabilidade pessoal ou consequências.
+Referência funcional: campanha privada na revisão `5d41b19`.
+A frente de rede possui evolução própria ainda não incorporada
+neste worktree.
+
+### Entrada, identidade e autoridade
+
+A sessão privada usa ENet, com até oito participantes no total
+(anfitrião e sete convidados), endereço IP, porta e código de acesso.
+Identidade de sobrevivente é distinta do identificador transitório
+do peer. Reconectar requer a credencial privada da identidade
+existente; o cliente não escolhe livremente o personagem de outro.
+O protocolo autentica a entrada, mas isso não constitui por si só
+garantia de criptografia de todo o tráfego ou auditoria de segurança.
+
+O modelo limita a campanha a oito registros de sobreviventes,
+não apenas oito conexões simultâneas. O controlador distingue
+convidado novo de sobrevivente retornando: ao entrar pela primeira
+vez, o convidado recebe mochila e slots de armas vazios, embora
+tenha oferta pessoal de saque no ciclo atual. O kit inicial solo
+da V9 não deve ser multiplicado pelo número de entradas.
+A reconexão preserva o registro existente, inclusive inventário
+vazio, ferimento e progressão; não cria uma vida nova.
+
+### Propriedade dos estados
+
+| Estado | Escopo | Regra de cooperação |
+|---|---|---|
+| Identidade, saúde, necessidades, XP, armas, mochila | Pessoal | Host valida comandos e atualiza o registro do ator |
+| Cartografia, observações, inspeções e saldo de recipientes | Pessoal | Snapshot destinado ao proprietário; não compartilhar descoberta automaticamente |
+| Relógio, geografia e versão de geração | Comum | Uma referência autoritativa para a campanha |
+| Abrigo, estoque, barricadas, bolsas e armas encontradas | Comum | Transações únicas; sem duplicação por cliente |
+| Infectados, aliados e consequências físicas | Comum/autoritativo | Host resolve ações; apresentação replica entidades e permissões |
+| Foco, detalhes do HUD e áudio cosmético | Local | Não altera por si só o estado comum |
+| Voz e rádio | Audiência autorizada | Consentimento local, alcance e carga validados pelo host |
+
+Uma solicitação deve representar intenção de ação, não resultado.
+Identidade ou posição alegada no payload não substitui o peer
+autenticado e o registro de posição mantido pelo host. O cliente
+não aplica dano, consome estoque comum ou decide a conclusão
+de uma ajuda por conta própria.
+
+### Cooperação física e divisão de responsabilidades
+
+A base oferece transferência direta de itens entre sobreviventes
+próximos; limita quantidade pelo saldo do remetente e espaço do
+destinatário. Reanimação exige ajudante ativo e conectado,
+proximidade, alvo caído e medicamento carregado. O progresso
+contínuo de três segundos consome um medicamento somente na
+conclusão e restaura 50 de saúde ao alvo. A janela de queda
+é de 15 segundos simulados. Dano, perda de elegibilidade
+ou afastamento interrompem a ajuda.
+
+O transporte físico é permitido para alvo caído ou ativo com
+infecção de pelo menos 80%, sujeito a proximidade e estado.
+Não admite encadeamento de carregadores nem teleporte entre
+abrigos. Transferência, reanimação e transporte têm finalidades
+diferentes: não descrever transporte como tratamento.
+
+| Responsabilidade candidata | Contribuição | Dependência |
+|---|---|---|
+| Orientação | Planejar ida e retorno, compartilhar referências por comunicação | Conhecimento pessoal permanece individual |
+| Suprimentos | Escolher provisões e materiais; distribuir conforme espaço | Transferência física ou depósito comum |
+| Proteção | Observar risco, abrir caminho, proteger retirada | Sem classe exclusiva ou bônus inventado |
+| Apoio médico | Carregar medicamento, reanimar e acompanhar vulneráveis | Proximidade, tempo e custo existentes |
+| Logística de abrigo | Organizar estoque, manutenção e retorno | Um abrigo ativo, regras comuns |
+
+São papéis emergentes sugeridos, não classes obrigatórias.
+Não fixar comandante, permissões sociais exclusivas, divisão
+automática de loot, XP coletivo ou bônus de equipe sem aprovação.
+Evitar obrigar uso de microfone; ações essenciais devem continuar
+disponíveis por controles e feedback de estado.
+
+### Cadência e limites do protocolo de referência
+
+| Fluxo | Limite ou intervalo nominal |
+|---|---|
+| Comando | Até 4.096 bytes; 90 comandos/s por peer remoto |
+| Snapshot | Até 196.608 bytes; envio nominal a cada 0,15 s quando ativo |
+| Entrada de movimento do cliente | A cada 0,05 s |
+| Voz | Até 960 bytes de PCM; 65 pacotes/s por peer remoto |
+| Autenticação | 3 s de timeout; carga de autenticação até 2.048 bytes |
+| Conexão | 7 s de timeout |
+
+As cadências nominais correspondem a cerca de 6,67 snapshots/s
+e 20 entradas/s; não são taxas medidas, latência garantida
+ou orçamento de tráfego. A rotina de observação/streaming
+também pode antecipar um snapshot. Comandos e snapshots usam
+envio confiável em canais separados; voz usa envio não
+confiável ordenado. Limite máximo de pacote não representa
+tamanho típico. Medir distribuição real e rejeições.
+
+A publicação é personalizada por destinatário. Reconstrução de
+layout, aplicação de estado e apresentação de entidades devem
+respeitar identidade, semente, versão, dados pessoais e validação
+de payload. Um erro de atualização deve ser visível e não
+produzir uma segunda autoridade de gameplay no cliente.
+
+### Desconexão, pausa e retomada
+
+Na base, desconectar preserva o sobrevivente no mundo, marca
+conexão falsa, limpa entrada e cancela sono e ajuda; também
+libera quem estava sendo carregado pelo desconectado.
+Enquanto houver alguém conectado e a simulação estiver ativa,
+necessidades e ciclo de vida dos registros não mortos continuam
+avançando, inclusive os desconectados. Não vender desconexão
+como pausa ou refúgio pessoal. Quando nenhum permanece conectado,
+o mundo pausa pelo contrato comum. A consulta de Habilidades
+também é uma pausa de autoridade, conforme V11.
+
+Fechamento ou perda do anfitrião encerra a sessão sem migração
+de autoridade na base. O checkpoint do anfitrião e as
+credenciais privadas permitem retomada conforme regras de
+persistência; falha de escrita deve ser comunicada. Não
+prometer recuperação do último segundo sem salvar, migração
+de host ou continuidade automática em outro computador.
+
+A branch `multi-ia/rede-coop` foi observada em `56f974e`:
+reconexão automática autenticada opcional, com atrasos de
+500, 1.000, 2.000 e 4.000 ms, quatro tentativas candidatas
+e cancelamento quando identidade/credencial não correspondem.
+A soma dos atrasos é 7,5 s, excluindo conexão e autenticação
+de cada tentativa; não é tempo máximo de recuperação.
+O opt-in está desabilitado por padrão e depende de a cena
+tratar os sinais de ciclo de vida. Não afirmar que o fluxo
+está ativo na campanha integrada.
+
+### Critérios de experiência multiplayer
+
+Medir separadamente cooperação próxima e expedições separadas.
+O grupo deve conseguir reorganizar suprimentos, comunicar
+ameaças, retirar-se e ajudar um caído sem depender de ações
+privadas invisíveis. Avaliar justiça percebida na distribuição
+de recursos e risco de perda após desconexão. Registrar
+diferença entre resposta local, confirmação do host e
+atualização visual do cliente. Nenhum objetivo de latência,
+escala ou disponibilidade é aprovado apenas por esta análise.
+
+Fontes: [rede](../../codigo/sistema/campaign_network.gd),
+[identidade](../../codigo/sistema/campaign_identity.gd),
+[replicação](../../codigo/sistema/campaign_replication.gd),
+[codec](../../codigo/sistema/campaign_snapshot_codec.gd),
+[estado](../../codigo/sistema/campaign_state.gd),
+[runtime](../../codigo/sistema/expedition_campaign.gd),
+[coop jogável](../../testes/campaign_coop_runtime_checks.gd),
+[ciclo de autoridade](../../testes/campaign_authority_lifecycle_checks.gd).
+Ver [roteiro de revisão multiplayer](CHECKLIST.md#roteiro-de-revisão-multiplayer-task-024).
