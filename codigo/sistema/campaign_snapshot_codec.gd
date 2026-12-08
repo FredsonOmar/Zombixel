@@ -9,6 +9,11 @@ const REMOTE_BLEND_MAX_SECONDS := 0.30
 const REMOTE_SAMPLE_MIN_MS := 30
 const REMOTE_SAMPLE_RESET_MS := 750
 const REMOTE_TIMING_META := &"coop_snapshot_timing"
+const REMOTE_PREDICTION_META := &"coop_visual_prediction"
+const REMOTE_PREDICTION_SECONDS := 0.06
+const REMOTE_PREDICTION_MAX_DISTANCE := 0.18
+const REMOTE_PREDICTION_HOLD_SECONDS := 0.06
+const REMOTE_PREDICTION_RETURN_SECONDS := 0.08
 const REMOTE_BLEND_MAX_DISTANCE := 1.25
 const REMOTE_BLEND_MAX_HEIGHT := 0.25
 const REMOTE_BLEND_META := &"coop_visual_blend"
@@ -63,14 +68,44 @@ static func _remote_timing(enemy: CharacterBody3D, arrival_ms: int) -> Dictionar
 		variation = lerpf(variation, absf(float(gap) - interval), 0.25)
 		interval = lerpf(interval, float(gap), 0.35)
 	var seconds := clampf((interval * 0.8 + variation * 0.5) / 1000.0, REMOTE_BLEND_MIN_SECONDS, REMOTE_BLEND_MAX_SECONDS)
-	var timing := {"arrival": arrival_ms, "interval": interval, "variation": variation, "seconds": seconds, "reset": reset}
+	var timing := {"arrival": arrival_ms, "interval": interval, "variation": variation, "seconds": seconds, "reset": reset, "gap": gap}
 	enemy.set_meta(REMOTE_TIMING_META, timing)
 	return timing
+
+# Predict only from consistent observed horizontal motion, not from velocity
+# alone. The lead is cosmetic and returns to the last authoritative pose.
+static func _remote_prediction(motion: Vector3, previous_velocity: Vector3, velocity: Vector3, timing: Dictionary) -> Vector3:
+	var gap: int = timing.get("gap", 0)
+	if timing.get("reset", true) or gap < REMOTE_SAMPLE_MIN_MS or gap > 250 or float(timing.get("variation", 1000.0)) > 80.0:
+		return Vector3.ZERO
+	if not motion.is_finite() or not previous_velocity.is_finite() or not velocity.is_finite():
+		return Vector3.ZERO
+	if absf(motion.y) > 0.05 or absf(previous_velocity.y) > 0.1 or absf(velocity.y) > 0.1:
+		return Vector3.ZERO
+	var before := Vector3(previous_velocity.x, 0, previous_velocity.z)
+	var current := Vector3(velocity.x, 0, velocity.z)
+	var observed := Vector3(motion.x, 0, motion.z)
+	var speed := current.length()
+	var previous_speed := before.length()
+	if speed < 0.2 or previous_speed < 0.2 or observed.length() < 0.02:
+		return Vector3.ZERO
+	if before.normalized().dot(current.normalized()) < 0.96 or observed.normalized().dot(current.normalized()) < 0.96:
+		return Vector3.ZERO
+	if speed / previous_speed < 0.75 or speed / previous_speed > 1.35:
+		return Vector3.ZERO
+	var expected := (speed + previous_speed) * 0.5 * float(gap) / 1000.0
+	if observed.length() < expected * 0.5 or observed.length() > expected * 1.5:
+		return Vector3.ZERO
+	return (current * REMOTE_PREDICTION_SECONDS).limit_length(REMOTE_PREDICTION_MAX_DISTANCE)
 
 static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, arrival_ms: int = -1) -> void:
 	var timing := _remote_timing(enemy, Time.get_ticks_msec() if arrival_ms < 0 else arrival_ms)
 	var previous_position: Vector3 = enemy.position
 	var previous_health: float = enemy.health
+	var previous_velocity: Vector3 = enemy.velocity
+	var previous_alert: String = enemy.alert_state
+	var previous_animation: String = str(enemy.sprite.animation)
+	var previous_prediction: Vector3 = enemy.get_meta(REMOTE_PREDICTION_META, Vector3.ZERO)
 	var was_active: bool = enemy.active
 	var was_busy: bool = enemy.attack_pending or enemy.attack_time > 0.0 or enemy.knockdown_time > 0.0 or enemy.stun_time > 0.0
 	var had_snapshot := enemy.has_meta(REMOTE_SPRITE_TARGET)
@@ -110,16 +145,25 @@ static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, a
 	var can_blend: bool = had_snapshot and enemy.is_inside_tree() and was_active and enemy.active and not was_busy and not is_busy and previous_health == float(enemy.health) and not timing.reset and small_step and offset.length() <= REMOTE_BLEND_MAX_DISTANCE and offset.length_squared() > 0.000001
 	# A repeated position (e.g. another player's state changed) must not
 	# restart the current correction or extend its convergence deadline.
-	if can_blend and previous_tween != null and previous_tween.is_running() and step.is_zero_approx() and sprite_target.is_equal_approx(previous_target):
+	var stable_pose: bool = previous_alert == enemy.alert_state and enemy.alert_state in ["idle", "investigate"] and previous_animation == animation
+	var lead := Vector3.ZERO
+	if can_blend and stable_pose:
+		lead = _remote_prediction(-step, previous_velocity, enemy.velocity, timing)
+	# Do not extend an existing prediction on duplicate arrivals; a stop,
+	# direction change or danger cancels any pending predicted displacement.
+	var keep_prediction: bool = previous_prediction.is_zero_approx() or (stable_pose and previous_velocity.is_equal_approx(enemy.velocity))
+	if can_blend and keep_prediction and previous_tween != null and previous_tween.is_running() and step.is_zero_approx() and sprite_target.is_equal_approx(previous_target):
 		enemy.sprite.position = previous_target + visual_offset
 		return
 	if previous_tween != null and previous_tween.is_valid():
 		previous_tween.kill()
 	if enemy.has_meta(REMOTE_BLEND_META):
 		enemy.remove_meta(REMOTE_BLEND_META)
-	_blend_enemy_visuals(enemy, sprite_target, offset if can_blend else Vector3.ZERO, timing.seconds)
+	if enemy.has_meta(REMOTE_PREDICTION_META):
+		enemy.remove_meta(REMOTE_PREDICTION_META)
+	_blend_enemy_visuals(enemy, sprite_target, offset if can_blend else Vector3.ZERO, timing.seconds, lead)
 
-static func _blend_enemy_visuals(enemy: CharacterBody3D, sprite_target: Vector3, offset: Vector3, duration: float) -> void:
+static func _blend_enemy_visuals(enemy: CharacterBody3D, sprite_target: Vector3, offset: Vector3, duration: float, lead: Vector3 = Vector3.ZERO) -> void:
 	# Keep the shadow and awareness label attached to the same rendered silhouette.
 	var targets: Dictionary = {enemy.sprite: sprite_target}
 	var attachments: Array = [enemy.get_node_or_null("GroundingShadow"), enemy.status]
@@ -140,7 +184,16 @@ static func _blend_enemy_visuals(enemy: CharacterBody3D, sprite_target: Vector3,
 		var target: Vector3 = targets[node]
 		node.position = target + offset
 		if tween != null:
-			tween.tween_property(node, "position", target, duration).set_trans(Tween.TRANS_LINEAR)
+			tween.tween_property(node, "position", target + lead, duration).set_trans(Tween.TRANS_LINEAR)
+	if tween != null and not lead.is_zero_approx():
+		enemy.set_meta(REMOTE_PREDICTION_META, lead)
+		# If no newer authoritative sample arrives, the lead expires on its own.
+		tween.chain().tween_interval(REMOTE_PREDICTION_HOLD_SECONDS)
+		var first := true
+		for node: Node3D in targets:
+			var track := tween.chain() if first else tween.parallel()
+			track.tween_property(node, "position", targets[node], REMOTE_PREDICTION_RETURN_SECONDS).set_trans(Tween.TRANS_LINEAR)
+			first = false
 
 static func credential_data_valid(data: Variant) -> bool:
 	return Identity.credential_data_valid(data)

@@ -104,6 +104,7 @@ func _run() -> void:
 	_check_recipient_projection()
 	_check_remote_blend(restored, snapshot)
 	_check_adaptive_blend(restored, snapshot)
+	_check_prediction(restored, snapshot)
 	enemy.free()
 	restored.free()
 	print("RESULT ", JSON.stringify({"failed": failed, "passed": passed}))
@@ -207,6 +208,59 @@ func _check_adaptive_blend(replica: Enemy, initial: Dictionary) -> void:
 	state.health -= 5
 	codec_script.apply_enemy_snapshot(replica, state, t + 150)
 	check(not replica.has_meta("coop_visual_blend") and replica.health == state.health and replica.sprite.position == state.sprite_position, "damage transition bypasses adaptive interpolation")
+
+func _check_prediction(replica: Enemy, initial: Dictionary) -> void:
+	var codec = load("res://codigo/sistema/campaign_snapshot_codec.gd")
+	if not codec.has_method("_remote_prediction"):
+		check(false, "bounded prediction API exists")
+		return
+	var timing := {"gap": 150, "variation": 0.0, "reset": false}
+	var lead: Vector3 = codec._remote_prediction(Vector3(0.3, 0, 0), Vector3(2, 0, 0), Vector3(2, 0, 0), timing)
+	check(lead.is_equal_approx(Vector3(0.12, 0, 0)), "consistent measured velocity predicts a short horizontal lead")
+	check(codec._remote_prediction(Vector3(0.9, 0, 0), Vector3(6, 0, 0), Vector3(6, 0, 0), timing).is_equal_approx(Vector3(0.18, 0, 0)), "fast movement respects hard lead distance")
+	check(codec._remote_prediction(Vector3.ZERO, Vector3.RIGHT, Vector3.RIGHT, timing) == Vector3.ZERO, "velocity alone cannot cause prediction against blocked movement")
+	check(codec._remote_prediction(Vector3(0.3, 0, 0), Vector3.LEFT * 2, Vector3.RIGHT * 2, timing) == Vector3.ZERO, "direction reversal rejects extrapolation")
+	check(codec._remote_prediction(Vector3(0.3, 0.1, 0), Vector3.RIGHT * 2, Vector3.RIGHT * 2, timing) == Vector3.ZERO, "vertical movement never extrapolates")
+	check(codec._remote_prediction(Vector3(0.3, 0, 0), Vector3.RIGHT * 2, Vector3.RIGHT * 2, {"gap": 400, "variation": 100.0, "reset": false}) == Vector3.ZERO, "irregular or stale arrival rejects extrapolation")
+	var state := initial.duplicate(true)
+	state.velocity = Vector3(2, 0, 0)
+	state.alert_state = "investigate"
+	state.attack_time = 0.0
+	state.attack_pending = false
+	state.knockdown_time = 0.0
+	state.stun_time = 0.0
+	replica.remove_meta("coop_snapshot_timing")
+	codec.apply_enemy_snapshot(replica, state, 10000)
+	codec.apply_enemy_snapshot(replica, state, 10150)
+	var start := replica.sprite.global_position
+	state.position += Vector3(0.3, 0, 0)
+	codec.apply_enemy_snapshot(replica, state, 10300)
+	check(replica.position == state.position and replica.sprite.global_position.is_equal_approx(start), "prediction starts continuously without moving authoritative body")
+	if not replica.has_meta("coop_visual_prediction") or not replica.has_meta("coop_visual_blend"):
+		check(false, "stable motion creates bounded prediction tween")
+		return
+	var tween: Tween = replica.get_meta("coop_visual_blend")
+	var duration: float = replica.get_meta("coop_snapshot_timing").seconds
+	tween.custom_step(duration + 0.001)
+	check(replica.sprite.position.is_equal_approx(state.sprite_position + lead), "visual lead reaches expected bounded offset")
+	var shadow: Node3D = replica.get_node("GroundingShadow")
+	check(is_equal_approx(shadow.position.x, lead.x) and is_equal_approx(replica.status.position.x, lead.x), "shadow and label track predicted visual lead")
+	codec.apply_enemy_snapshot(replica, state, 10310)
+	check(replica.get_meta("coop_visual_blend") == tween, "duplicate sample does not extend prediction deadline")
+	tween.custom_step(0.2)
+	check(replica.position == state.position and replica.sprite.position.is_equal_approx(state.sprite_position) and is_zero_approx(shadow.position.x), "prediction expires and returns to authority without another packet")
+	state.position += Vector3(0.3, 0, 0)
+	codec.apply_enemy_snapshot(replica, state, 10460)
+	check(replica.has_meta("coop_visual_prediction"), "fresh consistent movement re-enables prediction")
+	state.velocity = Vector3.ZERO
+	codec.apply_enemy_snapshot(replica, state, 10470)
+	check(not replica.has_meta("coop_visual_prediction"), "stop cancels outstanding prediction")
+	state.velocity = Vector3(2, 0, 0)
+	codec.apply_enemy_snapshot(replica, state, 10620)
+	state.position += Vector3(0.3, 0, 0)
+	state.attack_pending = true
+	codec.apply_enemy_snapshot(replica, state, 10770)
+	check(not replica.has_meta("coop_visual_prediction") and not replica.has_meta("coop_visual_blend") and replica.sprite.position == state.sprite_position, "attack cancels prediction and snaps immediately")
 
 func _check_recipient_projection() -> void:
 	var campaign = load("res://codigo/sistema/campaign_state.gd").new()
