@@ -2380,3 +2380,53 @@ func execution_state_checks() -> void:
 	check(game.combat.mode == "idle" and game.combat.action_target == null and victim.active and game.session.weapon_durability("melee") == 92.0, "ineligible special state cancels pending execution without struggle or wear")
 	game.player.network_input = {}
 	game.combat.reset()
+	repeated_dodge_checks()
+
+func repeated_dodge_checks() -> void:
+	for old in game.enemies:
+		if is_instance_valid(old):
+			old.position = Vector3(20, 0, 0)
+	game.enemies.clear()
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.session.skills = {"combat_counter": true}
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.velocity = Vector3.ZERO
+	var first = enemy(Vector3(1.2, 0, 0.3))
+	var second = enemy(Vector3(0.9, 0, 0))
+	game.combat.dodge()
+	game.combat.receive_attack(first, 12)
+	game.combat.tick(0.31)
+	var old_window: float = game.combat.counter_remaining
+	check(old_window > 0.0 and game.combat.counter_target == first, "first dodge still owns a live counter after recovery")
+	game.session.stamina = 0.0
+	game.combat.dodge()
+	check(game.combat.counter_target == first and game.combat.counter_remaining == old_window and game.combat.dodge_remaining == 0.0, "unaffordable dodge preserves prior counter opportunity")
+	game.session.stamina = 100.0
+	game.combat.dodge()
+	check(game.combat.dodge_remaining > 0.0 and game.combat.counter_remaining == 0.0 and game.combat.counter_target == null, "accepted second dodge discards previous counter opportunity")
+	check(game.combat.prompt().contains("Esquivando"), "new dodge does not advertise inherited perfect confirmation")
+	game.combat.receive_attack(second, 12)
+	check(game.combat.counter_target == second and is_equal_approx(game.combat.counter_remaining, game.session.counter_window_duration()), "second dodge earns fresh counter for its own attacker")
+	game.combat.tick(0.31)
+	game.combat.attack_pressed()
+	check(game.combat.swing_kind == "counter" and game.combat.swing_target == second, "committed counter follows new dodge attacker")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.dodge()
+	game.enemies.erase(first)
+	check(game.combat.receive_attack(first, 12) and sound_is("dodge_evade") and game.combat.counter_target == null, "ineligible incoming attacker confirms ordinary avoidance only")
+	game.combat.tick(0.04)
+	var ordinary_feedback: float = game.combat.feedback_remaining
+	game.combat.receive_attack(first, 12)
+	check(is_equal_approx(game.combat.feedback_remaining, ordinary_feedback), "repeat ordinary avoidance does not refresh feedback")
+	game.combat.receive_attack(second, 12)
+	check(game.combat.counter_target == second and sound_is("dodge_perfect") and is_equal_approx(game.combat.impact_fx_size, 0.44), "first eligible perfect counter upgrades earlier ordinary cue")
+	check(game.combat.feedback_text.is_empty(), "perfect confirmation clears earlier ordinary feedback")
+	game.combat._process(0.03)
+	var perfect_fx: float = game.combat.impact_fx_remaining
+	game.combat.tick(0.15)
+	game.combat.receive_attack(first, 12)
+	check(game.combat.feedback_text.is_empty() and sound_is("dodge_perfect") and is_equal_approx(game.combat.impact_fx_remaining, perfect_fx), "late crowd attack cannot downgrade or replay perfect confirmation")
+	game.enemies.append(first)
+	game.combat.reset()

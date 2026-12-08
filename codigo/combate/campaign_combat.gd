@@ -826,6 +826,9 @@ func dodge() -> void:
 		return
 	_release_firearm_pose()
 	_clear_feedback()
+	# A paid new dodge supersedes the previous uncommitted counter opportunity.
+	counter_remaining = 0.0
+	counter_target = null
 	dodge_elapsed = 0.0
 	dodge_feedback_shown = false
 	dodge_counter_granted = false
@@ -847,16 +850,18 @@ func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
 			dodge_counter_granted = true
 			counter_remaining = window
 			counter_target = enemy
+			_clear_feedback()
 			_confirm_dodge(true)
 			world._show_notice("Esquiva perfeita • [Espaço] Contra-atacar")
-	else:
+	elif not dodge_feedback_shown:
 		_confirm_dodge(false)
 		_feedback("Esquiva • Ataque evitado")
 	return true
 
 func _confirm_dodge(perfect: bool) -> void:
-	# One cue per dodge, not one per incoming attack in a crowd.
-	if dodge_feedback_shown:
+	# Confirm once, allowing only the first earned perfect counter to upgrade
+	# an ordinary avoidance cue from an earlier, ineligible attacker.
+	if dodge_feedback_shown and not perfect:
 		return
 	dodge_feedback_shown = true
 	var point: Vector3 = world.player.global_position + Vector3.UP * 0.5
