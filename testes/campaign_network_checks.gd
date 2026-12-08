@@ -88,6 +88,7 @@ func run() -> void:
 	await critical_slice_checks()
 	await critical_near_first_checks()
 	await critical_spatial_strategy_checks()
+	await critical_strategy_reuse_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -1202,7 +1203,7 @@ func critical_slice_checks() -> void:
 	host._refresh_critical_budget()
 	host._critical_rows = host._critical_row_limit() - 64
 	host._queue_snapshot(21, after)
-	check(host._snapshot_critical_jobs.has(21) and int(host._snapshot_critical_jobs[21].cursor) == 64 - sample_cost, "cached index allows current scan to pause independently")
+	check(host._snapshot_critical_jobs.has(21) and int(host._snapshot_critical_jobs[21].cursor) == 64 - (0 if host.get_snapshot_critical_stats().has("strategy_reuses") else sample_cost), "cached index allows current scan to pause independently")
 	await process_frame
 	host._drain_critical_scans()
 	check(host.get_critical_scan_budget().resumes >= 1, "scheduler resumes partial job in a later frame")
@@ -1348,6 +1349,70 @@ func critical_spatial_strategy_checks() -> void:
 	print("CRITICAL_SPATIAL ", JSON.stringify({"v43_warm_uniform_visits": 1024, "v44_warm_uniform_visits": repeat_visits, "samples": 8, "direct_scans": stats.direct_scans, "near_first_scans": stats.near_first_scans}))
 	host._teardown()
 	check(host.get_snapshot_critical_stats().spatial_samples == 0 and host.get_snapshot_critical_stats().direct_scans == 0 and host.get_snapshot_critical_stats().near_first_scans == 0, "spatial counters reset")
+	host.queue_free()
+	await process_frame
+
+func critical_strategy_reuse_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.get_snapshot_critical_stats().has("strategy_reuses"):
+		check(false, "spatial strategy reuse exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(128):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0})
+	host.peers[21] = "21"
+	host.peers[22] = "22"
+	host._snapshot_baseline[21] = before
+	host._snapshot_baseline[22] = before.duplicate(true)
+	for i in range(4):
+		host._critical_frame = -1
+		host._queue_snapshot(21, before.duplicate(true))
+		finish_critical_fixture(host, 21)
+	var stats: Dictionary = host.get_snapshot_critical_stats()
+	check(stats.spatial_samples == 8 and stats.strategy_reuses == 3 and stats.direct_scans == 4, "four stable publications need one spatial sample")
+	check(host._snapshot_critical_strategy[21].remaining == 0, "reuse count is bounded")
+	host._critical_frame = -1
+	host._queue_snapshot(21, before.duplicate(true))
+	finish_critical_fixture(host, 21)
+	check(host.get_snapshot_critical_stats().spatial_samples == 16 and host._snapshot_critical_strategy[21].remaining == 3, "exhaustion refreshes spatial decision")
+	var changed := before.duplicate(true)
+	changed.infected[127].position = Vector3(5, 0, 0)
+	changed.infected[127].health = 5.0
+	host._critical_frame = -1
+	host._queue_snapshot(21, changed)
+	finish_critical_fixture(host, 21)
+	check(host.get_peer_snapshot_schedule(21).critical and host.get_snapshot_critical_stats().spatial_samples == 16, "reused direct order still detects new near threat")
+	host._critical_frame = -1
+	host._queue_snapshot(21, before.duplicate(true))
+	finish_critical_fixture(host, 21)
+	check(not host.get_peer_snapshot_schedule(21).critical, "cached order does not inherit critical result")
+	var moved := before.duplicate(true)
+	moved.position = Vector3(3, 0, 0)
+	host._critical_frame = -1
+	host._queue_snapshot(21, moved)
+	finish_critical_fixture(host, 21)
+	check(host.get_snapshot_critical_stats().spatial_samples == 24 and host._snapshot_critical_strategy[21].observer == moved.position, "observer displacement refreshes strategy")
+	moved = moved.duplicate(true)
+	moved.infected.pop_back()
+	host._critical_frame = -1
+	host._queue_snapshot(21, moved)
+	finish_critical_fixture(host, 21)
+	check(host.get_snapshot_critical_stats().spatial_samples == 32 and host._snapshot_critical_strategy[21].count == 127, "collection size change refreshes strategy")
+	host._critical_frame = -1
+	host._queue_snapshot(22, before.duplicate(true))
+	finish_critical_fixture(host, 22)
+	check(host.get_snapshot_critical_stats().spatial_samples == 40 and host._snapshot_critical_strategy[22].remaining == 3, "recipient strategy remains independent")
+	host._critical_frame = -1
+	host._queue_snapshot(21, {"position": Vector3.ZERO, "infected": []})
+	check(not host._snapshot_critical_strategy.has(21), "small collection clears spatial hint")
+	host._disconnected(22)
+	check(not host._snapshot_critical_strategy.has(22), "disconnect removes spatial hint")
+	print("CRITICAL_REUSE ", JSON.stringify({"v44_samples": 32, "v45_samples": stats.spatial_samples, "reused": stats.strategy_reuses}))
+	host._teardown()
+	check(host._snapshot_critical_strategy.is_empty() and host.get_snapshot_critical_stats().strategy_reuses == 0, "teardown resets spatial strategy")
 	host.queue_free()
 	await process_frame
 
