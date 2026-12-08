@@ -108,6 +108,8 @@ const SNAPSHOT_CRITICAL_NEAR_FIRST_MIN := 64
 const SNAPSHOT_CRITICAL_SPATIAL_SAMPLES := 8
 const SNAPSHOT_CRITICAL_STRATEGY_REUSES := 3
 const SNAPSHOT_CRITICAL_THREAT_REUSES := 3
+const SNAPSHOT_CRITICAL_THREAT_CAP := 4
+const SNAPSHOT_CRITICAL_THREAT_SCORE_CAP := 8
 const SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS := 2000
 const SNAPSHOT_CRITICAL_STRATEGY_MOVE_SQUARED := 4.0
 const SNAPSHOT_CRITICAL_TIMERS := ["knockdown_time", "stun_time", "attack_time"]
@@ -766,7 +768,7 @@ func _critical_remaining_rows(job: Dictionary, cache: Dictionary) -> int:
 			rows += maxi(0, current.size() - (int(job.cursor) if same_phase else 0))
 			if collection == "infected" and current.size() >= SNAPSHOT_CRITICAL_NEAR_FIRST_MIN:
 				if _snapshot_critical_threat.has(job.get("peer_id", 0)) and (not same_phase or not job.get("threat_checked", false)):
-					rows += 1
+					rows += SNAPSHOT_CRITICAL_THREAT_CAP
 				if not same_phase or not job.strategy_ready:
 					rows += SNAPSHOT_CRITICAL_SPATIAL_SAMPLES - (int(job.sample_cursor) if same_phase else 0)
 				if not same_phase or not job.strategy_ready or job.near_first:
@@ -1103,6 +1105,10 @@ func _critical_next_collection(job: Dictionary) -> void:
 	job.strategy_ready = false
 	job.erase("restore_order")
 	job.erase("threat_checked")
+	job.erase("threat_candidates")
+	job.erase("threat_cursor")
+	job.erase("threat_priority")
+	job.erase("priority_skip")
 	job.done = job.collection >= 2
 
 # Reuse is bounded and independent of the acknowledged state; it can
@@ -1127,8 +1133,15 @@ func _remember_critical_strategy(job: Dictionary, count: int) -> void:
 	if id != 0:
 		_snapshot_critical_strategy[id] = {"count": count, "observer": job.after.position, "near_first": job.near_first, "remaining": SNAPSHOT_CRITICAL_STRATEGY_REUSES}
 
-# One bounded hint per recipient. A slot is only an ordering suggestion;
-# current identity and proximity must match, and combat is reclassified.
+# Four bounded hints per recipient. Prioritize recurrent detections,
+# then recency. Slots are suggestions, never cached classifications.
+func _critical_threat_rank(a: Dictionary, b: Dictionary) -> bool:
+	if a.score != b.score:
+		return a.score > b.score
+	if a.at != b.at:
+		return a.at > b.at
+	return a.slot < b.slot
+
 func _remember_critical_threat(job: Dictionary, actor: Dictionary, slot: int) -> void:
 	var peer_id: int = job.get("peer_id", 0)
 	if peer_id == 0 or not job.near_first:
@@ -1137,31 +1150,65 @@ func _remember_critical_threat(job: Dictionary, actor: Dictionary, slot: int) ->
 	var point: Variant = actor.get("position")
 	if not (identity is String or identity is StringName or identity is int) or not point is Vector3 or point.distance_squared_to(job.after.position) > SNAPSHOT_CRITICAL_NEAR_SQUARED:
 		return
-	_snapshot_critical_threat[peer_id] = {"id": identity, "slot": slot, "at": Time.get_ticks_msec(), "remaining": SNAPSHOT_CRITICAL_THREAT_REUSES}
+	var now := Time.get_ticks_msec()
+	var hints: Array = _snapshot_critical_threat.get(peer_id, [])
+	var score := 1
+	for i in range(hints.size() - 1, -1, -1):
+		var hint: Dictionary = hints[i]
+		var age := now - int(hint.at)
+		if hint.id == identity:
+			if age >= 0 and age <= SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS:
+				score = mini(SNAPSHOT_CRITICAL_THREAT_SCORE_CAP, int(hint.score) + 1)
+			hints.remove_at(i)
+		elif age < 0 or age > SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS or hint.remaining <= 0:
+			hints.remove_at(i)
+	hints.append({"id": identity, "slot": slot, "at": now, "remaining": SNAPSHOT_CRITICAL_THREAT_REUSES, "score": score})
+	hints.sort_custom(_critical_threat_rank)
+	if hints.size() > SNAPSHOT_CRITICAL_THREAT_CAP:
+		hints.pop_back()
+	_snapshot_critical_threat[peer_id] = hints
 
-func _probe_critical_threat(job: Dictionary, current: Array) -> int:
-	job.threat_checked = true
+func _probe_critical_threat(job: Dictionary, current: Array, allowance: int = 1) -> int:
 	var peer_id: int = job.get("peer_id", 0)
-	if not _snapshot_critical_threat.has(peer_id):
+	if not job.has("threat_candidates") and not _snapshot_critical_threat.has(peer_id):
+		job.threat_checked = true
 		return 0
-	var hint: Dictionary = _snapshot_critical_threat[peer_id]
-	var slot: int = hint.slot
-	var age := Time.get_ticks_msec() - int(hint.at)
-	if age < 0 or age > SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS or hint.remaining <= 0 or slot >= current.size() or slot < int(job.cursor):
+	var hints: Array = _snapshot_critical_threat.get(peer_id, [])
+	if not job.has("threat_candidates"):
+		job.threat_candidates = hints.duplicate()
+		job.threat_cursor = 0
+		job.threat_priority = []
+	var candidates: Array = job.threat_candidates
+	var visits := 0
+	var now := Time.get_ticks_msec()
+	while int(job.threat_cursor) < candidates.size() and visits < allowance:
+		var hint: Dictionary = candidates[job.threat_cursor]
+		job.threat_cursor += 1
+		var slot: int = hint.slot
+		var age := now - int(hint.at)
+		if age < 0 or age > SNAPSHOT_CRITICAL_THREAT_MAX_AGE_MS or hint.remaining <= 0 or slot >= current.size() or slot < int(job.cursor):
+			hints.erase(hint)
+			continue
+		hint.remaining -= 1
+		if job.sample_priority.has(slot) or job.threat_priority.has(slot):
+			continue
+		visits += 1
+		_snapshot_critical_stats.threat_probes += 1
+		var actor: Variant = current[slot]
+		if actor is Dictionary and actor.get("id") == hint.id and actor.get("position") is Vector3 and actor.position.distance_squared_to(job.after.position) <= SNAPSHOT_CRITICAL_NEAR_SQUARED:
+			job.threat_priority.append(slot)
+			_snapshot_critical_stats.threat_hits += 1
+		else:
+			hints.erase(hint)
+	if hints.is_empty():
 		_snapshot_critical_threat.erase(peer_id)
-		return 0
-	hint.remaining -= 1
-	if job.sample_priority.has(slot):
-		return 0 # Already covered by current spatial samples.
-	_snapshot_critical_stats.threat_probes += 1
-	var actor: Variant = current[slot]
-	if actor is Dictionary and actor.get("id") == hint.id and actor.get("position") is Vector3 and actor.position.distance_squared_to(job.after.position) <= SNAPSHOT_CRITICAL_NEAR_SQUARED:
-		job.sample_priority.append(slot)
-		job.sample_priority.sort()
-		_snapshot_critical_stats.threat_hits += 1
-	else:
-		_snapshot_critical_threat.erase(peer_id)
-	return 1
+	if int(job.threat_cursor) >= candidates.size():
+		job.threat_checked = true
+		if not job.threat_priority.is_empty():
+			job.sample_priority = job.threat_priority + job.sample_priority
+			job.priority_skip = job.sample_priority.duplicate()
+			job.priority_skip.sort()
+	return visits
 
 # Each step consumes at most the supplied number of actual record visits.
 # Partial indexes are validated completely before any match can be used.
@@ -1261,8 +1308,8 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 					job.prepared_index_rows = int(job.get("prepared_index_rows", 0)) + int(entry.get("prepared_rows", 0))
 			continue
 		if collection == "infected" and current.size() >= SNAPSHOT_CRITICAL_NEAR_FIRST_MIN and not index_first and not job.medium_phase and not job.get("threat_checked", false) and int(job.sample_priority_cursor) == 0:
-			visits += _probe_critical_threat(job, current)
-			if visits >= allowance:
+			visits += _probe_critical_threat(job, current, allowance - visits)
+			if visits >= allowance or not job.get("threat_checked", false):
 				break
 		# Sampled close actors have already passed the spatial check.
 		# In mixed hordes, compare them first, but only against a completely
@@ -1311,15 +1358,16 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 		var comparisons := 0
 		var postponed := 0
 		var invalid_index := false
+		var skip_priority: Array = job.get("priority_skip", priority)
 		var skip_cursor: int = job.sample_skip_cursor
-		var skip_index: int = priority[skip_cursor] if not medium_phase and skip_cursor < priority.size() else -1
+		var skip_index: int = skip_priority[skip_cursor] if not medium_phase and skip_cursor < skip_priority.size() else -1
 		while cursor < current.size() and visits < allowance:
 			# These positions were already compared in this immutable job.
-			# Skipping at most eight indices does not read another record.
+			# Skipping bounded priority indices does not read another record.
 			if cursor == skip_index:
 				cursor += 1
 				skip_cursor += 1
-				skip_index = priority[skip_cursor] if skip_cursor < priority.size() else -1
+				skip_index = skip_priority[skip_cursor] if skip_cursor < skip_priority.size() else -1
 				continue
 			var actor: Variant = current[cursor]
 			visits += 1
