@@ -35,11 +35,11 @@ static func build(parent: Node3D) -> Camera3D:
 # Existing callers run on the physics tick; an explicit delta also permits
 # deterministic testing and future callers with a different update cadence.
 static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> void:
-	if not is_instance_valid(camera):
+	if not is_instance_valid(camera) or camera.is_queued_for_deletion():
 		return
 	# A detached node has no valid global transform. Keep the current view
 	# and invalidate the tracked identity so reacquisition starts fresh.
-	if not camera.is_inside_tree() or not is_instance_valid(player) or not player.is_inside_tree():
+	if not camera.is_inside_tree() or not is_instance_valid(player) or player.is_queued_for_deletion() or not player.is_inside_tree():
 		if camera.has_meta(TARGET_ID):
 			camera.remove_meta(TARGET_ID)
 		return

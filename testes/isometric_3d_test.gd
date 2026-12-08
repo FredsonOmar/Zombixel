@@ -327,6 +327,27 @@ func _camera_checks() -> void:
 	check(focus_camera.global_position.x < actor.global_position.x + offset.x, "reattached camera resumes smooth tracking")
 
 
+	# queue_free is deferred: a dying target must stop influencing the camera now.
+	var retiring_actor := Node3D.new()
+	rig.add_child(retiring_actor)
+	var lifecycle_camera: Camera3D = controller.build(rig)
+	controller.follow(lifecycle_camera, retiring_actor, 1.0 / 60.0)
+	var lifecycle_start := lifecycle_camera.global_transform
+	retiring_actor.position.x = 2.0
+	retiring_actor.queue_free()
+	controller.follow(lifecycle_camera, retiring_actor, 1.0 / 60.0)
+	check(lifecycle_camera.global_transform == lifecycle_start, "queued-for-deletion target cannot move the camera before deletion")
+	check(not lifecycle_camera.has_meta(controller.TARGET_ID), "queued-for-deletion target invalidates tracking immediately")
+	controller.follow(lifecycle_camera, actor, 1.0 / 60.0)
+	check(lifecycle_camera.global_position.is_equal_approx(actor.global_position + offset), "camera acquires replacement during deferred deletion")
+	var retiring_camera: Camera3D = controller.build(rig)
+	controller.follow(retiring_camera, actor, 1.0 / 60.0)
+	var retiring_transform := retiring_camera.global_transform
+	retiring_camera.queue_free()
+	actor.position.x += 0.6
+	controller.follow(retiring_camera, actor, 1.0 / 60.0)
+	check(retiring_camera.global_transform == retiring_transform, "queued-for-deletion camera is not updated")
+
 	rig.free()
 
 func _camera_benchmark() -> void:
