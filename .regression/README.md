@@ -132,6 +132,8 @@ Repita `--ram-history` para incluir outros relatórios finais. O histórico deve
 
 Para cada suíte, usa o maior entre o piso configurado, 150% do maior pico histórico da suíte e 150% do maior pico de importação aceito (arredondados para cima em MiB). A importação é considerada globalmente de forma conservadora. O escalonador soma os custos das próximas suítes na ordem do plano e reduz o lote até caber no orçamento de RAM, sem furar a fila. O plano, amostras, margem, custos e decisões ficam registrados em `paralelismo.calibracao_ram` e `paralelismo.lotes`. Não há redução automática do piso nem alteração dos limites de CPU e disco. Os valores são estimativas de memória residente do processo, não incluem subprocessos, GPU ou uma garantia de disponibilidade; uma suíte sem histórico mantém pelo menos o piso. O modo padrão permanece inalterado.
 
+Históricos compatíveis com estruturas inválidas de importação ou telemetria, contagens negativas/não inteiras, timeout não booleano ou versão/código booleanos são rejeitados com diagnóstico de entrada inválida. Campos opcionais ausentes ou nulos continuam sem fornecer amostras, preservando o piso configurado.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

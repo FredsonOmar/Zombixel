@@ -111,6 +111,36 @@ class TesteValidacao(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.calibrar_ram(raiz, godot, "4.7.2.stable", suites, [{**base, "completo": False}], 1536)
 
+    def test_calibracao_rejeita_historico_com_tipos_invalidos(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        raiz = PASTA_ESTADO.resolve()
+        godot = str(raiz / "Godot.exe")
+        suite = {"nome": "a", "script": "tests/a.gd", "motor": "godot",
+                 "argumentos": [], "protocolo": "checks", "grafico": False, "tipo": "gameplay"}
+        item = {**suite, "status": "aprovado", "verificacoes": 1}
+        base = {"versao": 1, "completo": True, "status": "aprovado", "codigo": 0,
+                "projeto": str(raiz), "godot": godot, "motor_versao": "4.7.2.stable",
+                "execucao": "base", "suites": [item]}
+        casos = [
+            {"codigo": False}, {"versao": True}, {"importacao": "erro"},
+            {"importacao": {"status": "aprovado", "telemetria": []}},
+            {"suites": [{**item, "verificacoes": "1"}]},
+            {"suites": [{**item, "verificacoes": True}]},
+            {"suites": [{**item, "verificacoes": -1}]},
+            {"suites": [{**item, "timeout": "false"}]},
+            {"suites": [{**item, "telemetria": 123}]},
+            {"suites": [{**item, "importacao": ["erro"]}]},
+        ]
+        for alteracao in casos:
+            with self.subTest(alteracao=alteracao), self.assertRaises(ValueError):
+                runner.calibrar_ram(raiz, godot, "4.7.2.stable", [suite], [{**base, **alteracao}], 1536)
+        plano = runner.calibrar_ram(raiz, godot, "4.7.2.stable", [suite],
+                                   [{**base, "importacao": None, "suites": [{**item, "telemetria": None}]}], 1536)
+        self.assertEqual(plano["suites"][0]["ram_mib"], 1536)
+        self.assertEqual(plano["suites"][0]["amostras"], 0)
+
     def test_calibracao_lote_respeita_custo_individual_e_ordem(self):
         spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
         runner = importlib.util.module_from_spec(spec)

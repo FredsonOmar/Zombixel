@@ -626,16 +626,24 @@ def calibrar_ram(raiz, godot, versao, suites, relatorios, piso_mib):
     motivos = {}
     def ignorar(motivo):
         motivos[motivo] = motivos.get(motivo, 0) + 1
+    def objeto_opcional(item, campo):
+        valor = item.get(campo)
+        if valor is None:
+            return {}
+        if not isinstance(valor, dict):
+            raise ValueError(f"Campo {campo} invalido no historico de memoria")
+        return valor
     def pico(item):
-        t = item.get("telemetria") or {}
+        t = objeto_opcional(item, "telemetria")
         valor = t.get("pico_ram_bytes")
         if (t.get("escopo") == "processo_principal" and t.get("status") in ("disponivel", "parcial")
                 and type(valor) is int and 0 < valor <= 1048576 * MIB):
             return valor
         return None
     for rel in relatorios:
-        if (not isinstance(rel, dict) or rel.get("versao") != 1 or rel.get("completo") is not True
-                or rel.get("codigo") not in (0, 1, 2)
+        if (not isinstance(rel, dict) or type(rel.get("versao")) is not int
+                or rel["versao"] != 1 or rel.get("completo") is not True
+                or type(rel.get("codigo")) is not int or rel["codigo"] not in (0, 1, 2)
                 or rel.get("status") != {0: "aprovado", 1: "falhou", 2: "bloqueado"}[rel["codigo"]]
                 or not isinstance(rel.get("suites"), list) or not isinstance(rel.get("execucao"), str)
                 or not rel["execucao"] or not isinstance(rel.get("projeto"), str)
@@ -656,9 +664,17 @@ def calibrar_ram(raiz, godot, versao, suites, relatorios, piso_mib):
         for item in rel["suites"]:
             if not isinstance(item, dict) or not isinstance(item.get("nome"), str) or item["nome"] in indice:
                 raise ValueError("Identidade de suíte inválida no histórico de memória")
+            verificacoes = item.get("verificacoes", 0)
+            if type(verificacoes) is not int or verificacoes < 0:
+                raise ValueError("Contagem de verificacoes invalida no historico de memoria")
+            if "timeout" in item and type(item["timeout"]) is not bool:
+                raise ValueError("Timeout invalido no historico de memoria")
+            objeto_opcional(item, "telemetria")
+            objeto_opcional(objeto_opcional(item, "importacao"), "telemetria")
             indice[item["nome"]] = item
         aceitos += 1
-        importacao = rel.get("importacao") or {}
+        importacao = objeto_opcional(rel, "importacao")
+        objeto_opcional(importacao, "telemetria")
         if importacao.get("status") == "aprovado":
             valor = pico(importacao)
             if valor is not None:
@@ -668,7 +684,7 @@ def calibrar_ram(raiz, godot, versao, suites, relatorios, piso_mib):
             if not item or any(item.get(k) != suite.get(k) for k in campos):
                 continue
             # Importação por suíte pode fornecer evidência mesmo se o teste falhou.
-            imp = item.get("importacao") or {}
+            imp = objeto_opcional(item, "importacao")
             if imp.get("status") == "aprovado":
                 valor = pico(imp)
                 if valor is not None:
