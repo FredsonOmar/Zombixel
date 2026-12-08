@@ -18,6 +18,13 @@ func _run() -> void:
 	create_timer(90.0).timeout.connect(func() -> void: quit(1))
 	var c = load("res://codigo/sistema/campaign_state.gd").new()
 	c.setup(812)
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	# Explicit shards for machines with a short external execution limit.
+	# With no shard argument, the original complete suite still runs.
+	if args.has("--shelter-late-only"):
+		_run_late_checks(c)
+		_finish()
+		return
 	if not c.has_method("shelter_status"):
 		check(false, "room inspection and shared building shelter authority exists")
 	else:
@@ -53,14 +60,22 @@ func _run() -> void:
 			_test_bed_move(c)
 			_test_team_maintenance(c)
 			_test_resilience(c)
-			_test_egress(c)
-			_test_team_egress(c)
-			_test_rally(c)
-			_test_contingency(c)
-		if c.to_dict().version != 6:
-			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
-		else:
-			_test_persistence(c)
+		if not args.has("--shelter-early-only"):
+			_run_late_checks(c)
+	_finish()
+
+func _run_late_checks(c) -> void:
+	_test_egress(c)
+	_test_team_egress(c)
+	_test_rally(c)
+	_test_contingency(c)
+	_test_contingency_provisions(c)
+	if c.to_dict().version != 6:
+		check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
+	else:
+		_test_persistence(c)
+
+func _finish() -> void:
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -1786,6 +1801,80 @@ func _test_contingency(c) -> void:
 	threats.local = true
 	c.tick(0.1)
 	check(not b.sleeping, "local threat wakes temporary camper through existing sleep rules")
+
+func _test_contingency_provisions(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	_empty(a.session)
+	_empty(b.session)
+	_empty(scout.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var alternative: Dictionary = c.layout.buildings[1]
+	var aid: String = alternative.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(alternative, alternative.rooms[0])
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_p: Vector3) -> bool: return false
+	check(c.shelter_contingency_provision_status(["a"], aid, 0, 60, 0).reason == "no_primary_shelter", "portable contingency requires primary base context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", primary.id)
+	c.enter_shelter("a")
+	_inspect(c, "b", alternative)
+	c.set_position("b", q)
+	for session in [a.session, b.session]:
+		session.hunger = 20.0
+		session.thirst = 20.0
+	a.session.inventory.food = 3
+	a.session.inventory.water = 3
+	b.session.inventory.food = 2
+	b.session.inventory.water = 1
+	b.session.xp = 8
+	b.session.buy_skill("survival_1")
+	c.shelter.stash.food = 10
+	c.shelter.stash.water = 10
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_provision_status(["b", "a"], aid, 60, 300, 90, 30)
+	check(plan.valid and plan.total_minutes == 480 and plan.travel_and_buffer_minutes == 180 and plan.reserve == 20, "portable contingency budgets all travel stay and delay minutes")
+	check(plan.members.a.water.required == 2 and plan.members.b.water.required == 2 and plan.members.b.food.required == 1, "portable contingency uses actual consumption and survival skill")
+	check(plan.carried.water == 4 and plan.required.water == 4 and plan.shortfall.water == 1 and not plan.covered, "portable contingency rejects pooled surplus and ignores primary stock")
+	check(plan.return_covered and plan.reason == "stay_shortfall" and is_equal_approx(plan.max_stay_minutes, 288.75) and plan.limiting_members == ["b"] and plan.members.b.limiting_kind == "water", "portable contingency identifies weakest survivor and sustainable stay")
+	check(c.to_dict() == before and c.shelter_contingency_provision_status(["a", "b"], aid, 60, 300, 90, 30) == plan, "portable contingency is deterministic and read-only")
+	check(not plan.members.has("scout"), "portable contingency excludes unselected survivors")
+	check(c.shelter_contingency_provision_status(["a", "b"], aid, 60, 288, 90, 30).covered, "shortening stay preserves return reserve")
+	var stranded: Dictionary = c.shelter_contingency_provision_status(["a", "b"], aid, 0, 0, 480, 0)
+	check(not stranded.return_covered and stranded.max_stay_minutes == 0.0 and stranded.reason == "travel_reserve_shortfall", "portable contingency distinguishes insufficient return reserve")
+	a.session.inventory.water -= 1
+	b.session.inventory.water += 1
+	var supplied: Dictionary = c.shelter_contingency_provision_status(["a", "b"], aid, 60, 300, 90, 30)
+	check(supplied.covered and supplied.reason == "ready" and supplied.max_stay_minutes > 300.0 and supplied.limiting_members == ["a"], "actual redistribution resolves portable shortfall")
+	check(not c.shelter_contingency_provision_status(["a", "a"], aid, 0, 60, 0).valid and not c.shelter_contingency_provision_status(["missing"], aid, 0, 60, 0).valid and not c.shelter_contingency_provision_status([], aid, 0, 60, 0).valid, "portable contingency rejects malformed team")
+	check(not c.shelter_contingency_provision_status(["a"], primary.id, 0, 60, 0).valid and not c.shelter_contingency_provision_status(["a"], "missing", 0, 60, 0).valid, "portable contingency rejects invalid refuge")
+	check(not c.shelter_contingency_provision_status(["a"], aid, NAN, 60, 0).valid and not c.shelter_contingency_provision_status(["a"], aid, 0, -1, 0).valid and not c.shelter_contingency_provision_status(["a"], aid, 1, 10080, 0).valid, "portable contingency rejects invalid durations")
+	c.set_connected("b", false)
+	var offline: Dictionary = c.shelter_contingency_provision_status(["a", "b"], aid, 0, 60, 0)
+	check(not offline.valid and offline.blocked_members == ["b"], "portable contingency refuses silently dropping offline member")
+	c.set_connected("b", true)
+	check(c.start_contingency_sleep("b", aid), "portable contingency fixture starts temporary camping")
+	var asleep: Dictionary = c.shelter_contingency_provision_status(["b"], aid, 0, 60, 0)
+	check(asleep.valid and asleep.members.b.sleeping and asleep.members.b.water.required == 1, "temporary sleeping still needs portable water")
+	var thirst_before: float = b.session.thirst
+	var time_before: float = b.session.elapsed_minutes
+	c.tick(1.0)
+	var minutes: float = b.session.elapsed_minutes - time_before
+	check(minutes > 0 and is_equal_approx(b.session.thirst, thirst_before - minutes * 0.16 * b.session.needs_drain_scale() / b.session.GAME_MINUTES_PER_SECOND), "temporary camping consumption matches forecast")
+	c.stop_sleep("b")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK, "portable contingency checkpoint restores")
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.shelter_contingency_provision_status(["a", "b"], aid, 60, 300, 90, 30) == c.shelter_contingency_provision_status(["a", "b"], aid, 60, 300, 90, 30), "portable contingency forecast reconstructs from saved inventories")
+	c.damage("b", 200.0)
+	check(c.shelter_contingency_provision_status(["a", "b"], aid, 0, 60, 0).blocked_members == ["b"], "portable contingency flags downed members")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

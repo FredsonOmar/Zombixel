@@ -1769,6 +1769,83 @@ func shelter_contingency_status(identity: String, building_ids: Array) -> Dictio
 		result.reason = "ready"
 	return result
 
+## Outside the primary shelter, camping does not suspend food or water
+## consumption. Budget each selected survivor separately, including travel
+## and delay; never assume transfers, loot, or access to the primary depot.
+## Coverage is a provision estimate, not permission to travel or sleep.
+func shelter_contingency_provision_status(identities: Array, building_id: String, outbound_minutes: float, stay_minutes: float, return_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_duration", "id": building_id, "reserve": PROVISION_RESERVE, "total_minutes": 0.0, "travel_and_buffer_minutes": 0.0, "stay_minutes": 0.0, "members": {}, "blocked_members": [], "carried": {"food": 0, "water": 0}, "required": {"food": 0, "water": 0}, "shortfall": {"food": 0, "water": 0}, "covered": false, "return_covered": false, "max_stay_minutes": 0.0, "limiting_members": [], "security": {}}
+	var total: float = outbound_minutes + stay_minutes + return_minutes + buffer_minutes
+	if not _number(outbound_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(stay_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(return_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON) or not is_finite(total) or total > PROVISION_MAX_HORIZON:
+		return result
+	if layout == null or ended or shelter.is_empty() or shelter.get("legacy", false):
+		result.reason = "no_primary_shelter"
+		return result
+	if building_id == shelter.get("building", "") or _building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	result.reason = "invalid_team"
+	if identities.is_empty() or identities.size() > MAX_PLAYERS:
+		return result
+	var seen: Dictionary = {}
+	for who: Variant in identities:
+		if not who is String or who.is_empty() or seen.has(who) or not players.has(who):
+			return result
+		seen[who] = true
+	var ids: Array = identities.duplicate()
+	ids.sort()
+	for who: String in ids:
+		var record: Dictionary = players[who]
+		if not _active(who) or not record.connected or record.session.health <= 0.0 or not record.carried_by.is_empty():
+			result.blocked_members.append(who)
+	if not result.blocked_members.is_empty():
+		result.reason = "member_unavailable"
+		return result
+	result.valid = true
+	result.total_minutes = total
+	result.stay_minutes = stay_minutes
+	var fixed_minutes: float = outbound_minutes + return_minutes + buffer_minutes
+	result.travel_and_buffer_minutes = fixed_minutes
+	result.security = shelter_security(building_id)
+	var horizon_limit: float = PROVISION_MAX_HORIZON - fixed_minutes
+	var group_stay: float = INF
+	result.return_covered = true
+	for who: String in ids:
+		var record: Dictionary = players[who]
+		var session = record.session
+		var member := {"food": {}, "water": {}, "sleeping": record.sleeping, "covered": true, "return_covered": true, "max_stay_minutes": 0.0, "limiting_kind": ""}
+		var raw_stay: float = INF
+		for kind: String in PROVISION_DRAIN:
+			var current: float = session.hunger if kind == "food" else session.thirst
+			var rate: float = float(PROVISION_DRAIN[kind]) * session.needs_drain_scale() / session.GAME_MINUTES_PER_SECOND
+			var gain: float = PROVISION_GAIN[kind]
+			var count: int = int(session.inventory[kind])
+			var required: int = ceili(maxf(0.0, PROVISION_RESERVE + total * rate - current) / gain)
+			var fixed_required: int = ceili(maxf(0.0, PROVISION_RESERVE + fixed_minutes * rate - current) / gain)
+			var missing: int = maxi(0, required - count)
+			var margin: float = (current + count * gain - PROVISION_RESERVE) / rate - fixed_minutes
+			if margin < raw_stay:
+				raw_stay = margin
+				member.limiting_kind = kind
+			member[kind] = {"current": current, "carried": count, "required": required, "shortfall": missing, "travel_and_buffer_required": fixed_required, "stay_margin_minutes": margin, "portable_minutes_to_reserve": maxf(0.0, (current + count * gain - PROVISION_RESERVE) / rate)}
+			member.covered = member.covered and missing == 0
+			member.return_covered = member.return_covered and count >= fixed_required
+			result.carried[kind] += count
+			result.required[kind] += required
+			result.shortfall[kind] += missing
+		member.max_stay_minutes = clampf(raw_stay, 0.0, horizon_limit)
+		result.return_covered = result.return_covered and member.return_covered
+		result.members[who] = member
+		if raw_stay < group_stay and not is_equal_approx(raw_stay, group_stay):
+			group_stay = raw_stay
+			result.limiting_members = [who]
+		elif is_equal_approx(raw_stay, group_stay):
+			result.limiting_members.append(who)
+	result.max_stay_minutes = clampf(group_stay, 0.0, horizon_limit)
+	result.covered = result.shortfall.food == 0 and result.shortfall.water == 0
+	result.reason = "ready" if result.covered else "stay_shortfall" if result.return_covered else "travel_reserve_shortfall"
+	return result
+
 ## Explicit guarded entry into ordinary camping. No special persistent mode,
 ## inventory withdrawal, base activation or automatic movement.
 func start_contingency_sleep(identity: String, building_id: String) -> bool:
