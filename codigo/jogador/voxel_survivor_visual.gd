@@ -4,6 +4,7 @@ extends Node3D
 var actor: CharacterBody3D
 var body: Node3D
 var pelvis: Node3D
+var hip_mesh: Node3D
 var torso: Node3D
 var head: Node3D
 var thighs: Array[Node3D] = []
@@ -71,6 +72,7 @@ func _ready() -> void:
 		_box(Vector3(0,0.035,0), Vector3(0.285,0.12,0.20), PANTS),
 		_box(Vector3(0,0.086,0), Vector3(0.30,0.035,0.21), BAG_DARK),
 		_box(Vector3(0,0.086,0.115), Vector3(0.055,0.028,0.025), METAL)])
+	hip_mesh = pelvis.get_node("BeltAndHips") as Node3D
 	torso = _joint(pelvis, "Spine", Vector3(0,0.09,0))
 	_part(torso, "Jacket", [
 		_box(Vector3(0,0.18,0), Vector3(0.34,0.36,0.225), JACKET),
@@ -361,7 +363,7 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	var t := phase * TAU
 	# Blend upper-body gait continuously across starts, stops and gait changes.
 	var swing := sin(t) if moving else 0.0
-	var upper_swing := swing*locomotion_weight if motion_initialized else swing
+	var upper_swing := (swing*locomotion_weight if motion_initialized else swing) if alive else 0.0
 	var lift := cos(t) if moving else 0.0
 	var amplitude := 0.88 if running else 0.30 if crouched else 0.58
 	var support_height := 0.0
@@ -370,7 +372,12 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	body.rotation.z = lerp_angle(body.rotation.z,-PI*0.5 if not alive else 0.0,blend)
 	body.position.y = lerpf(body.position.y,0.19 if not alive else 0.0,blend)
 	var lean := 0.32 if crouched else 0.17 if running else 0.06 if moving else 0.0
-	var twist := upper_swing * (0.13 if running else 0.08) if moving else 0.0
+	# Rotate the visible belt opposite the shoulder girdle. The actual pelvis
+	# joint remains in the sagittal IK plane so planted feet are not displaced.
+	var hip_twist := upper_swing*(0.09 if running else 0.035 if crouched else 0.06) if moving else 0.0
+	if is_instance_valid(hip_mesh):
+		hip_mesh.rotation.y = lerpf(hip_mesh.rotation.y,hip_twist,blend)
+	var twist := -upper_swing*(0.15 if running else 0.055 if crouched else 0.10) if moving else 0.0
 	if state == "idle" or state == "crouch_idle":
 		lean += sin(t)*0.012
 		twist += sin(t+0.9)*0.012
@@ -381,7 +388,8 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		lean = 0.10 + 0.13*sin(phase*PI)
 	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
 	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing)+inertial,blend)
-	head.rotation = head.rotation.lerp(Vector3(-lean*0.55,-twist*0.40,0)-inertial*0.55,blend)
+	var head_yaw_compensation := 0.70 if moving else 0.40
+	head.rotation = head.rotation.lerp(Vector3(-lean*0.55,-twist*head_yaw_compensation,0)-inertial*0.55,blend)
 	backpack.rotation = pack_angles
 	backpack.position = Vector3(0,0.35,-0.10)+pack_offset
 	for i in range(2):
