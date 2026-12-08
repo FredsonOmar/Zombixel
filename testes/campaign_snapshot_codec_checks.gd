@@ -109,6 +109,7 @@ func _run() -> void:
 	await physics_frame
 	_check_prediction(restored, snapshot)
 	await _check_obstacle_prediction(restored, snapshot, floor)
+	await _check_visual_budget(restored, snapshot)
 	enemy.free()
 	restored.free()
 	print("RESULT ", JSON.stringify({"failed": failed, "passed": passed}))
@@ -346,6 +347,72 @@ func _check_obstacle_prediction(replica: Enemy, initial: Dictionary, floor: Stat
 	check(not codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "ground height discontinuity beyond tolerance rejects visual lead")
 	lower.free()
 	upper.free()
+
+func _check_visual_budget(replica: Enemy, initial: Dictionary) -> void:
+	var codec = load("res://codigo/sistema/campaign_snapshot_codec.gd")
+	if not codec.has_method("get_visual_query_stats"):
+		check(false, "visual physics budget API exists")
+		return
+	var state := initial.duplicate(true)
+	state.velocity = Vector3.ZERO
+	state.attack_pending = false
+	state.attack_time = 0.0
+	state.knockdown_time = 0.0
+	state.stun_time = 0.0
+	codec.apply_enemy_snapshot(replica, state, 30000)
+	var floor := _test_world_box(state.position + Vector3(0, -0.25, 0), Vector3(8, 0.5, 8))
+	await physics_frame
+	await physics_frame
+	await process_frame
+	await process_frame
+	var start_stats: Dictionary = codec.get_visual_query_stats()
+	check(start_stats.physics_queries == 0, "new render frame starts with empty query budget")
+	var prediction_ok := 0
+	for i in range(50):
+		if codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true):
+			prediction_ok += 1
+	var correction_ok := 0
+	for i in range(50):
+		if codec._visual_path_clear(replica, Vector3(-0.3, 0, 0), Vector3.ZERO):
+			correction_ok += 1
+	var stats: Dictionary = codec.get_visual_query_stats()
+	check(prediction_ok == 16 and stats.prediction_paths == 16 and stats.prediction_denied == 34, "prediction path quota limits bursts")
+	check(correction_ok == 32 and stats.correction_paths == 32 and stats.correction_denied == 18, "ordinary corrections retain independent quota")
+	check(stats.physics_queries == 288, "100 path requests make at most 288 physics queries")
+	print("VISUAL_QUERY_BUDGET ", JSON.stringify(stats))
+	stats.physics_queries = -1
+	check(codec.get_visual_query_stats().physics_queries == 288, "query statistics are detached from internal counters")
+	state.position += Vector3(0.3, 0, 0)
+	codec.apply_enemy_snapshot(replica, state, 30150)
+	check(replica.position == state.position and replica.sprite.position == state.sprite_position and not replica.has_meta("coop_visual_blend"), "exhausted correction budget falls back to exact authoritative pose")
+	check(codec.get_visual_query_stats().physics_queries == 288, "exhausted budget performs no additional physics query")
+	await process_frame
+	await process_frame
+	check(codec.get_visual_query_stats().physics_queries == 0 and codec.get_visual_query_stats().frame > start_stats.frame, "next frame replenishes both quotas")
+	check(codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "prediction resumes after budget reset")
+	var wall := _test_world_box(state.position + Vector3(0.36, 0.5, 0), Vector3(0.04, 1, 2))
+	await physics_frame
+	await physics_frame
+	check(not codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "reused resources still query newly added wall")
+	check(codec._visual_path_clear(replica, Vector3.ZERO, Vector3(-0.18, 0, 0), true), "previous blocked sweep does not contaminate next query")
+	# Change the actual actor shape, then remove it. Scratch dimensions must
+	# follow the current actor instead of inheriting the previous query.
+	var shape_node := CollisionShape3D.new()
+	var shape := CapsuleShape3D.new()
+	shape.radius = 0.08
+	shape.height = 0.8
+	shape_node.shape = shape
+	shape_node.position.y = 0.4
+	replica.add_child(shape_node)
+	await physics_frame
+	await physics_frame
+	check(codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "reused query respects smaller actor capsule")
+	shape_node.free()
+	await physics_frame
+	await physics_frame
+	check(not codec._visual_path_clear(replica, Vector3.ZERO, Vector3(0.18, 0, 0), true), "fallback capsule dimensions restore after actor shape removal")
+	wall.free()
+	floor.free()
 
 func _check_recipient_projection() -> void:
 	var campaign = load("res://codigo/sistema/campaign_state.gd").new()

@@ -16,6 +16,16 @@ const REMOTE_PREDICTION_HOLD_SECONDS := 0.06
 const REMOTE_PREDICTION_RETURN_SECONDS := 0.08
 const REMOTE_WORLD_MASK := 1 # Streamed static world geometry, not actors.
 const REMOTE_GROUND_TOLERANCE := 0.12
+# Each path uses at most six physics queries. Separate budgets prevent
+# speculative leads from consuming the ordinary correction allowance.
+const REMOTE_CORRECTION_PATHS_PER_FRAME := 32
+const REMOTE_PREDICTION_PATHS_PER_FRAME := 16
+static var _visual_budget_frame := -1
+static var _visual_budget: Dictionary = {}
+# Main-thread scratch resources only; never cache a collision result.
+static var _visual_capsule: CapsuleShape3D
+static var _visual_shape_query: PhysicsShapeQueryParameters3D
+static var _visual_ray_query: PhysicsRayQueryParameters3D
 const REMOTE_BLEND_MAX_DISTANCE := 1.25
 const REMOTE_BLEND_MAX_HEIGHT := 0.25
 const REMOTE_BLEND_META := &"coop_visual_blend"
@@ -100,6 +110,37 @@ static func _remote_prediction(motion: Vector3, previous_velocity: Vector3, velo
 		return Vector3.ZERO
 	return (current * REMOTE_PREDICTION_SECONDS).limit_length(REMOTE_PREDICTION_MAX_DISTANCE)
 
+static func _refresh_visual_budget() -> void:
+	var frame := Engine.get_process_frames()
+	if frame != _visual_budget_frame:
+		_visual_budget_frame = frame
+		_visual_budget = {"correction_paths": 0, "prediction_paths": 0, "correction_denied": 0, "prediction_denied": 0, "physics_queries": 0}
+
+static func _reserve_visual_path(prediction: bool) -> bool:
+	_refresh_visual_budget()
+	var key := "prediction_paths" if prediction else "correction_paths"
+	var limit := REMOTE_PREDICTION_PATHS_PER_FRAME if prediction else REMOTE_CORRECTION_PATHS_PER_FRAME
+	if int(_visual_budget[key]) >= limit:
+		_visual_budget["prediction_denied" if prediction else "correction_denied"] += 1
+		return false
+	_visual_budget[key] += 1
+	return true
+
+static func get_visual_query_stats() -> Dictionary:
+	_refresh_visual_budget()
+	var result := _visual_budget.duplicate()
+	result["frame"] = _visual_budget_frame
+	return result
+
+static func _prepare_visual_queries() -> void:
+	if _visual_capsule == null:
+		_visual_capsule = CapsuleShape3D.new()
+		_visual_shape_query = PhysicsShapeQueryParameters3D.new()
+		_visual_shape_query.shape = _visual_capsule
+		_visual_shape_query.collision_mask = REMOTE_WORLD_MASK
+		_visual_ray_query = PhysicsRayQueryParameters3D.new()
+		_visual_ray_query.collision_mask = REMOTE_WORLD_MASK
+
 # Check a swept capsule at render offsets without moving the authoritative body.
 # The slightly raised lower edge avoids ordinary floor contact blocking motion.
 static func _visual_path_clear(enemy: CharacterBody3D, start: Vector3, finish: Vector3, require_ground: bool = false) -> bool:
@@ -115,49 +156,68 @@ static func _visual_path_clear(enemy: CharacterBody3D, start: Vector3, finish: V
 	var origin := enemy.global_position
 	var from := origin + basis * start
 	var to := origin + basis * finish
-	var capsule := CapsuleShape3D.new()
-	capsule.radius = 0.24
-	capsule.height = 0.70
+	if not _reserve_visual_path(require_ground):
+		return false
+	_prepare_visual_queries()
+	var radius := 0.24
+	var height := 0.70
 	var center := Vector3.UP * 0.43
 	# Use the actual actor capsule when available; no change to its collision.
 	for child in enemy.get_children():
 		if child is CollisionShape3D and not child.disabled and child.shape is CapsuleShape3D:
 			var scale_abs: Vector3 = child.global_basis.get_scale().abs()
-			capsule.radius = child.shape.radius * maxf(scale_abs.x, scale_abs.z)
-			capsule.height = maxf(capsule.radius * 2.0, child.shape.height * scale_abs.y - 0.10)
+			radius = child.shape.radius * maxf(scale_abs.x, scale_abs.z)
+			height = maxf(radius * 2.0, child.shape.height * scale_abs.y - 0.10)
 			center = child.global_position - origin + Vector3.UP * 0.03
 			break
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = capsule
-	query.collision_mask = REMOTE_WORLD_MASK
+	# Reset every varying parameter before reusing the shared query.
+	if not is_equal_approx(_visual_capsule.radius, radius) or not is_equal_approx(_visual_capsule.height, height):
+		_visual_capsule.radius = radius
+		_visual_capsule.height = height
+	var query := _visual_shape_query
 	query.exclude = [enemy.get_rid()]
+	query.motion = Vector3.ZERO
 	query.transform = Transform3D(Basis.IDENTITY, from + center)
+	_visual_budget.physics_queries += 1
 	if not space.intersect_shape(query, 1).is_empty():
 		return false
 	query.motion = to - from
 	if not query.motion.is_zero_approx():
+		_visual_budget.physics_queries += 1
 		var fractions := space.cast_motion(query)
 		if fractions.size() != 2 or fractions[0] < 0.999:
 			return false
 	query.motion = Vector3.ZERO
 	query.transform = Transform3D(Basis.IDENTITY, to + center)
+	_visual_budget.physics_queries += 1
 	if not space.intersect_shape(query, 1).is_empty():
 		return false
 	# Prediction requires known support under both ends and the midpoint.
 	# For corrections, missing streamed geometry at both ends is tolerated.
-	var heights: Array[float] = []
+	var count := 0
+	var lowest := INF
+	var highest := -INF
+	var ray := _visual_ray_query
+	ray.exclude = [enemy.get_rid()]
 	for point in [from, (from + to) * 0.5, to]:
-		var ray := PhysicsRayQueryParameters3D.create(point + Vector3.UP * 0.25, point - Vector3.UP * 0.35, REMOTE_WORLD_MASK, [enemy.get_rid()])
+		ray.from = point + Vector3.UP * 0.25
+		ray.to = point - Vector3.UP * 0.35
+		_visual_budget.physics_queries += 1
 		var hit := space.intersect_ray(ray)
-		if not hit.is_empty():
-			if hit.normal.y < 0.7:
+		if hit.is_empty():
+			if require_ground:
 				return false
-			heights.append(hit.position.y)
-	if heights.is_empty():
+			continue
+		if hit.normal.y < 0.7:
+			return false
+		count += 1
+		lowest = minf(lowest, hit.position.y)
+		highest = maxf(highest, hit.position.y)
+		if highest - lowest > REMOTE_GROUND_TOLERANCE:
+			return false
+	if count == 0:
 		return not require_ground
-	if heights.size() != 3:
-		return false
-	return heights.max() - heights.min() <= REMOTE_GROUND_TOLERANCE
+	return count == 3
 
 static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary, arrival_ms: int = -1) -> void:
 	var timing := _remote_timing(enemy, Time.get_ticks_msec() if arrival_ms < 0 else arrival_ms)
