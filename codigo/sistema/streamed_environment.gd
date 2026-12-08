@@ -8,6 +8,9 @@ const RADIUS: int = 1
 const MAX_CHUNKS: int = 72
 const MAX_ALLIES: int = 32 # Matches the persistent NPC validation bound, not party balance.
 const MAX_SHARED_CHUNKS: int = (MAX_SURVIVORS + MAX_ALLIES) * 9
+# Only CPU terrain samples are prepared outside the active 3x3 residency.
+const TERRAIN_PREFETCH_LIMIT: int = 32
+const TERRAIN_PREFETCH_BUDGET_US: int = 2000
 const ARCHITECTURE = preload("res://codigo/mundo/building_architecture.gd")
 const GrassField = preload("res://codigo/mundo/vegetacao/grass_contact_field.gd")
 const ShrubModel = preload("res://codigo/mundo/vegetacao/campaign_shrub_model.gd")
@@ -22,7 +25,13 @@ var building_nodes: Dictionary = {}
 var _materials: Dictionary = {}
 var _seed: int = -1
 var _source: int = -1
+var _generation: int = -1
 var _focus_chunks: Array = []
+var _terrain_prefetch: Dictionary = {}
+var _terrain_queue: Array[Vector2i] = []
+var terrain_prefetch_hits: int = 0
+var terrain_prefetch_rows: int = 0
+var terrain_prefetch_last_us: int = 0
 var grass_fields: Dictionary = {}
 var grass_contact_samples: Array[Dictionary] = []
 var shrub_fields: Dictionary = {}
@@ -61,9 +70,16 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 		return
 	if _materials.is_empty():
 		_materials = StreamedMaterials.create()
-	force = force or _seed != int(layout.seed_value) or _source != layout.get_instance_id()
+	force = force or _seed != int(layout.seed_value) or _source != layout.get_instance_id() or _generation != int(layout.generation_version)
 	_seed = int(layout.seed_value)
 	_source = layout.get_instance_id()
+	_generation = int(layout.generation_version)
+	if force:
+		_terrain_prefetch.clear()
+		_terrain_queue.clear()
+		terrain_prefetch_hits = 0
+		terrain_prefetch_rows = 0
+		terrain_prefetch_last_us = 0
 	if not positions.is_empty():
 		focus = positions[0]
 	var centers: Dictionary = {}
@@ -74,6 +90,8 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 			continue
 		centers[layout.chunk_key(p)] = true
 	var focus_chunks: Array = centers.keys()
+	# The set of occupied chunks, not the order of the actors, determines residency.
+	focus_chunks.sort()
 	if not force and focus_chunks == _focus_chunks:
 		# Position and floor can change inside the same chunk.
 		_update_cutaways()
@@ -103,7 +121,95 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 	for key: Vector2i in wanted:
 		if not chunks.has(key):
 			_build_chunk(key)
+	_schedule_terrain_prefetch(positions, centers, wanted)
 	_update_cutaways()
+
+func _schedule_terrain_prefetch(positions: Array[Vector3], centers: Dictionary, wanted: Dictionary) -> void:
+	var candidates: Dictionary = {}
+	for center: Vector2i in centers:
+		for x in range(center.x - RADIUS - 1, center.x + RADIUS + 2):
+			for z in range(center.y - RADIUS - 1, center.y + RADIUS + 2):
+				var key := Vector2i(x, z)
+				if wanted.has(key) or candidates.has(key):
+					continue
+				if not layout.bounds.has_point(Vector2(key) * layout.CHUNK + Vector2.ONE):
+					continue
+				var rect := Rect2(Vector2(key) * layout.CHUNK, Vector2.ONE * layout.CHUNK)
+				var distance: float = INF
+				for at: Vector3 in positions:
+					var p := Vector2(at.x, at.z)
+					if p.is_finite() and layout.bounds.has_point(p):
+						distance = minf(distance, p.distance_squared_to(p.clamp(rect.position, rect.end)))
+				candidates[key] = distance
+	var ordered: Array = candidates.keys()
+	ordered.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		if candidates[a] != candidates[b]:
+			return candidates[a] < candidates[b]
+		return a < b)
+	ordered.resize(mini(ordered.size(), TERRAIN_PREFETCH_LIMIT))
+	var selected: Dictionary = {}
+	for key: Vector2i in ordered:
+		selected[key] = true
+	for key: Vector2i in _terrain_prefetch.keys():
+		if not selected.has(key):
+			_terrain_prefetch.erase(key)
+	_terrain_queue.clear()
+	for key: Vector2i in ordered:
+		if not _terrain_prefetch.has(key):
+			_terrain_prefetch[key] = _new_terrain_samples()
+		if int(_terrain_prefetch[key].next_row) < 9:
+			_terrain_queue.append(key)
+	set_process(not _terrain_queue.is_empty())
+
+func _process(_delta: float) -> void:
+	if _terrain_queue.is_empty():
+		set_process(false)
+		return
+	if layout == null or _source != layout.get_instance_id() or _seed != int(layout.seed_value) or _generation != int(layout.generation_version):
+		_terrain_queue.clear()
+		_terrain_prefetch.clear()
+		set_process(false)
+		return
+	var start: int = Time.get_ticks_usec()
+	# Yield between rows, not whole chunks. A single row can exceed the soft budget.
+	while not _terrain_queue.is_empty() and Time.get_ticks_usec() - start < TERRAIN_PREFETCH_BUDGET_US:
+		var key: Vector2i = _terrain_queue[0]
+		var samples: Dictionary = _terrain_prefetch[key]
+		_sample_terrain_row(samples, Vector2(key) * layout.CHUNK)
+		terrain_prefetch_rows += 1
+		if int(samples.next_row) == 9:
+			_terrain_queue.pop_front()
+	terrain_prefetch_last_us = Time.get_ticks_usec() - start
+	if _terrain_queue.is_empty():
+		set_process(false)
+
+func _new_terrain_samples() -> Dictionary:
+	return {"vertices": PackedVector3Array(), "colors": PackedColorArray(), "next_row": 0}
+
+func _sample_terrain_row(samples: Dictionary, origin: Vector2) -> void:
+	var x: int = samples.next_row
+	var vertices: PackedVector3Array = samples.vertices
+	var colors: PackedColorArray = samples.colors
+	for z in range(9):
+		var p: Vector2 = origin + Vector2(x, z) * 16.0
+		vertices.append(Vector3(p.x, layout.height_at(p), p.y))
+		if layout.generation_version >= 2:
+			colors.append(layout.terrain_color(p))
+	samples.vertices = vertices
+	samples.colors = colors
+	samples.next_row = x + 1
+
+func _take_terrain_samples(rect: Rect2) -> Dictionary:
+	var key: Vector2i = layout.chunk_key(rect.position)
+	var samples: Dictionary = _terrain_prefetch.get(key, _new_terrain_samples())
+	if int(samples.next_row) > 0:
+		terrain_prefetch_hits += 1
+	_terrain_prefetch.erase(key)
+	_terrain_queue.erase(key)
+	# Never delay collision when an actor reaches a chunk before prefetch completes.
+	while int(samples.next_row) < 9:
+		_sample_terrain_row(samples, rect.position)
+	return samples
 
 func _mesh(parent: Node3D, label: String, mesh: Mesh, at: Vector3, material: Material) -> MeshInstance3D:
 	var instance: MeshInstance3D = MeshInstance3D.new()
@@ -175,15 +281,10 @@ func _terrain(chunk: Node3D, rect: Rect2) -> void:
 		if water.type == "drainage_channel" and water.rect.intersects(rect):
 			channel = water.rect
 			break
-	var vertices := PackedVector3Array()
-	var colors := PackedColorArray()
-	# Sample each grid point once, then emit the original two triangles per cell.
-	for x in range(9):
-		for z in range(9):
-			var p: Vector2 = rect.position + Vector2(x, z) * 16.0
-			vertices.append(Vector3(p.x, layout.height_at(p), p.y))
-			if colored:
-				colors.append(layout.terrain_color(p))
+	# Prefetched and synchronous samples use the same grid and triangle order.
+	var samples: Dictionary = _take_terrain_samples(rect)
+	var vertices: PackedVector3Array = samples.vertices
+	var colors: PackedColorArray = samples.colors
 	for x in range(8):
 		for z in range(8):
 			var a: int = x * 9 + z

@@ -13,11 +13,17 @@ func check(value: bool, message: String) -> void:
 func _run() -> void:
 	RenderingServer.render_loop_enabled = false
 	create_timer(90).timeout.connect(func(): push_error("PROCEDURAL REFINEMENT TIMEOUT"); quit(1))
+	if "--streaming-only" in OS.get_cmdline_user_args():
+		await _streaming_prefetch_checks()
+		print("RESULT " + JSON.stringify({"passed": passed, "failed": failed}))
+		quit(1 if not failed.is_empty() else 0)
+		return
 	_terrain_sampling_checks()
 	if "--terrain-only" in OS.get_cmdline_user_args():
 		print("RESULT " + JSON.stringify({"passed": passed, "failed": failed}))
 		quit(1 if not failed.is_empty() else 0)
 		return
+	await _streaming_prefetch_checks()
 	var layout = load("res://codigo/mundo/world_layout.gd").new()
 	layout.generate(17321)
 	var offsets: Dictionary = {}
@@ -45,6 +51,81 @@ func _run() -> void:
 	await _physical_checks()
 	print("RESULT " + JSON.stringify({"passed": passed, "failed": failed}))
 	quit(1 if not failed.is_empty() else 0)
+
+func _streaming_prefetch_checks() -> void:
+	var layout = load("res://codigo/mundo/world_layout.gd").new()
+	layout.generate(17321, 1)
+	var stream = load("res://codigo/sistema/streamed_environment.gd").new()
+	stream.layout = layout
+	root.add_child(stream)
+	var at := Vector3(120, 0, 64)
+	stream.refresh(at, true)
+	var target := Vector2i(2, 0)
+	check(stream.chunks.size() == 9 and stream._terrain_prefetch.size() == 16 and not stream.chunks.has(target), "prefetch schedules only the extra ring without creating resident nodes")
+	check(not stream._terrain_queue.is_empty() and stream._terrain_queue[0] == target, "nearest upcoming chunk has first prefetch priority")
+	var slices: int = 0
+	var peak_us: int = 0
+	while not stream._terrain_queue.is_empty() and slices < 200:
+		stream._process(0.0)
+		peak_us = maxi(peak_us, stream.terrain_prefetch_last_us)
+		slices += 1
+	check(stream._terrain_queue.is_empty() and stream.terrain_prefetch_rows == 16 * 9 and stream.chunks.size() == 9, "bounded row slices complete the extra ring without changing physical residency")
+	var start: int = Time.get_ticks_usec()
+	stream.refresh(Vector3(136, 0, 64))
+	var warm_us: int = Time.get_ticks_usec() - start
+	var mesh: MeshInstance3D = stream.chunks[target].get_node("Terrain")
+	var warm_arrays: Array = mesh.mesh.surface_get_arrays(0)
+	check(stream.chunks.size() == 9 and stream.terrain_prefetch_hits == 3, "crossing a chunk boundary consumes the three prepared terrain grids")
+	await physics_frame
+	await physics_frame
+	var p := Vector3(320, 0, 64)
+	var ray := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 20, p - Vector3.UP * 20, 1)
+	check(not stream.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(), "prefetched terrain has physical collision after crossing")
+	stream.refresh(at, true)
+	start = Time.get_ticks_usec()
+	stream.refresh(Vector3(136, 0, 64))
+	var cold_us: int = Time.get_ticks_usec() - start
+	mesh = stream.chunks[target].get_node("Terrain")
+	check(stream.terrain_prefetch_hits == 0 and mesh.mesh.surface_get_arrays(0) == warm_arrays, "cold synchronous fallback creates identical terrain without waiting for prefetch")
+	print("STREAM PREFETCH BENCHMARK slices=%d peak_slice_us=%d warm_cross_us=%d cold_cross_us=%d" % [slices, peak_us, warm_us, cold_us])
+	var points: Array[Vector3] = [at, Vector3(136, 0, 64)]
+	stream.refresh_many(points)
+	var queue: Array = stream._terrain_queue.duplicate()
+	var ids: Array = stream.chunks.values().duplicate()
+	points.reverse()
+	stream.refresh_many(points)
+	check(stream._terrain_queue == queue and stream.chunks.values() == ids and stream.focus == points[0], "reordering survivor interests retains queue and resident nodes while updating local focus")
+	var old: WeakRef = weakref(stream.chunks[target])
+	layout.generate(17321, 2)
+	stream.refresh_many(points)
+	check(old.get_ref() == null and stream.terrain_prefetch_hits == 0 and stream.terrain_prefetch_rows == 0, "generation change on the same layout invalidates prepared samples and resident nodes")
+	var partial_key: Vector2i = stream._terrain_queue[0]
+	var partial_rect := Rect2(Vector2(partial_key) * 128, Vector2.ONE * 128)
+	stream._sample_terrain_row(stream._terrain_prefetch[partial_key], partial_rect.position)
+	var partial: Dictionary = stream._take_terrain_samples(partial_rect)
+	var fresh: Dictionary = stream._take_terrain_samples(partial_rect)
+	check(partial.vertices == fresh.vertices and partial.colors == fresh.colors and partial.colors.size() == 81 and stream.terrain_prefetch_hits == 1, "partially prepared colored terrain completes with exactly the same samples as cold generation")
+	var empty: Array[Vector3] = []
+	stream.refresh_many(empty, true)
+	check(stream.chunks.is_empty() and stream._terrain_queue.is_empty() and stream._terrain_prefetch.is_empty() and not stream.is_processing(), "empty reset releases resident and speculative terrain work")
+	# Exercise the bounded planner with all possible focus slots, without constructing 360 chunks.
+	var centers: Dictionary = {}
+	var wanted: Dictionary = {}
+	points.clear()
+	for x in range(-28, 29, 8):
+		for z in range(-28, 29, 14):
+			var key := Vector2i(x, z)
+			centers[key] = true
+			points.append(Vector3(x * 128 + 64, 0, z * 128 + 64))
+			for dx in range(-1, 2):
+				for dz in range(-1, 2):
+					wanted[key + Vector2i(dx, dz)] = true
+	stream._schedule_terrain_prefetch(points, centers, wanted)
+	var valid: bool = true
+	for key: Vector2i in stream._terrain_prefetch:
+		valid = valid and not wanted.has(key) and layout.bounds.has_point(Vector2(key) * 128 + Vector2.ONE)
+	check(valid and stream._terrain_prefetch.size() == stream.TERRAIN_PREFETCH_LIMIT and stream.chunks.is_empty(), "dispersed interests cap speculative work and exclude active and out-of-bounds chunks")
+	stream.free()
 
 ## Original triangle interpolation is the reference for all save versions.
 func _reference_height(layout: RefCounted, p: Vector2) -> float:
