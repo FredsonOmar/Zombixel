@@ -101,6 +101,31 @@ func _camera_checks() -> void:
 	check(resumes_ok, "camera resumes following after the actor crosses the old focus")
 	check(reversal_lag_ok, "camera lag stays bounded throughout cardinal and diagonal reversals")
 
+	# Subtle alternating corrections should not shake the view.
+	var jitter_ok := true
+	var slow_tracking_ok := true
+	var small_stop_ok := true
+	for direction: Vector3 in [Vector3.RIGHT, Vector3.BACK, Vector3(1.0, 0.0, 1.0).normalized()]:
+		var micro_camera: Camera3D = controller.build(rig)
+		actor.position = Vector3.ZERO
+		controller.follow(micro_camera, actor, 1.0 / 60.0)
+		var origin := micro_camera.global_position
+		for i in range(120):
+			actor.position = direction * (0.03 if i % 2 == 0 else -0.03)
+			controller.follow(micro_camera, actor, 1.0 / 60.0)
+			jitter_ok = jitter_ok and micro_camera.global_position.distance_to(origin) < 0.0001
+		for i in range(60):
+			actor.position += direction * 0.02
+			controller.follow(micro_camera, actor, 1.0 / 60.0)
+		slow_tracking_ok = slow_tracking_ok and (micro_camera.global_position - origin).dot(direction) > 0.8
+		actor.position += direction * 0.03
+		for i in range(60):
+			controller.follow(micro_camera, actor, 1.0 / 60.0)
+		small_stop_ok = small_stop_ok and micro_camera.global_position.is_equal_approx(actor.global_position + offset)
+	check(jitter_ok, "camera holds framing through alternating three centimeter corrections")
+	check(slow_tracking_ok, "camera tracks sustained slow motion beyond the small dead zone")
+	check(small_stop_ok, "camera still settles to exact framing after a small adjustment")
+
 	rig.free()
 
 func _run() -> void:

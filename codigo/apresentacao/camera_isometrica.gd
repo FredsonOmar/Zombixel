@@ -5,6 +5,7 @@ const TARGET_OFFSET := Vector3(0.0, 0.0, -0.2)
 const FOLLOW_HALF_LIFE := 0.10
 const MAX_LAG := 1.6
 const REST_EPSILON := 0.005
+const MOVING_DEAD_ZONE := 0.04
 const TELEPORT_DISTANCE := 5.0
 const TARGET_ID := &"isometric_follow_target_id"
 const LAST_TARGET := &"isometric_follow_last_target"
@@ -40,7 +41,12 @@ static func follow(camera: Camera3D, player: Node3D, delta: float = -1.0) -> voi
 		var step := camera.get_physics_process_delta_time() if delta < 0.0 else delta
 		var weight := 1.0 - exp(-log(2.0) * step / FOLLOW_HALF_LIFE)
 		var current := camera.global_position - VIEW_OFFSET
-		focus = current.lerp(target, weight)
+		# Ignore tiny moving-target corrections without introducing a jump
+		# at the edge of the dead zone. At rest, converge to the exact target.
+		var error := target - current
+		if previous != target:
+			error *= smoothstep(MOVING_DEAD_ZONE, MOVING_DEAD_ZONE * 2.0, error.length())
+		focus = current + error * weight
 		# During a reversal, let the actor catch up instead of panning
 		# against its new motion. Keep smoothing perpendicular to that motion.
 		var movement := target - previous
