@@ -43,7 +43,10 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 13 # Consecutive baseline slot runs.
+const PROTOCOL := 14 # Exact differential vector components.
+const SLOT_DIFF_FIXED := 2
+const SLOT_DIFF_RUN := 3
+const SLOT_VECTOR_DELTA := 13
 const SLOT_RUN_BYTES := 8 # uint16 start, uint16 count, uint32 mask.
 const SLOT_RUN_FORMAT := 1
 # Value tags are protocol constants. Float32 is used only when lossless.
@@ -755,7 +758,7 @@ func _delta_value_equal(before: Variant, after: Variant) -> bool:
 
 # Other fields remain top-level replacements. Only explicitly identified entity
 # collections get granular patches, preserving exact order and membership.
-func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true, numeric_fields: bool = true, run_headers: bool = true) -> Dictionary:
+func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true, numeric_fields: bool = true, run_headers: bool = true, differential_fields: bool = true) -> Dictionary:
 	_delta_build_stats.builds += 1
 	var changes: Dictionary = {}
 	var removed: Array = []
@@ -769,7 +772,7 @@ func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_pat
 				var encoded := _encode_delta_value(state[key])
 				if _encode_delta_value(baseline[key]) == encoded:
 					continue
-				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields, indexed_fields, binary_fields, numeric_fields, run_headers)
+				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields, indexed_fields, binary_fields, numeric_fields, run_headers, differential_fields)
 				if not patch.is_empty():
 					_delta_build_stats.reused_sizes += 1
 					if _encode_delta_value(patch).size() < encoded.size():
@@ -872,7 +875,7 @@ func _apply_record_fields(before: Dictionary, patch: Variant, id_field: String) 
 		result[key] = patch.changes[key]
 	return result
 
-func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true, numeric_fields: bool = true, run_headers: bool = true) -> Dictionary:
+func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true, numeric_fields: bool = true, run_headers: bool = true, differential_fields: bool = true) -> Dictionary:
 	var old := _entity_index(before, id_field)
 	var current := _entity_index(after, id_field)
 	if old.is_empty() or current.is_empty():
@@ -936,6 +939,20 @@ func _build_entity_patch(before: Variant, after: Variant, id_field: String, prop
 								if run_size < packed_size:
 									packed = run_candidate
 									packed_size = run_size
+						# The current-format path can additionally reference exact
+						# vector values in the acknowledged base.
+						if run_headers and differential_fields and numeric_fields:
+							var bases := _slot_vector_bases(grouped[0], before)
+							if not bases.is_empty():
+								var differential := _pack_numeric_values(grouped[1], true, bases)
+								if not differential.is_empty():
+									var diff_candidate := packed.duplicate()
+									var format := SLOT_DIFF_RUN if packed.slots.size() == 3 else SLOT_DIFF_FIXED
+									diff_candidate.slots = [packed.slots[0], differential, format, _slot_base_digest(bases)]
+									var diff_size := _encode_delta_value(diff_candidate).size()
+									if diff_size < packed_size:
+										packed = diff_candidate
+										packed_size = diff_size
 						if packed_size < indexed_size:
 							indexed = packed
 							indexed_size = packed_size
@@ -1065,7 +1082,54 @@ func _fits_float32(value: float, scratch: PackedByteArray) -> bool:
 	scratch.encode_float(0, value)
 	return scratch.decode_float(0) == value and is_finite(scratch.decode_float(0))
 
-func _pack_numeric_values(values: Array, compact: bool = true) -> PackedByteArray:
+# Flatten only vector bases, in the same slot/field order as the values.
+# The digest binds the reference values as well as the existing ID digest.
+func _slot_vector_bases(header: PackedByteArray, before: Array) -> Array:
+	var result := []
+	var last := -1
+	for offset in range(0, header.size(), SLOT_HEADER_BYTES):
+		var slot := header.decode_u16(offset)
+		var mask := header.decode_u32(offset + 2)
+		if slot <= last or slot >= before.size() or mask <= 0 or mask >= (1 << MASK_FIELDS.size()):
+			return []
+		last = slot
+		for i in range(MASK_FIELDS.size()):
+			if (mask & (1 << i)) != 0:
+				var value: Variant = before[slot].get(MASK_FIELDS[i])
+				result.append(value if value is Vector2 or value is Vector3 else null)
+				if result.size() > SLOT_BATCH_MAX_VALUES:
+					return []
+	return result
+
+# Store only changed axes, with exact float32 differences. Verify the
+# reconstructed Variant bytes (including signed zero) before using it.
+func _pack_vector_difference(base: Variant, value: Variant) -> PackedByteArray:
+	if typeof(base) != typeof(value) or not (base is Vector2 or base is Vector3) or not base.is_finite() or not value.is_finite():
+		return PackedByteArray()
+	var dimensions := 3 if value is Vector3 else 2
+	var result := PackedByteArray()
+	result.resize(2 + dimensions * 4)
+	result[0] = SLOT_VECTOR_DELTA
+	var mask := 0
+	var cursor := 2
+	var rebuilt: Variant = base
+	for axis in range(dimensions):
+		if base[axis] == value[axis]:
+			continue
+		mask |= 1 << axis
+		result.encode_float(cursor, value[axis] - base[axis])
+		var difference := result.decode_float(cursor)
+		if not is_finite(difference):
+			return PackedByteArray()
+		rebuilt[axis] = base[axis] + difference
+		cursor += 4
+	if mask == 0 or cursor >= 1 + dimensions * 4 or var_to_bytes(rebuilt) != var_to_bytes(value):
+		return PackedByteArray()
+	result[1] = mask
+	result.resize(cursor)
+	return result
+
+func _pack_numeric_values(values: Array, compact: bool = true, bases: Array = []) -> PackedByteArray:
 	if values.is_empty() or values.size() > SLOT_BATCH_MAX_VALUES:
 		return PackedByteArray()
 	var result := PackedByteArray()
@@ -1077,6 +1141,14 @@ func _pack_numeric_values(values: Array, compact: bool = true) -> PackedByteArra
 	var index := 0
 	while index < values.size():
 		var value: Variant = values[index]
+		if bases.size() == values.size() and (value is Vector2 or value is Vector3):
+			var difference := _pack_vector_difference(bases[index], value)
+			if not difference.is_empty():
+				for byte in difference:
+					result[cursor] = byte
+					cursor += 1
+				index += 1
+				continue
 		match typeof(value):
 			TYPE_NIL:
 				result[cursor] = SLOT_NIL
@@ -1152,7 +1224,7 @@ func _pack_numeric_values(values: Array, compact: bool = true) -> PackedByteArra
 	result.resize(cursor)
 	return result
 
-func _unpack_numeric_values(bytes: PackedByteArray, expected: int) -> Dictionary:
+func _unpack_numeric_values(bytes: PackedByteArray, expected: int, bases: Array = []) -> Dictionary:
 	if expected <= 0 or expected > SLOT_BATCH_MAX_VALUES or bytes.is_empty() or bytes.size() > MAX_SNAPSHOT_BYTES:
 		return {}
 	var values := []
@@ -1160,6 +1232,29 @@ func _unpack_numeric_values(bytes: PackedByteArray, expected: int) -> Dictionary
 	while cursor < bytes.size() and values.size() < expected:
 		var tag := bytes[cursor]
 		cursor += 1
+		if tag == SLOT_VECTOR_DELTA:
+			if bases.size() != expected or cursor >= bytes.size():
+				return {}
+			var base: Variant = bases[values.size()]
+			if not (base is Vector2 or base is Vector3) or not base.is_finite():
+				return {}
+			var dimensions := 3 if base is Vector3 else 2
+			var mask := int(bytes[cursor])
+			cursor += 1
+			if mask <= 0 or mask >= (1 << dimensions) or cursor + _mask_value_count(mask) * 4 > bytes.size():
+				return {}
+			var rebuilt: Variant = base
+			for axis in range(dimensions):
+				if (mask & (1 << axis)) != 0:
+					var difference := bytes.decode_float(cursor)
+					if not is_finite(difference):
+						return {}
+					rebuilt[axis] = base[axis] + difference
+					cursor += 4
+			if not rebuilt.is_finite():
+				return {}
+			values.append(rebuilt)
+			continue
 		if tag == SLOT_REPEAT:
 			if cursor >= bytes.size() or values.is_empty():
 				return {}
@@ -1221,14 +1316,20 @@ func _unpack_numeric_values(bytes: PackedByteArray, expected: int) -> Dictionary
 		return {}
 	return {"values": values}
 
-func _unpack_slot_batch(batch: Array, base_count: int) -> Dictionary:
-	if (batch.size() != 2 and batch.size() != 3) or not batch[0] is PackedByteArray:
+func _unpack_slot_batch(batch: Array, base_count: int, before: Array = []) -> Dictionary:
+	if batch.size() < 2 or batch.size() > 4 or not batch[0] is PackedByteArray:
 		return {}
 	var header: PackedByteArray = batch[0]
+	var differential := batch.size() == 4
 	if batch.size() == 3:
 		if not batch[2] is int or batch[2] != SLOT_RUN_FORMAT:
 			return {}
 		header = _expand_slot_runs(header, base_count)
+	elif differential:
+		if not batch[2] is int or not batch[2] in [SLOT_DIFF_FIXED, SLOT_DIFF_RUN] or not batch[3] is PackedByteArray or batch[3].size() != 32 or not batch[1] is PackedByteArray or before.size() != base_count:
+			return {}
+		if batch[2] == SLOT_DIFF_RUN:
+			header = _expand_slot_runs(header, base_count)
 	if header.is_empty() or header.size() % SLOT_HEADER_BYTES != 0 or header.size() > mini(base_count, MAX_ENTITY_PATCH_RECORDS) * SLOT_HEADER_BYTES:
 		return {}
 	var values: Array
@@ -1239,7 +1340,12 @@ func _unpack_slot_batch(batch: Array, base_count: int) -> Dictionary:
 			if mask <= 0 or mask >= (1 << MASK_FIELDS.size()):
 				return {}
 			expected += _mask_value_count(mask)
-		var decoded := _unpack_numeric_values(batch[1], expected)
+		var bases := []
+		if differential:
+			bases = _slot_vector_bases(header, before)
+			if bases.size() != expected or _slot_base_digest(bases) != batch[3]:
+				return {}
+		var decoded := _unpack_numeric_values(batch[1], expected, bases)
 		if decoded.is_empty():
 			return {}
 		values = decoded.values
@@ -1287,7 +1393,7 @@ func _apply_entity_patch(before: Variant, patch: Variant, id_field: String) -> D
 			return {}
 		var slots: Variant = patch.slots
 		if slots is Array:
-			slots = _unpack_slot_batch(slots, old.order.size())
+			slots = _unpack_slot_batch(slots, old.order.size(), before)
 		if not slots is Dictionary or slots.is_empty() or slots.size() > MAX_ENTITY_PATCH_RECORDS:
 			return {}
 		fields = {}

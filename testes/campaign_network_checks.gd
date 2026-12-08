@@ -87,6 +87,7 @@ func run() -> void:
 	await numeric_delta_checks()
 	await compact_integer_checks()
 	await slot_run_checks()
+	await differential_vector_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -1090,6 +1091,19 @@ func indexed_delta_checks() -> void:
 		while (states.size() < 3 or host._snapshot_inflight.has(id) or host._snapshot_pending.has(id)) and Time.get_ticks_msec() < deadline:
 			await process_frame
 		check(states.size() == 3 and states.back() == latest and host.get_snapshot_traffic(id).get("full") == 2 and client._snapshot_received_state == latest, "divergent indexed base triggers full repair without exposing incorrect state")
+		if host.has_method("_pack_vector_difference") and states.size() == 3:
+			var moved := latest.duplicate(true)
+			moved.revision = 4
+			for record in moved.infected:
+				record.position.x += 0.125
+			var candidate: Dictionary = host._build_snapshot_delta(latest, moved)
+			check(candidate.entities.infected.slots.size() == 4, "live coordinate recovery fixture selects differential format")
+			client._snapshot_received_state.infected[0].position.x += 10
+			host.send_snapshot(id, moved)
+			deadline = Time.get_ticks_msec() + 2000
+			while (states.size() < 4 or host._snapshot_inflight.has(id) or host._snapshot_pending.has(id)) and Time.get_ticks_msec() < deadline:
+				await process_frame
+			check(states.size() == 4 and states.back() == moved and host.get_snapshot_traffic(id).get("full") == 3 and client._snapshot_received_state == moved, "coordinate divergence triggers full ENet repair before listener delivery")
 	host.queue_free()
 	client.queue_free()
 	await process_frame
@@ -1273,7 +1287,7 @@ func slot_run_checks() -> void:
 		record.position.x += 0.15
 		record.frame = 1
 	var previous: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, true, false)
-	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	var delta: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, true, true, false) if host.has_method("_pack_vector_difference") else host._build_snapshot_delta(before, after)
 	var patch: Dictionary = delta.entities.infected
 	check(patch.slots is Array and patch.slots.size() == 3 and patch.slots[0].size() == 8 and patch.slots[0].decode_u16(2) == 180, "180 identical consecutive masks collapse to one run")
 	check(host._expand_slot_runs(patch.slots[0], 180) == previous.entities.infected.slots[0], "run expansion reproduces fixed headers")
@@ -1309,6 +1323,54 @@ func slot_run_checks() -> void:
 		sparse.infected[i].health -= 1
 	var sparse_patch: Dictionary = host._build_entity_patch(before.infected, sparse.infected, "id")
 	check(sparse_patch.slots is Array and sparse_patch.slots.size() == 2 and host._apply_entity_patch(before.infected, sparse_patch, "id").get("value") == sparse.infected, "nonconsecutive changes retain smaller fixed headers")
+	host.queue_free()
+	await process_frame
+
+func differential_vector_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_pack_vector_difference"):
+		check(false, "exact vector differential codec exists")
+		host.queue_free()
+		await process_frame
+		return
+	var bases := [Vector3(10, 0, 3), Vector2(-5, 9), Vector3(1, 2, 3), Vector3(0.0, 1, 0), Vector3(1.0e20, 0, 0), null, null]
+	var values := [Vector3(10.125, 0, 3), Vector2(-5, 8.75), Vector3(2, 3, 4), Vector3(-0.0, 1, 0), Vector3(1, 0, 0), 4, true]
+	var encoded: PackedByteArray = host._pack_numeric_values(values, true, bases)
+	check(var_to_bytes(host._unpack_numeric_values(encoded, values.size(), bases).get("values")) == var_to_bytes(values), "vector differences preserve exact values including fallback and signed zero")
+	check(host._pack_vector_difference(bases[0], values[0]).size() == 6 and host._pack_vector_difference(bases[1], values[1]).size() == 6, "single changed axis uses six bytes")
+	check(host._pack_vector_difference(bases[2], values[2]).is_empty() and host._pack_vector_difference(bases[4], values[4]).is_empty(), "dense or inexact vector difference uses absolute value")
+	var one: PackedByteArray = host._pack_vector_difference(bases[0], values[0])
+	check(host._unpack_numeric_values(one, 1).is_empty() and host._unpack_numeric_values(one, 1, [null]).is_empty(), "differential token requires a matching vector reference")
+	check(host._unpack_numeric_values(one.slice(0, 5), 1, [bases[0]]).is_empty(), "truncated vector difference rejected")
+	var invalid := one.duplicate()
+	invalid[1] = 8
+	check(host._unpack_numeric_values(invalid, 1, [bases[0]]).is_empty(), "out-of-range vector axis rejected")
+	invalid = one.duplicate()
+	invalid.encode_float(2, INF)
+	check(host._unpack_numeric_values(invalid, 1, [bases[0]]).is_empty(), "nonfinite vector difference rejected")
+	var before := {"infected": [], "revision": 1}
+	for i in range(180):
+		before.infected.append(_pose_fixture("persistent_infected_%032x" % i, float(i), true))
+	var after := before.duplicate(true)
+	after.revision = 2
+	for record in after.infected:
+		record.position.x += 0.125
+		record.frame = 1
+	var previous: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, true, true, false)
+	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	var patch: Dictionary = delta.entities.infected
+	check(patch.slots is Array and patch.slots.size() == 4, "dense one-axis movement selects differential stream")
+	check(var_to_bytes(host._apply_entity_patch(before.infected, patch, "id").get("value")) == var_to_bytes(after.infected), "differential entity patch reconstructs exact snapshot")
+	var wrong := before.duplicate(true)
+	wrong.infected[0].position.x += 1
+	check(host._apply_entity_patch(wrong.infected, patch, "id").is_empty(), "vector reference digest detects divergent coordinates with identical identities")
+	var old_raw := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": previous.changes, "removed": previous.removed, "entities": previous.entities})
+	var new_raw := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": delta.changes, "removed": delta.removed, "entities": delta.entities})
+	var old_wire: PackedByteArray = host._pack_snapshot_bytes(old_raw)
+	var new_wire: PackedByteArray = host._pack_snapshot_bytes(new_raw)
+	check(new_raw.size() < old_raw.size(), "differential vectors reduce serialized bytes")
+	print("VECTOR_DIFF_BYTES ", JSON.stringify({"entities": 180, "v29_raw": old_raw.size(), "v30_raw": new_raw.size(), "v29_wire": old_wire.size(), "v30_wire": new_wire.size()}))
 	host.queue_free()
 	await process_frame
 
