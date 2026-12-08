@@ -12,6 +12,9 @@ const PLAYER: Color = Color("8de9da")
 const GOLD: Color = Color("e8bd77")
 const CONFIRM_RADIUS: float = 8.0
 const CURSOR_STEP := 6.0
+const PAPER_SYMBOL_RADIUS := 3.5
+const PAPER_LEGEND := [
+	["house", "Casa"], ["shop", "Comércio"], ["workshop", "Oficina"], ["clinic", "Saúde"], ["", "Outro"]]
 
 var model: RefCounted:
 	set(value):
@@ -327,6 +330,9 @@ func _draw() -> void:
 	if message.is_empty():
 		message = "Seleção aguardando confirmação" if has_pending_destination else "Sem destino ativo" if model == null or not model.has_active_destination() else "Destino ativo · sem rota automática"
 	_text(self, Vector2(24, 316), message, INK, 10)
+	if has_physical_map and not replacement_pending:
+		_draw_paper_legend()
+
 
 func _draw_cartography() -> void:
 	# Let the parent's continuous paper grain and creases show through the map.
@@ -342,7 +348,7 @@ func _draw_cartography() -> void:
 		for stroke: Variant in model.get_recorded_streets():
 			_draw_world_stroke(stroke, Color("bdcbbd") if minimap else INK)
 	var edge_marker: Dictionary = get_minimap_destination_marker()
-	for id: String in _display.pois:
+	for id: String in get_visible_poi_ids():
 		var poi: Dictionary = _display.pois[id]
 		var at: Vector2 = world_to_map(Vector2(poi.position.x, poi.position.z))
 		var color: Color = _poi_ink(poi)
@@ -350,7 +356,7 @@ func _draw_cartography() -> void:
 			var footprint: Rect2 = poi.footprint
 			if not minimap and maxf(footprint.size.x, footprint.size.y) * _scale() < 4.0:
 				# A point symbol, not a magnified building outline.
-				_canvas.draw_circle(at, 1.8, color, not poi.looted, 1.0, true)
+				_draw_paper_symbol(_canvas, at, str(poi.get("type", "")), color, bool(poi.looted))
 			else:
 				if not minimap:
 					_world_rect(footprint, Color(color, 0.09), true)
@@ -398,6 +404,53 @@ func _draw_cartography() -> void:
 		_draw_destination_arrow(edge_marker)
 	_canvas.draw_set_transform(Vector2.ZERO)
 
+## Cull only presentation geometry; never change recorded knowledge.
+func get_visible_poi_ids() -> Array[String]:
+	var ids: Array[String] = []
+	if not has_physical_map or model == null or model.layout == null:
+		return ids
+	for id: String in _display.pois:
+		if _poi_symbol_rect(_display.pois[id]).grow(1.0).intersects(map_content_rect):
+			ids.append(id)
+	return ids
+
+## Closed point glyphs: fill denotes normal ink; outline denotes faded loot.
+## The shapes encode known building type, never an inferred footprint.
+func paper_symbol_shape(kind: String) -> PackedVector2Array:
+	match kind:
+		"house":
+			return PackedVector2Array([Vector2(-3, 3), Vector2(-3, -0.5), Vector2(0, -3.5), Vector2(3, -0.5), Vector2(3, 3)])
+		"shop":
+			return PackedVector2Array([Vector2(-3, -3), Vector2(3, -3), Vector2(3, 3), Vector2(-3, 3)])
+		"workshop":
+			return PackedVector2Array([Vector2(0, -3.5), Vector2(3.5, 0), Vector2(0, 3.5), Vector2(-3.5, 0)])
+		"clinic", "hospital":
+			return PackedVector2Array([Vector2(-1, -3.5), Vector2(1, -3.5), Vector2(1, -1), Vector2(3.5, -1), Vector2(3.5, 1), Vector2(1, 1), Vector2(1, 3.5), Vector2(-1, 3.5), Vector2(-1, 1), Vector2(-3.5, 1), Vector2(-3.5, -1), Vector2(-1, -1)])
+		_:
+			var points := PackedVector2Array()
+			for i: int in range(12):
+				points.append(Vector2.from_angle(TAU * i / 12.0) * 2.8)
+			return points
+
+func _draw_paper_symbol(canvas: CanvasItem, at: Vector2, kind: String, color: Color, looted: bool) -> void:
+	var points: PackedVector2Array = paper_symbol_shape(kind)
+	for i: int in range(points.size()):
+		points[i] += at
+	if looted:
+		points.append(points[0])
+		canvas.draw_polyline(points, color, 1.0, true)
+	else:
+		canvas.draw_colored_polygon(points, color)
+
+func _draw_paper_legend() -> void:
+	var x: float = 28.0
+	for entry: Array in PAPER_LEGEND:
+		_draw_paper_symbol(self, Vector2(x, 299), entry[0], INK, false)
+		_text(self, Vector2(x + 7, 302), entry[1], INK, 9)
+		x += 14.0 + get_theme_default_font().get_string_size(entry[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+	_draw_paper_symbol(self, Vector2(x + 5, 299), "", Color("756650"), true)
+	_text(self, Vector2(x + 12, 302), "Saqueado", INK, 9)
+
 ## Only recorded interiors on the player's current physical level.
 func get_minimap_interior_records(id: String) -> Array:
 	if not minimap or not has_physical_map or model == null or not _display.pois.has(id):
@@ -409,7 +462,8 @@ func get_minimap_interior_records(id: String) -> Array:
 ## Screen-space bounds of the symbol, including rotated building outlines.
 func _poi_symbol_rect(poi: Dictionary) -> Rect2:
 	var at: Vector2 = world_to_map(Vector2(poi.position.x, poi.position.z))
-	var symbol := Rect2(at - Vector2.ONE * 2.0, Vector2.ONE * 4.0)
+	var radius: float = 2.0 if minimap else PAPER_SYMBOL_RADIUS
+	var symbol := Rect2(at - Vector2.ONE * radius, Vector2.ONE * radius * 2.0)
 	if not poi.get("footprint") is Rect2:
 		return symbol
 	var footprint: Rect2 = poi.footprint
@@ -441,7 +495,7 @@ func get_poi_label_layout() -> Array[Dictionary]:
 		occupied.append(Rect2(_controller_cursor - Vector2.ONE * 10.0, Vector2.ONE * 20.0))
 	var inset: Rect2 = map_content_rect.grow(-3.0)
 	var ids: Array[String] = []
-	for id: String in _display.pois:
+	for id: String in get_visible_poi_ids():
 		var poi: Dictionary = _display.pois[id]
 		var symbol: Rect2 = _poi_symbol_rect(poi)
 		if symbol.intersects(map_content_rect):
@@ -557,6 +611,12 @@ func _draw_world_stroke(stroke: Variant, color: Color) -> void:
 	for value: Variant in stroke:
 		if value is Vector2: points.append(world_to_map(value))
 	if points.size() < 2: return
+	if minimap:
+		var bounds := Rect2(points[0], Vector2.ZERO)
+		for point: Vector2 in points:
+			bounds = bounds.expand(point)
+		if not bounds.grow(2.0).intersects(map_content_rect):
+			return
 	_canvas.draw_polyline(points, color, 1.2 if minimap else 1.0, true)
 	if not minimap:
 		for i: int in range(points.size()): points[i] += Vector2(sin(i * 3.7) * 0.25, cos(i * 2.1) * 0.20)

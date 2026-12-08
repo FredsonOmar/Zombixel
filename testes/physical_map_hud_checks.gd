@@ -107,6 +107,7 @@ func run() -> void:
 	_test_minimap_edge_marker(world.campaign.layout)
 	_test_cartographic_labels(world.campaign.layout)
 	_test_cartographic_floor_and_leaders()
+	_test_paper_symbols_and_culling(world.campaign.layout)
 	await _test_compass(hud, world)
 	hud.queue_free()
 	world.queue_free()
@@ -277,6 +278,42 @@ func _test_cartographic_floor_and_leaders() -> void:
 		valid = not rect.intersects(symbol) and symbol.grow(0.01).has_point(label.leader_from) and rect.grow(0.01).has_point(label.leader_to) and label.leader_from.distance_to(label.leader_to) > 0.0
 	check(valid, "paper label avoids footprint and leader connects symbol to its own name")
 	check(model.get_recorded_interiors("house", 0) == lower and model.get_recorded_interiors("house", 1) == upper and model.discovered == before, "presentation does not discover additional buildings or interiors")
+	view.free()
+
+func _test_paper_symbols_and_culling(layout: RefCounted) -> void:
+	var model = load("res://codigo/mundo/campaign_map.gd").new()
+	model.configure(layout)
+	var view = load("res://codigo/mundo/campaign_map_view.gd").new()
+	view.model = model
+	root.add_child(view)
+	var shapes: Array = []
+	var valid: bool = true
+	for kind: String in ["house", "shop", "workshop", "clinic", ""]:
+		var shape: PackedVector2Array = view.paper_symbol_shape(kind)
+		valid = valid and not shapes.has(shape) and not Geometry2D.triangulate_polygon(shape).is_empty()
+		for point: Vector2 in shape:
+			valid = valid and absf(point.x) <= view.PAPER_SYMBOL_RADIUS and absf(point.y) <= view.PAPER_SYMBOL_RADIUS
+		shapes.append(shape)
+	check(valid, "paper legend uses five distinct bounded drawable glyphs")
+	check(view.paper_symbol_shape("hospital") == view.paper_symbol_shape("clinic"), "medical buildings share one legend symbol")
+	check(view.paper_symbol_shape("unknown") == view.paper_symbol_shape(""), "unclassified buildings use generic symbol")
+	check(view.get_visible_poi_ids().is_empty(), "static legend cannot disclose an unknown building")
+	view.minimap = true
+	view.player_position = Vector3.ZERO
+	view._display.pois = {
+		"near": {"position": Vector3.ZERO, "footprint": Rect2(-4, -4, 8, 8), "looted": false, "title": "Casa"},
+		"edge": {"position": Vector3(40, 0, 0), "footprint": Rect2(32, -4, 16, 8), "looted": false, "title": "Oficina"},
+		"far": {"position": Vector3(200, 0, 200), "footprint": Rect2(190, 190, 20, 20), "looted": false, "title": "Casa"}}
+	var ids: Array = view.get_visible_poi_ids()
+	check(ids.has("near") and ids.has("edge") and not ids.has("far"), "minimap culls remote footprints but retains partially visible buildings")
+	model.minimap_rotates = true
+	view.heading = PI / 4.0
+	check(view.get_visible_poi_ids() == ids, "rotated minimap retains intersecting footprints and culls distant buildings")
+	view.player_position = Vector3(200, 0, 200)
+	check(view.get_visible_poi_ids() == ["far"], "moving into a known area restores its visible symbol")
+	view.has_physical_map = false
+	check(view.get_visible_poi_ids().is_empty(), "visible symbol query cannot bypass physical map gate")
+	check(model.discovered.is_empty() and model.visited.is_empty() and model.rooms.is_empty(), "glyph and visibility queries never mutate map knowledge")
 	view.free()
 
 func _test_compass(hud, world) -> void:
