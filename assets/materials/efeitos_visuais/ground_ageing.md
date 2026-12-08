@@ -28,3 +28,16 @@ Limitations: close-up network still has recognizable cellular topology; secondar
 crack_pattern = 0 (default) retains a localized, anisotropic fatigue network for asphalt, with irregular interruptions. crack_pattern = 1 uses finite, bent segments with varied orientation and length for concrete, avoiding forced closed cells. Set explicitly per ShaderMaterial; soil should retain crack_strength = 0. crack_spalling (0..1, default 0.45) adds small irregular edge erosion and changes color, roughness and virtual relief. Tested at 0.65. Neither cracks nor spalling create actual geometry, debris or collision.
 
 Evidence: Godot 4.7.2 Forward+ Vulkan on RX 6600, 19 captures at 960x540, four camera configurations. Thirteen comparisons passed, including all ten V5 checks adapted to V6 plus pattern swap, spall toggle and close V5/V6 difference. Dry and unaged wet identity and distant fade each measured zero mean RGB difference. Inspection of close captures confirms finite concrete paths rather than the closed V5 cell network. Local fixture and captures: output/task019-ground-v6/. No additional texture fetches; GPU ALU/frame cost and full campaign regression remain unmeasured. Profiles are optional and not wired into campaign weather or material creation.
+
+## V7 - Environmental surface deposits
+
+Independent optional controls: dust_amount, moss_amount, mineral_amount (all default 0). damp_history (default 0.65) is a caller-supplied long-term dampness proxy, not a weather simulation. Dust, biological deposits and efflorescence use world-space masks with footprint-filtered detail. Dust and mineral visibility decrease under instantaneous wetness; moss coverage depends on damp_history and reduces the smooth wet-film response. No geometry, extra texture samples or gameplay state changes.
+
+Tested artistic profiles (damp_history = 0.8, ageing = 0.7):
+| Material | dust_amount | moss_amount | mineral_amount |
+| --- | --- | --- | --- |
+| Asphalt | 0.65 | 0.35 | 0.00 |
+| Concrete | 0.45 | 0.75 | 0.65 |
+| Soil / grass path | 0.20 | 0.55 | 0.00 |
+
+Evidence: Godot 4.7.2 Forward+ Vulkan on RX 6600, 18 captures at 960x540, 15/15 image comparisons passed. The aged V6 dry and wet images remain pixel-identical with new effects disabled; reset and zero damp history controls also match. Wet dust and wet mineral visibility are reduced relative to their respective dry comparisons. Close and distant views tested. Local fixture and captures: output/task019-ground-v7/. The masks are artistic approximations of sheltered areas and deposits, not measured humidity, shade, biological growth or salt transport. Mineral rings and moss shading can still appear stylized up close. GPU cost and full campaign regression remain unmeasured; controls are not wired into campaign weather.

@@ -31,6 +31,15 @@ uniform float crack_relief : hint_range(0.0, 0.025, 0.001) = 0.008;
 uniform float crack_branches : hint_range(0.0, 1.0, 0.01) = 0.55;
 uniform int crack_pattern : hint_enum("Asphalt fatigue", "Concrete fractures") = 0;
 uniform float crack_spalling : hint_range(0.0, 1.0, 0.01) = 0.45;
+group_uniforms Deposits;
+// Independent artistic controls. Damp history is not instantaneous rainfall.
+uniform float dust_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float moss_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float mineral_amount : hint_range(0.0, 1.0, 0.01) = 0.0;
+uniform float damp_history : hint_range(0.0, 1.0, 0.01) = 0.65;
+uniform vec4 dust_color : source_color = vec4(0.49, 0.43, 0.34, 1.0);
+uniform vec4 moss_color : source_color = vec4(0.25, 0.32, 0.13, 1.0);
+uniform vec4 mineral_color : source_color = vec4(0.73, 0.72, 0.66, 1.0);
 group_uniforms;
 varying vec3 world_at;
 
@@ -215,6 +224,44 @@ void fragment() {
 			NORMAL = normalize(n - grad);
 		}
 	}
+	// Deposits replace a fraction of the visible substrate, not its geometry.
+	// Stable patches use broad exposure variation and filtered fine structure.
+	float moss_cover = 0.0;
+	float mineral_cover = 0.0;
+	if (dust_amount > 0.0 || moss_amount > 0.0 || mineral_amount > 0.0) {
+		float current_wet = clamp(wetness, 0.0, 1.0);
+		float history = clamp(damp_history, 0.0, 1.0);
+		float shelter = filtered_noise(at * 0.21 + vec2(124.7, 31.9), footprint * 0.21);
+		float mottling = filtered_noise(at * 1.9 + vec2(67.1, 11.8), footprint * 1.9);
+		float fine = filtered_noise(at * 18.0 + vec2(13.9, 94.3), footprint * 18.0);
+		float deposition = shelter * 0.70 + mottling * 0.30;
+		if (dust_amount > 0.0) {
+			float dust = clamp(dust_amount, 0.0, 1.0)
+				* smoothstep(0.30, 0.72, deposition)
+				* mix(1.0, 0.28, current_wet) * mix(0.72, 1.0, ROUGHNESS);
+			ALBEDO = mix(ALBEDO, dust_color.rgb * mix(0.74, 1.12, fine), dust * 0.66);
+			ROUGHNESS = mix(ROUGHNESS, 0.96, dust);
+			NORMAL_MAP_DEPTH *= mix(1.0, 0.62, dust);
+		}
+		if (mineral_amount > 0.0) {
+			// Efflorescence is most visible after drying, not under a wet film.
+			// A narrow band around simulated damp zones is a visual proxy only.
+			float band = 1.0 - smoothstep(0.035, 0.15, abs(deposition - 0.57));
+			mineral_cover = clamp(mineral_amount, 0.0, 1.0) * history
+				* max(band * smoothstep(0.36, 0.70, mottling), crack_retention * 0.7)
+				* mix(1.0, 0.15, current_wet);
+			ALBEDO = mix(ALBEDO, mineral_color.rgb * mix(0.75, 1.1, fine), mineral_cover * 0.72);
+			ROUGHNESS = mix(ROUGHNESS, 0.98, mineral_cover);
+		}
+		if (moss_amount > 0.0) {
+			// Colonization follows long-term dampness, not a single rain shower.
+			float colonization = smoothstep(0.48, 0.78, deposition + crack_retention * 0.13);
+			moss_cover = clamp(moss_amount, 0.0, 1.0) * history * colonization;
+			ALBEDO = mix(ALBEDO, moss_color.rgb * mix(0.55, 1.27, fine), moss_cover * 0.90);
+			ROUGHNESS = mix(ROUGHNESS, 0.97, moss_cover);
+			NORMAL_MAP_DEPTH *= mix(1.0, 0.55, moss_cover);
+		}
+	}
 	// Apply moisture after weathering so the film responds to the aged substrate.
 	if (wetness > 0.0) {
 		// Stable world-space retention: broad drainage variation plus smaller patches.
@@ -232,6 +279,7 @@ void fragment() {
 		float onset = mix(0.02, 0.38, porosity);
 		float film = smoothstep(onset, onset + 0.38, moisture - (1.0 - retention) * 0.38);
 		film *= clamp(wet_film_strength, 0.0, 1.0) * mix(1.0, 0.48, porosity);
+		film *= 1.0 - moss_cover * 0.65;
 		float soaked = moisture * mix(0.68, 1.0, retention);
 		// A porous substrate darkens more, but holds a less continuous glossy film.
 		ALBEDO *= 1.0 - clamp(wet_darkening, 0.0, 0.7) * soaked * mix(0.68, 1.0, porosity);
