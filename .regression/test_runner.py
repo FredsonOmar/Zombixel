@@ -795,6 +795,31 @@ class TesteValidacao(unittest.TestCase):
                 runner.comparar_benchmarks(base, [*adaptados[:2], adaptativo(atual[2], larguras)])
         self.assertEqual(variavel["concorrencia"]["atual"][0]["largura_media"], 1)
         self.assertEqual(variavel["concorrencia"]["atual"][1]["largura_maxima"], 2)
+        self.assertEqual(dados["gargalos"]["base"]["status"], "nao_aplicavel")
+        self.assertEqual(dados["gargalos"]["atual"]["status"], "nao_aplicavel")
+        self.assertEqual(variavel["gargalos"]["atual"]["status"], "indisponivel")
+        medidos = copy.deepcopy(adaptados)
+        for r in medidos:
+            for lote in r["paralelismo"]["lotes"]:
+                lote["amostra"] = {"ram_livre": 4096*1024*1024, "cpu_logicas": 16,
+                                   "cpu_ocupacao": 0.1, "disco_livre": 16384*1024*1024}
+        medidos[2]["paralelismo"]["lotes"][0]["amostra"]["ram_livre"] = None
+        g = runner.comparar_benchmarks(base, medidos)["gargalos"]["atual"]
+        self.assertEqual(g["status"], "disponivel")
+        self.assertEqual(g["rodadas_com_diagnostico"], 3)
+        self.assertEqual(g["decisoes"], 5)
+        self.assertEqual(g["reduzidas"], 2)
+        self.assertEqual(g["percentual_decisoes_restritas"], 40)
+        self.assertEqual(g["limitacoes_por_recurso"], {"ram": 2, "cpu": 0, "disco": 0})
+        self.assertEqual(g["limitacoes_sem_telemetria"], {"ram": 1, "cpu": 0, "disco": 0})
+        self.assertEqual(g["rodadas_com_restricao"], 2)
+        self.assertEqual(g["predominantes"], ["ram"])
+        parcial = runner.comparar_benchmarks(base, [*medidos[:2], adaptados[2]])["gargalos"]["atual"]
+        self.assertEqual(parcial["status"], "parcial")
+        self.assertEqual(parcial["rodadas_com_diagnostico"], 2)
+        self.assertEqual(parcial["rodadas_sem_diagnostico"], 1)
+        self.assertEqual(parcial["decisoes"], 3)
+        self.assertEqual(parcial["percentual_decisoes_restritas"], 33.33)
         self.assertEqual(variavel["concorrencia"]["base"][0]["origem"], "plano_inferido")
         for campo, valor in (("inicio", 1), ("limites", {"ram": 0, "cpu": 8, "disco": 8, "solicitado": 2})):
             invalido = copy.deepcopy(adaptados[2])

@@ -386,6 +386,34 @@ def resumir_concorrencia_benchmark(rel):
             "largura_media": round(total / len(larguras), 3)}
 
 
+def resumir_gargalos_benchmark(rodadas):
+    """Agrega decisoes observadas, sem tratar dados ausentes como ausencia de gargalo."""
+    diagnosticos = [(r["execucao"], resumir_gargalos(r)) for r in rodadas]
+    aplicaveis = [(nome, d) for nome, d in diagnosticos if d["status"] != "nao_aplicavel"]
+    if not aplicaveis:
+        return {"status": "nao_aplicavel", "rodadas": len(rodadas)}
+    validos = [d for _, d in aplicaveis if d["status"] == "disponivel"]
+    ausentes = [{"execucao": nome, "status": d["status"]}
+                for nome, d in aplicaveis if d["status"] != "disponivel"]
+    resultado = {"status": ("disponivel" if not ausentes else "parcial" if validos else "indisponivel"),
+                 "rodadas": len(rodadas), "rodadas_com_diagnostico": len(validos),
+                 "rodadas_sem_diagnostico": len(ausentes), "sem_diagnostico": ausentes}
+    if not validos:
+        return resultado
+    for chave in ("decisoes", "reduzidas", "bloqueadas", "sem_restricao", "empates"):
+        resultado[chave] = sum(d[chave] for d in validos)
+    recursos = ("ram", "cpu", "disco")
+    for chave in ("limitacoes_por_recurso", "sem_telemetria", "limitacoes_sem_telemetria"):
+        resultado[chave] = {k: sum(d[chave][k] for d in validos) for k in recursos}
+    restritas = resultado["reduzidas"] + resultado["bloqueadas"]
+    contagens = resultado["limitacoes_por_recurso"]
+    maior = max(contagens.values())
+    resultado.update(rodadas_com_restricao=sum(d["reduzidas"] + d["bloqueadas"] > 0 for d in validos),
+                     percentual_decisoes_restritas=round(100 * restritas / resultado["decisoes"], 2),
+                     predominantes=[k for k in recursos if maior and contagens[k] == maior])
+    return resultado
+
+
 def comparar_benchmarks(base, atual):
     """Compara series independentes de rodadas, sem inferencia estatistica."""
     if any(not isinstance(grupo, list) or len(grupo) < 3 for grupo in (base, atual)):
@@ -423,6 +451,8 @@ def comparar_benchmarks(base, atual):
                  "suites_comparadas": comparacoes_base[0]["suites_comparadas"],
                  "execucoes_base": ids[:len(base)], "execucoes_atual": ids[len(base):],
                  "politica_base": politicas[0], "politica_atual": politicas[1],
+                 "gargalos": {"base": resumir_gargalos_benchmark(base),
+                              "atual": resumir_gargalos_benchmark(atual)},
                  "concorrencia": {"base": [resumir_concorrencia_benchmark(r) for r in base],
                                   "atual": [resumir_concorrencia_benchmark(r) for r in atual]}}
     for chave in ("tempo_parede", "copia", "importacao", "suites"):
