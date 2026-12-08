@@ -20,7 +20,7 @@ class Enemy extends CharacterBody3D:
 	var aim_direction: Vector3 = Vector3.RIGHT
 	var facing: int = 1
 	var sprite: AnimatedSprite3D
-	var status: Label
+	var status: Label3D
 
 var passed: Array[String] = []
 var failed: Array[String] = []
@@ -66,7 +66,7 @@ func _run() -> void:
 	enemy.sprite.set_frame_and_progress(1, 0.25)
 	enemy.sprite.position = Vector3(0.5, 1.0, 0.0)
 	enemy.sprite.modulate = Color(0.2, 0.4, 0.6, 0.8)
-	enemy.status = Label.new()
+	enemy.status = Label3D.new()
 	enemy.status.text = "alert"
 	enemy.status.visible = true
 	enemy.add_child(enemy.sprite)
@@ -77,7 +77,8 @@ func _run() -> void:
 	var restored := Enemy.new()
 	restored.sprite = AnimatedSprite3D.new()
 	restored.sprite.sprite_frames = enemy.sprite.sprite_frames
-	restored.status = Label.new()
+	restored.status = Label3D.new()
+	restored.status.position.y = 1.5
 	restored.infected_type = "special"
 	restored.add_child(restored.sprite)
 	restored.add_child(restored.status)
@@ -101,10 +102,59 @@ func _run() -> void:
 	check(not Codec.credential_data_valid({"127.0.0.1:07777": record}), "non-canonical credential ports are rejected")
 	check(not Codec.credential_data_valid({"127.0.0.1:7777": {"identity": "ab", "token": record.token}}), "short credential identities are rejected")
 	_check_recipient_projection()
+	_check_remote_blend(restored, snapshot)
 	enemy.free()
 	restored.free()
 	print("RESULT ", JSON.stringify({"failed": failed, "passed": passed}))
 	quit(1 if not failed.is_empty() else 0)
+
+func _check_remote_blend(replica: Enemy, initial: Dictionary) -> void:
+	var shadow := Node3D.new()
+	shadow.name = "GroundingShadow"
+	shadow.position.y = 0.035
+	replica.add_child(shadow)
+	var claw := Sprite3D.new()
+	claw.position = Vector3(0.42, 0.65, 0)
+	replica.add_child(claw)
+	root.add_child(replica)
+	var state := initial.duplicate(true)
+	Codec.apply_enemy_snapshot(replica, state)
+	var start: Vector3 = replica.sprite.global_position
+	state.position += Vector3(0.6, 0, 0)
+	Codec.apply_enemy_snapshot(replica, state)
+	check(replica.position == state.position and not replica.is_physics_processing(), "remote collision position is authoritative immediately")
+	check(replica.sprite.global_position.is_equal_approx(start) and is_equal_approx(shadow.position.x, -0.6) and is_equal_approx(replica.status.position.x, -0.6) and is_equal_approx(replica.status.position.y, 1.5), "small movement keeps sprite shadow and label continuous")
+	check(claw.position.is_equal_approx(Vector3(-0.18, 0.65, 0)), "special infected claws follow the same visual correction")
+	if not replica.has_meta("coop_visual_blend"):
+		check(false, "presentation tween exists")
+		return
+	var tween: Tween = replica.get_meta("coop_visual_blend")
+	tween.custom_step(0.06)
+	check(is_equal_approx(replica.sprite.global_position.x, start.x + 0.3), "halfway interpolation advances half the correction")
+	var midway: Vector3 = replica.sprite.global_position
+	state.position += Vector3(0.3, 0, 0)
+	Codec.apply_enemy_snapshot(replica, state)
+	check(not tween.is_valid() and replica.sprite.global_position.is_equal_approx(midway), "rapid replacement cancels old tween without visual jump")
+	var next: Tween = replica.get_meta("coop_visual_blend")
+	next.custom_step(0.13)
+	check(replica.sprite.position.is_equal_approx(state.sprite_position) and is_zero_approx(shadow.position.x) and is_zero_approx(replica.status.position.x), "blend converges exactly without prediction drift")
+	state.position += Vector3(10, 0, 0)
+	Codec.apply_enemy_snapshot(replica, state)
+	check(replica.sprite.position == state.sprite_position and not replica.has_meta("coop_visual_blend"), "large correction snaps without trailing across terrain")
+	state.position += Vector3(0.3, 0, 0)
+	state.knockdown_time = 3.0
+	state.sprite_position.y = 0.28
+	Codec.apply_enemy_snapshot(replica, state)
+	check(replica.sprite.position == state.sprite_position and replica.knockdown_time == 3.0 and not replica.has_meta("coop_visual_blend"), "knockdown and pose apply immediately")
+	state.knockdown_time = 0.0
+	Codec.apply_enemy_snapshot(replica, state)
+	state.position += Vector3(0.2, 1, 0)
+	Codec.apply_enemy_snapshot(replica, state)
+	check(replica.sprite.position == state.sprite_position and not replica.has_meta("coop_visual_blend"), "vertical level change snaps immediately")
+	state.position += Vector3(0.2, 0, 0)
+	state.attack_time = 0.2
+	Codec.apply_enemy_snapshot(replica, state)
+	check(replica.sprite.position == state.sprite_position and not replica.has_meta("coop_visual_blend"), "attack recovery never delays combat presentation")
 
 func _check_recipient_projection() -> void:
 	var campaign = load("res://codigo/sistema/campaign_state.gd").new()

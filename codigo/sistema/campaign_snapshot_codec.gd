@@ -2,6 +2,13 @@ extends RefCounted
 
 const Identity = preload("res://codigo/sistema/campaign_identity.gd")
 const MAX_MAP_SNAPSHOT_BYTES: int = 16777216
+# Presentation-only correction; authoritative collision never interpolates.
+const REMOTE_BLEND_SECONDS := 0.12
+const REMOTE_BLEND_MAX_DISTANCE := 1.25
+const REMOTE_BLEND_MAX_HEIGHT := 0.25
+const REMOTE_BLEND_META := &"coop_visual_blend"
+const REMOTE_SPRITE_TARGET := &"coop_sprite_target"
+const REMOTE_BASE_POSITION := &"coop_base_position"
 
 static func _bounded_integer(value: Variant, minimum: int, maximum: int) -> bool:
 	return (value is int or value is float) and is_finite(float(value)) and value >= minimum and value <= maximum and float(value) == floor(float(value))
@@ -36,6 +43,17 @@ static func enemy_snapshot(enemy: CharacterBody3D) -> Dictionary:
 		"status": enemy.status.text, "status_visible": enemy.status.visible}
 
 static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary) -> void:
+	var previous_position: Vector3 = enemy.position
+	var was_active: bool = enemy.active
+	var was_busy: bool = enemy.attack_pending or enemy.attack_time > 0.0 or enemy.knockdown_time > 0.0 or enemy.stun_time > 0.0
+	var had_snapshot := enemy.has_meta(REMOTE_SPRITE_TARGET)
+	var previous_target: Vector3 = enemy.get_meta(REMOTE_SPRITE_TARGET, enemy.sprite.position)
+	var visual_offset: Vector3 = enemy.sprite.position - previous_target
+	var previous_tween: Tween = enemy.get_meta(REMOTE_BLEND_META, null) if enemy.has_meta(REMOTE_BLEND_META) else null
+	if previous_tween != null and previous_tween.is_valid():
+		previous_tween.kill()
+	if enemy.has_meta(REMOTE_BLEND_META):
+		enemy.remove_meta(REMOTE_BLEND_META)
 	enemy.set_physics_process(false)
 	enemy.position = incoming.position
 	enemy.health = int(incoming.health)
@@ -52,12 +70,45 @@ static func apply_enemy_snapshot(enemy: CharacterBody3D, incoming: Dictionary) -
 	if enemy.sprite.sprite_frames.has_animation(animation):
 		if enemy.sprite.animation != animation: enemy.sprite.play(animation)
 		enemy.sprite.set_frame_and_progress(int(incoming.get("frame", 0)), float(incoming.get("frame_progress", 0.0)))
-	enemy.sprite.position = incoming.get("sprite_position", enemy.sprite.position)
+	var sprite_target: Vector3 = incoming.get("sprite_position", previous_target)
+	enemy.set_meta(REMOTE_SPRITE_TARGET, sprite_target)
+	enemy.sprite.position = sprite_target
 	enemy.sprite.rotation.z = float(incoming.get("sprite_rotation", 0.0))
 	var tint: Array = incoming.get("tint", [1.0, 1.0, 1.0, 1.0])
 	enemy.sprite.modulate = Color(tint[0], tint[1], tint[2], tint[3])
 	enemy.status.text = str(incoming.get("status", ""))
 	enemy.status.visible = incoming.get("status_visible", enemy.infected_type != "special")
+	# First sight, teleports, level changes and combat transitions are immediate.
+	# Smooth only horizontal render offsets; keep the host's pose height exact.
+	var step: Vector3 = previous_position - enemy.position
+	var offset := Vector3(step.x + visual_offset.x, 0.0, step.z + visual_offset.z)
+	var is_busy: bool = enemy.attack_pending or enemy.attack_time > 0.0 or enemy.knockdown_time > 0.0 or enemy.stun_time > 0.0
+	var small_step := absf(step.y) <= REMOTE_BLEND_MAX_HEIGHT and Vector2(step.x, step.z).length() <= REMOTE_BLEND_MAX_DISTANCE
+	var can_blend: bool = had_snapshot and enemy.is_inside_tree() and was_active and enemy.active and not was_busy and not is_busy and small_step and offset.length() <= REMOTE_BLEND_MAX_DISTANCE and offset.length_squared() > 0.000001
+	_blend_enemy_visuals(enemy, sprite_target, offset if can_blend else Vector3.ZERO)
+
+static func _blend_enemy_visuals(enemy: CharacterBody3D, sprite_target: Vector3, offset: Vector3) -> void:
+	# Keep the shadow and awareness label attached to the same rendered silhouette.
+	var targets: Dictionary = {enemy.sprite: sprite_target}
+	var attachments: Array = [enemy.get_node_or_null("GroundingShadow"), enemy.status]
+	# Special infected have additional Sprite3D claws directly under the body.
+	for child in enemy.get_children():
+		if child is Sprite3D:
+			attachments.append(child)
+	for node in attachments:
+		if node is Node3D:
+			if not node.has_meta(REMOTE_BASE_POSITION):
+				node.set_meta(REMOTE_BASE_POSITION, node.position)
+			targets[node] = node.get_meta(REMOTE_BASE_POSITION)
+	var tween: Tween
+	if not offset.is_zero_approx():
+		tween = enemy.create_tween().set_parallel(true)
+		enemy.set_meta(REMOTE_BLEND_META, tween)
+	for node: Node3D in targets:
+		var target: Vector3 = targets[node]
+		node.position = target + offset
+		if tween != null:
+			tween.tween_property(node, "position", target, REMOTE_BLEND_SECONDS).set_trans(Tween.TRANS_LINEAR)
 
 static func credential_data_valid(data: Variant) -> bool:
 	return Identity.credential_data_valid(data)
