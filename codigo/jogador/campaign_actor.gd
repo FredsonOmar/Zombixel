@@ -198,6 +198,17 @@ func voxel_finish_visual_anchor() -> Node3D:
 		return null
 	return target.voxel_visual.torso
 
+func voxel_finish_visual_bounds() -> Array[AABB]:
+	var bounds: Array[AABB] = []
+	var anchor := voxel_finish_visual_anchor()
+	if not is_instance_valid(anchor):
+		return bounds
+	var target = home.combat.action_target.voxel_visual
+	for part: MeshInstance3D in target.enemy_meshes:
+		if is_instance_valid(part) and part.is_visible_in_tree():
+			bounds.append(part.global_transform*part.get_aabb())
+	return bounds
+
 func voxel_melee_pose_kind() -> String:
 	# Only the survivor whose combat controller is represented by this rig.
 	if home == null or home.player != self:

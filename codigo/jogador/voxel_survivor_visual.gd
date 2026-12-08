@@ -827,6 +827,10 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	var nominal_pelvis := pelvis.position.y
 	var targets: Array[Vector3] = []
 	var target_bases: Array[Basis] = []
+	var finish_bounds: Array[AABB] = []
+	var finish_adjusted := [false,false]
+	if survivor_lock and actor.has_method("voxel_finish_visual_bounds"):
+		finish_bounds = actor.voxel_finish_visual_bounds()
 	var offsets_sum := 0.0
 	var supported_weight := 0.0
 	var support_weights := Vector2.ZERO
@@ -875,6 +879,10 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 				pivot_handoff_index = -1
 				pivot_handoff_time = 0.0
 				pivot_index = -1
+		if not finish_bounds.is_empty():
+			var safe_at := _finish_safe_ankle(i,at,finish_bounds)
+			finish_adjusted[i] = not safe_at.is_equal_approx(at)
+			at = safe_at
 		var sole_at := at + sole_forward
 		var hit := _ground_probe(sole_at)
 		if survivor_lock and hit.is_empty():
@@ -951,7 +959,7 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	var max_reach := THIGH_LENGTH+SHIN_LENGTH-0.0005
 	for i in range(2):
 		var dz := targets[i].z-thighs[i].position.z
-		var dx := targets[i].x-thighs[i].position.x if i==pivot_index else 0.0
+		var dx := targets[i].x-thighs[i].position.x if i==pivot_index or finish_adjusted[i] else 0.0
 		var vertical := sqrt(maxf(0.0,max_reach*max_reach-dz*dz-dx*dx))
 		desired_pelvis = minf(desired_pelvis,targets[i].y+vertical)
 	# Optional presentation-only compression, after targets are captured so
@@ -967,7 +975,41 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		desired_pelvis -= _contact_pelvis_drop()
 	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
 	for i in range(2):
-		_solve_leg(i,targets[i],target_bases[i],i==pivot_index)
+		_solve_leg(i,targets[i],target_bases[i],i==pivot_index or finish_adjusted[i])
+
+func _finish_boot_overlap(index: int,at: Vector3,bounds: Array[AABB]) -> float:
+	var boot: MeshInstance3D = feet[index].get_node("Boot")
+	var box := Transform3D(body.global_basis,at)*boot.get_aabb()
+	var overlap := 0.0
+	for other in bounds:
+		var hit := box.intersection(other.grow(0.004))
+		if hit.has_volume():
+			overlap = maxf(overlap,minf(hit.size.x,minf(hit.size.y,hit.size.z)))
+	return overlap
+
+func _finish_safe_ankle(index: int,at: Vector3,bounds: Array[AABB]) -> Vector3:
+	# Only adjust the visual support where the fallen mesh occupies it.
+	# Search short backward/outward placements, accepting supported terrain.
+	var score := _finish_boot_overlap(index,at,bounds)
+	if score<=0.0:
+		return at
+	var best := at
+	var best_cost := INF
+	var side := -1.0 if index==0 else 1.0
+	for back in [0.0,0.08,0.16,0.24,0.32]:
+		for outward in [0.0,0.08,0.16,0.24,0.32]:
+			var shift := Vector3(side*outward,0,-back)
+			if shift.length()>0.34:
+				continue
+			var candidate := at+body.global_basis*shift
+			if _ground_probe(candidate+body.global_basis.z*SOLE_CENTER).is_empty():
+				continue
+			var overlap := _finish_boot_overlap(index,candidate,bounds)
+			var cost := overlap*10.0+shift.length()
+			if cost<best_cost:
+				best = candidate
+				best_cost = cost
+	return best
 
 func _survivor_sole_clearance(at: Vector3,ankle_world: Basis) -> float:
 	# Match the actual boot sole bounds. Ignore unsupported corners rather
