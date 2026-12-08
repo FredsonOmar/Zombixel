@@ -38,6 +38,17 @@ O diagnóstico é opcional (0 a 3 repetições, padrão 0), limitado às falhas 
 
 O relatório preserva a primeira tentativa, o código de saída e as contagens originais. Uma repetição aprovada nunca converte falha em sucesso. Cada tentativa tem log separado e o resumo inclui diagnósticos agregados e a lista de tentativas. O checkpoint guarda as tentativas anteriores durante uma repetição. A rodada integral do contrato central continua sem repetições extras.
 
+## Histórico de desempenho
+
+```powershell
+python .regression/run.py --compare-performance '.regression/results/<BASE>/summary.json' '.regression/results/<ATUAL>/summary.json'
+python .regression/run.py --compare-performance base.json atual.json --slowdown-percent 20 --min-delta-seconds 1
+```
+
+A comparação é offline, somente leitura, e produz JSON com a origem dos dois relatórios, contagens, diferenças em segundos e percentual, classificação e motivo de exclusão. Considera apenas primeiras tentativas aprovadas, com mesma identidade (script, motor, argumentos, protocolo, modo gráfico e quantidade de verificações), tempo positivo, sem timeout, mesmo worktree e mesma versão Godot. Não compara Blender por falta de versão registrada. Suítes novas, ausentes, falhas ou incompatíveis são explicitamente listadas. Por padrão, variações precisam atingir simultaneamente 20% e 1 segundo para serem relevantes (ambos configuráveis). Código 0 significa comparação realizada com amostras, 1 significa nenhuma amostra comparável e 2 indica entrada inválida; não é código de aprovação de gameplay.
+
+Os relatórios novos registram a duração da cópia, importação, soma das primeiras tentativas, soma das repetições e as dez suítes medidas mais lentas, além da duração total da rodada até a gravação final. Os valores são tempos de processo (incluindo inicialização), não FPS. Comparar uma amostra de cada rodada é um indicador de variação, não confirmação estatística de regressão; carga concorrente, mudanças de conteúdo, cache e ambiente podem afetar o resultado. Relatórios históricos ficam intactos.
+
 ## Execução e limites
 
 - Descobre recursivamente `testes/*_test.gd` e `testes/*_checks.gd` (e o `tests/` legado, se existir); o acervo atual são 88 suítes de gameplay. Arquivos `capture_*` e o `tests/smoke_test.gd.uid` órfão não são testes executáveis.

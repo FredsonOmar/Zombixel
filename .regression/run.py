@@ -1,5 +1,6 @@
 """Regressão local Godot: códigos 0 aprovado, 1 falhou, 2 bloqueado."""
 import json
+import math
 import re
 import os
 from pathlib import Path
@@ -58,6 +59,85 @@ def gravar_json_atomico(caminho, dados):
     os.replace(temporario, caminho)
 
 
+def tempo_valido(valor):
+    return type(valor) in (int, float) and math.isfinite(valor) and valor >= 0
+
+
+def resumir_desempenho(resumo):
+    """Tempos de processo, não FPS; repetições ficam fora da medição principal."""
+    medidos = [{"nome": item["nome"], "segundos": item["segundos"],
+                "status": item.get("status")} for item in resumo["suites"]
+               if tempo_valido(item.get("segundos"))]
+    medidos.sort(key=lambda item: (-item["segundos"], item["nome"]))
+    extras = [t["segundos"] for item in resumo["suites"]
+              for t in item.get("tentativas", [])[1:] if tempo_valido(t.get("segundos"))]
+    importacao = resumo.get("importacao", {}).get("segundos")
+    return {"suites_medidas": len(medidos), "segundos_suites": round(sum(i["segundos"] for i in medidos), 3),
+            "segundos_repeticoes": round(sum(extras), 3),
+            "segundos_importacao": importacao if tempo_valido(importacao) else None,
+            "segundos_copia": resumo.get("segundos_copia"),
+            "mais_lentas": medidos[:10]}
+
+
+def comparar_desempenho(base, atual, percentual=20.0, minimo_segundos=1.0):
+    """Compara primeiras tentativas aprovadas e equivalentes de dois relatórios finais."""
+    if not tempo_valido(percentual) or percentual <= 0 or not tempo_valido(minimo_segundos):
+        raise ValueError("Limiares inválidos")
+    def indexar(relatorio):
+        if (not isinstance(relatorio, dict) or relatorio.get("versao") != 1 or relatorio.get("completo", True) is not True
+                or relatorio.get("codigo") not in (0, 1, 2)
+                or relatorio.get("status") != {0: "aprovado", 1: "falhou", 2: "bloqueado"}[relatorio["codigo"]]
+                or not isinstance(relatorio.get("suites"), list)
+                or not relatorio.get("projeto") or not relatorio.get("motor_versao")):
+            raise ValueError("Relatório final inválido ou sem identificação do motor")
+        indice = {}
+        for item in relatorio["suites"]:
+            if not isinstance(item, dict) or not isinstance(item.get("nome"), str) or not item["nome"]:
+                raise ValueError("Identidade de suíte inválida")
+            nome = item["nome"]
+            if nome in indice:
+                raise ValueError(f"Nome de suíte ambíguo: {nome}")
+            indice[nome] = item
+        return indice
+    anteriores, recentes = indexar(base), indexar(atual)
+    if Path(base["projeto"]).resolve() != Path(atual["projeto"]).resolve():
+        raise ValueError("Relatórios de projetos/worktrees diferentes")
+    if base["motor_versao"] != atual["motor_versao"] or not re.match(r"^4\.\d+", base["motor_versao"]):
+        raise ValueError("Versões Godot diferentes ou indisponíveis")
+    resultado = {"percentual_limite": percentual, "minimo_segundos": minimo_segundos,
+                 "comparaveis": 0, "mais_lentas": 0, "mais_rapidas": 0, "estaveis": 0,
+                 "suites": [], "nao_comparaveis": []}
+    campos = ("script", "motor", "argumentos", "protocolo", "grafico", "verificacoes")
+    for nome in sorted(anteriores.keys() | recentes.keys()):
+        a, b = anteriores.get(nome), recentes.get(nome)
+        motivo = None
+        if a is None or b is None:
+            motivo = "ausente_em_um_relatorio"
+        elif any(c not in a or c not in b or a[c] != b[c] for c in campos):
+            motivo = "identidade_ou_contagem_diferente"
+        elif a["motor"] != "godot":
+            motivo = "motor_sem_versao_comparavel"
+        elif any(i.get("status") != "aprovado" or i.get("timeout") is not False
+                 or type(i["verificacoes"]) is not int or i["verificacoes"] <= 0 for i in (a, b)):
+            motivo = "resultado_nao_aprovado"
+        elif any(not tempo_valido(i.get("segundos")) or i["segundos"] <= 0 for i in (a, b)):
+            motivo = "tempo_invalido"
+        if motivo:
+            resultado["nao_comparaveis"].append({"nome": nome, "motivo": motivo})
+            continue
+        delta = b["segundos"] - a["segundos"]
+        variacao = 100 * delta / a["segundos"]
+        relevante = abs(delta) >= minimo_segundos and abs(variacao) >= percentual
+        classe = ("mais_lenta" if delta > 0 else "mais_rapida") if relevante else "estavel"
+        resultado[{"mais_lenta": "mais_lentas", "mais_rapida": "mais_rapidas", "estavel": "estaveis"}[classe]] += 1
+        resultado["suites"].append({"nome": nome, "segundos_base": a["segundos"], "segundos_atual": b["segundos"],
+                                    "delta_segundos": round(delta, 3), "variacao_percentual": round(variacao, 2),
+                                    "classificacao": classe})
+    resultado["comparaveis"] = len(resultado["suites"])
+    resultado["suites"].sort(key=lambda i: (-i["delta_segundos"], i["nome"]))
+    return resultado
+
+
 def atualizar_contagens(resumo):
     resumo["suites_concluidas"] = len(resumo["suites"])
     diagnosticos = {}
@@ -68,6 +148,7 @@ def atualizar_contagens(resumo):
     resumo["verificacoes"] = sum(item["verificacoes"] for item in resumo["suites"])
     resumo["verificacoes_gameplay"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "gameplay")
     resumo["verificacoes_recursos"] = sum(item["verificacoes"] for item in resumo["suites"] if item["tipo"] == "recursos")
+    resumo["desempenho"] = resumir_desempenho(resumo)
 
 
 def selecionar_suites(raiz, suites, nomes=None, reexecutar=None):
@@ -141,6 +222,7 @@ def executar_tentativa(comando, copia, resultados, suite, numero):
 
 def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nomes=None, reexecutar=None, repeticoes=0):
     """Importa cópia isolada e executa as suítes selecionadas, mesmo após falhas."""
+    inicio_rodada = time.monotonic()
     if type(repeticoes) is not int or not 0 <= repeticoes <= 3:
         raise ValueError("Repetições de diagnóstico devem estar entre 0 e 3")
     raiz = Path(raiz).resolve()
@@ -180,7 +262,9 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     else:
         checkpoint("copia")
         with tempfile.TemporaryDirectory(prefix="copia-", dir=estado) as temporario:
+            inicio_copia = time.monotonic()
             copia = preparar_copia(raiz, Path(temporario) / "projeto")
+            resumo["segundos_copia"] = round(time.monotonic() - inicio_copia, 3)
             checkpoint("importacao")
             importacao = executar_processo([str(godot), "--headless", "--path", str(copia), "--editor", "--import",
                                           "--log-file", str(resultados / "import-engine.log")], copia, limite_importacao, resultados / "import.log")
@@ -251,6 +335,7 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     resumo["codigo"] = codigo
     resumo["status"] = {0: "aprovado", 1: "falhou", 2: "bloqueado"}[codigo]
     resumo.update(completo=True, fase="finalizado", suite_atual=None,
+                  segundos_rodada=round(time.monotonic() - inicio_rodada, 3),
                   atualizado_em=datetime.now(timezone.utc).isoformat())
     gravar_json_atomico(resultados / "summary.json", resumo)
     parcial.unlink(missing_ok=True)
@@ -364,10 +449,23 @@ if __name__ == "__main__":
     selecao.add_argument("--suite", action="append", help="Nome exato da suíte; repita para selecionar várias.")
     selecao.add_argument("--rerun-failed", type=Path, help="Reexecuta suítes falhas ou bloqueadas de um summary.json final do mesmo projeto.")
     selecao.add_argument("--list-suites", action="store_true", help="Lista suítes descobertas sem importar nem executar.")
+    selecao.add_argument("--compare-performance", nargs=2, type=Path, metavar=("BASE", "ATUAL"),
+                         help="Compara dois relatórios finais, sem executar Godot.")
+    parser.add_argument("--slowdown-percent", type=float, default=20.0)
+    parser.add_argument("--min-delta-seconds", type=float, default=1.0)
     argumentos = parser.parse_args()
     if argumentos.import_timeout <= 0:
         parser.error("--import-timeout deve ser positivo")
     raiz = Path(__file__).resolve().parents[1]
+    if argumentos.compare_performance:
+        try:
+            base, atual = (json.loads(p.read_text(encoding="utf-8")) for p in argumentos.compare_performance)
+            comparacao = comparar_desempenho(base, atual, argumentos.slowdown_percent, argumentos.min_delta_seconds)
+        except (OSError, ValueError, KeyError, TypeError) as erro:
+            parser.error(str(erro))
+        comparacao["relatorio_base"], comparacao["relatorio_atual"] = [str(p.resolve()) for p in argumentos.compare_performance]
+        print(json.dumps(comparacao, ensure_ascii=True, indent=2))
+        raise SystemExit(0 if comparacao["comparaveis"] else 1)
     if argumentos.list_suites:
         suites = descobrir_testes(raiz)
         for suite in suites:

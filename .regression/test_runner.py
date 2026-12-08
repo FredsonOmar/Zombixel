@@ -82,6 +82,53 @@ class TesteValidacao(unittest.TestCase):
             with self.subTest(texto=texto):
                 self.assertEqual(runner.validar_saida(texto, 0, protocolo)["status"], "falhou")
 
+    def test_comparacao_desempenho_filtra_amostras_e_sinaliza_variacoes(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        def suite(nome, segundos, **changes):
+            return {"nome": nome, "script": "tests/" + nome + ".gd", "motor": "godot",
+                    "argumentos": [], "protocolo": "checks", "grafico": False,
+                    "status": "aprovado", "verificacoes": 10, "segundos": segundos,
+                    "timeout": False, **changes}
+        base = {"versao": 1, "projeto": str(PASTA_ESTADO.resolve()), "motor_versao": "4.7.2.stable",
+                "completo": True, "codigo": 0, "status": "aprovado",
+                "suites": [suite("lento", 10), suite("rapido", 10), suite("ruido", 0.1),
+                           suite("mudou", 10), suite("falhou", 10), suite("removido", 5)]}
+        atual = {**base, "codigo": 1, "status": "falhou",
+                 "suites": [suite("lento", 13), suite("rapido", 7), suite("ruido", 0.2),
+                            {**suite("mudou", 20), "verificacoes": 11},
+                            {**suite("falhou", 20), "status": "falhou"},
+                            suite("novo", 5)]}
+        resultado = runner.comparar_desempenho(base, atual)
+        self.assertEqual(resultado["comparaveis"], 3)
+        self.assertEqual(resultado["mais_lentas"], 1)
+        self.assertEqual(resultado["mais_rapidas"], 1)
+        self.assertEqual(resultado["estaveis"], 1)
+        self.assertEqual({i["nome"]: i["classificacao"] for i in resultado["suites"]},
+                         {"lento": "mais_lenta", "rapido": "mais_rapida", "ruido": "estavel"})
+        self.assertEqual({i["nome"] for i in resultado["nao_comparaveis"]}, {"mudou", "falhou", "removido", "novo"})
+        for invalido in ({**atual, "completo": False}, {**atual, "motor_versao": "4.8"},
+                         {**atual, "projeto": str(PASTA_ESTADO.resolve() / "outro")}):
+            with self.assertRaises(ValueError):
+                runner.comparar_desempenho(base, invalido)
+
+    def test_metricas_desempenho_separam_repeticoes_e_importacao(self):
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        resumo = {"suites": [
+            {"nome": "a", "segundos": 4.0, "tentativas": [{"segundos": 4.0}, {"segundos": 2.0}]},
+            {"nome": "b", "segundos": 7.0},
+            {"nome": "c", "status": "bloqueado"}],
+            "importacao": {"segundos": 20.0}}
+        metricas = runner.resumir_desempenho(resumo)
+        self.assertEqual(metricas["segundos_suites"], 11)
+        self.assertEqual(metricas["segundos_repeticoes"], 2)
+        self.assertEqual(metricas["segundos_importacao"], 20)
+        self.assertEqual(metricas["suites_medidas"], 2)
+        self.assertEqual([s["nome"] for s in metricas["mais_lentas"]], ["b", "a"])
+
     def test_diagnostico_repeticoes_preserva_falha_original_e_nao_duplica_contagens(self):
         import tempfile
         from unittest.mock import patch
