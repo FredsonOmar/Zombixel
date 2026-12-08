@@ -85,10 +85,15 @@ func run() -> void:
 	await spawn(Vector3(0, 0.05, -2))
 	goal = Vector3(0, 0, 2)
 	infected.hear_noise(goal, 30.0)
-	# This 20 cm box also blocked the previous step solver. Navigation must
-	# recover from the measured stall, even if it cannot climb the obstacle.
-	await frames(900)
-	check(infected.position.distance_to(goal) < 0.5, "measured stall at a low obstacle recovers and reaches the goal")
+	# A 20 cm obstacle must now be climbed, not merely circumnavigated.
+	var peak_y := 0.0
+	var peak_side := 0.0
+	for i in range(900):
+		await physics_frame
+		peak_y = maxf(peak_y, infected.position.y)
+		peak_side = maxf(peak_side, absf(infected.position.x))
+	check(peak_y >= 0.19 and peak_y <= 0.28 and peak_side < 0.5, "infected climbs the 20 cm step without detouring")
+	check(infected.position.distance_to(goal) < 0.5, "infected reaches the goal after stepping down")
 	step.queue_free()
 	await frames(3)
 	var blocker := box_at(Vector3(0, 1, 0), Vector3(4, 2, 0.4))

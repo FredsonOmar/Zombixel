@@ -239,6 +239,17 @@ func _try_step(delta: float) -> void:
 	var raised: Transform3D = global_transform.translated(Vector3.UP * STEP_HEIGHT)
 	if test_move(global_transform, Vector3.UP * STEP_HEIGHT) or test_move(raised, motion):
 		return
+	if not is_player:
+		# Sample the flat top ahead of the rounded capsule lip, not the edge normal.
+		var probe := global_position + motion + motion.normalized() * 0.26
+		var ray := PhysicsRayQueryParameters3D.create(probe + Vector3.UP * (STEP_HEIGHT + 0.02), probe - Vector3.UP * 0.02, 1)
+		var top := get_world_3d().direct_space_state.intersect_ray(ray)
+		if not top.is_empty() and top.normal.y >= cos(floor_max_angle):
+			var lift: float = top.position.y - global_position.y + 0.005
+			if lift > 0.01 and lift <= STEP_HEIGHT and not test_move(global_transform, Vector3.UP * lift) and not test_move(global_transform.translated(Vector3.UP * lift), motion):
+				global_position.y += lift
+				velocity.y = 0.0
+				return
 	var landing := KinematicCollision3D.new()
 	var advanced: Transform3D = raised.translated(motion)
 	if not test_move(advanced, Vector3.DOWN * (STEP_HEIGHT + 0.02), landing):
