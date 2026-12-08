@@ -39,6 +39,7 @@ func _run() -> void:
 			_test_shelter_invasion(c)
 			_test_relocation_plan(c)
 			_test_structural_wear(c)
+			_test_maintenance_plan(c)
 		if c.to_dict().version != 6:
 			check(false, "strict v6 persistence migrates legacy ground shelters losslessly")
 		else:
@@ -607,6 +608,60 @@ func _test_structural_wear(c) -> void:
 	check(c.barricades[id].health == 100.0, "quiet passage of time does not invent damage")
 	c.damage_barricade(id, 100.0)
 	check(c.shelter_security(id).get("condition", "") == "absent" and is_equal_approx(float(c.shelter_security(id).sleep_exposure), 0.35), "destroyed defense loses material and concealment")
+
+func _test_maintenance_plan(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.scrap = 5
+	a.session.inventory.paper = 1
+	b.session.inventory.scrap = 4
+	b.session.inventory.paper = 2
+	var building: Dictionary = c.layout.buildings[0]
+	var id: String = building.id
+	var p: Vector3 = building.entrance
+	c.set_position("a", p)
+	c.set_position("b", p)
+	if not c.has_method("barricade_maintenance_status"):
+		check(false, "maintenance estimate exists")
+		return
+	check(c.barricade_maintenance_status("a", "missing").reason == "invalid_building" and c.barricade_maintenance_status("a", id).reason == "no_barricade", "maintenance distinguishes invalid site and missing structure")
+	c.set_entry_closed("a", id, p, true)
+	check(c.barricade_maintenance_status("a", id).reason == "not_reinforced", "ordinary door requires reinforcement rather than barricade repair")
+	c.set_barricade("a", id, p)
+	c.damage_barricade(id, 80.0)
+	var status: Dictionary = c.barricade_maintenance_status("a", id)
+	check(status.reason == "recipe_pending" and not status.recipe_known and status.batches == 3 and status.total_cost.is_empty() and status.projected_integrity == 20.0, "pending recipe reports damage without inventing free materials")
+	# Multi-material recipe only in this test fixture.
+	c.construction_rules.repair = {"scrap": 2, "paper": 1}
+	var threats := {"attack": false}
+	c.entry_under_attack = func(_id: String) -> bool: return threats.attack
+	var before: Dictionary = c.to_dict()
+	status = c.barricade_maintenance_status("a", id)
+	check(status.can_repair and status.missing_integrity == 80.0 and status.next_gain == 35.0 and status.batches == 3 and status.affordable_batches == 1 and status.projected_integrity == 55.0, "maintenance estimates repair batches limited by scarcest carried material")
+	check(status.total_cost == {"scrap": 6, "paper": 3} and status.missing_materials == {"scrap": 2, "paper": 2}, "full restoration reports precise resource shortfalls")
+	status.batch_cost.scrap = 99
+	check(c.to_dict() == before and c.construction_rules.repair.scrap == 2, "maintenance preview is detached and read-only")
+	c.set_position("a", p + Vector3(5, 0, 0))
+	check(c.barricade_maintenance_status("a", id).reason == "too_far" and not c.repair_barricade("a", id), "remote diagnosis cannot execute a repair")
+	c.set_position("a", p)
+	threats.attack = true
+	check(c.barricade_maintenance_status("a", id).reason == "under_attack" and not c.repair_barricade("a", id) and a.session.inventory.scrap == 4, "fresh attack invalidates previously ready estimate without spending")
+	threats.attack = false
+	c.entry_under_attack = func(_id: String) -> Variant: return null
+	check(c.barricade_maintenance_status("a", id).reason == "attack_unknown" and not c.repair_barricade("a", id), "unknown threat blocks maintenance")
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	check(c.repair_barricade("a", id) and c.barricades[id].health == 55.0 and a.session.inventory.paper == 0 and c.barricade_maintenance_status("a", id).reason == "materials_required", "actual repair matches projection and recalculates remaining budget")
+	status = c.barricade_maintenance_status("b", id)
+	check(status.batches == 2 and status.affordable_batches == 2 and status.missing_materials.is_empty() and status.projected_integrity == 100.0, "teammate sees independently affordable remaining repairs")
+	check(c.repair_barricade("b", id) and c.barricade_maintenance_status("b", id).next_gain == 10.0 and c.repair_barricade("b", id), "final partial batch forecasts exact remaining gain")
+	check(c.barricade_maintenance_status("b", id).reason == "full_integrity" and not c.repair_barricade("b", id) and b.session.inventory.scrap == 0, "fully restored structure requires no extra materials")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and restored.barricade_maintenance_status("a", id).reason == "full_integrity", "checkpoint reconstructs maintenance diagnosis without stale forecasts")
+	c.damage_barricade(id, 100.0)
+	check(c.barricade_maintenance_status("a", id).reason == "no_barricade", "destroyed defense requires rebuilding rather than maintenance")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

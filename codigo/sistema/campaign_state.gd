@@ -881,17 +881,70 @@ func _pay(identity: String, action: String) -> void:
 	for kind: String in construction_rules[action]:
 		players[identity].session.inventory[kind] -= int(construction_rules[action][kind])
 
+## Read-only maintenance estimate. Materials are carried by the selected
+## survivor, not reserved from the depot or another player's inventory.
+func barricade_maintenance_status(identity: String, id: String) -> Dictionary:
+	var result := {"reason": "invalid_building", "can_repair": false, "missing_integrity": 0.0, "next_gain": 0.0, "batches": 0, "affordable_batches": 0, "recipe_known": false, "batch_cost": {}, "total_cost": {}, "missing_materials": {}, "projected_integrity": 0.0}
+	if layout == null or _building(id).is_empty():
+		return result
+	var entry: Dictionary = barricades.get(id, {})
+	if entry.is_empty():
+		result.reason = "no_barricade"
+		return result
+	if not entry.get("reinforced", false):
+		result.reason = "not_reinforced"
+		return result
+	if not _number(entry.health, ENTRY_MIN_INTEGRITY, BARRICADE_MAX_INTEGRITY):
+		result.reason = "invalid_integrity"
+		return result
+	var health: float = float(entry.health)
+	result.missing_integrity = BARRICADE_MAX_INTEGRITY - health
+	result.projected_integrity = health
+	result.next_gain = minf(result.missing_integrity, BARRICADE_REPAIR_POINTS)
+	result.batches = ceili(result.missing_integrity / BARRICADE_REPAIR_POINTS)
+	var cost: Variant = construction_rules.get("repair")
+	result.recipe_known = _cost_valid(cost, false)
+	if result.recipe_known:
+		result.affordable_batches = result.batches if players.has(identity) else 0
+		for kind: String in cost:
+			var unit_cost: int = int(cost[kind])
+			var required: int = unit_cost * int(result.batches)
+			var carried: int = int(players[identity].session.inventory.get(kind, 0)) if players.has(identity) else 0
+			result.batch_cost[kind] = unit_cost
+			result.total_cost[kind] = required
+			if required > carried:
+				result.missing_materials[kind] = required - carried
+			result.affordable_batches = mini(result.affordable_batches, floori(float(carried) / unit_cost))
+		result.projected_integrity = minf(BARRICADE_MAX_INTEGRITY, health + int(result.affordable_batches) * BARRICADE_REPAIR_POINTS)
+	if not _actor_ready(identity):
+		result.reason = "invalid_actor"
+	elif result.batches == 0:
+		result.reason = "full_integrity"
+	elif not result.recipe_known:
+		result.reason = "recipe_pending"
+	elif not _valid_entry(identity, id, entry.position):
+		result.reason = "too_far"
+	elif result.affordable_batches == 0:
+		result.reason = "materials_required"
+	elif not entry_under_attack.is_valid():
+		result.reason = "attack_unknown"
+	else:
+		var attacked: Variant = entry_under_attack.call(id)
+		if not attacked is bool:
+			result.reason = "attack_unknown"
+		elif attacked:
+			result.reason = "under_attack"
+		else:
+			result.reason = "ready"
+			result.can_repair = true
+	return result
+
 func repair_barricade(identity: String, id: String) -> bool:
-	if not barricades.has(id) or not _can_pay(identity, "repair") or not _valid_entry(identity, id, barricades[id].position):
-		return false
-	var entry: Dictionary = barricades[id]
-	if not entry.get("reinforced", false) or not _number(entry.health, ENTRY_MIN_INTEGRITY, BARRICADE_MAX_INTEGRITY) or entry.health >= BARRICADE_MAX_INTEGRITY or not entry_under_attack.is_valid():
-		return false
-	var attacked: Variant = entry_under_attack.call(id)
-	if not attacked is bool or attacked:
+	var status: Dictionary = barricade_maintenance_status(identity, id)
+	if not status.can_repair:
 		return false
 	_pay(identity, "repair")
-	entry.health = minf(BARRICADE_MAX_INTEGRITY, entry.health + BARRICADE_REPAIR_POINTS)
+	barricades[id].health = minf(BARRICADE_MAX_INTEGRITY, barricades[id].health + BARRICADE_REPAIR_POINTS)
 	return true
 
 func damage_barricade(id: String, amount: float) -> void:
