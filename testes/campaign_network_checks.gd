@@ -100,6 +100,7 @@ func run() -> void:
 	await critical_ack_backoff_checks()
 	await critical_ack_quantum_checks()
 	await critical_ack_index_first_checks()
+	await critical_ack_restore_order_checks()
 	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
@@ -2255,6 +2256,71 @@ func critical_ack_index_first_checks() -> void:
 	check(not host.get_peer_snapshot_schedule(21).critical, "partial index still validates final duplicate before classification")
 	check(host.get_critical_ack_efficiency(21).useful_rows == useful_before, "invalid prepared index receives no reuse credit")
 	print("CRITICAL_ACK_INDEX_FIRST ", JSON.stringify({"limits": [16, 8], "index_rows": measured, "old_index_rows": [7, 0]}))
+	host._teardown()
+	host.queue_free()
+	await process_frame
+
+func critical_ack_restore_order_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	var before := {"position": Vector3.ZERO, "infected": []}
+	for i in range(512):
+		before.infected.append({"id": str(i), "position": Vector3(20, 0, 0), "health": 10.0})
+	before.infected[511].position = Vector3(5, 0, 0)
+	var after := before.duplicate(true)
+	after.infected[511].health = 5.0
+	var job: Dictionary = host._new_critical_job(before, after)
+	var cache := {}
+	var start: Dictionary = host.get_snapshot_critical_stats()
+	var visits: int = host._critical_step(job, cache, 8, true)
+	check(visits == 8 and cache.infected.cursor == 7 and job.get("restore_order", false), "tiny preparation defers spatial ordering until index completion")
+	var index_steps := 0
+	while job.indexing and index_steps < 16:
+		visits += host._critical_step(job, cache, 64)
+		index_steps += 1
+	check(cache.infected.complete and cache.infected.records.size() == 512, "restoration preserves fully validated prepared index")
+	while not job.done:
+		visits += host._critical_step(job, cache, 64)
+	var stats: Dictionary = host.get_snapshot_critical_stats()
+	var comparisons: int = stats.actor_comparisons - start.actor_comparisons
+	check(job.critical and comparisons == 1, "restored spatial order detects final nearby threat before medium comparisons")
+	check(stats.spatial_samples - start.spatial_samples == 8 and stats.indexed_rows - start.indexed_rows == 512, "restoration samples once without rebuilding index")
+	# A warm cache allows some direct comparisons before the ACK.
+	var unchanged: Dictionary = before.duplicate(true)
+	var warm: Dictionary = host._new_critical_job(before, unchanged)
+	warm.peer_id = 21
+	start = host.get_snapshot_critical_stats()
+	host._critical_step(warm, cache, 8, true)
+	check(warm.cursor == 8, "warm tiny preparation completes first eight direct comparisons")
+	while not warm.done:
+		host._critical_step(warm, cache, 64)
+	stats = host.get_snapshot_critical_stats()
+	check(not warm.critical and stats.actor_comparisons - start.actor_comparisons == 512, "suffix restoration does not repeat or omit already compared actors")
+	check(not host._snapshot_critical_strategy.has(21), "suffix-only sample does not replace full-collection strategy")
+	# Restore using a valid previously learned strategy without new samples.
+	var hinted: Dictionary = host._new_critical_job(before, after)
+	hinted.peer_id = 22
+	host._snapshot_critical_strategy[22] = {"count": 512, "observer": Vector3.ZERO, "near_first": true, "remaining": 3}
+	start = host.get_snapshot_critical_stats()
+	host._critical_step(hinted, cache, 8, true)
+	while not hinted.done:
+		host._critical_step(hinted, cache, 64)
+	stats = host.get_snapshot_critical_stats()
+	check(hinted.critical and stats.actor_comparisons - start.actor_comparisons == 9, "learned ordering resumes after completed direct prefix")
+	check(stats.spatial_samples == start.spatial_samples and stats.strategy_reuses == start.strategy_reuses + 1, "restoration reuses valid hint without sampling")
+	# No ordering restoration is needed when the unprocessed suffix is small.
+	var small_before := {"position": Vector3.ZERO, "infected": before.infected.slice(0, 64)}
+	var small_after := small_before.duplicate(true)
+	var small_cache := {}
+	host._critical_entities(small_before, small_after, small_cache)
+	var small_job: Dictionary = host._new_critical_job(small_before, small_after)
+	start = host.get_snapshot_critical_stats()
+	host._critical_step(small_job, small_cache, 8, true)
+	while not small_job.done:
+		host._critical_step(small_job, small_cache, 64)
+	stats = host.get_snapshot_critical_stats()
+	check(not small_job.critical and stats.spatial_samples == start.spatial_samples and stats.actor_comparisons - start.actor_comparisons == 64, "small remaining suffix avoids unnecessary sampling")
+	print("CRITICAL_ACK_RESTORE ", JSON.stringify({"comparisons": comparisons, "v56_direct_comparisons": 512, "visits": visits}))
 	host._teardown()
 	host.queue_free()
 	await process_frame

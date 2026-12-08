@@ -1091,6 +1091,7 @@ func _critical_next_collection(job: Dictionary) -> void:
 	job.sample_medium = 0
 	job.near_first = false
 	job.strategy_ready = false
+	job.erase("restore_order")
 	job.done = job.collection >= 2
 
 # Reuse is bounded and independent of the acknowledged state; it can
@@ -1127,6 +1128,14 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 			_critical_next_collection(job)
 			continue
 		var id_field := "identity" if collection == "survivors" else "id"
+		# Restore the spatial strategy only after the tiny preparation.
+		# The current cursor is the unprocessed suffix, not the whole array.
+		# Never reset it or invalidate a partially constructed index.
+		if job.get("restore_order", false) and not index_first and not job.indexing:
+			job.erase("restore_order")
+			if current.size() - int(job.cursor) >= SNAPSHOT_CRITICAL_NEAR_FIRST_MIN:
+				job.strategy_ready = false
+				job.erase("turn_remaining")
 		# Probe a bounded, evenly spaced subset including both endpoints.
 		# This selects ordering only; no candidate is excluded by sampling.
 		if not job.strategy_ready:
@@ -1138,6 +1147,7 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 				# order is exact; never overwrite the learned spatial hint.
 				job.strategy_ready = true
 				job.near_first = false
+				job.restore_order = true
 				job.erase("turn_remaining")
 				_snapshot_critical_stats.direct_scans += 1
 			elif job.sample_cursor == 0 and _reuse_critical_strategy(job, current.size()):
@@ -1145,8 +1155,9 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 				_snapshot_critical_stats["near_first_scans" if job.near_first else "direct_scans"] += 1
 			else:
 				var observer_sample: Vector3 = job.after.position
+				var sample_start: int = job.cursor
 				while job.sample_cursor < SNAPSHOT_CRITICAL_SPATIAL_SAMPLES and visits < allowance:
-					var sample_index := int(float(job.sample_cursor * (current.size() - 1)) / (SNAPSHOT_CRITICAL_SPATIAL_SAMPLES - 1))
+					var sample_index := sample_start + int(float(job.sample_cursor * (current.size() - 1 - sample_start)) / (SNAPSHOT_CRITICAL_SPATIAL_SAMPLES - 1))
 					var sample: Variant = current[sample_index]
 					job.sample_cursor += 1
 					visits += 1
@@ -1164,7 +1175,9 @@ func _critical_step(job: Dictionary, cache: Dictionary, allowance: int, index_fi
 				job.near_first = job.sample_near > 0 and job.sample_medium >= 2
 				job.strategy_ready = true
 				job.erase("turn_remaining")
-				_remember_critical_strategy(job, current.size())
+				# A suffix sample may not describe the full collection.
+				if sample_start == 0:
+					_remember_critical_strategy(job, current.size())
 				_snapshot_critical_stats["near_first_scans" if job.near_first else "direct_scans"] += 1
 				if visits >= allowance:
 					break
