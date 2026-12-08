@@ -72,6 +72,7 @@ func _run() -> void:
 		check(game.load_campaign(PATH) == OK, "new envelope never mixes an obsolete separate sidecar into its generation")
 		DirAccess.remove_absolute(PATH + ".host.json")
 	await _startup_resume_lifecycle()
+	await _coop_checkpoint_lifecycle()
 	_history_lifecycle()
 	_autosave_lifecycle()
 	_observation_xp()
@@ -162,6 +163,75 @@ func _startup_resume_lifecycle() -> void:
 		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
 	check(game._latest_campaign_path(directory).is_empty(), "empty startup directory offers no saved campaign")
 	DirAccess.remove_absolute(directory)
+	await process_frame
+
+func _coop_checkpoint_lifecycle() -> void:
+	var world = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	world.automatic_persistence = false
+	world.start_in_developer_mode = false
+	world.seed_override = 812
+	root.add_child(world)
+	world.set_physics_process(false)
+	var path := "res://output/validation/coop-checkpoint-lifecycle.json"
+	world.checkpoint_path = path
+	var guest := "a".repeat(32)
+	var token_hash := "b".repeat(64)
+	check(world.network.import_identity_registry({guest: token_hash}) == OK, "fixture installs an authenticated guest registry")
+	world._peer_joined(2, guest)
+	check(world._coop_checkpoint_remaining < 0.0, "persistence opt-out suppresses roster checkpoint")
+	world.automatic_persistence = true
+	world._peer_joined(2, guest)
+	check(world._coop_checkpoint_remaining == world.COOP_CHECKPOINT_DELAY, "guest admission queues an authoritative checkpoint")
+	world._tick_coop_checkpoint(0.25)
+	world._peer_joined(2, guest)
+	check(world._coop_checkpoint_remaining < world.COOP_CHECKPOINT_DELAY, "rapid roster changes coalesce without extending first deadline")
+	var record: Dictionary = world.campaign.players[guest]
+	record.session.inventory.ammo = 3
+	record.session.replace_weapon("firearm")
+	world.contexts[guest].combat.magazine = 2
+	world.survivors[guest].network_input = {"move": Vector2.ONE}
+	world.survivors[guest].velocity = Vector3.ONE
+	world._peer_left(2, guest)
+	check(not record.connected and record.input.is_empty() and world.survivors[guest].velocity == Vector3.ZERO, "guest departure clears input and motion but retains the individual record")
+	world.paused = true
+	world._tick_coop_checkpoint(world.COOP_CHECKPOINT_DELAY)
+	var saved = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(saved is Dictionary and saved.get("authority", {}).get("registry", {}).get(guest) == token_hash and saved.get("authority", {}).get("magazines", {}).get(guest) == 2, "paused host commits reconnect registry and actual guest magazine")
+	check(saved is Dictionary and not saved.get("campaign", {}).get("players", {}).get(guest, {}).get("connected", true), "departure checkpoint records disconnected guest")
+	check(world._coop_checkpoint_remaining < 0.0, "successful roster checkpoint clears pending work")
+	world._peer_joined(2, guest)
+	check(world.campaign.players[guest].session.inventory.ammo == 3 and world.contexts[guest].combat.magazine == 2, "reconnect retains guest inventory and magazine without granting a starter kit")
+	world.checkpoint_path = path.get_base_dir()
+	world._tick_coop_checkpoint(world.COOP_CHECKPOINT_DELAY)
+	check(world._coop_checkpoint_remaining == world.AUTOSAVE_RETRY_INTERVAL and world.notice_text.contains("cooperativo"), "failed roster checkpoint reports error and schedules retry")
+	world.checkpoint_path = path
+	world._tick_coop_checkpoint(world.AUTOSAVE_RETRY_INTERVAL)
+	check(world._coop_checkpoint_remaining < 0.0, "roster checkpoint retries while paused")
+	world._peer_left(2, guest)
+	check(world.save_campaign(path) == OK and world._coop_checkpoint_remaining < 0.0, "manual checkpoint consumes pending roster save")
+	var host_id: String = world.local_identity
+	world.automatic_persistence = false
+	world.free()
+	await process_frame
+	var reopened = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	reopened.automatic_persistence = false
+	reopened.start_in_developer_mode = false
+	reopened.seed_override = 812
+	root.add_child(reopened)
+	reopened.set_physics_process(false)
+	check(reopened.load_campaign(path) == OK and reopened.local_identity == host_id and reopened.network.export_identity_registry().get(guest) == token_hash, "reopened host restores authenticated reconnect registry")
+	check(reopened.campaign.players.has(guest) and not reopened.campaign.players[guest].connected and reopened.contexts[guest].combat.magazine == 2, "reopened guest is offline with preserved magazine")
+	reopened._peer_joined(2, guest)
+	check(reopened.campaign.players[guest].session.inventory.ammo == 3 and reopened.contexts[guest].combat.magazine == 2, "guest resumes exact individual progression after host restart")
+	var forged = JSON.parse_string(FileAccess.get_file_as_string(path))
+	forged.authority.registry[host_id] = token_hash
+	var bad: String = path + ".invalid.json"
+	reopened._write_checkpoint(bad, JSON.stringify(forged))
+	check(reopened.load_campaign(bad) == ERR_INVALID_DATA and reopened.local_identity == host_id, "invalid registry containing host identity is rejected before live mutation")
+	for archive: String in reopened._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
+	for file: String in [path, path + reopened.CHECKPOINT_BACKUP_SUFFIX, path + reopened.CHECKPOINT_PENDING_SUFFIX, bad]:
+		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
+	reopened.free()
 	await process_frame
 
 func _history_lifecycle() -> void:

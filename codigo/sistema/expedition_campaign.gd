@@ -10,6 +10,7 @@ const CHECKPOINT_HISTORY_LIMIT := 3
 const AUTOSAVE_INTERVAL := 120.0
 const AUTOSAVE_UNSAFE_RECHECK := 5.0
 const AUTOSAVE_RETRY_INTERVAL := 30.0
+const COOP_CHECKPOINT_DELAY := 0.5
 const STARTUP_SKIP_META := "zombixel_skip_resume_once"
 ## Integrated presentation of the host-owned campaign. Legacy scenes stay unchanged.
 var seed_override: int = 0
@@ -69,6 +70,7 @@ var _startup_choice_pending: bool = false
 var _close_checkpoint_saved: bool = false
 var _autosave_remaining: float = AUTOSAVE_INTERVAL
 var _autosave_terminal_saved: bool = false
+var _coop_checkpoint_remaining: float = -1.0
 var _checkpoint_history_error: Error = OK
 var _shelter_feedback: Dictionary = {}
 var _remote_shelter_context: Dictionary = {}
@@ -442,7 +444,12 @@ func _physics_process(delta: float) -> void:
 			snapshot_clock = 0.05
 			var movement: Vector2 = Vector2.ZERO if not hud.active_tab.is_empty() else Input.get_vector("move_left", "move_right", "move_up", "move_down")
 			network.submit({"op": "input", "move": movement, "sprint": Input.is_key_pressed(KEY_SHIFT), "crouch": Input.is_key_pressed(KEY_CTRL), "aim": player.aim_direction})
-	_tick_autosave(delta)
+	# Terminal state takes priority over a delayed roster checkpoint.
+	if campaign.ended and not _autosave_terminal_saved and _autosave_remaining <= 0.0:
+		_tick_autosave(delta)
+	else:
+		_tick_coop_checkpoint(delta)
+		if _coop_checkpoint_remaining < 0.0: _tick_autosave(delta)
 	_follow_camera(delta)
 	_update_grass_contact(delta)
 	scene_lighting.set_time(campaign.minute)
@@ -1447,11 +1454,12 @@ func disconnect_session() -> void:
 	if not had_transport: _session_closed("Sessão encerrada")
 	voice.stop_capture()
 
-func _peer_joined(_peer: int, identity: String) -> void:
+func _peer_joined(peer: int, identity: String) -> void:
 	if not authoritative: return
 	if not campaign.players.has(identity) and campaign.players.size() >= 8: return
 	var newcomer: bool = not campaign.players.has(identity)
 	var record: Dictionary = campaign.add_player(identity)
+	if record.is_empty(): return
 	# A late arrival is not a second initial solo kit. Reconnecting an existing
 	# identity must preserve its actual equipment, including an empty backpack.
 	if newcomer:
@@ -1460,12 +1468,17 @@ func _peer_joined(_peer: int, identity: String) -> void:
 		record.session.weapons = {"melee": {}, "firearm": {}}
 	campaign.set_connected(identity, true)
 	_spawn_survivors()
+	if peer != 1: _queue_coop_checkpoint()
 
 func _peer_left(_peer: int, identity: String) -> void:
 	remote_panels.erase(identity)
+	remote_commands.erase(identity)
 	if authoritative and campaign.players.has(identity):
 		campaign.set_connected(identity, false)
-		if survivors.has(identity): survivors[identity].network_input = {"move": Vector2.ZERO}
+		if survivors.has(identity):
+			survivors[identity].network_input = {"move": Vector2.ZERO}
+			survivors[identity].velocity = Vector3.ZERO
+		_queue_coop_checkpoint()
 
 func _identity_ready(identity: String) -> void:
 	if authoritative: return
@@ -1628,6 +1641,7 @@ func _session_closed(reason: String) -> void:
 		for id: String in campaign.players: campaign.set_connected(id, false)
 		if automatic_persistence and not _close_checkpoint_saved:
 			save_error = save_campaign(checkpoint_path)
+			if save_error != OK: _queue_coop_checkpoint()
 	else:
 		paused = true
 	_close_checkpoint_saved = false
@@ -1774,6 +1788,27 @@ func _autosave_safe() -> bool:
 		if contexts[identity].combat.provisions_blocked(): return false
 	return true
 
+## Authenticated roster changes are persistence-critical: do not defer them
+## indefinitely for combat or a paused/empty session. Coalesce bursts of events.
+func _queue_coop_checkpoint() -> void:
+	if not authoritative or not automatic_persistence or _developer_mode or _startup_choice_pending: return
+	if _coop_checkpoint_remaining < 0.0:
+		_coop_checkpoint_remaining = COOP_CHECKPOINT_DELAY
+
+func _tick_coop_checkpoint(delta: float) -> void:
+	if _coop_checkpoint_remaining < 0.0: return
+	if not authoritative or not automatic_persistence or _developer_mode or _startup_choice_pending: return
+	if not is_finite(delta) or delta <= 0.0: return
+	_coop_checkpoint_remaining = maxf(0.0, _coop_checkpoint_remaining - delta)
+	if _coop_checkpoint_remaining > 0.0: return
+	var error: Error = save_campaign(checkpoint_path)
+	if error != OK:
+		_coop_checkpoint_remaining = AUTOSAVE_RETRY_INTERVAL
+		_show_notice("Falha ao salvar progresso cooperativo: " + error_string(error) + ". Nova tentativa automática.")
+	else:
+		_coop_checkpoint_remaining = -1.0
+		_show_notice(_checkpoint_success_notice("Progresso cooperativo salvo."))
+
 func _tick_autosave(delta: float) -> void:
 	if _startup_choice_pending or not automatic_persistence or _developer_mode or not authoritative or campaign == null: return
 	if not is_finite(delta) or delta <= 0.0: return
@@ -1814,6 +1849,7 @@ func save_campaign(path: String) -> Error:
 		if _checkpoint_history_error != OK:
 			push_warning("Checkpoint saved; history unavailable: " + error_string(_checkpoint_history_error))
 		if path == checkpoint_path:
+			_coop_checkpoint_remaining = -1.0
 			_autosave_remaining = AUTOSAVE_INTERVAL
 			_autosave_terminal_saved = campaign.ended
 	return error
@@ -1967,6 +2003,7 @@ func _validate_private_data(data: Variant, candidate) -> Error:
 	var validator = load("res://codigo/sistema/campaign_network.gd").new()
 	var valid: bool = validator._hex(data.identity, 32) and candidate.players.has(data.identity) and data.registry is Dictionary
 	if valid:
+		validator.local_identity = str(data.identity)
 		valid = validator.import_identity_registry(data.registry) == OK
 		for identity in data.registry:
 			if not candidate.players.has(identity): valid = false
@@ -2041,8 +2078,12 @@ func load_campaign(path: String) -> Error:
 				return ERR_UNAUTHORIZED
 	# Import is atomic itself and can still refuse an unclosed transport. Do this
 	# before touching campaign, identities, actors, props or transient input state.
+	var prior_network_identity: String = network.local_identity
+	network.local_identity = identity
 	error = network.import_identity_registry(private_data.get("registry", {}))
-	if error != OK: return error
+	if error != OK:
+		network.local_identity = prior_network_identity
+		return error
 	campaign = candidate
 	allies = ally_candidate
 	allies.active_owner = _ally_owner_ready
@@ -2094,6 +2135,7 @@ func load_campaign(path: String) -> Error:
 		checkpoint_path = _new_checkpoint_path(local_identity + "_recovered_" + Crypto.new().generate_random_bytes(8).hex_encode())
 	else:
 		checkpoint_path = path
+	_coop_checkpoint_remaining = -1.0
 	_autosave_remaining = AUTOSAVE_INTERVAL
 	_autosave_terminal_saved = campaign.ended and not _is_checkpoint_recovery(path)
 	_reset_ally_runtime()
