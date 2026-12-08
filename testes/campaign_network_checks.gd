@@ -78,6 +78,7 @@ func run() -> void:
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
 	await entity_delta_checks()
+	await packed_snapshot_checks()
 	check(FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"), "opt-in capture and generator voice implementation exists")
 	if FileAccess.file_exists("res://codigo/sistema/campaign_voice.gd"):
 		await voice_checks()
@@ -633,6 +634,98 @@ func entity_delta_checks() -> void:
 		var sequence: int = client._snapshot_received_sequence
 		client._packet(1, var_to_bytes({"type": "snapshot_delta", "sequence": sequence + 1, "base": sequence, "changes": {}, "removed": [], "entities": {"infected": {"upserts": {}, "order": ["unknown"]}}}))
 		check(client._snapshot_received_sequence == sequence and client._snapshot_received_state == next and states.size() == 3, "invalid entity patch leaves accepted baseline untouched")
+	host.queue_free()
+	client.queue_free()
+	await process_frame
+
+func packed_snapshot_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var client = script.new()
+	root.add_child(host)
+	root.add_child(client)
+	if not host.has_method("_pack_snapshot_bytes"):
+		check(false, "adaptive snapshot compression API exists")
+		host.queue_free()
+		client.queue_free()
+		await process_frame
+		return
+	var small := var_to_bytes({"type": "snapshot", "sequence": 1, "data": {"revision": 1}})
+	check(host._pack_snapshot_bytes(small) == small, "small packets avoid compression overhead")
+	var random := Crypto.new().generate_random_bytes(4096)
+	var entropy := var_to_bytes({"type": "snapshot", "sequence": 1, "data": {"bytes": random}})
+	check(host._pack_snapshot_bytes(entropy) == entropy, "incompressible payload uses original bytes")
+	var infected: Array = []
+	for i in range(180):
+		infected.append({"id": "infected_%03d" % i, "position": Vector3(i * 0.25, 0, i % 20), "health": 100, "active": true, "animation": "walk_south", "frame": i % 8, "velocity": Vector3(0.5, 0, 0), "status": "alert"})
+	var state := {"revision": 1, "infected": infected, "private": {"fog": PackedByteArray([0, 255, 17]), "aim": Vector3(0.125, 0, -0.75)}}
+	var packet := {"type": "snapshot", "sequence": 1, "data": state}
+	var raw := var_to_bytes(packet)
+	var packed: PackedByteArray = host._pack_snapshot_bytes(raw)
+	var envelope: Dictionary = bytes_to_var(packed)
+	check(envelope.get("type") == "snapshot_packed" and packed.size() < raw.size() * 0.3, "dense entity snapshot compresses substantially")
+	check(host._unpack_snapshot(envelope) == packet, "binary compression preserves exact Variant values")
+	var invalid := envelope.duplicate(true)
+	invalid["size"] = host.MAX_SNAPSHOT_PACKET_BYTES + 1
+	check(host._unpack_snapshot(invalid).is_empty(), "oversized expanded payload rejected before decompression")
+	invalid = envelope.duplicate(true)
+	invalid["codec"] = "unknown"
+	check(host._unpack_snapshot(invalid).is_empty(), "unknown compression codec rejected")
+	invalid = envelope.duplicate(true)
+	invalid["size"] = 1
+	check(host._unpack_snapshot(invalid).is_empty(), "invalid expanded length rejected")
+	var nested_raw := var_to_bytes({"type": "command", "data": {"payload": "x".repeat(4096)}})
+	var nested := {"type": "snapshot_packed", "codec": "deflate-v1", "size": nested_raw.size(), "bytes": nested_raw.compress(FileAccess.COMPRESSION_DEFLATE)}
+	check(host._unpack_snapshot(nested).is_empty(), "compressed commands cannot masquerade as snapshots")
+	var port := 38000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "packed-fixture", "127.0.0.1") == OK and client.join("127.0.0.1", port, "packed-fixture") == OK, "compression fixture opens real ENet peers")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not client.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(client.active and host.peers.size() == 2, "compression fixture authenticates")
+	if client.active and host.peers.size() == 2:
+		var id: int = client._enet.get_unique_id()
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		host._quality.clear()
+		var states: Array = []
+		client.snapshot_received.connect(func(value): states.append(value.duplicate(true)))
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 1 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(states.size() == 1 and states.back() == state and host.get_snapshot_traffic(id).get("compressed") == 1, "packed full snapshot travels over ENet and is acknowledged")
+		var first: Dictionary = host.get_snapshot_traffic(id)
+		state.revision = 2
+		for enemy in state.infected:
+			enemy.position += Vector3(0.125, 0, -0.25)
+			enemy.frame = (enemy.frame + 1) % 8
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 2 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		var second: Dictionary = host.get_snapshot_traffic(id)
+		var wire: int = second.get("bytes", 0) - first.get("bytes", 0)
+		var selected: int = second.get("raw_selected_bytes", 0) - first.get("raw_selected_bytes", 0)
+		print("PACKED_TRAFFIC ", JSON.stringify({"wire_bytes": wire, "v8_bytes": selected, "entities": infected.size(), "changed": infected.size()}))
+		check(states.size() == 2 and states.back() == state and second.get("compressed") == 2, "all moving entities reconstruct exactly over real compressed transport")
+		check(wire > 0 and wire < selected * 0.3, "moving horde update saves over seventy percent compared to uncompressed V8")
+		check(second.get("delta") == 1, "compressed update retains acknowledged delta semantics")
+		state.revision = 3
+		for enemy in state.infected:
+			enemy.position += Vector3(0.125, 0, -0.25)
+		client._snapshot_received_sequence = 0
+		client._snapshot_received_state.clear()
+		host.send_snapshot(id, state)
+		deadline = Time.get_ticks_msec() + 1500
+		while (states.size() < 3 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		var recovered: Dictionary = host.get_snapshot_traffic(id)
+		check(states.size() == 3 and states.back() == state and recovered.get("full") == 2 and recovered.get("delta") == 2, "missing compressed delta baseline recovers using packed full snapshot")
+		var previous: int = client._snapshot_received_sequence
+		client._packet(1, var_to_bytes(invalid))
+		check(client._snapshot_received_sequence == previous and states.size() == 3, "invalid compressed envelope never advances baseline")
+		host._packet(id, packed)
+		check(host.last_error == "Client cannot send packed snapshots", "host rejects compressed uplink before decoding")
 	host.queue_free()
 	client.queue_free()
 	await process_frame

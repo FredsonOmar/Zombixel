@@ -42,7 +42,11 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 5 # Entity-aware snapshot deltas.
+const PROTOCOL := 6 # Bounded adaptive binary snapshot compression.
+const SNAPSHOT_COMPRESS_MIN_BYTES := 1024
+const SNAPSHOT_COMPRESS_MIN_SAVINGS := 64
+const SNAPSHOT_COMPRESS_RATIO := 0.90
+const MAX_SNAPSHOT_PACKET_BYTES := MAX_SNAPSHOT_BYTES + 1024
 const ENTITY_ID_FIELDS := {"infected": "id", "survivors": "identity", "weapon_finds": "id"}
 const MAX_ENTITY_PATCH_RECORDS := 4096
 const FULL_SNAPSHOT_INTERVAL_MS := 5000
@@ -499,17 +503,22 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 	_snapshot_sent_at[peer_id] = now
 	_snapshot_next_send[peer_id] = now + _snapshot_interval(peer_id)
 	var packet := {"type": "snapshot", "sequence": sequence, "data": state}
-	var full_bytes := var_to_bytes(packet).size()
+	var raw := var_to_bytes(packet)
+	var full_bytes := raw.size()
 	if _snapshot_baseline.has(peer_id) and now - int(_snapshot_full_at.get(peer_id, 0)) < FULL_SNAPSHOT_INTERVAL_MS:
 		var delta := _build_snapshot_delta(_snapshot_baseline[peer_id], state)
 		var candidate := {"type": "snapshot_delta", "sequence": sequence, "base": _snapshot_baseline_sequence[peer_id], "changes": delta.changes, "removed": delta.removed}
 		if not delta.entities.is_empty():
 			candidate["entities"] = delta.entities
-		if _valid(candidate) and var_to_bytes(candidate).size() < full_bytes:
-			packet = candidate
+		if _valid(candidate):
+			var encoded := var_to_bytes(candidate)
+			if encoded.size() < full_bytes:
+				packet = candidate
+				raw = encoded
+	var wire := _pack_snapshot_bytes(raw)
 	_snapshot_sent_state[peer_id] = state.duplicate(true)
 	_snapshot_sent_delta[peer_id] = packet.type == "snapshot_delta"
-	var result := _send(peer_id, packet, 2)
+	var result := _send_bytes(peer_id, wire, 2)
 	if result != OK and _snapshot_inflight.get(peer_id) == sequence:
 		_snapshot_inflight.erase(peer_id)
 		_snapshot_sent_at.erase(peer_id)
@@ -518,12 +527,43 @@ func _send_snapshot_now(peer_id: int, state: Dictionary) -> Error:
 	elif result == OK and _snapshot_inflight.get(peer_id) == sequence:
 		if packet.type == "snapshot":
 			_snapshot_full_at[peer_id] = now
-		var stats: Dictionary = _snapshot_wire_stats.get(peer_id, {"full": 0, "delta": 0, "bytes": 0, "equivalent_full_bytes": 0})
+		var stats: Dictionary = _snapshot_wire_stats.get(peer_id, {"full": 0, "delta": 0, "bytes": 0, "equivalent_full_bytes": 0, "raw_selected_bytes": 0, "compressed": 0})
 		stats["full" if packet.type == "snapshot" else "delta"] += 1
-		stats.bytes += var_to_bytes(packet).size()
+		stats.bytes += wire.size()
+		stats.raw_selected_bytes += raw.size()
+		if wire.size() < raw.size():
+			stats.compressed += 1
 		stats.equivalent_full_bytes += full_bytes
 		_snapshot_wire_stats[peer_id] = stats
 	return result
+
+# Compress only large snapshots when the entire envelope actually saves bytes.
+# No quantization: Godot Variant types and exact values survive the round trip.
+func _pack_snapshot_bytes(raw: PackedByteArray) -> PackedByteArray:
+	if raw.size() < SNAPSHOT_COMPRESS_MIN_BYTES or raw.size() > MAX_SNAPSHOT_PACKET_BYTES:
+		return raw
+	var compressed := raw.compress(FileAccess.COMPRESSION_DEFLATE)
+	if compressed.is_empty():
+		return raw
+	var wire := var_to_bytes({"type": "snapshot_packed", "codec": "deflate-v1", "size": raw.size(), "bytes": compressed})
+	if wire.size() <= raw.size() - SNAPSHOT_COMPRESS_MIN_SAVINGS and wire.size() <= raw.size() * SNAPSHOT_COMPRESS_RATIO:
+		return wire
+	return raw
+
+func _unpack_snapshot(packet: Dictionary) -> Dictionary:
+	if packet.size() != 4 or packet.get("codec") != "deflate-v1" or not packet.get("size") is int or not packet.get("bytes") is PackedByteArray:
+		return {}
+	var size: int = packet.size
+	var compressed: PackedByteArray = packet.bytes
+	if size < SNAPSHOT_COMPRESS_MIN_BYTES or size > MAX_SNAPSHOT_PACKET_BYTES or compressed.is_empty() or compressed.size() >= size:
+		return {}
+	var raw := compressed.decompress(size, FileAccess.COMPRESSION_DEFLATE)
+	if raw.size() != size:
+		return {}
+	var decoded: Variant = bytes_to_var(raw)
+	if not decoded is Dictionary or decoded.get("type") not in ["snapshot", "snapshot_delta"] or not _valid(decoded):
+		return {}
+	return decoded
 
 # Other fields remain top-level replacements. Only explicitly identified entity
 # collections get granular patches, preserving exact order and membership.
@@ -816,9 +856,12 @@ func route_voice(source: int, pcm: PackedByteArray, radio: bool, audience: Array
 	return OK
 
 func _send(id: int, data: Dictionary, channel: int = 0, unreliable: bool = false) -> Error:
+	return _send_bytes(id, var_to_bytes(data), channel, unreliable)
+
+func _send_bytes(id: int, bytes: PackedByteArray, channel: int = 0, unreliable: bool = false) -> Error:
 	if _api == null:
 		return _fail(ERR_UNAVAILABLE, "Network closed")
-	var result := _api.send_bytes(var_to_bytes(data), id, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED if unreliable else MultiplayerPeer.TRANSFER_MODE_RELIABLE, channel)
+	var result := _api.send_bytes(bytes, id, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE_ORDERED if unreliable else MultiplayerPeer.TRANSFER_MODE_RELIABLE, channel)
 	if result != OK:
 		return _fail(result, "Network packet send failed")
 	return OK
@@ -827,7 +870,7 @@ func _packet(id: int, bytes: PackedByteArray) -> void:
 	if not active or _closing or not peers.has(id) or (not is_host and id != 1):
 		_fail(ERR_UNAUTHORIZED, "Packet sender is not authenticated authority")
 		return
-	if bytes.size() > MAX_SNAPSHOT_BYTES + 1024 or bytes.size() < 4 or (is_host and bytes.size() > MAX_COMMAND_BYTES + 1024):
+	if bytes.size() > MAX_SNAPSHOT_PACKET_BYTES or bytes.size() < 4 or (is_host and bytes.size() > MAX_COMMAND_BYTES + 1024):
 		_fail(ERR_INVALID_DATA, "Incoming packet exceeds bound")
 		return
 	# Object decoding is deliberately disabled; no resource loading/RPC execution.
@@ -836,6 +879,16 @@ func _packet(id: int, bytes: PackedByteArray) -> void:
 		_fail(ERR_INVALID_DATA, "Invalid packet data")
 		return
 	var kind = data.get("type", "")
+	if kind == "snapshot_packed":
+		# Never decompress client-controlled uplink data.
+		if is_host:
+			_fail(ERR_UNAUTHORIZED, "Client cannot send packed snapshots")
+			return
+		data = _unpack_snapshot(data)
+		if data.is_empty():
+			_fail(ERR_INVALID_DATA, "Invalid packed snapshot")
+			return
+		kind = data.get("type")
 	if is_host:
 		if kind == "snapshot_ack" and data.get("sequence") is int and data.sequence > 0:
 			_ack_snapshot(id, data.sequence)
