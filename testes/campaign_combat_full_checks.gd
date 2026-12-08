@@ -1064,8 +1064,11 @@ func impact_fx_checks() -> void:
 	game.paused = true
 	if is_instance_valid(burst):
 		game.combat._process(0.2)
-	check(not burst_visible() and not game.combat.is_processing(), "burst expires even while gameplay is paused and disables idle processing")
+	check(not burst_visible(), "burst expires even while gameplay is paused")
+	check(game.combat.is_processing() and game.combat.melee_pose_owned, "expired burst keeps processing only for held melee pose")
 	game.paused = false
+	game.combat.tick(0.2)
+	check(not game.combat.is_processing() and not game.combat.melee_pose_owned, "completed pose disables idle presentation processing")
 	game.combat.reset()
 	game.session.stamina = 100
 	victim.position = Vector3(8, 0, 0)
@@ -1437,6 +1440,26 @@ func melee_pose_checks() -> void:
 	game.combat.attack_pressed()
 	check(sprite.is_playing() and game.combat.mode == "idle", "replica does not acquire melee pose")
 	game.authoritative = true
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	check(game.combat.melee_pose_owned and game.combat.is_processing(), "held melee pose keeps presentation lifecycle active")
+	game.paused = true
+	await frames(3)
+	check(game.combat.melee_pose_owned and not sprite.is_playing(), "paused authoritative charge retains pose without ticking")
+	game.authoritative = false
+	await frames(3)
+	check(not game.combat.melee_pose_owned and sprite.is_playing() and not game.combat.is_processing(), "authority loss automatically releases held melee pose even during pause")
+	check(game.combat.mode == "charge" and game.combat.swing_remaining == 0.0, "presentation cleanup leaves pending gameplay state untouched")
+	game.authoritative = true
+	game.paused = false
+	game.combat.reset()
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.player.active = false
+	await frames(3)
+	check(not game.combat.melee_pose_owned and sprite.is_playing() and not game.combat.is_processing(), "inactive owner releases held pose without simulation tick")
+	game.player.active = true
+	game.combat.reset()
 	firearm_pose_checks()
 	aim_stability_checks()
 
@@ -1713,6 +1736,14 @@ func execution_outcome_checks() -> void:
 	game.combat.tick(0.4)
 	check(victim.active and game.combat.mode == "stealth", "stealth remains pending before completion")
 	check(not sound_is("execution_finish") and not burst_visible(), "pending execution has no completion cue")
+	var pending_time: float = game.combat.action_remaining
+	var previous_noise: float = game.last_noise_radius
+	var previous_notice: String = game.notice
+	game.authoritative = false
+	game.combat.interrupt()
+	check(game.combat.mode == "stealth" and game.combat.action_target == victim and is_equal_approx(game.combat.action_remaining, pending_time), "replica interrupt cannot transition stealth to struggle")
+	check(game.last_noise_radius == previous_noise and game.notice == previous_notice and victim.active, "replica interrupt emits no authoritative noise or notice")
+	game.authoritative = true
 	victim.position = Vector3(4, 0, 0)
 	game.combat.tick(0.1)
 	check(game.combat.mode == "idle" and victim.active and game.combat.action_target == null and game.combat.prompt().contains("interrompida"), "out of reach stealth cannot create phantom struggle")

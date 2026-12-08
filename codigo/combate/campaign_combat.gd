@@ -131,11 +131,14 @@ func _show_impact(point: Vector3, color: Color, size_value: float, duration: flo
 	impact_fx.show()
 	set_process(true)
 
+func _refresh_presentation_processing() -> void:
+	set_process(impact_fx_remaining > 0.0 or shot_trail_remaining > 0.0 or is_instance_valid(firearm_pose_sprite) or melee_pose_owned)
+
 func _hide_impact() -> void:
 	impact_fx_remaining = 0.0
 	if is_instance_valid(impact_fx):
 		impact_fx.hide()
-	set_process(shot_trail_remaining > 0.0 or is_instance_valid(firearm_pose_sprite))
+	_refresh_presentation_processing()
 
 ## A cosmetic trace of the resolved ray, never a second projectile or collision query.
 func _show_shot_trail(origin: Vector3, endpoint: Vector3) -> void:
@@ -171,7 +174,7 @@ func _hide_shot_trail() -> void:
 	shot_trail_remaining = 0.0
 	if is_instance_valid(shot_trail):
 		shot_trail.hide()
-	set_process(impact_fx_remaining > 0.0 or is_instance_valid(firearm_pose_sprite))
+	_refresh_presentation_processing()
 
 ## The atlas has no firearm clips. Offset only the visual sprite, never the body.
 func _release_firearm_pose() -> void:
@@ -180,7 +183,7 @@ func _release_firearm_pose() -> void:
 	firearm_pose_sprite = null
 	shot_pose_remaining = 0.0
 	reload_pose_duration = 0.0
-	set_process(impact_fx_remaining > 0.0 or shot_trail_remaining > 0.0)
+	_refresh_presentation_processing()
 
 func _sync_firearm_pose() -> void:
 	if not _available() or mode != "idle" or swing_remaining > 0.0 or dodge_remaining > 0.0 or not is_instance_valid(world.player.sprite):
@@ -203,14 +206,19 @@ func _sync_firearm_pose() -> void:
 	firearm_pose_sprite.position = firearm_pose_origin + offset
 	set_process(true)
 
+func _clear_presentation() -> void:
+	_release_melee_pose()
+	_release_firearm_pose()
+	_hide_impact()
+	_hide_shot_trail()
+	_stop_sound()
+
 func _process(delta: float) -> void:
 	if not is_instance_valid(world) or not world.authoritative:
-		_hide_impact()
-		_hide_shot_trail()
-		_release_firearm_pose()
-		_stop_sound()
+		_clear_presentation()
 		return
-	if is_instance_valid(firearm_pose_sprite) and (not is_instance_valid(world.player) or not world.player.active):
+	if not is_instance_valid(world.player) or not world.player.active:
+		_release_melee_pose()
 		_release_firearm_pose()
 	# Presentation expires even if the owner dies or the simulation pauses.
 	impact_fx_remaining = maxf(0.0, impact_fx_remaining - delta)
@@ -250,6 +258,7 @@ func _set_melee_pose(frame_index: int) -> void:
 	actor.sprite.pause()
 	actor.sprite.set_frame_and_progress(frame_index, 0.0)
 	melee_pose_owned = true
+	_refresh_presentation_processing()
 
 func _release_melee_pose() -> void:
 	if not melee_pose_owned:
@@ -259,6 +268,7 @@ func _release_melee_pose() -> void:
 		var sprite: AnimatedSprite3D = world.player.sprite
 		if str(sprite.animation).begins_with("attack_"):
 			sprite.play()
+	_refresh_presentation_processing()
 
 func _sync_swing_pose() -> void:
 	if swing_remaining <= 0.0:
@@ -845,6 +855,10 @@ func push() -> void:
 	_recoil(target, 0.32)
 
 func interrupt() -> void:
+	# Replica UI events may release local presentation, but never resolve actions.
+	if not is_instance_valid(world) or not world.authoritative:
+		_clear_presentation()
+		return
 	# A held charge still requires recovery if interrupted after the initial cost timer.
 	if mode == "charge":
 		_extend_effort_recovery()
