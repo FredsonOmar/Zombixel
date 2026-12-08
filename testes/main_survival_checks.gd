@@ -68,6 +68,7 @@ func _check_fractional_health(passed: Array[String], failed: Array[String]) -> v
 	await _check_exploration(world, passed, failed)
 	await _check_dynamic_finds(world, passed, failed)
 	await _check_infected_perception(world, passed, failed)
+	_check_environment(world, passed, failed)
 	_check_action_transitions(world, passed, failed)
 	world.queue_free()
 	await process_frame
@@ -269,6 +270,50 @@ func _check_infected_perception(world, passed: Array[String], failed: Array[Stri
 	_check(enemy.position == enemy_position and enemy.health == enemy_health and not enemy.attack_pending, "next outing preserves infected location and health without stale strike", passed, failed)
 	world.player.position = world.BASE + Vector3(0, 0, 0.6)
 	world.interact_nearest()
+
+func _check_environment(world, passed: Array[String], failed: Array[String]) -> void:
+	var rig = world.scene_lighting
+	world.session.minute = 720.0
+	world.start_outing()
+	_check(rig._minute == 720.0 and rig.sun.visible and not rig.moon.visible and world.night_overlay.color.a == 0.0, "daylight matches session immediately on departure", passed, failed)
+	world.session.minute = 1080.0
+	world._physics_process(0.01)
+	_check(rig._minute == 1080.0 and rig.moon.visible and world.night_overlay.color.a > 0.1, "dusk advances real lights with night awareness", passed, failed)
+	world.session.minute = 0.0
+	world._physics_process(0.01)
+	_check(rig._minute == 0.0 and not rig.sun.visible and rig.moon.visible, "midnight uses actual moon lighting", passed, failed)
+	world.player.health = 60
+	world.damage_flash()
+	_check(world.damage_overlay.color.a > 0.0, "damage feedback appears immediately without waiting for physics", passed, failed)
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.interact_nearest()
+	_check(world.is_home() and world.night_overlay.color.a == 0.0 and rig._minute == 0.0, "shelter removes danger tint immediately while keeping night lighting", passed, failed)
+	world.start_outing()
+	_check(world.night_overlay.color.a > 0.1, "night departure restores danger tint immediately", passed, failed)
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.interact_nearest()
+	world.session.minute = 359.5
+	world.toggle_rest()
+	world._physics_process(1.0)
+	_check(rig._minute == 361.0 and rig.sun.visible and world.night_overlay.color.a == 0.0, "shelter rest advances dawn lighting without danger tint", passed, failed)
+	world.toggle_rest()
+	world.session.minute = 720.0
+	world._update_hud()
+	var saved_angle: Vector3 = rig.sun.rotation_degrees
+	world.session.minute = 720.2
+	world._update_hud()
+	_check(rig._minute == 720.0 and rig.sun.rotation_degrees == saved_angle, "sub-minute changes avoid redundant sky updates", passed, failed)
+	var path := "res://output/validation/task23-light-fixture.json"
+	if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".tmp"):
+		_check(false, "lighting test refuses existing fixture", passed, failed)
+		return
+	world.session.minute = 60.0
+	var saved: bool = world.save_game(path) == OK
+	world.session.minute = 720.0
+	world._update_hud()
+	_check(saved and world.load_game(path) == OK and rig._minute == 60.0 and rig.moon.visible and not rig.sun.visible, "checkpoint immediately restores saved sky and light phase", passed, failed)
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
 
 func _check_action_transitions(world, passed: Array[String], failed: Array[String]) -> void:
 	var session = world.session

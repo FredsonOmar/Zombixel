@@ -221,6 +221,7 @@ func enemy_attack(enemy: CharacterBody3D) -> void:
 
 func damage_flash() -> void:
 	damage_time = 0.3
+	damage_overlay.color.a = damage_time * 0.8
 	session.health = player.health
 	if melee != null:
 		melee.interrupt()
@@ -422,7 +423,6 @@ func _physics_process(delta: float) -> void:
 			_show_notice("Vai escurecer em menos de uma hora. À noite eles percebem você mais longe.")
 		if session.minutes_until_dark() > 60:
 			warned_dusk = false
-	night_overlay.color.a = 0.32 if session.is_night() and not is_home() else 0.0
 	damage_time = maxf(0, damage_time - delta)
 	damage_overlay.color.a = damage_time * 0.8
 	if not player_action_locked():
@@ -438,9 +438,17 @@ func _physics_process(delta: float) -> void:
 	_update_hud()
 	_follow_camera(delta)
 
+## Use the shared lighting rig without changing its profile or rebuilding sky radiance every frame.
+func _sync_environment() -> void:
+	if scene_lighting != null:
+		scene_lighting.set_time(floorf(session.minute))
+	# Keep the existing night danger cue separate from actual scene illumination.
+	night_overlay.color.a = 0.32 if session.is_night() and not is_home() else 0.0
+
 func _update_hud() -> void:
 	if hud == null:
 		return
+	_sync_environment()
 	hud.refresh()
 	if map_panel != null:
 		map_panel.player_position = Vector2(player.position.x, player.position.z)
