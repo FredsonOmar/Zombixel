@@ -462,14 +462,16 @@ func contextual() -> void:
 	if not _available():
 		return
 	if mode == "struggle":
+		if not _execution_target_valid():
+			_end_execution()
+			_feedback("Disputa encerrada • alvo indisponível")
+			return
 		struggle_presses += 1
 		if struggle_presses >= 5:
-			if is_instance_valid(action_target) and action_target.active:
-				action_target.knock_down(2.5)
-			mode = "idle"
-			action_target = null
-			action_remaining = 0.0
+			_down_at_least(action_target, 2.5)
+			_end_execution()
 			melee_cooldown = 0.5
+			_feedback("Disputa vencida • infectado derrubado")
 		return
 	if mode != "idle" or swing_remaining > 0.0 or melee_cooldown > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
 		return
@@ -500,10 +502,29 @@ func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	target.attack_time = 0.0
 	target.stun_time = maxf(target.stun_time, action_remaining)
 
+func _execution_target_valid() -> bool:
+	return is_instance_valid(action_target) and action_target.active and action_target in world.enemies and _can_target(action_target, 1.7, false)
+
+func _end_execution() -> void:
+	mode = "idle"
+	action_target = null
+	action_remaining = 0.0
+	struggle_presses = 0
+	melee_weapon_id = ""
+	world.player.attack_time = 0.0
+	world.player.attack_pending = false
+
 func _tick_execution(delta: float) -> void:
 	if mode not in ["finish", "stealth", "struggle"]:
 		return
-	if mode != "struggle" and (world.controls_blocked() or not is_instance_valid(action_target) or not action_target.active or action_target.global_position.distance_to(world.player.global_position) > 1.7 or not _clear_line(action_target)):
+	if not _execution_target_valid():
+		if mode == "struggle":
+			_end_execution()
+			_feedback("Disputa encerrada • alvo indisponível")
+		else:
+			interrupt()
+		return
+	if mode != "struggle" and world.controls_blocked():
 		interrupt()
 		return
 	action_remaining = maxf(0.0, action_remaining - delta)
@@ -511,18 +532,20 @@ func _tick_execution(delta: float) -> void:
 	if action_remaining > 0.0:
 		return
 	if mode == "struggle":
-		mode = "idle"
-		action_target = null
+		_end_execution()
 		melee_cooldown = 1.5
 		world._show_notice("Disputa perdida • recupere o equilíbrio.")
+		_feedback("Disputa perdida")
 		return
 	var target: CharacterBody3D = action_target
-	mode = "idle"
-	action_target = null
+	var kind: String = mode
+	_end_execution()
 	if is_instance_valid(target) and target.active and target.infected_type != "special" and world.session.has_weapon("melee"):
+		_show_impact(_contact_point(target), Color(1.0, 0.85, 0.65), 0.42, 0.20)
 		_wear("melee", 8.0)
 		world.damage_enemy(target, target.health)
 		world.emit_noise(world.player.global_position, 1.8)
+		_feedback("Execução furtiva • Abate" if kind == "stealth" else "Finalização • Abate")
 	melee_cooldown = 0.5
 
 func shoot() -> void:
@@ -632,19 +655,20 @@ func interrupt() -> void:
 	_clear_feedback()
 	_hide_impact()
 	_stop_sound()
-	if mode == "stealth" and is_instance_valid(action_target) and action_target.active and world.player.active:
+	if mode == "stealth" and _execution_target_valid() and world.player.active:
 		mode = "struggle"
 		action_remaining = 3.0
 		struggle_presses = 0
 		world.emit_noise(world.player.global_position, 12.0)
 		world._show_notice("Disputa • pressione [E] repetidamente para escapar")
 	elif mode != "struggle":
-		if mode == "finish":
+		var interrupted_execution: bool = mode in ["finish", "stealth"]
+		if interrupted_execution:
 			world.emit_noise(world.player.global_position, 12.0)
-		mode = "idle"
-		action_target = null
-		action_remaining = 0.0
-	charge_elapsed = 0.0
+		_end_execution()
+		charge_elapsed = 0.0
+		if interrupted_execution:
+			_feedback("Execução interrompida")
 	swing_target = null
 	counter_remaining = 0.0
 	counter_target = null
@@ -657,7 +681,7 @@ func interrupt() -> void:
 	swing_pending = false
 	swing_remaining = 0.0
 	world.player.attack_pending = false
-	world.player.attack_time = 0.0
+	world.player.attack_time = action_remaining if mode == "struggle" else 0.0
 
 func prompt() -> String:
 	match mode:
@@ -665,7 +689,7 @@ func prompt() -> String:
 			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if charge_elapsed >= 0.4 else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
 		"finish": return "Finalizando • %.1fs • dano interrompe" % action_remaining
 		"stealth": return "Execução furtiva • %.1fs • não faça barulho" % action_remaining
-		"struggle": return "Disputa • pressione [E] repetidamente (%d/5)" % struggle_presses
+		"struggle": return "Disputa • pressione [E] repetidamente (%d/5) • %.1fs" % [struggle_presses, action_remaining]
 	if reload_remaining > 0.0:
 		return "Recarregando • %.1fs • vulnerável" % reload_remaining
 	if dodge_remaining > 0.0:

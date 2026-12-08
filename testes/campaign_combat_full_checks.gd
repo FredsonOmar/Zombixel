@@ -1481,3 +1481,69 @@ func defense_window_checks() -> void:
 	game.combat.dodge()
 	check(not game.combat.receive_attack(second, 12) and game.combat.dodge_remaining == 0.0, "replica cannot create dodge protection")
 	game.authoritative = true
+	execution_outcome_checks()
+
+func execution_outcome_checks() -> void:
+	for old in game.enemies:
+		if is_instance_valid(old):
+			old.position = Vector3(20, 0, 0)
+	game.enemies.clear()
+	game.session = SessionFixture.new()
+	game.combat.reset()
+	game.player.controlled_locally = false
+	game.player.network_input = {"crouch": true}
+	game.player.aim_direction = Vector3.RIGHT
+	var victim = enemy(Vector3(1, 0, 0))
+	victim.aim_direction = Vector3.RIGHT
+	game.combat.contextual()
+	game.combat.tick(0.4)
+	check(victim.active and game.combat.mode == "stealth", "stealth remains pending before completion")
+	victim.position = Vector3(4, 0, 0)
+	game.combat.tick(0.1)
+	check(game.combat.mode == "idle" and victim.active and game.combat.action_target == null and game.combat.prompt().contains("interrompida"), "out of reach stealth cannot create phantom struggle")
+	check(game.session.weapon_durability("melee") == 100.0 and game.player.attack_time == 0.0, "cancelled execution clears pose without weapon wear")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	victim.position = Vector3(1, 0, 0)
+	victim.alert_state = "idle"
+	game.combat.contextual()
+	game.combat.interrupt()
+	check(game.combat.mode == "struggle" and game.player.attack_time == 3.0 and game.combat.prompt().contains("3.0s"), "struggle begins with pose and visible deadline")
+	game.combat.tick(0.4)
+	game.combat.contextual()
+	check(game.combat.prompt().contains("1/5") and game.combat.prompt().contains("2.6s"), "struggle reports progress and remaining time")
+	victim.knock_down(3.5)
+	for _i in range(4): game.combat.contextual()
+	check(game.combat.mode == "idle" and game.player.attack_time == 0.0 and game.combat.struggle_presses == 0 and victim.knockdown_time >= 3.5 and game.combat.prompt().contains("Disputa vencida"), "winning struggle clears pose and preserves longer knockdown")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	victim.knockdown_time = 0.0
+	victim.alert_state = "idle"
+	game.combat.contextual()
+	game.combat.interrupt()
+	game.enemies.erase(victim)
+	game.combat.tick(0.1)
+	check(game.combat.mode == "idle" and game.combat.action_target == null and game.combat.prompt().contains("alvo indisponível"), "removed struggle target releases player immediately")
+	game.enemies.append(victim)
+	game.combat.reset()
+	game.session.stamina = 100.0
+	victim.alert_state = "idle"
+	game.combat.contextual()
+	game.combat.interrupt()
+	game.combat.tick(3.1)
+	check(game.combat.mode == "idle" and game.combat.melee_cooldown == 1.5 and game.combat.prompt().contains("Disputa perdida"), "timeout retains recovery penalty and reports loss")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	victim.knock_down(3.5)
+	game.combat.contextual()
+	game.combat.tick(1.1)
+	check(not victim.active and game.combat.prompt().contains("Finalização") and game.combat.prompt().contains("Abate") and game.session.weapon_durability("melee") == 92.0 and game.last_noise_radius == 1.8, "confirmed finish reports kill with unchanged wear and noise")
+	check(game.combat.melee_weapon_id.is_empty() and game.combat.action_target == null and game.player.attack_time == 0.0, "completed execution releases action binding and pose")
+	game.combat.reset()
+	game.session.stamina = 100.0
+	victim = enemy(Vector3(1, 0, 0))
+	victim.aim_direction = Vector3.RIGHT
+	game.combat.contextual()
+	game.combat.tick(1.2)
+	check(not victim.active and game.combat.prompt().contains("Execução furtiva") and game.last_noise_radius == 1.8, "confirmed stealth reports distinct quiet kill")
+	game.combat.reset()
