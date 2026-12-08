@@ -25,6 +25,77 @@ var melee_weapon_id: String = ""
 var reload_weapon_id: String = ""
 var feedback_text: String = ""
 var feedback_remaining: float = 0.0
+var impact_fx: MeshInstance3D
+var impact_fx_remaining: float = 0.0
+var impact_fx_duration: float = 0.0
+var impact_fx_size: float = 0.0
+
+func _ready() -> void:
+	set_process(false)
+
+## One reusable, cosmetic burst per combat owner. No physics or global hit-stop.
+func _show_impact(point: Vector3, color: Color, size_value: float, duration: float) -> void:
+	if not world.authoritative:
+		return
+	if not is_instance_valid(impact_fx):
+		impact_fx = MeshInstance3D.new()
+		impact_fx.name = "ContactBurst"
+		var mesh := ImmediateMesh.new()
+		mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in range(8):
+			mesh.surface_add_vertex(Vector3.ZERO)
+			for j in [i, i + 1]:
+				var angle: float = float(j) * TAU / 8.0
+				var radius: float = 0.5 if j % 2 == 0 else 0.14
+				mesh.surface_add_vertex(Vector3(cos(angle), sin(angle), 0.0) * radius)
+		mesh.surface_end()
+		impact_fx.mesh = mesh
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		material.billboard_keep_scale = true
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		impact_fx.material_override = material
+		impact_fx.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		impact_fx.top_level = true
+		add_child(impact_fx)
+	impact_fx.global_position = point
+	impact_fx.scale = Vector3.ONE * size_value
+	impact_fx.material_override.albedo_color = color
+	impact_fx_duration = duration
+	impact_fx_remaining = duration
+	impact_fx_size = size_value
+	impact_fx.show()
+	set_process(true)
+
+func _hide_impact() -> void:
+	impact_fx_remaining = 0.0
+	if is_instance_valid(impact_fx):
+		impact_fx.hide()
+	set_process(false)
+
+func _process(delta: float) -> void:
+	if not is_instance_valid(world) or not world.authoritative or not is_instance_valid(impact_fx):
+		_hide_impact()
+		return
+	# Presentation expires even if the owner dies or the simulation pauses.
+	impact_fx_remaining = maxf(0.0, impact_fx_remaining - delta)
+	if impact_fx_remaining <= 0.0:
+		_hide_impact()
+		return
+	var progress: float = 1.0 - impact_fx_remaining / impact_fx_duration
+	impact_fx.scale = Vector3.ONE * impact_fx_size * (1.0 + 0.35 * progress)
+	var color: Color = impact_fx.material_override.albedo_color
+	color.a = 1.0 - progress
+	impact_fx.material_override.albedo_color = color
+
+func _contact_point(target: CharacterBody3D) -> Vector3:
+	var point: Vector3 = target.global_position + Vector3.UP * 0.5
+	# Place the burst just in front of the target, not behind its sprite.
+	var toward: Vector3 = world.player.global_position - target.global_position
+	toward.y = 0.0
+	return point + toward.normalized() * 0.12
 
 func reset() -> void:
 	mode = "idle"
@@ -48,6 +119,7 @@ func reset() -> void:
 	melee_weapon_id = ""
 	reload_weapon_id = ""
 	_clear_feedback()
+	_hide_impact()
 	if is_instance_valid(world) and is_instance_valid(world.player):
 		world.player.attack_pending = false
 		world.player.attack_time = 0.0
@@ -218,6 +290,11 @@ func _impact() -> void:
 	if swing_kind != "heavy" or is_instance_valid(target):
 		_wear("melee", 9.0 if swing_kind == "heavy" else 4.0, swing_kind)
 	if is_instance_valid(target):
+		var contact := _contact_point(target)
+		match swing_kind:
+			"heavy": _show_impact(contact, Color(1.0, 0.55, 0.18), 0.55, 0.24)
+			"counter": _show_impact(contact, Color(0.55, 0.9, 1.0), 0.42, 0.20)
+			_: _show_impact(contact, Color(1.0, 0.92, 0.65), 0.32, 0.16)
 		var telegraphed: bool = target.attack_pending and (target.infected_type != "special" or target.attack_time > 0.24)
 		target.receive_melee(55 if swing_kind == "heavy" else 25)
 		if target.active and swing_kind == "counter":
@@ -373,9 +450,11 @@ func shoot() -> void:
 	query.exclude = [world.player.get_rid()]
 	var hit: Dictionary = world.get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty() and hit.collider is CharacterBody3D and hit.collider in world.enemies:
+		_show_impact(hit.position + hit.normal * 0.025, Color(1.0, 0.92, 0.65), 0.28, 0.14)
 		world.damage_enemy(hit.collider, 35)
 		_feedback("Disparo • Acerto")
 	elif not hit.is_empty():
+		_show_impact(hit.position + hit.normal * 0.025, Color(0.8, 0.85, 0.9), 0.22, 0.12)
 		_feedback("Disparo • Obstáculo")
 	else:
 		_feedback("Disparo • Errou")
@@ -426,8 +505,9 @@ func push() -> void:
 	if not is_instance_valid(target):
 		_feedback("Empurrão • Errou")
 		return
+	var successful: bool = target.infected_type != "special" or (target.attack_pending and target.attack_time > 0.24)
 	if target.infected_type == "special":
-		if target.attack_pending and target.attack_time > 0.24:
+		if successful:
 			_down_at_least(target, 0.3)
 			_feedback("Empurrão • Acerto")
 		else:
@@ -438,10 +518,13 @@ func push() -> void:
 		_down_at_least(target, 0.7)
 	if target.infected_type != "special":
 		_feedback("Empurrão • Acerto")
+	if successful:
+		_show_impact(_contact_point(target), Color(0.8, 0.9, 1.0), 0.30, 0.14)
 	_recoil(target, 0.32)
 
 func interrupt() -> void:
 	_clear_feedback()
+	_hide_impact()
 	if mode == "stealth" and is_instance_valid(action_target) and action_target.active and world.player.active:
 		mode = "struggle"
 		action_remaining = 3.0

@@ -1027,3 +1027,107 @@ func feedback_checks() -> void:
 	game.combat.shoot()
 	check(not game.combat.prompt().contains("Disparo"), "replica cannot generate authoritative hit feedback")
 	game.authoritative = true
+	await impact_fx_checks()
+
+func burst_visible() -> bool:
+	var burst = game.combat.get_node_or_null("ContactBurst")
+	return is_instance_valid(burst) and burst.visible
+
+func impact_fx_checks() -> void:
+	for actor in game.get_node("Actors").get_children():
+		if actor != game.player:
+			actor.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	game.combat.reset()
+	var victim = enemy(Vector3.RIGHT, "runner")
+	victim.health = 100
+	game.combat.attack_pressed()
+	check(not burst_visible(), "contact burst is absent during windup")
+	game.combat.tick(0.2)
+	var burst = game.combat.get_node_or_null("ContactBurst")
+	check(burst_visible() and burst.global_position.distance_to(Vector3(0.88, 0.5, 0)) < 0.02, "normal hit creates a world-space burst at pre-recoil contact")
+	var normal_size: float = burst.scale.x if is_instance_valid(burst) else 0.0
+	var normal_color: Color = burst.material_override.albedo_color if is_instance_valid(burst) else Color.BLACK
+	check(is_instance_valid(burst) and burst is MeshInstance3D and burst.get_child_count() == 0, "contact effect is a nonphysical mesh")
+	if is_instance_valid(burst):
+		game.combat._process(0.08)
+	check(burst_visible() and burst.scale.x > normal_size and burst.material_override.albedo_color.a < 1.0, "burst expands and fades without a gameplay tick")
+	game.paused = true
+	if is_instance_valid(burst):
+		game.combat._process(0.2)
+	check(not burst_visible() and not game.combat.is_processing(), "burst expires even while gameplay is paused and disables idle processing")
+	game.paused = false
+	game.combat.reset()
+	game.session.stamina = 100
+	victim.position = Vector3(8, 0, 0)
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(not burst_visible(), "missed melee creates no contact burst")
+	game.combat.reset()
+	game.session.stamina = 100
+	game.session.skills.combat_heavy = true
+	victim.position = Vector3.RIGHT
+	game.combat.attack_pressed()
+	game.combat.tick(0.4)
+	game.combat.attack_released()
+	check(not burst_visible(), "charged swing does not create premature contact")
+	game.combat.tick(0.2)
+	check(burst_visible() and burst == game.combat.get_node_or_null("ContactBurst") and burst.scale.x > normal_size and burst.material_override.albedo_color != normal_color, "heavy contact reuses the mesh with a larger distinct burst")
+	if is_instance_valid(burst):
+		game.combat._process(0.17)
+	check(burst_visible(), "heavy burst persists longer than normal burst")
+	game.combat.reset()
+	check(not burst_visible(), "reset hides the contact burst")
+	game.session.stamina = 100
+	game.session.skills = {}
+	victim.position = Vector3.RIGHT
+	victim.health = 100
+	victim.knockdown_time = 0.0
+	game.combat.counter_target = victim
+	game.combat.counter_remaining = 0.8
+	game.combat.attack_pressed()
+	game.combat.tick(0.2)
+	check(burst_visible() and burst.material_override.albedo_color.b > burst.material_override.albedo_color.r, "counter contact uses a cool-colored burst")
+	game.combat.interrupt()
+	check(not burst_visible(), "interrupt clears the burst")
+	game.combat.reset()
+	game.session.stamina = 100
+	victim.position = Vector3.RIGHT
+	game.combat.push()
+	check(burst_visible(), "successful push creates contact feedback")
+	game.combat.reset()
+	victim.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	var special = enemy(Vector3.RIGHT, "special")
+	game.session.stamina = 100
+	game.combat.push()
+	check(not burst_visible(), "resisted push does not show a successful contact burst")
+	game.combat.reset()
+	special.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.combat.magazine = 4
+	var wall := box(Vector3(1.5, 0.5, 0), Vector3(0.3, 1, 3))
+	await frames(2)
+	game.combat.shoot()
+	check(burst_visible() and absf(burst.global_position.x - 1.325) < 0.06, "blocked shot shows a burst at the actual wall intersection")
+	game.combat.reset()
+	wall.queue_free()
+	await frames(2)
+	var shot_target = enemy(Vector3(3, 0, 0))
+	await frames(2)
+	game.combat.shoot()
+	check(burst_visible() and shot_target.health == shot_target.max_health - 35, "confirmed shot creates a burst without changing firearm damage")
+	game.authoritative = false
+	if is_instance_valid(burst):
+		game.combat._process(0.01)
+	check(not burst_visible(), "loss of authority hides an existing burst")
+	game.combat.reset()
+	game.combat.shoot()
+	check(not burst_visible(), "replica cannot generate contact visuals")
+	game.authoritative = true
