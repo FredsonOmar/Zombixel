@@ -366,6 +366,11 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	var upper_swing := (swing*locomotion_weight if motion_initialized else swing) if alive else 0.0
 	var lift := cos(t) if moving else 0.0
 	var amplitude := 0.88 if running else 0.30 if crouched else 0.58
+	# Match the pose excursion to measured motion, not just the selected clip.
+	var stride_weight := 1.0
+	if moving and motion_initialized:
+		var reference := 5.94 if running else 1.8 if crouched else 3.6
+		stride_weight = sqrt(clampf(filtered_velocity.length()/reference,0.0,1.0))
 	var support_height := 0.0
 	# Solve pelvis height from the lowest boot after the joint interpolation.
 	body.rotation.y = lerp_angle(body.rotation.y,yaw,blend)
@@ -394,7 +399,7 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	backpack.position = Vector3(0,0.35,-0.10)+pack_offset
 	for i in range(2):
 		var side := -1.0 if i == 0 else 1.0
-		var gait := swing * side
+		var gait := swing * side * stride_weight
 		var hip := gait * amplitude - (0.85 if crouched else 0.0)
 		var knee := maxf(0.0,-gait) * (0.95 if running else 0.60) + (1.55 if crouched else 0.05)
 		# Keep the authored gait separate from the terrain solution so IK never
@@ -547,7 +552,13 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		# Release before the short stylized legs would overextend.
 		var nominal_at := at
 		if survivor_lock:
-			at = _survivor_stride_anchor(i,at,sole_forward,body_forward,support,moving)
+			var anchor_support := support
+			if phase >= 0.0 and moving:
+				# Geometric clearance alone can leave both short legs classified
+				# as grounded indefinitely. The swing phase must rearm the latch.
+				var foot_phase := fposmod(phase+(0.5 if i==0 else 0.0),1.0)
+				anchor_support *= 1.0-smoothstep(0.45,0.60,foot_phase)
+			at = _survivor_stride_anchor(i,at,sole_forward,body_forward,anchor_support,moving)
 		else:
 			at = _stride_anchor(i,at,sole_forward,body_forward,support,moving)
 		var sole_at := at + sole_forward
