@@ -80,6 +80,9 @@ const SNAPSHOT_MAX_BYPASSES := 2
 const SNAPSHOT_PRIORITY_WAIT_MS := 150
 const SNAPSHOT_PRIORITY_RTT_MS := 60
 const SNAPSHOT_PRIORITY_COST_MS := 60
+const SNAPSHOT_CRITICAL_RADIUS_SQUARED := 1225.0
+const SNAPSHOT_CRITICAL_SCAN_LIMIT := 512
+const SNAPSHOT_CRITICAL_BOOST_MS := 1000
 const SNAPSHOT_COMPARE_MAX_BYTES := 65536
 const SNAPSHOT_COMPARE_MIN_WIRE := 512
 const SNAPSHOT_COMPARE_SOFT_USEC := 1500
@@ -154,6 +157,8 @@ var _snapshot_pending: Dictionary = {}
 var _snapshot_queue_order: Dictionary = {}
 var _snapshot_queue_since: Dictionary = {}
 var _snapshot_queue_bypasses: Dictionary = {}
+var _snapshot_queue_critical: Dictionary = {}
+var _snapshot_critical_boost_at: Dictionary = {}
 var _snapshot_build_cost: Dictionary = {}
 var _snapshot_queue_serial := 0
 var _host_snapshot_frame := -1
@@ -487,6 +492,8 @@ func _disconnected(id: int) -> void:
 	_snapshot_queue_order.erase(id)
 	_snapshot_queue_since.erase(id)
 	_snapshot_queue_bypasses.erase(id)
+	_snapshot_queue_critical.erase(id)
+	_snapshot_critical_boost_at.erase(id)
 	_snapshot_build_cost.erase(id)
 	_snapshot_sent_at.erase(id)
 	_snapshot_baseline.erase(id)
@@ -612,6 +619,83 @@ func _queue_snapshot(peer_id: int, owned_state: Dictionary) -> void:
 		_snapshot_queue_since[peer_id] = Time.get_ticks_msec()
 		_snapshot_queue_bypasses[peer_id] = 0
 	_snapshot_pending[peer_id] = owned_state
+	# Compare the newest queued state with the state already sent (or
+	# acknowledged), not the obsolete state replaced in the queue.
+	var previous: Dictionary = _snapshot_sent_state.get(peer_id, _snapshot_baseline.get(peer_id, {}))
+	_snapshot_queue_critical[peer_id] = _critical_snapshot(previous, owned_state)
+
+func _critical_fields(before: Dictionary, after: Dictionary, fields: Array) -> bool:
+	for field in fields:
+		if before.has(field) and after.has(field) and before[field] != after[field]:
+			return true
+	return false
+
+func _critical_health(before: Variant, after: Variant, threshold: float) -> bool:
+	return (before is int or before is float) and (after is int or after is float) and (float(after) <= float(before) - threshold or (float(before) > 0.0 and float(after) <= 0.0))
+
+func _critical_timer(before: Dictionary, after: Dictionary, key: String) -> bool:
+	var old: Variant = before.get(key, 0.0)
+	var next: Variant = after.get(key, 0.0)
+	return (old is int or old is float) and (next is int or next is float) and (old > 0.0) != (next > 0.0)
+
+func _critical_snapshot(before: Dictionary, after: Dictionary) -> bool:
+	if before.is_empty():
+		return false
+	if _critical_fields(before, after, ["ended", "status", "sleeping", "magazine"]):
+		return true
+	var old_session: Variant = before.get("session", {})
+	var new_session: Variant = after.get("session", {})
+	if old_session is Dictionary and new_session is Dictionary:
+		var old_base: Variant = old_session.get("base", {})
+		var new_base: Variant = new_session.get("base", {})
+		if old_base is Dictionary and new_base is Dictionary:
+			var old_state: Variant = old_base.get("state", {})
+			var new_state: Variant = new_base.get("state", {})
+			if old_state is Dictionary and new_state is Dictionary:
+				if _critical_health(old_state.get("health"), new_state.get("health"), 2.0) or _critical_fields(old_state, new_state, ["inventory", "stash", "in_shelter", "resting", "handling_level"]):
+					return true
+		var old_campaign: Variant = old_session.get("campaign", {})
+		var new_campaign: Variant = new_session.get("campaign", {})
+		if old_campaign is Dictionary and new_campaign is Dictionary and _critical_fields(old_campaign, new_campaign, ["permadead", "inventory", "stash", "skills"]):
+			return true
+	var observer: Variant = after.get("position")
+	if not observer is Vector3:
+		return false
+	# Match by stable IDs. Membership changes from visibility alone are
+	# not critical; only nearby actors already present in the baseline.
+	for collection in ["survivors", "infected"]:
+		var old: Variant = before.get(collection, [])
+		var current: Variant = after.get(collection, [])
+		if not old is Array or not current is Array or old.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT or current.size() > SNAPSHOT_CRITICAL_SCAN_LIMIT:
+			continue
+		var id_field := "identity" if collection == "survivors" else "id"
+		var indexed := _entity_index(old, id_field)
+		if indexed.is_empty():
+			continue
+		for actor in current:
+			if not actor is Dictionary or not actor.get("position") is Vector3 or actor.position.distance_squared_to(observer) > SNAPSHOT_CRITICAL_RADIUS_SQUARED:
+				continue
+			var id: Variant = actor.get(id_field)
+			if not indexed.records.has(id):
+				continue
+			var previous: Dictionary = indexed.records[id]
+			if _critical_health(previous.get("health"), actor.get("health"), 1.0) or _critical_fields(previous, actor, ["active", "attack_pending"]):
+				return true
+			if collection == "survivors" and _critical_fields(previous, actor, ["status"]):
+				return true
+			if collection == "infected":
+				for key in ["knockdown_time", "stun_time", "attack_time"]:
+					if _critical_timer(previous, actor, key):
+						return true
+	return false
+
+func _snapshot_due(id: int, now: int) -> bool:
+	if now >= int(_snapshot_next_send.get(id, 0)):
+		return true
+	if not _snapshot_queue_critical.get(id, false) or now < int(_snapshot_critical_boost_at.get(id, 0)):
+		return false
+	var sent := int(_snapshot_bandwidth.get(id, {}).get("sent_at", now))
+	return now >= sent + maxi(SNAPSHOT_CAMPAIGN_MS, _snapshot_quality_interval(id))
 
 func _refresh_host_snapshot_budget() -> void:
 	var frame := Engine.get_process_frames()
@@ -633,7 +717,7 @@ func get_host_snapshot_schedule() -> Dictionary:
 	return {"frame": _host_snapshot_frame, "sent": _host_snapshot_count, "limit": _host_snapshot_limit(), "build_usec": _host_snapshot_usec, "pending": _snapshot_pending.size(), "peak_per_frame": _host_snapshot_peak}
 
 func _snapshot_eligible(id: int, now: int) -> bool:
-	return peers.has(id) and _snapshot_pending.has(id) and not _snapshot_inflight.has(id) and now >= int(_snapshot_next_send.get(id, 0))
+	return peers.has(id) and _snapshot_pending.has(id) and not _snapshot_inflight.has(id) and _snapshot_due(id, now)
 
 func _snapshot_has_eligible_pending(now: int) -> bool:
 	for id in _snapshot_pending:
@@ -1881,6 +1965,10 @@ func _choose_queued_snapshot(now: int) -> int:
 		if protected_a != protected_b:
 			return protected_a
 		if not protected_a:
+			var critical_a: bool = _snapshot_queue_critical.get(a, false)
+			var critical_b: bool = _snapshot_queue_critical.get(b, false)
+			if critical_a != critical_b:
+				return critical_a
 			var score_a := _snapshot_priority(a, now)
 			var score_b := _snapshot_priority(b, now)
 			if score_a != score_b:
@@ -1899,16 +1987,19 @@ func _record_snapshot_dispatch(id: int, now: int) -> void:
 	for other in _snapshot_pending:
 		if other != id and _snapshot_eligible(other, now):
 			_snapshot_queue_bypasses[other] = mini(SNAPSHOT_MAX_BYPASSES, int(_snapshot_queue_bypasses.get(other, 0)) + 1)
+	if _snapshot_queue_critical.get(id, false) and now < int(_snapshot_next_send.get(id, 0)):
+		_snapshot_critical_boost_at[id] = now + SNAPSHOT_CRITICAL_BOOST_MS
 	_snapshot_queue_order.erase(id)
 	_snapshot_queue_since.erase(id)
 	_snapshot_queue_bypasses.erase(id)
+	_snapshot_queue_critical.erase(id)
 	_snapshot_repairs.erase(id)
 
 func get_peer_snapshot_schedule(id: int) -> Dictionary:
 	if id == 1 or not peers.has(id):
 		return {}
 	var now := Time.get_ticks_msec()
-	return {"estimated_build_usec": float(_snapshot_build_cost.get(id, 0.0)), "pending": _snapshot_pending.has(id), "eligible": _snapshot_eligible(id, now), "wait_ms": _snapshot_wait_ms(id, now) if _snapshot_pending.has(id) else 0, "bypasses": int(_snapshot_queue_bypasses.get(id, 0))}
+	return {"estimated_build_usec": float(_snapshot_build_cost.get(id, 0.0)), "pending": _snapshot_pending.has(id), "eligible": _snapshot_eligible(id, now), "wait_ms": _snapshot_wait_ms(id, now) if _snapshot_pending.has(id) else 0, "bypasses": int(_snapshot_queue_bypasses.get(id, 0)), "critical": bool(_snapshot_queue_critical.get(id, false))}
 
 func _flush_snapshots(now: int) -> void:
 	var source := _api
@@ -2453,6 +2544,8 @@ func _teardown() -> void:
 	_snapshot_queue_order.clear()
 	_snapshot_queue_since.clear()
 	_snapshot_queue_bypasses.clear()
+	_snapshot_queue_critical.clear()
+	_snapshot_critical_boost_at.clear()
 	_snapshot_build_cost.clear()
 	_snapshot_queue_serial = 0
 	_host_snapshot_frame = -1

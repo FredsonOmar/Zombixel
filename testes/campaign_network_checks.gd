@@ -82,6 +82,8 @@ func run() -> void:
 	await adaptive_host_bandwidth_checks()
 	await weighted_bandwidth_checks()
 	await demand_bandwidth_checks()
+	await critical_snapshot_checks()
+	await critical_snapshot_live_checks()
 	await automatic_reconnect_checks()
 	await snapshot_delta_checks()
 	await entity_delta_checks()
@@ -894,6 +896,134 @@ func demand_bandwidth_checks() -> void:
 	print("DEMAND_WIRE ", JSON.stringify({"small_before": initial.shares[21], "small_after": learned.shares[21], "large_before": initial.shares[24], "large_after": learned.shares[24], "total": sum}))
 	host._teardown()
 	check(host.get_snapshot_bandwidth(21).is_empty() and host.get_host_snapshot_bandwidth().shares.is_empty(), "session cleanup clears learned demand")
+	host.queue_free()
+	await process_frame
+
+func critical_snapshot_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_critical_snapshot"):
+		check(false, "critical snapshot classification exists")
+		host.queue_free()
+		await process_frame
+		return
+	var before := {"position": Vector3.ZERO, "magazine": 4, "status": "active", "ended": false, "session": {"base": {"state": {"health": 100.0, "inventory": {"ammo": 4}, "hunger": 1.0}}, "campaign": {"permadead": false}}, "infected": [{"id": "near", "position": Vector3(5, 0, 0), "health": 10.0, "attack_pending": false, "attack_time": 1.0}, {"id": "far", "position": Vector3(80, 0, 0), "health": 10.0}], "survivors": [{"identity": "friend", "position": Vector3(3, 0, 0), "health": 100.0, "status": "active"}]}
+	var after := before.duplicate(true)
+	after.infected[0].position.x += 0.5
+	after.infected[0].attack_time = 0.9
+	after.infected[1].health = 0
+	after.session.base.state.hunger = 2.0
+	after.session.base.state.health = 99.9
+	check(not host._critical_snapshot(before, after), "movement countdown distant damage and minor survival drift remain ordinary")
+	after.infected[0].attack_pending = true
+	check(host._critical_snapshot(before, after), "nearby attack transition is critical")
+	after = before.duplicate(true)
+	after.infected[0].attack_time = 0.0
+	check(host._critical_snapshot(before, after), "combat timer edge is critical")
+	after = before.duplicate(true)
+	after.survivors[0].health = 90.0
+	check(host._critical_snapshot(before, after), "nearby survivor damage is critical")
+	after = before.duplicate(true)
+	after.session.base.state.health = 95.0
+	check(host._critical_snapshot(before, after), "recipient significant health loss is critical")
+	after = before.duplicate(true)
+	after.session.base.state.inventory.ammo = 3
+	check(host._critical_snapshot(before, after), "recipient inventory interaction is critical")
+	after = before.duplicate(true)
+	after.session.campaign.permadead = true
+	check(host._critical_snapshot(before, after), "permanent death is critical")
+	after = before.duplicate(true)
+	after.infected.reverse()
+	after.infected.append({"id": "new", "position": Vector3.ZERO, "health": 0})
+	check(not host._critical_snapshot(before, after), "reordering and visibility membership alone are not critical")
+	var now := Time.get_ticks_msec() + 2000
+	for id in [21, 22]:
+		host.peers[id] = str(id)
+		host._snapshot_baseline[id] = before
+		host._record_snapshot_bandwidth(id, 32768, now - 150)
+		host._snapshot_next_send[id] = now + 1000
+		host._queue_snapshot(id, before.duplicate(true))
+		host._snapshot_queue_since[id] = now
+	after = before.duplicate(true)
+	after.magazine = 3
+	host._queue_snapshot(22, after)
+	check(host.get_peer_snapshot_schedule(22).critical and host._snapshot_eligible(22, now) and not host._snapshot_eligible(21, now), "critical state can advance byte pacing after nominal cadence")
+	host._snapshot_inflight[22] = 1
+	check(not host._snapshot_eligible(22, now), "critical state cannot bypass outstanding ACK")
+	host._snapshot_inflight.erase(22)
+	host._snapshot_next_send[21] = now
+	host._host_wire_credit = 65536
+	host._host_wire_refill_ms = now
+	check(host._choose_queued_snapshot(now) == 22, "critical eligible snapshot outranks ordinary unprotected work")
+	host._snapshot_queue_bypasses[21] = 2
+	check(host._choose_queued_snapshot(now) == 21, "protected waiting recipient still precedes critical work")
+	host._snapshot_queue_bypasses[21] = 0
+	host._host_wire_credit = -1
+	check(host._choose_queued_snapshot(now) == 0, "critical priority cannot bypass global byte debt")
+	host._record_snapshot_dispatch(22, now)
+	host._snapshot_pending.erase(22)
+	host._queue_snapshot(22, after)
+	check(not host._snapshot_eligible(22, now + 100), "early dispatch consumes bounded one-second boost")
+	host._snapshot_sent_state[22] = after
+	host._queue_snapshot(22, after.duplicate(true))
+	check(not host.get_peer_snapshot_schedule(22).critical, "coalescing compares against in-flight state instead of repeating old critical change")
+	host._snapshot_sent_state.erase(22)
+	host._queue_snapshot(22, before.duplicate(true))
+	check(not host.get_peer_snapshot_schedule(22).critical, "superseded critical change clears priority")
+	host._queue_snapshot(22, after)
+	host._snapshot_critical_boost_at.erase(22)
+	host._record_quality(22, 350.0, 5.0, 0.0, true, 0)
+	check(not host._snapshot_due(22, now) and host._snapshot_due(22, now + 350), "critical advance preserves poor link minimum cadence")
+	host._disconnected(22)
+	check(not host._snapshot_queue_critical.has(22) and not host._snapshot_critical_boost_at.has(22), "disconnect clears critical scheduling state")
+	host._teardown()
+	check(host._snapshot_queue_critical.is_empty() and host._snapshot_critical_boost_at.is_empty(), "teardown clears critical priority")
+	host.queue_free()
+	await process_frame
+
+func critical_snapshot_live_checks() -> void:
+	var script = load("res://codigo/sistema/campaign_network.gd")
+	var host = script.new()
+	var guest = script.new()
+	root.add_child(host)
+	root.add_child(guest)
+	if not host.has_method("_critical_snapshot"):
+		host.queue_free()
+		guest.queue_free()
+		await process_frame
+		return
+	var port := 46000 + int(Time.get_ticks_msec() % 1000)
+	check(host.host(port, "critical-fixture", "127.0.0.1") == OK and guest.join("127.0.0.1", port, "critical-fixture") == OK, "critical fixture opens ENet session")
+	var deadline := Time.get_ticks_msec() + 2500
+	while (not guest.active or host.peers.size() != 2) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	check(guest.active and host.peers.size() == 2, "critical fixture authenticates")
+	if guest.active and host.peers.size() == 2:
+		var id: int = guest._enet.get_unique_id()
+		var received: Array = []
+		guest.snapshot_received.connect(func(state): received.append(state.duplicate(true)))
+		host._quality_next_sample = Time.get_ticks_msec() + 10000
+		host._quality.clear()
+		host.send_snapshot(id, {"magazine": 4, "position": Vector3.ZERO})
+		deadline = Time.get_ticks_msec() + 1500
+		while (received.is_empty() or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+			await process_frame
+		check(received.size() == 1 and host._snapshot_baseline.has(id), "critical fixture establishes acknowledged state")
+		if received.size() == 1 and host._snapshot_baseline.has(id):
+			var sent_at: int = host._snapshot_bandwidth[id].sent_at
+			var ordinary_due := Time.get_ticks_msec() + 1200
+			host._snapshot_next_send[id] = ordinary_due
+			host.send_snapshot(id, {"magazine": 4, "position": Vector3.RIGHT})
+			check(host._snapshot_pending.has(id) and not host.get_peer_snapshot_schedule(id).critical, "ordinary movement waits for configured byte cadence")
+			host.send_snapshot(id, {"magazine": 3, "position": Vector3.RIGHT})
+			deadline = ordinary_due
+			while (received.size() < 2 or host._snapshot_inflight.has(id)) and Time.get_ticks_msec() < deadline:
+				await process_frame
+			var actual_sent: int = host._snapshot_bandwidth[id].sent_at
+			check(received.size() == 2 and received.back().magazine == 3 and received.back().position == Vector3.RIGHT and host._snapshot_baseline.get(id) == received.back(), "critical coalesced state arrives exactly and is acknowledged")
+			check(actual_sent >= sent_at + 150 and actual_sent < ordinary_due and host._snapshot_critical_boost_at.has(id), "critical live delivery advances byte cadence without bypassing nominal interval")
+			print("CRITICAL_LIVE ", JSON.stringify({"ordinary_due_ms": ordinary_due - sent_at, "actual_send_ms": actual_sent - sent_at}))
+	guest.queue_free()
 	host.queue_free()
 	await process_frame
 
