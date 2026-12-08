@@ -43,7 +43,19 @@ const MAX_AUTH_BYTES := 2048
 const MAX_PCM_BYTES := 960 # 20 ms, 24 kHz mono signed PCM16 little endian.
 const AUTH_TIMEOUT := 3.0
 const CONNECT_TIMEOUT := 7.0
-const PROTOCOL := 10 # Grouped binary slot headers and flat typed values.
+const PROTOCOL := 11 # Exact specialized numeric slot values.
+# Value tags are protocol constants. Float32 is used only when lossless.
+const SLOT_FALSE := 0
+const SLOT_TRUE := 1
+const SLOT_INT32 := 2
+const SLOT_INT64 := 3
+const SLOT_FLOAT32 := 4
+const SLOT_FLOAT64 := 5
+const SLOT_VECTOR2_32 := 6
+const SLOT_VECTOR3_32 := 7
+const SLOT_VECTOR2_64 := 8
+const SLOT_VECTOR3_64 := 9
+const SLOT_NIL := 10
 const SLOT_HEADER_BYTES := 6 # uint16 baseline index + uint32 property mask.
 const SLOT_BATCH_MAX_VALUES := 8192
 # Protocol order is immutable. IDs are never included in this list.
@@ -739,7 +751,7 @@ func _delta_value_equal(before: Variant, after: Variant) -> bool:
 
 # Other fields remain top-level replacements. Only explicitly identified entity
 # collections get granular patches, preserving exact order and membership.
-func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true) -> Dictionary:
+func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true, numeric_fields: bool = true) -> Dictionary:
 	_delta_build_stats.builds += 1
 	var changes: Dictionary = {}
 	var removed: Array = []
@@ -753,7 +765,7 @@ func _build_snapshot_delta(baseline: Dictionary, state: Dictionary, property_pat
 				var encoded := _encode_delta_value(state[key])
 				if _encode_delta_value(baseline[key]) == encoded:
 					continue
-				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields, indexed_fields, binary_fields)
+				var patch := _build_entity_patch(baseline[key], state[key], ENTITY_ID_FIELDS[key], property_patches, compact_fields, indexed_fields, binary_fields, numeric_fields)
 				if not patch.is_empty():
 					_delta_build_stats.reused_sizes += 1
 					if _encode_delta_value(patch).size() < encoded.size():
@@ -856,7 +868,7 @@ func _apply_record_fields(before: Dictionary, patch: Variant, id_field: String) 
 		result[key] = patch.changes[key]
 	return result
 
-func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true) -> Dictionary:
+func _build_entity_patch(before: Variant, after: Variant, id_field: String, property_patches: bool = true, compact_fields: bool = true, indexed_fields: bool = true, binary_fields: bool = true, numeric_fields: bool = true) -> Dictionary:
 	var old := _entity_index(before, id_field)
 	var current := _entity_index(after, id_field)
 	if old.is_empty() or current.is_empty():
@@ -902,6 +914,15 @@ func _build_entity_patch(before: Variant, after: Variant, id_field: String, prop
 						var packed := indexed.duplicate()
 						packed.slots = grouped
 						var packed_size := _encode_delta_value(packed).size()
+						if numeric_fields:
+							var numeric := _pack_numeric_values(grouped[1])
+							if not numeric.is_empty():
+								var specialized := packed.duplicate()
+								specialized.slots = [grouped[0], numeric]
+								var specialized_size := _encode_delta_value(specialized).size()
+								if specialized_size < packed_size:
+									packed = specialized
+									packed_size = specialized_size
 						if packed_size < indexed_size:
 							indexed = packed
 							indexed_size = packed_size
@@ -969,11 +990,134 @@ func _mask_value_count(mask: int) -> int:
 		count += 1
 	return count
 
+# Exact binary encoding for common scalar/vector values. Unsupported values
+# retain the grouped Variant representation; there is no lossy conversion.
+func _fits_float32(value: float, scratch: PackedByteArray) -> bool:
+	scratch.encode_float(0, value)
+	return scratch.decode_float(0) == value and is_finite(scratch.decode_float(0))
+
+func _pack_numeric_values(values: Array) -> PackedByteArray:
+	if values.is_empty() or values.size() > SLOT_BATCH_MAX_VALUES:
+		return PackedByteArray()
+	var result := PackedByteArray()
+	# At most one tag and three doubles per value.
+	result.resize(values.size() * 25)
+	var scratch := PackedByteArray()
+	scratch.resize(4)
+	var cursor := 0
+	for value in values:
+		match typeof(value):
+			TYPE_NIL:
+				result[cursor] = SLOT_NIL
+				cursor += 1
+			TYPE_BOOL:
+				result[cursor] = SLOT_TRUE if value else SLOT_FALSE
+				cursor += 1
+			TYPE_INT:
+				if value >= -2147483648 and value <= 2147483647:
+					result[cursor] = SLOT_INT32
+					result.encode_s32(cursor + 1, value)
+					cursor += 5
+				else:
+					result[cursor] = SLOT_INT64
+					result.encode_s64(cursor + 1, value)
+					cursor += 9
+			TYPE_FLOAT:
+				if not is_finite(value):
+					return PackedByteArray()
+				if _fits_float32(value, scratch):
+					result[cursor] = SLOT_FLOAT32
+					result.encode_float(cursor + 1, value)
+					cursor += 5
+				else:
+					result[cursor] = SLOT_FLOAT64
+					result.encode_double(cursor + 1, value)
+					cursor += 9
+			TYPE_VECTOR2, TYPE_VECTOR3:
+				if not value.is_finite():
+					return PackedByteArray()
+				var is_three := value is Vector3
+				var narrow := _fits_float32(value.x, scratch) and _fits_float32(value.y, scratch)
+				if is_three:
+					narrow = narrow and _fits_float32(value.z, scratch)
+				result[cursor] = (SLOT_VECTOR3_32 if is_three else SLOT_VECTOR2_32) if narrow else (SLOT_VECTOR3_64 if is_three else SLOT_VECTOR2_64)
+				cursor += 1
+				for axis in range(3 if is_three else 2):
+					if narrow:
+						result.encode_float(cursor, value[axis])
+						cursor += 4
+					else:
+						result.encode_double(cursor, value[axis])
+						cursor += 8
+			_:
+				return PackedByteArray()
+	if cursor > MAX_SNAPSHOT_BYTES:
+		return PackedByteArray()
+	result.resize(cursor)
+	return result
+
+func _unpack_numeric_values(bytes: PackedByteArray, expected: int) -> Dictionary:
+	if expected <= 0 or expected > SLOT_BATCH_MAX_VALUES or bytes.size() < expected or bytes.size() > MAX_SNAPSHOT_BYTES:
+		return {}
+	var values := []
+	var cursor := 0
+	while cursor < bytes.size() and values.size() < expected:
+		var tag := bytes[cursor]
+		cursor += 1
+		var width := 0
+		match tag:
+			SLOT_FALSE, SLOT_TRUE, SLOT_NIL: width = 0
+			SLOT_INT32, SLOT_FLOAT32: width = 4
+			SLOT_INT64, SLOT_FLOAT64, SLOT_VECTOR2_32: width = 8
+			SLOT_VECTOR3_32: width = 12
+			SLOT_VECTOR2_64: width = 16
+			SLOT_VECTOR3_64: width = 24
+			_: return {}
+		if cursor + width > bytes.size():
+			return {}
+		var value: Variant
+		match tag:
+			SLOT_FALSE: value = false
+			SLOT_TRUE: value = true
+			SLOT_NIL: value = null
+			SLOT_INT32: value = bytes.decode_s32(cursor)
+			SLOT_INT64: value = bytes.decode_s64(cursor)
+			SLOT_FLOAT32: value = bytes.decode_float(cursor)
+			SLOT_FLOAT64: value = bytes.decode_double(cursor)
+			SLOT_VECTOR2_32: value = Vector2(bytes.decode_float(cursor), bytes.decode_float(cursor + 4))
+			SLOT_VECTOR3_32: value = Vector3(bytes.decode_float(cursor), bytes.decode_float(cursor + 4), bytes.decode_float(cursor + 8))
+			SLOT_VECTOR2_64: value = Vector2(bytes.decode_double(cursor), bytes.decode_double(cursor + 8))
+			SLOT_VECTOR3_64: value = Vector3(bytes.decode_double(cursor), bytes.decode_double(cursor + 8), bytes.decode_double(cursor + 16))
+		if not _valid(value):
+			return {}
+		values.append(value)
+		cursor += width
+	if cursor != bytes.size() or values.size() != expected:
+		return {}
+	return {"values": values}
+
 func _unpack_slot_batch(batch: Array, base_count: int) -> Dictionary:
-	if batch.size() != 2 or not batch[0] is PackedByteArray or not batch[1] is Array:
+	if batch.size() != 2 or not batch[0] is PackedByteArray:
 		return {}
 	var header: PackedByteArray = batch[0]
-	var values: Array = batch[1]
+	if header.is_empty() or header.size() % SLOT_HEADER_BYTES != 0 or header.size() > mini(base_count, MAX_ENTITY_PATCH_RECORDS) * SLOT_HEADER_BYTES:
+		return {}
+	var values: Array
+	if batch[1] is PackedByteArray:
+		var expected := 0
+		for offset in range(0, header.size(), SLOT_HEADER_BYTES):
+			var mask := header.decode_u32(offset + 2)
+			if mask <= 0 or mask >= (1 << MASK_FIELDS.size()):
+				return {}
+			expected += _mask_value_count(mask)
+		var decoded := _unpack_numeric_values(batch[1], expected)
+		if decoded.is_empty():
+			return {}
+		values = decoded.values
+	elif batch[1] is Array:
+		values = batch[1]
+	else:
+		return {}
 	if header.is_empty() or header.size() % SLOT_HEADER_BYTES != 0 or header.size() > mini(base_count, MAX_ENTITY_PATCH_RECORDS) * SLOT_HEADER_BYTES or values.size() > SLOT_BATCH_MAX_VALUES:
 		return {}
 	var slots := {}

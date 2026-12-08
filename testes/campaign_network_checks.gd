@@ -84,6 +84,7 @@ func run() -> void:
 	await mask_delta_checks()
 	await indexed_delta_checks()
 	await grouped_delta_checks()
+	await numeric_delta_checks()
 	await packed_snapshot_checks()
 	await presentation_priority_checks()
 	await visual_admission_checks()
@@ -684,8 +685,17 @@ func entity_delta_checks() -> void:
 	next.infected[50].health = 73
 	var delta: Dictionary = host._build_snapshot_delta(initial, next)
 	check(delta.entities.has("infected") and not delta.changes.has("infected"), "changed infected collection uses entity-aware patch")
+	var changed_fields: Dictionary = {}
 	if delta.entities.has("infected"):
-		check(delta.entities.infected.upserts.size() + delta.entities.infected.get("fields", {}).size() == 2 and not delta.entities.infected.has("order"), "only two changed infected records sent without repeating order")
+		var entity_patch: Dictionary = delta.entities.infected
+		changed_fields = entity_patch.get("fields", {})
+		if entity_patch.has("slots"):
+			var slots: Variant = entity_patch.slots
+			if slots is Array:
+				slots = host._unpack_slot_batch(slots, initial.infected.size())
+			for slot in slots:
+				changed_fields[initial.infected[slot].id] = slots[slot]
+		check(entity_patch.upserts.size() + changed_fields.size() == 2 and not entity_patch.has("order"), "only two changed infected records sent without repeating order")
 		var restored: Dictionary = host._apply_entity_patch(initial.infected, delta.entities.infected, "id")
 		check(restored.get("value") == next.infected, "entity patch restores exact complete infected array")
 	var reordered: Array = next.infected.duplicate(true)
@@ -749,9 +759,9 @@ func entity_delta_checks() -> void:
 		print("ENTITY_TRAFFIC ", JSON.stringify({"incremental_bytes": incremental_bytes, "full_bytes": full_bytes, "v7_bytes": legacy_bytes, "entities": infected.size(), "changed": 2}))
 		check(states.size() == 2 and states.back() == next, "live ENet delivers exact entity delta state")
 		if host.has_method("_build_record_fields"):
-			check(delta.entities.infected.get("fields", {}).size() == 2 and var_to_bytes(client._snapshot_received_state) == var_to_bytes(next), "live property delta reconstructs exact private baseline")
+			check(changed_fields.size() == 2 and var_to_bytes(client._snapshot_received_state) == var_to_bytes(next), "live property delta reconstructs exact private baseline")
 			if host.has_method("_pack_record_fields"):
-				check(delta.entities.infected.fields[next.infected[11].id] is Array and delta.entities.infected.fields[next.infected[50].id] is Array, "live ENet update uses numeric masks for both changed entities")
+				check(changed_fields.get(next.infected[11].id) is Array and changed_fields.get(next.infected[50].id) is Array, "live ENet update uses numeric masks for both changed entities")
 		check(incremental_bytes > 0 and incremental_bytes < legacy_bytes * 0.1 and full_bytes > incremental_bytes, "two changed infected use less than ten percent of V7 update bytes")
 		next.revision = 3
 		next.infected = reordered
@@ -1088,7 +1098,7 @@ func grouped_delta_checks() -> void:
 		record.position.x += 0.15
 		record.frame = 1
 	var previous: Dictionary = host._build_snapshot_delta(before, after, true, true, true, false)
-	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	var delta: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, false) if host.has_method("_pack_numeric_values") else host._build_snapshot_delta(before, after)
 	var patch: Dictionary = delta.entities.infected
 	check(patch.slots is Array and patch.slots[0].size() == 180 * 6 and patch.slots[1].size() == 360, "grouped headers and typed values encode 180 records")
 	check(host._unpack_slot_batch(patch.slots, 180) == previous.entities.infected.slots, "grouped decoder reconstructs original slot map")
@@ -1123,6 +1133,57 @@ func grouped_delta_checks() -> void:
 	var exact_slots := {0: [3, [Vector3(-0.0, 1.25, -4.5), 2147483648]], 1: [2, [1.0]]}
 	var exact_batch: Array = host._pack_slot_batch(exact_slots)
 	check(var_to_bytes(host._unpack_slot_batch(exact_batch, 2)) == var_to_bytes(exact_slots), "grouped values preserve signed zero vector and numeric types")
+	host.queue_free()
+	await process_frame
+
+func numeric_delta_checks() -> void:
+	var host = load("res://codigo/sistema/campaign_network.gd").new()
+	root.add_child(host)
+	if not host.has_method("_pack_numeric_values"):
+		check(false, "specialized numeric codec exists")
+		host.queue_free()
+		await process_frame
+		return
+	var values := [null, false, true, -2147483648, 2147483647, 2147483648, -2147483649, -9223372036854775807 - 1, 9223372036854775807, -0.0, 0.0, 1.0, 0.1, 1.0e200, 1.0e-200, Vector2(-0.0, 2.25), Vector3(0.15, -0.0, 123.5)]
+	var encoded: PackedByteArray = host._pack_numeric_values(values)
+	var decoded: Dictionary = host._unpack_numeric_values(encoded, values.size())
+	check(var_to_bytes(decoded.get("values")) == var_to_bytes(values), "numeric codec preserves exact scalar and vector bytes including signed zero")
+	check(host._pack_numeric_values([0.1])[0] == host.SLOT_FLOAT64 and host._pack_numeric_values([0.5])[0] == host.SLOT_FLOAT32, "float width chosen without precision loss")
+	check(host._pack_numeric_values(["unsupported"]).is_empty() and host._pack_numeric_values([INF]).is_empty() and host._pack_numeric_values([Vector3(NAN, 0, 0)]).is_empty(), "unsupported or nonfinite values reject numeric encoding")
+	check(host._unpack_numeric_values(encoded.slice(0, encoded.size() - 1), values.size()).is_empty(), "truncated numeric payload rejected")
+	check(host._unpack_numeric_values(encoded, values.size() - 1).is_empty() and host._unpack_numeric_values(encoded, values.size() + 1).is_empty(), "numeric decoder rejects incorrect counts and trailing bytes")
+	check(host._unpack_numeric_values(PackedByteArray([255]), 1).is_empty(), "unknown numeric tag rejected")
+	var nonfinite := PackedByteArray()
+	nonfinite.resize(9)
+	nonfinite[0] = host.SLOT_FLOAT64
+	nonfinite.encode_double(1, INF)
+	check(host._unpack_numeric_values(nonfinite, 1).is_empty(), "numeric decoder rejects infinity")
+	var before := {"infected": [], "revision": 1}
+	for i in range(180):
+		before.infected.append(_pose_fixture("persistent_infected_%032x" % i, float(i), true))
+	var after := before.duplicate(true)
+	after.revision = 2
+	for record in after.infected:
+		record.position.x += 0.15
+		record.frame = 1
+	var previous: Dictionary = host._build_snapshot_delta(before, after, true, true, true, true, false)
+	var delta: Dictionary = host._build_snapshot_delta(before, after)
+	var patch: Dictionary = delta.entities.infected
+	check(patch.slots is Array and patch.slots[1] is PackedByteArray, "numeric specialization selected for dense movement")
+	check(var_to_bytes(host._apply_entity_patch(before.infected, patch, "id").get("value")) == var_to_bytes(after.infected), "numeric entity patch reconstructs exact records")
+	var old_raw := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": previous.changes, "removed": previous.removed, "entities": previous.entities})
+	var new_raw := var_to_bytes({"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": delta.changes, "removed": delta.removed, "entities": delta.entities})
+	var old_wire: PackedByteArray = host._pack_snapshot_bytes(old_raw)
+	var new_wire: PackedByteArray = host._pack_snapshot_bytes(new_raw)
+	check(new_raw.size() < old_raw.size(), "specialized numeric values reduce serialized bytes")
+	print("NUMERIC_DELTA_BYTES ", JSON.stringify({"entities": 180, "v26_raw": old_raw.size(), "v27_raw": new_raw.size(), "v26_wire": old_wire.size(), "v27_wire": new_wire.size()}))
+	var mixed := after.duplicate(true)
+	mixed.infected[0].status = "changed"
+	var generic: Dictionary = host._build_snapshot_delta(before, mixed)
+	check(generic.entities.infected.slots[1] is Array and var_to_bytes(host._apply_entity_patch(before.infected, generic.entities.infected, "id").get("value")) == var_to_bytes(mixed.infected), "string values retain exact grouped Variant encoding")
+	var corrupt := patch.duplicate(true)
+	corrupt.slots[1][0] = 255
+	check(host._apply_entity_patch(before.infected, corrupt, "id").is_empty(), "invalid numeric stream rejected without changing base")
 	host.queue_free()
 	await process_frame
 
@@ -1183,6 +1244,7 @@ func packed_snapshot_checks() -> void:
 			await process_frame
 		check(states.size() == 1 and states.back() == state and host.get_snapshot_traffic(id).get("compressed") == 1, "packed full snapshot travels over ENet and is acknowledged")
 		var first: Dictionary = host.get_snapshot_traffic(id)
+		var prior_state := state.duplicate(true)
 		state.revision = 2
 		for enemy in state.infected:
 			enemy.position += Vector3(0.125, 0, -0.25)
@@ -1194,9 +1256,16 @@ func packed_snapshot_checks() -> void:
 		var second: Dictionary = host.get_snapshot_traffic(id)
 		var wire: int = second.get("bytes", 0) - first.get("bytes", 0)
 		var selected: int = second.get("raw_selected_bytes", 0) - first.get("raw_selected_bytes", 0)
-		print("PACKED_TRAFFIC ", JSON.stringify({"wire_bytes": wire, "v8_bytes": selected, "entities": infected.size(), "changed": infected.size()}))
+		# Compare against actual V8 encoding, not the increasingly compact
+		# raw payload selected by later protocols.
+		var legacy: Dictionary = host._build_snapshot_delta(prior_state, state, false)
+		var legacy_packet := {"type": "snapshot_delta", "sequence": 2, "base": 1, "changes": legacy.changes, "removed": legacy.removed}
+		if not legacy.entities.is_empty():
+			legacy_packet["entities"] = legacy.entities
+		var legacy_bytes := var_to_bytes(legacy_packet).size()
+		print("PACKED_TRAFFIC ", JSON.stringify({"wire_bytes": wire, "v8_bytes": legacy_bytes, "selected_raw_bytes": selected, "entities": infected.size(), "changed": infected.size()}))
 		check(states.size() == 2 and states.back() == state and second.get("compressed") == 2, "all moving entities reconstruct exactly over real compressed transport")
-		check(wire > 0 and wire < selected * 0.3, "moving horde update saves over seventy percent compared to uncompressed V8")
+		check(wire > 0 and wire < legacy_bytes * 0.3 and wire < selected, "moving horde update saves over seventy percent compared to uncompressed V8")
 		check(second.get("delta") == 1, "compressed update retains acknowledged delta semantics")
 		state.revision = 3
 		for enemy in state.infected:
