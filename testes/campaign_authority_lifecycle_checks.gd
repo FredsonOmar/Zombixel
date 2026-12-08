@@ -108,8 +108,18 @@ func _startup_resume_lifecycle() -> void:
 	reopened.set_physics_process(false)
 	check(not reopened.is_developer_mode() and reopened._startup_choice_pending and reopened.simulation_paused(), "normal startup offers explicit resume before simulation advances")
 	check(reopened.local_identity != identity and reopened.save_campaign(path) == ERR_UNAUTHORIZED and FileAccess.get_file_as_string(path) == original, "pending choice cannot overwrite existing campaign or silently load it")
-	reopened.resume_dialog.hide()
-	reopened._resume_startup_campaign()
+	reopened._open_checkpoint_browser(true)
+	check(reopened._checkpoint_browser_open and reopened.simulation_paused() and reopened.checkpoint_list.item_count == 3, "startup catalog lists principal mirror and history while world stays frozen")
+	check(reopened.checkpoint_details.text.contains("Equipe:") and not reopened.checkpoint_details.text.contains(identity), "catalog shows progression summary without raw identity")
+	reopened._close_checkpoint_browser()
+	check(not reopened._checkpoint_browser_open and reopened._startup_choice_pending, "canceling catalog preserves startup choice")
+	await process_frame
+	reopened._open_checkpoint_browser(true)
+	reopened._load_from_checkpoint_browser(other)
+	check(reopened._checkpoint_browser_open and reopened._startup_choice_pending and reopened.local_identity != identity, "invalid catalog load leaves startup world and identity untouched")
+	reopened.checkpoint_list.select(0)
+	reopened._confirm_checkpoint_browser()
+	check(not reopened._checkpoint_browser_open, "successful catalog selection dismisses modal")
 	check(not reopened._startup_choice_pending and reopened.local_identity == identity and reopened.session.inventory.ammo == 3 and reopened.checkpoint_path == path, "confirming continue restores saved identity inventory and primary path")
 	check(FileAccess.get_file_as_string(path) == original, "resume itself does not rewrite the checkpoint")
 	reopened.automatic_persistence = false
@@ -159,6 +169,7 @@ func _startup_resume_lifecycle() -> void:
 	recovering.free()
 	DirAccess.remove_absolute(path)
 	check(game._latest_campaign_path(directory) == path and game._startup_checkpoint_candidates(path)[0] == path + game.CHECKPOINT_BACKUP_SUFFIX, "startup still discovers an orphan mirror when the primary is missing")
+	check(game._checkpoint_catalog(directory).has(path + game.CHECKPOINT_BACKUP_SUFFIX) and not game._checkpoint_catalog(directory).has(path + game.CHECKPOINT_PENDING_SUFFIX), "catalog retains orphan mirror but excludes journal")
 	for archive: String in game._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
 	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX, path + game.CHECKPOINT_PENDING_SUFFIX, other]:
 		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)

@@ -62,6 +62,12 @@ var credentials_path: String = "user://private/campaign_client_credentials_v1.js
 var remote_panels: Dictionary = {}
 var taken_weapons: Dictionary = {}
 var load_dialog: FileDialog
+var checkpoint_browser: ConfirmationDialog
+var checkpoint_list: ItemList
+var checkpoint_details: Label
+var _checkpoint_browser_open: bool = false
+var _checkpoint_browser_from_startup: bool = false
+var _checkpoint_browser_paths: Array[String] = []
 var resume_dialog: ConfirmationDialog
 var resume_directory: String = "user://"
 var _startup_resume_path: String = ""
@@ -143,7 +149,8 @@ func _ready() -> void:
 	load_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	load_dialog.filters = PackedStringArray(["*_v3.json, *.backup.json, *.history-*.json ; Campanhas e recuperação", "*.json ; Outros checkpoints compatíveis"])
 	load_dialog.title = "Carregar campanha — saves anteriores são preservados"
-	load_dialog.file_selected.connect(_load_selected)
+	load_dialog.file_selected.connect(_checkpoint_file_selected)
+	load_dialog.canceled.connect(_checkpoint_file_canceled)
 	hud.add_child(load_dialog)
 	var effects := CanvasLayer.new()
 	effects.layer = 1
@@ -176,7 +183,7 @@ func is_developer_mode() -> bool:
 
 ## A detached sandbox: test unlocks never mutate or save the normal campaign.
 func set_developer_mode(enabled: bool) -> bool:
-	if _startup_choice_pending: return false
+	if _startup_choice_pending or _checkpoint_browser_open: return false
 	if enabled == _developer_mode: return true
 	if not authoritative or network.active:
 		_show_notice("DEV disponível apenas em solo; encerre a conexão primeiro.")
@@ -373,7 +380,7 @@ func _spawn_survivors() -> void:
 
 func simulation_paused() -> bool:
 	# Skill consultation is a host-owned pause. Inventory/map never stop the world.
-	if _startup_choice_pending or paused or skills_open or remote_panels.values().has("skills") or not authoritative: return true
+	if _startup_choice_pending or _checkpoint_browser_open or paused or skills_open or remote_panels.values().has("skills") or not authoritative: return true
 	# Initial offline solo is connected too; only an explicitly vacated campaign
 	# sleeps. Actor contexts consult this same gate before physics/combat/AI.
 	for record: Dictionary in campaign.players.values():
@@ -500,7 +507,7 @@ func sync_actor(identity: String) -> void:
 		actor.sprite.rotation.z = PI / 2
 
 func _unhandled_input(event: InputEvent) -> void:
-	if campaign == null or _startup_choice_pending:
+	if campaign == null or _startup_choice_pending or _checkpoint_browser_open:
 		return
 	if event is InputEventMouseMotion:
 		var ray_from: Vector3 = camera.project_ray_origin(event.position)
@@ -561,7 +568,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				var error: Error = save_campaign(checkpoint_path)
 				_show_notice(_checkpoint_success_notice("Campanha salva.") if error == OK else "Não foi possível salvar: " + error_string(error))
 			KEY_F9:
-				if authoritative and not network.active: load_dialog.popup_centered(Vector2i(600, 320))
+				_open_checkpoint_browser()
 			KEY_N:
 				if campaign.ended and not network.active:
 					if pending_checkpoint == "new":
@@ -576,7 +583,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						_show_notice("[N] de novo inicia OUTRA campanha; esta permanece no checkpoint.")
 
 func command(payload: Dictionary) -> void:
-	if _startup_choice_pending: return
+	if _startup_choice_pending or _checkpoint_browser_open: return
 	if authoritative:
 		_apply_command(local_identity, payload)
 	elif network.active:
@@ -1416,7 +1423,7 @@ func _show_notice(text: String) -> void:
 		hud._show_notice(text)
 
 func host_private(port: int, code: String) -> void:
-	if _startup_choice_pending: return
+	if _startup_choice_pending or _checkpoint_browser_open: return
 	if _developer_mode:
 		_show_notice("Volte ao modo normal com F2 antes de hospedar.")
 		return
@@ -1426,7 +1433,7 @@ func host_private(port: int, code: String) -> void:
 	_show_notice("Sessão privada aberta; copie o convite. Máximo 8 no total." if error == OK else "Erro ao hospedar: " + error_string(error))
 
 func join_private(address: String, port: int, code: String) -> void:
-	if _startup_choice_pending: return
+	if _startup_choice_pending or _checkpoint_browser_open: return
 	if _developer_mode:
 		_show_notice("Volte ao modo normal com F2 antes de entrar na rede.")
 		return
@@ -1683,6 +1690,161 @@ func _latest_campaign_path(directory_path: String) -> String:
 			newest = modified
 	return latest
 
+## Group versions by logical campaign, newest activity first. Metadata is read
+## only for the selected entry, not every save in the directory.
+func _checkpoint_catalog(directory_path: String) -> Array[String]:
+	var directory := DirAccess.open(directory_path)
+	var primaries: Dictionary = {}
+	var result: Array[String] = []
+	if directory == null: return result
+	for name_: String in directory.get_files():
+		var primary: String = _checkpoint_primary_name(name_)
+		if not primary.begins_with("campaign_") or not primary.ends_with("_v3.json"): continue
+		var modified: int = FileAccess.get_modified_time(directory_path.path_join(name_))
+		primaries[primary] = maxi(int(primaries.get(primary, -1)), modified)
+	var names: Array = primaries.keys()
+	names.sort_custom(func(a, b): return primaries[a] > primaries[b] if primaries[a] != primaries[b] else a > b)
+	for name_: String in names:
+		result.append_array(_startup_checkpoint_candidates(directory_path.path_join(name_)))
+	return result
+
+func _checkpoint_version_label(path: String) -> String:
+	if _is_checkpoint_backup(path): return "Backup"
+	if _is_checkpoint_history(path): return "Histórico"
+	return "Principal"
+
+func _checkpoint_display_name(path: String) -> String:
+	var primary: String = _checkpoint_primary_name(path.get_file())
+	var stamp: String = primary.substr(9, 19)
+	if stamp.length() == 19:
+		return stamp.substr(0, 10) + " " + stamp.substr(11).replace("-", ":")
+	return primary.trim_suffix("_v3.json")
+
+func _checkpoint_preview(path: String) -> String:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null: return "Arquivo indisponível."
+	if file.get_length() > CHECKPOINT_MAX_BYTES:
+		file.close()
+		return "Arquivo excede o limite de tamanho."
+	var parser := JSON.new()
+	var error: Error = parser.parse(file.get_as_text())
+	file.close()
+	if error != OK or not parser.data is Dictionary: return "Arquivo ilegível ou corrompido."
+	var data: Dictionary = parser.data
+	var model = data.get("campaign") if data.get("model") == "campaign_checkpoint" else data
+	if not model is Dictionary or model.get("model") != "campaign_state": return "Formato não reconhecido."
+	var players = model.get("players")
+	var elapsed = model.get("elapsed_minutes")
+	var shelter = model.get("shelter")
+	var ended = model.get("ended")
+	if not players is Dictionary or players.size() < 1 or players.size() > 8 or not (elapsed is float or elapsed is int) or not is_finite(float(elapsed)) or elapsed < 0 or not shelter is Dictionary or not ended is bool:
+		return "Resumo inválido; a carga será recusada se o estado não for válido."
+	var active: int = 0
+	for record in players.values():
+		if record is Dictionary and record.get("status") == "active": active += 1
+	var hours: float = float(elapsed) / 60.0
+	var modified: String = Time.get_datetime_string_from_unix_time(FileAccess.get_modified_time(path)).replace("T", " ")
+	return "%s • %s\nEquipe: %d/%d ativos • %.1f h no jogo\n%s • %s\nAlterado: %s UTC\nResumo informativo; validação completa ao carregar." % [_checkpoint_version_label(path), _checkpoint_display_name(path), active, players.size(), hours, "Abrigo ativo" if not shelter.is_empty() else "Sem abrigo", "Encerrada" if ended else "Em andamento", modified]
+
+func _open_checkpoint_browser(from_startup: bool = false) -> void:
+	if _checkpoint_browser_open or not authoritative or network.active or _developer_mode: return
+	if campaign.ended or session.permadead:
+		_show_notice("Campanha encerrada. Inicie outra com N antes de carregar.")
+		return
+	if _startup_choice_pending and not from_startup: return
+	if from_startup and not _startup_choice_pending: return
+	_checkpoint_browser_from_startup = from_startup
+	_checkpoint_browser_open = true
+	if from_startup: resume_dialog.hide()
+	if checkpoint_browser == null:
+		checkpoint_browser = ConfirmationDialog.new()
+		checkpoint_browser.title = "Campanhas salvas"
+		checkpoint_browser.ok_button_text = "Carregar selecionado"
+		checkpoint_browser.cancel_button_text = "Voltar"
+		checkpoint_browser.dialog_hide_on_ok = false
+		checkpoint_browser.add_button("Arquivos JSON…", true, "files")
+		checkpoint_browser.custom_action.connect(_checkpoint_browser_action)
+		checkpoint_browser.confirmed.connect(_confirm_checkpoint_browser)
+		checkpoint_browser.canceled.connect(_close_checkpoint_browser)
+		var content := VBoxContainer.new()
+		content.custom_minimum_size = Vector2(540, 245)
+		checkpoint_browser.add_child(content)
+		var intro := Label.new()
+		intro.text = "Selecione uma campanha ou versão. Carregar substitui o estado em memória."
+		intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		content.add_child(intro)
+		checkpoint_list = ItemList.new()
+		checkpoint_list.custom_minimum_size = Vector2(530, 115)
+		checkpoint_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		checkpoint_list.item_selected.connect(_checkpoint_browser_selected)
+		content.add_child(checkpoint_list)
+		checkpoint_details = Label.new()
+		checkpoint_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		checkpoint_details.custom_minimum_size = Vector2(530, 90)
+		content.add_child(checkpoint_details)
+		hud.add_child(checkpoint_browser)
+	_checkpoint_browser_paths = _checkpoint_catalog(resume_directory)
+	checkpoint_list.clear()
+	for path: String in _checkpoint_browser_paths:
+		var version: String = _checkpoint_version_label(path)
+		if _is_checkpoint_history(path):
+			var token: String = path.get_file().substr(path.get_file().rfind(CHECKPOINT_HISTORY_MARKER) + CHECKPOINT_HISTORY_MARKER.length())
+			version += " " + Time.get_datetime_string_from_unix_time(int(token.left(20)) / 1000).substr(11, 8)
+		checkpoint_list.add_item("%s  |  %s  |  %s" % [_checkpoint_display_name(path), version, _checkpoint_primary_name(path.get_file()).substr(29, 8)])
+	checkpoint_browser.get_ok_button().disabled = _checkpoint_browser_paths.is_empty()
+	checkpoint_details.text = "Nenhuma campanha encontrada. Use Arquivos JSON para localizar outro checkpoint."
+	if not _checkpoint_browser_paths.is_empty():
+		checkpoint_list.select(0)
+		_checkpoint_browser_selected(0)
+	checkpoint_browser.popup_centered(Vector2i(590, 320))
+
+func _checkpoint_browser_selected(index: int) -> void:
+	if index < 0 or index >= _checkpoint_browser_paths.size(): return
+	checkpoint_details.text = _checkpoint_preview(_checkpoint_browser_paths[index])
+
+func _close_checkpoint_browser() -> void:
+	_checkpoint_browser_open = false
+	checkpoint_browser.hide()
+	if _checkpoint_browser_from_startup and _startup_choice_pending:
+		resume_dialog.popup_centered.call_deferred(Vector2i(465, 180))
+	_checkpoint_browser_from_startup = false
+
+func _checkpoint_browser_action(action: StringName) -> void:
+	if action != "files": return
+	if not _checkpoint_browser_open: return
+	checkpoint_browser.hide()
+	load_dialog.popup_centered.call_deferred(Vector2i(600, 320))
+
+func _checkpoint_file_canceled() -> void:
+	if _checkpoint_browser_open:
+		checkpoint_browser.popup_centered.call_deferred(Vector2i(590, 320))
+
+func _checkpoint_file_selected(path: String) -> void:
+	if not _checkpoint_browser_open: return
+	_load_from_checkpoint_browser(path)
+	if _checkpoint_browser_open:
+		checkpoint_browser.popup_centered.call_deferred(Vector2i(590, 320))
+
+func _confirm_checkpoint_browser() -> void:
+	if not _checkpoint_browser_open: return
+	var selected: PackedInt32Array = checkpoint_list.get_selected_items()
+	if selected.is_empty(): return
+	var index: int = selected[0]
+	if index < 0 or index >= _checkpoint_browser_paths.size(): return
+	_load_from_checkpoint_browser(_checkpoint_browser_paths[index])
+
+func _load_from_checkpoint_browser(path: String) -> void:
+	var was_pending: bool = _startup_choice_pending
+	_startup_choice_pending = false
+	var error: Error = _load_selected(path)
+	if error == OK:
+		_startup_resume_path = ""
+		_startup_recovery_queue.clear()
+		_close_checkpoint_browser()
+	else:
+		_startup_choice_pending = was_pending
+		checkpoint_details.text = "Não foi possível carregar: " + error_string(error) + ". Selecione outra versão ou volte."
+
 func _checkpoint_primary_name(name_: String) -> String:
 	if _is_checkpoint_backup(name_): return name_.trim_suffix(CHECKPOINT_BACKUP_SUFFIX)
 	if _is_checkpoint_history(name_): return name_.left(name_.rfind(CHECKPOINT_HISTORY_MARKER))
@@ -1747,10 +1909,15 @@ func _offer_startup_resume() -> void:
 		resume_dialog.dialog_text = "O checkpoint principal está ausente ou uma gravação pode ter sido interrompida.\nDeseja recuperar uma cópia disponível? Os arquivos originais serão preservados."
 		resume_dialog.ok_button_text = "Recuperar"
 	resume_dialog.cancel_button_text = "Nova campanha"
+	resume_dialog.add_button("Escolher campanha", true, "catalog")
+	resume_dialog.custom_action.connect(_startup_dialog_action)
 	resume_dialog.confirmed.connect(_resume_startup_campaign)
 	resume_dialog.canceled.connect(_decline_startup_resume)
 	hud.add_child(resume_dialog)
 	resume_dialog.popup_centered(Vector2i(465, 180))
+
+func _startup_dialog_action(action: StringName) -> void:
+	if action == "catalog": _open_checkpoint_browser(true)
 
 func _resume_startup_campaign() -> void:
 	if not _startup_choice_pending: return
@@ -1831,7 +1998,7 @@ func _priority_checkpoint_label() -> String:
 
 func _tick_coop_checkpoint(delta: float) -> void:
 	if _coop_checkpoint_remaining < 0.0: return
-	if not authoritative or not automatic_persistence or _developer_mode or _startup_choice_pending: return
+	if not authoritative or not automatic_persistence or _developer_mode or _startup_choice_pending or _checkpoint_browser_open: return
 	if not is_finite(delta) or delta <= 0.0: return
 	_coop_checkpoint_remaining = maxf(0.0, _coop_checkpoint_remaining - delta)
 	if _coop_checkpoint_remaining > 0.0: return
