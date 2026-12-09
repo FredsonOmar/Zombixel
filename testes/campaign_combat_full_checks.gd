@@ -338,6 +338,7 @@ func _run() -> void:
 	await melee_contact_balance_checks()
 	await firearm_contact_balance_checks()
 	await overlapping_control_recovery_checks()
+	await unavailable_execution_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -2003,6 +2004,8 @@ func integration_guard_checks() -> void:
 	game.combat.tick(1.1)
 	second.combat.tick(1.1)
 	check(not victim.active and game.session.weapon_durability("melee") == 92.0 and second.session.weapon_durability("melee") == 100.0 and second.combat.mode == "idle", "shared target death cancels second execution without duplicate wear")
+	check(game.last_noise_radius == 1.8 and second.last_noise_radius == 0.0, "only the completing survivor emits execution noise on shared victim")
+	check(second.combat.feedback_text.contains("alvo indisponível") and second.player.attack_time == 0.0 and second.combat.effort_remaining >= 0.6, "second survivor reports unavailable victim and retains committed effort recovery")
 	second.combat.magazine = 0
 	second.combat.reload()
 	second.combat.tick(3.0)
@@ -3985,6 +3988,52 @@ func overlapping_control_recovery_checks() -> void:
 	game.enemies.erase(special)
 	special.queue_free()
 	await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func unavailable_execution_checks() -> void:
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.controlled_locally = false
+	game.player.network_input = {"crouch": true}
+	for scenario: String in ["killed", "removed", "queued", "escaped"]:
+		combat.reset()
+		game.session.stamina = 100.0
+		var victim = enemy(Vector3.RIGHT)
+		victim.aim_direction = Vector3.RIGHT
+		await frames(2)
+		combat.contextual()
+		check(combat.mode == "stealth", "stealth commits before external target change: " + scenario)
+		combat.tick(0.2)
+		game.last_noise_radius = 2.0
+		match scenario:
+			"killed": game.damage_enemy(victim, victim.health)
+			"removed": game.enemies.erase(victim)
+			"queued": victim.queue_free()
+			"escaped": victim.position = Vector3(4, 0, 0)
+		if scenario == "removed":
+			combat.interrupt()
+		else:
+			combat.tick(1.0)
+		check(combat.mode == "idle" and combat.action_target == null and game.player.attack_time == 0.0, "external target change clears execution pose: " + scenario)
+		check(game.session.weapon_durability("melee") == 100.0 and game.session.stamina == 90.0 and not sound_is("execution_finish") and not burst_visible(), "external target change keeps cost but no wear or false kill cue: " + scenario)
+		if scenario == "escaped":
+			check(game.last_noise_radius == 12.0 and not combat.feedback_text.contains("alvo indisponível"), "living escaped victim retains noisy interruption")
+		else:
+			check(game.last_noise_radius == 2.0 and combat.feedback_text.contains("alvo indisponível"), "unavailable victim creates no phantom interruption noise: " + scenario)
+		var previous_noise: float = game.last_noise_radius
+		combat.interrupt()
+		check(game.last_noise_radius == previous_noise, "duplicate interruption cannot emit extra noise: " + scenario)
+		game.enemies.erase(victim)
+		if not victim.is_queued_for_deletion():
+			victim.queue_free()
+		await frames(2)
+	game.player.network_input = {}
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4

@@ -917,8 +917,11 @@ func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	target.attack_time = 0.0
 	target.stun_time = maxf(target.stun_time, action_remaining)
 
+func _execution_target_present() -> bool:
+	return _live_target(action_target) and action_target in world.enemies
+
 func _execution_target_valid() -> bool:
-	return _live_target(action_target) and action_target.infected_type != "special" and action_target in world.enemies and _can_target(action_target, 1.7, false)
+	return _execution_target_present() and action_target.infected_type != "special" and _can_target(action_target, 1.7, false)
 
 func _end_execution() -> void:
 	if mode in ["finish", "stealth", "struggle"]:
@@ -1190,12 +1193,15 @@ func interrupt() -> void:
 		world._show_notice("Disputa • pressione [E] repetidamente para escapar")
 	elif mode != "struggle":
 		var interrupted_execution: bool = mode in ["finish", "stealth"]
-		if interrupted_execution:
+		var target_unavailable: bool = interrupted_execution and not _execution_target_present()
+		# Another survivor may have already killed the victim, or its scene
+		# may have retired. Do not invent a noisy struggle with an absent enemy.
+		if interrupted_execution and not target_unavailable:
 			world.emit_noise(world.player.global_position, 12.0)
 		_end_execution()
 		charge_elapsed = 0.0
 		if interrupted_execution:
-			_feedback("Execução interrompida")
+			_feedback("Execução interrompida • alvo indisponível" if target_unavailable else "Execução interrompida")
 	swing_target = null
 	counter_remaining = 0.0
 	counter_target = null
