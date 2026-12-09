@@ -1874,6 +1874,15 @@ func shelter_contingency_redistribution_status(identities: Array, building_id: S
 	for who: String in ids:
 		var session = players[who].session
 		result.members[who] = {"food": int(session.inventory.food), "water": int(session.inventory.water), "free": maxi(0, session.capacity - session.bag_count()), "ready": _actor_ready(who), "shortfall": {}, "return_shortfall": {}, "max_stay_minutes": 0.0}
+	return _plan_provision_transfers(result)
+
+## Shared redistribution arithmetic for real bags and projected post-loot
+## bags. For local collection plans, additionally require a clear direct
+## interaction between occupants of the chosen refuge.
+func _plan_provision_transfers(result: Dictionary, building: Dictionary = {}) -> Dictionary:
+	var baseline: Dictionary = result.baseline
+	var ids: Array = result.members.keys()
+	ids.sort()
 	for requirement: String in ["travel_and_buffer_required", "required"]:
 		for receiver: String in ids:
 			var target: Dictionary = result.members[receiver]
@@ -1884,6 +1893,11 @@ func shelter_contingency_redistribution_status(identities: Array, building_id: S
 				for sender: String in ids:
 					if sender == receiver or not result.members[sender].ready or not _near(players[sender].position, players[receiver].position):
 						continue
+					if not building.is_empty():
+						var from: Vector3 = players[sender].position - building.position
+						var to: Vector3 = players[receiver].position - building.position
+						if absf(from.y - to.y) > 0.25 or not _egress_segment_clear(building, roundi(from.y / 3.2), Vector2(from.x, from.z), Vector2(to.x, to.z)):
+							continue
 					var source: Dictionary = result.members[sender]
 					var spare: int = maxi(0, int(source[kind]) - int(baseline.members[sender][kind].required))
 					var amount: int = mini(spare, mini(int(target.free), maxi(0, wanted - int(target[kind]))))
@@ -3007,6 +3021,65 @@ func shelter_contingency_collection_optimization(identities: Array, building_id:
 	result.covered = collection.covered
 	result.can_collect_now = true
 	result.reason = "ready" if result.covered else "supplies_required"
+	return result
+
+## Explicit collection sequence followed by conservative local transfers.
+## A collector may gather for others even when personally covered. Preview
+## all loot first, then share only excess over the donor's full requirement.
+## Empty steps mean redistribution of current carried stock only.
+func shelter_contingency_collection_redistribution_status(identities: Array, building_id: String, steps: Array, horizon_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_refuge", "id": building_id, "baseline": {}, "collection": {}, "redistribution": {}, "blocked_members": {}, "projected_shortfall": {}, "projected_margin_minutes": 0.0, "covered": false, "can_plan": false}
+	var building: Dictionary = _contingency_emergency_building(building_id)
+	if building.is_empty():
+		return result
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, horizon_minutes, 0.0, buffer_minutes)
+	result.baseline = baseline
+	if not baseline.valid:
+		result.reason = baseline.reason
+		return result
+	result.projected_shortfall = baseline.shortfall.duplicate()
+	result.projected_margin_minutes = maxf(0.0, baseline.max_stay_minutes - horizon_minutes)
+	if not steps.is_empty():
+		var collection: Dictionary = shelter_contingency_collection_status(identities, building_id, steps, horizon_minutes, buffer_minutes)
+		result.collection = collection
+		if not collection.valid or not collection.all_steps_ready:
+			result.valid = collection.valid
+			result.reason = collection.reason
+			return result
+	result.valid = true
+	var sharing := {"valid": true, "reason": "unavailable", "baseline": baseline, "steps": [], "members": {}, "shortfall": {"food": 0, "water": 0}, "return_shortfall": {"food": 0, "water": 0}, "covered": false, "return_covered": false, "max_stay_minutes": 0.0, "moved": {"food": 0, "water": 0}}
+	for who: String in baseline.members:
+		var session = players[who].session
+		var point: Vector3 = players[who].position
+		var reason: String = "ready"
+		if not _actor_ready(who):
+			reason = "member_unavailable"
+		elif not _building_contains(building, point) or not _floor_free(point):
+			reason = "outside_refuge"
+		elif baseline.security.alert != "clear":
+			reason = "security_" + str(baseline.security.alert)
+		else:
+			var observed: Variant = threat_at.call(point) if threat_at.is_valid() else null
+			reason = "threat_unknown" if not observed is bool else "local_threat" if observed else "ready"
+		if reason != "ready":
+			result.blocked_members[who] = reason
+		var counts: Dictionary = {"food": int(session.inventory.food), "water": int(session.inventory.water)}
+		var free: int = maxi(0, session.capacity - session.bag_count())
+		if not steps.is_empty():
+			var projected: Dictionary = result.collection.members[who]
+			counts = projected.carried
+			free = projected.free
+		sharing.members[who] = {"food": counts.food, "water": counts.water, "free": free, "ready": reason == "ready", "shortfall": {}, "return_shortfall": {}, "max_stay_minutes": 0.0}
+	result.redistribution = _plan_provision_transfers(sharing, building)
+	result.projected_shortfall = sharing.shortfall
+	result.projected_margin_minutes = maxf(0.0, sharing.max_stay_minutes - horizon_minutes)
+	result.covered = sharing.covered
+	result.can_plan = not sharing.steps.is_empty()
+	for step: Dictionary in result.collection.get("steps", []):
+		if not step.taken.is_empty():
+			result.can_plan = true
+			break
+	result.reason = "ready" if result.covered else "supplies_required" if result.can_plan else "no_local_improvement"
 	return result
 
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.

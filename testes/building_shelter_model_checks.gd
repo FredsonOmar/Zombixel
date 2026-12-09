@@ -107,6 +107,7 @@ func _run_travel_checks(c) -> void:
 	_test_contingency_resupply(c)
 	_test_contingency_collection(c)
 	_test_contingency_collection_optimization(c)
+	_test_contingency_collection_redistribution(c)
 
 func _run_persistence_checks(c) -> void:
 	if c.to_dict().version != 6:
@@ -3222,6 +3223,91 @@ func _test_contingency_collection_optimization(c) -> void:
 	restored.threat_at = func(_pos: Vector3) -> bool: return false
 	restored.building_threat = func(_id: String) -> bool: return false
 	check(restored.shelter_contingency_collection_optimization(["a"], aid, boxes, 120, 30) == c.shelter_contingency_collection_optimization(["a"], aid, boxes, 120, 30), "collection optimizer reconstructs without new persistent state")
+
+func _test_contingency_collection_redistribution(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var pid: String = primary.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var box_id := ""
+	for id: String in c.layout.containers:
+		var box: Dictionary = c.layout.containers[id]
+		if box.building != pid and not str(box.building).is_empty() and box.kind == "pantry" and int(box.contents.get("food", 0)) > 0 and int(box.contents.get("water", 0)) > 0:
+			box_id = id
+			break
+	check(not box_id.is_empty(), "collection redistribution fixture finds pantry")
+	if box_id.is_empty():
+		return
+	var aid: String = c.layout.containers[box_id].building
+	var point: Vector3 = c.layout.containers[box_id].position
+	var threats := {"inside": false, "local": false}
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_pos: Vector3) -> bool: return threats.local
+	var steps: Array = [{"identity": "a", "container_id": box_id}]
+	check(not c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, steps, 120, 30).valid, "collection redistribution requires primary context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", pid)
+	for who: String in ["a", "b"]:
+		c.set_position(who, point)
+		c.players[who].session.hunger = 20.0
+		c.players[who].session.thirst = 20.0
+	a.session.inventory.food = 1
+	a.session.inventory.water = 1
+	c.shelter.stash.food = 10
+	c.shelter.stash.water = 10
+	var baseline: Dictionary = c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, [], 120, 30)
+	check(baseline.valid and not baseline.can_plan and not baseline.covered and baseline.projected_shortfall == {"food": 1, "water": 1}, "collection redistribution preserves donor reserve before collection")
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_collection_redistribution_status(["b", "a"], aid, steps, 120, 30)
+	check(plan.valid and plan.can_plan and plan.covered and not plan.collection.covered, "collection redistribution covers team only after sharing collected surplus")
+	check(plan.redistribution.steps == [{"sender": "a", "receiver": "b", "kind": "food", "count": 1}, {"sender": "a", "receiver": "b", "kind": "water", "count": 1}], "collection redistribution plans exact donor receiver and amounts")
+	check(plan.redistribution.members.a.food >= 1 and plan.redistribution.members.a.water >= 1 and plan.projected_shortfall == {"food": 0, "water": 0}, "collection redistribution retains full donor requirement")
+	check(c.to_dict() == before and c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, steps, 120, 30) == plan, "collection redistribution deterministic and read-only")
+	check(not c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, [steps[0], steps[0]], 120, 30).valid and not c.shelter_contingency_collection_redistribution_status(["a"], aid, [null], 120, 30).valid and not c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, steps, NAN, 30).valid, "collection redistribution rejects malformed sequences and horizons")
+	b.session.inventory.scrap = b.session.capacity - 1
+	var tight: Dictionary = c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, steps, 120, 30)
+	check(tight.can_plan and not tight.covered and tight.redistribution.members.b.free == 0 and tight.projected_shortfall.food + tight.projected_shortfall.water == 1 and tight.redistribution.steps.size() == 1, "collection redistribution respects receiver remaining capacity")
+	_empty(b.session)
+	c.set_position("b", p)
+	var remote: Dictionary = c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, steps, 120, 30)
+	check(remote.can_plan and not remote.covered and remote.blocked_members.b == "outside_refuge" and remote.redistribution.steps.is_empty(), "collection redistribution refuses remote transfers")
+	c.set_position("b", point)
+	threats.inside = true
+	var infected: Dictionary = c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, steps, 120, 30)
+	check(infected.valid and not infected.can_plan and infected.reason == "step_blocked" and infected.redistribution.is_empty(), "collection redistribution stops when collection loses security")
+	threats.inside = false
+	threats.local = true
+	check(not c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, steps, 120, 30).can_plan, "collection redistribution refuses threatened collection")
+	threats.local = false
+	c.set_connected("b", false)
+	check(not c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, steps, 120, 30).valid, "collection redistribution rejects disconnected member")
+	c.set_connected("b", true)
+	check(c.loot("a", box_id).taken == plan.collection.steps[0].taken, "collection redistribution matches actual collection")
+	var sharing: Dictionary = c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, [], 120, 30)
+	check(sharing.redistribution.steps == plan.redistribution.steps and sharing.covered, "collection redistribution matches fresh transfer-only forecast after loot")
+	c.threat_at = Callable()
+	var unknown: Dictionary = c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, [], 120, 30)
+	check(not unknown.can_plan and not unknown.covered and unknown.blocked_members == {"a": "threat_unknown", "b": "threat_unknown"}, "collection redistribution requires fresh transfer observations")
+	c.threat_at = func(_pos: Vector3) -> bool: return false
+	for step: Dictionary in sharing.redistribution.steps:
+		check(c.transfer(step.sender, step.receiver, step.kind, step.count) == step.count, "collection redistribution matches executed transfer " + step.kind)
+	var actual: Dictionary = c.shelter_contingency_provision_status(["a", "b"], aid, 0, 120, 0, 30)
+	check(actual.covered and actual.shortfall == plan.projected_shortfall and is_equal_approx(actual.max_stay_minutes - 120.0, plan.projected_margin_minutes), "collection redistribution matches actual team autonomy")
+	check(c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, steps, 120, 30).covered and not c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, steps, 120, 30).can_plan, "collection redistribution avoids duplicate actions on depleted stock")
+	check(c.shelter.stash.food == 10 and c.shelter.stash.water == 10 and c.shelter.position == p, "collection redistribution preserves primary base and depot")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.shelter_contingency_collection_redistribution_status(["a", "b"], aid, [], 120, 30).can_plan, "collection redistribution checkpoint preserves actual inventory")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.shelter_contingency_collection_redistribution_status(["a", "b"], aid, [], 120, 30) == c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, [], 120, 30), "collection redistribution reconstructs without persistent plans")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
