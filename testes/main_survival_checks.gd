@@ -50,6 +50,7 @@ func _run() -> void:
 	await _check_compact_2d_horde_queue(passed, failed)
 	await _check_compact_2d_open_hordes(passed, failed)
 	await _check_compact_2d_horde_transitions(passed, failed)
+	await _check_compact_2d_distance_tiers(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -593,6 +594,64 @@ func _check_compact_2d_horde_transitions(passed: Array[String], failed: Array[St
 		await physics_frame
 	result = world._open_horde_goal(probe, world.player.position)
 	_check(result == null and world.horde_slots.is_empty(), "compact 2D membership rescan clears out-of-range slots", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_distance_tiers(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	world.player.position = Vector2.ZERO
+	for i in range(60):
+		world._add_enemy(Vector2(700 + (i % 10) * 36, -300 + (i / 10) * 36))
+		var enemy = world.enemies.back()
+		enemy.attack_timer = 1.0
+	await physics_frame
+	var last: Array[float] = []
+	for enemy in world.enemies:
+		last.append(enemy.wobble)
+	var visual_updates := 0
+	var peak := 0
+	var stayed_still := true
+	for frame in range(60):
+		await physics_frame
+		var updates := 0
+		for i in range(60):
+			var enemy = world.enemies[i]
+			if not is_equal_approx(last[i], enemy.wobble):
+				updates += 1
+				last[i] = enemy.wobble
+			stayed_still = stayed_still and enemy.velocity == Vector2.ZERO
+		visual_updates += updates
+		peak = maxi(peak, updates)
+	print("DISTANCE_TIER_METRICS actors=60 frames=60 visual_updates=", visual_updates, " peak=", peak)
+	_check(visual_updates <= 660 and visual_updates >= 540, "compact 2D distant actors reduce idle visual updates", passed, failed)
+	_check(peak <= 12, "compact 2D distant idle updates are staggered across physics frames", passed, failed)
+	_check(stayed_still and world.route_queries == 0 and world.clearance_queries == 0, "compact 2D dormant actors do not move or query navigation", passed, failed)
+	var cooldowns_expired := true
+	for enemy in world.enemies:
+		cooldowns_expired = cooldowns_expired and enemy.attack_timer <= 0.001
+	_check(cooldowns_expired, "compact 2D distant actors preserve real-time cooldown expiry", passed, failed)
+	var waking = world.enemies[0]
+	waking.position = Vector2(-309, 0)
+	await physics_frame
+	await physics_frame
+	_check(waking.velocity.x > 0.0 and waking.position.x > -309.0, "compact 2D actor wakes within one physics step of perception entry", passed, failed)
+	waking.position = Vector2(-27, 0)
+	await physics_frame
+	await physics_frame
+	_check(world.player.health == 91, "compact 2D woken actor attacks with expired cooldown", passed, failed)
+	var other = world.enemies[1]
+	other.position = Vector2(309, 0)
+	other.attack_timer = 0.7
+	await physics_frame
+	await physics_frame
+	_check(other.velocity.x < 0.0 and other.attack_timer > 0.6 and other.attack_timer < 0.7, "compact 2D nearby actors retain per-step movement and cooldown", passed, failed)
+	other.position = Vector2(311, 0)
+	await physics_frame
+	await physics_frame
+	_check(other.velocity == Vector2.ZERO and not other.has_waypoint, "compact 2D perception exit clears active motion immediately", passed, failed)
 	world.queue_free()
 	await process_frame
 

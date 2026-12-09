@@ -30,6 +30,10 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 	var crowd_wait_direction := Vector2.ZERO
 	var crowd_wait_revision := -1
 	var pursuit_collision := KinematicCollision2D.new()
+	const IDLE_VISUAL_INTERVAL := 6
+	var idle_phase := 0
+	var idle_elapsed := 0.0
+	var distant_idle := false
 
 	func _ready() -> void:
 		super._ready()
@@ -97,15 +101,42 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 		velocity = direction * speed
 		move_and_slide()
 
+	func _update_distant_idle(delta: float) -> void:
+		# Perception and cooldown remain exact each physics step. Only the
+		# cosmetic update is batched; no pursuit/formation work is performed.
+		if not distant_idle:
+			distant_idle = true
+			has_waypoint = false
+			planned_revision = -1
+			replan_time = 0.0
+			passing_blocker = null
+			crowd_wait_time = 0.0
+			crowd_blocker = null
+		velocity = Vector2.ZERO
+		attack_timer = maxf(0.0, attack_timer - delta)
+		idle_elapsed += delta
+		if Engine.get_physics_frames() % IDLE_VISUAL_INTERVAL == idle_phase:
+			wobble += idle_elapsed * 4.0
+			idle_elapsed = 0.0
+			queue_redraw()
+
 	func _physics_process(delta: float) -> void:
 		if is_dead or not is_instance_valid(target):
 			velocity = Vector2.ZERO
 			return
+		var goal := target.global_position
+		var distance_squared := global_position.distance_squared_to(goal)
+		if distance_squared > NOTICE_RANGE * NOTICE_RANGE:
+			_update_distant_idle(delta)
+			return
+		if distant_idle:
+			distant_idle = false
+			wobble += idle_elapsed * 4.0
+			idle_elapsed = 0.0
 		crowd_wait_time = maxf(0.0, crowd_wait_time - delta)
 		var world = get_parent()
-		var goal := target.global_position
-		var distance := global_position.distance_to(goal)
-		if distance > NOTICE_RANGE or (distance <= STRIKE_RANGE and world._clear_scenery_path(global_position, goal)):
+		var distance := sqrt(distance_squared)
+		if distance <= STRIKE_RANGE and world._clear_scenery_path(global_position, goal):
 			has_waypoint = false
 			planned_revision = -1
 			replan_time = 0.0
@@ -301,6 +332,7 @@ func _add_enemy(at: Vector2) -> void:
 	# Alternate the preferred passing side so followers don't all crowd
 	# the same flank. The collision probes can still choose the other side.
 	enemy.passing_side = 1.0 if enemies.size() % 2 == 0 else -1.0
+	enemy.idle_phase = enemies.size() % CompactEnemy.IDLE_VISUAL_INTERVAL
 	enemy.position = at
 	enemy.target = player
 	enemy.attacked_player.connect(_on_enemy_attack)
