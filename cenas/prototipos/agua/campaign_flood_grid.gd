@@ -92,6 +92,8 @@ var fast_rain_scan:=false
 var fast_quiescent_window:=true
 var fast_dry_faces:=true
 var fast_dry_cells:=true
+var fast_wetness_only:=true
+var wetness_only_steps:=0
 var dry_cell_steps:=0
 var dry_face_steps:=0
 var quiescent_steps:=0
@@ -650,6 +652,18 @@ func _step(sub: float, weather: bool) -> void:
 		_refresh_foam_shelter()
 		exposed_decay=exp(-sub/4.0)
 	var dry_cell_path:=fast_dry_cells and dry_faces and fast_cell_updates and fast_wet_updates and (not soil_active or local_soil)
+	# Once every active reservoir and mobile tracer is zero, only wetness
+	# evolves. Keep V142 and the existing fast-cell guard as prerequisites.
+	if fast_wetness_only and dry_cell_path:
+		var n:=water.size()
+		if (not soil_active or soil_water.count(0.0)==n) and (not sediment_enabled or (suspended.count(0.0)==n and foam_mass.count(0.0)==n)):
+			wetness_only_steps+=1
+			for i in n:
+				if wetness[i]!=0.0:
+					wetness[i]=maxf(wetness[i]*wet_decay,0.0)
+					if local_soil: wetness[i]=maxf(wetness[i],0.0)
+			if profile_step_phases: phase_cells_us=Time.get_ticks_usec()-phase_start
+			return
 	if dry_cell_path: dry_cell_steps+=1
 	for i in range(water.size()):
 		# Quiescent cells cannot infiltrate, drain, or exchange tracers this substep.
