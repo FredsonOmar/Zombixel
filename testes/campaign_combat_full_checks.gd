@@ -357,6 +357,7 @@ func _run() -> void:
 	await reload_audio_transition_checks()
 	await resisted_push_audio_checks()
 	await spatial_audio_checks()
+	await resolved_session_presentation_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -5155,6 +5156,59 @@ func reload_audio_transition_checks() -> void:
 				game.paused = false
 		combat.reset()
 		check(handling.stream == null and primary.stream == null and contact.stream == null, "reset clears all independent voices: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func resolved_session_presentation_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["paused", "running", "new_reload", "new_shot", "new_melee"]:
+		var original = SessionFixture.new()
+		game.session = original
+		combat.reset()
+		combat.magazine = 2
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		combat.shoot()
+		combat.reload()
+		combat.tick(combat.reload_remaining)
+		var primary = combat.combat_audio
+		var contact = combat.contact_audio
+		var handling = combat.handling_audio
+		var burst = combat.impact_fx
+		var trail = combat.shot_trail
+		check(not combat._has_pending_action() and burst.visible and trail.visible and sound_is("reload_click", "ReloadHandlingAudio") and sound_is("firearm_shot"), "resolved session fixture retains cosmetics: " + scenario)
+		var replacement = SessionFixture.new()
+		game.session = replacement
+		var health: int = victim.health
+		match scenario:
+			"paused", "running":
+				game.paused = scenario == "paused"
+				combat._process(0.01)
+				check(primary.stream == null and contact.stream == null and handling.stream == null and not burst.visible and not trail.visible and not combat.is_processing(), "resolved session handoff clears old cosmetics: " + scenario)
+				game.paused = false
+			"new_reload":
+				combat.magazine = 2
+				combat.reload()
+				check(primary.stream == null and contact.stream == null and not burst.visible and not trail.visible and combat.handling_audio == handling and sound_is("reload_open", "ReloadHandlingAudio") and combat.reload_remaining > 0.0, "fresh reload retires old session cues without cancelling new pose")
+				check(is_instance_valid(combat.firearm_pose_sprite), "fresh reload keeps presentation pose")
+			"new_shot":
+				combat.shoot()
+				check(handling.stream == null and combat.combat_audio == primary and sound_is("firearm_shot") and burst.visible and trail.visible and combat.magazine == 3, "fresh shot retires old reload cue and reuses meshes")
+				check(victim.health == health - 35 and is_instance_valid(combat.firearm_pose_sprite), "fresh shot keeps damage and recoil")
+			"new_melee":
+				combat.attack_pressed()
+				combat._process(0.01)
+				check(primary.stream == null and contact.stream == null and handling.stream == null and not burst.visible and not trail.visible and combat.swing_pending, "fresh melee anticipation retires old session cosmetics")
+				combat.tick(0.18)
+				check(sound_is("melee_light") and burst.visible and victim.health == health - 25, "fresh melee still resolves normally")
+		check(original.inventory.ammo == 9 and replacement.inventory.ammo == 12, "session cosmetics never transfer reserve ammo: " + scenario)
+		combat.reset()
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)

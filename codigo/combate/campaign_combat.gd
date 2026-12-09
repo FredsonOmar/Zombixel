@@ -4,6 +4,7 @@ var world: Node3D
 var observed_owner: CharacterBody3D
 var authority_action_invalidated: bool = false
 var action_session_id: int = 0
+var effect_session_id: int = 0
 var magazine: int = 4
 var reload_remaining: float = 0.0
 var shot_cooldown: float = 0.0
@@ -73,11 +74,23 @@ var combat_audio: AudioStreamPlayer3D
 var contact_audio: AudioStreamPlayer3D
 var handling_audio: AudioStreamPlayer3D
 
+# Resolved effects can outlive their action, but not their owning session.
+func _effect_session_changed() -> bool:
+	return effect_session_id != 0 and (not is_instance_valid(world.session) or world.session.get_instance_id() != effect_session_id)
+
+func _sync_effect_session() -> void:
+	if _effect_session_changed():
+		_hide_impact()
+		_hide_shot_trail()
+		_stop_sound()
+	effect_session_id = world.session.get_instance_id() if is_instance_valid(world.session) else 0
+
 ## Separate reusable voices keep the shot, contact and reload handling from cutting each other off.
 ## Cosmetic sound is independent of the AI's authoritative noise radius.
 func _play_cue(voice: AudioStreamPlayer3D, node_name: String, stream: AudioStream, point: Vector3, volume: float) -> AudioStreamPlayer3D:
 	if not _owner_present() or not world.authoritative or not world.player.active:
 		return voice
+	_sync_effect_session()
 	if not is_instance_valid(voice):
 		voice = AudioStreamPlayer3D.new()
 		voice.name = node_name
@@ -211,6 +224,7 @@ func _cancel_retired_actions() -> void:
 func _show_impact(point: Vector3, color: Color, size_value: float, duration: float, follows_owner: bool = false) -> void:
 	if not _owner_present() or not world.authoritative or not world.player.active:
 		return
+	_sync_effect_session()
 	if not is_instance_valid(impact_fx):
 		impact_fx = MeshInstance3D.new()
 		impact_fx.name = "ContactBurst"
@@ -259,6 +273,7 @@ func _hide_impact() -> void:
 func _show_shot_trail(origin: Vector3, endpoint: Vector3) -> void:
 	if not _owner_present() or not world.authoritative or not world.player.active:
 		return
+	_sync_effect_session()
 	var length_value: float = origin.distance_to(endpoint)
 	if length_value <= 0.001:
 		_hide_shot_trail()
@@ -338,11 +353,13 @@ func _sync_firearm_pose() -> void:
 # A new resolved non-firearm action supersedes the previous contact.
 # Do not clear it on rejected input or merely during anticipation.
 func _replace_contact_presentation() -> void:
+	_sync_effect_session()
 	_hide_impact()
 	_hide_shot_trail()
 	_clear_voice(contact_audio)
 
 func _clear_presentation() -> void:
+	effect_session_id = 0
 	_release_melee_pose()
 	_release_firearm_pose()
 	_hide_impact()
@@ -353,6 +370,12 @@ func _process(delta: float) -> void:
 	if _observe_replica() or authority_action_invalidated or not _owner_present() or _pending_session_changed():
 		_clear_presentation()
 		return
+	if _effect_session_changed():
+		# An idle recoil belongs to the retired session; do not release a
+		# new pending action's pose when clearing only its predecessor's cues.
+		if not _has_pending_action():
+			_release_firearm_pose()
+		_sync_effect_session()
 	if not is_instance_valid(world.player) or not world.player.active:
 		_release_melee_pose()
 		_release_firearm_pose()
@@ -455,6 +478,7 @@ func _sync_swing_pose() -> void:
 func reset(clear_actor: bool = true) -> void:
 	authority_action_invalidated = false
 	action_session_id = 0
+	effect_session_id = 0
 	_release_firearm_pose()
 	_release_melee_pose()
 	mode = "idle"
