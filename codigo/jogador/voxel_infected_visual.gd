@@ -2224,8 +2224,12 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var crawl_gain := gait_gain if crawler and moving and not downed and collapse_progress<=0.0 and clock>=0.0 else 0.0
 	var crawl_target := (smoothstep(-0.35,0.35,cos(t))-smoothstep(-0.35,0.35,-cos(t)))*crawl_gain
 	var settle_secondary := state=="idle" and not downed and collapse_progress<=0.0 and not pivot_active and clock>=0.0
-	crawl_load = lerpf(crawl_load,crawl_target,blend) if crawl_gain>0.0 or settle_secondary else 0.0
-	crawl_twist = lerpf(crawl_twist,-crawl_load*0.055,blend) if crawl_gain>0.0 else (lerpf(crawl_twist,0.0,blend) if settle_secondary else 0.0)
+	# Release locomotion cues during anticipation, never past the strike.
+	var attack_settle := attacking and phase<0.22 and collapse_progress<=0.0 and not pivot_active and clock>=0.0
+	var secondary_blend := maxf(blend,smoothstep(0.06,0.22,phase)) if attack_settle else blend
+	settle_secondary = settle_secondary or attack_settle
+	crawl_load = lerpf(crawl_load,crawl_target,secondary_blend) if crawl_gain>0.0 or settle_secondary else 0.0
+	crawl_twist = lerpf(crawl_twist,-crawl_load*0.055,blend) if crawl_gain>0.0 else (lerpf(crawl_twist,0.0,secondary_blend) if settle_secondary else 0.0)
 	if directional:
 		var fall_axis := Vector3(fall_direction.z,0,-fall_direction.x).normalized()
 		pelvis.basis = Basis(fall_axis,PI*0.5*collapse)*Basis(Vector3.RIGHT,base_pitch)
@@ -2277,9 +2281,9 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	var spine_gain := gait_gain*(1.0-collapse) if weight_enabled else 0.0
 	var axial := sin(t)*(0.072 if runner else 0.045 if special else 0.060)*spine_gain
 	var waist_target := Vector3(0.015*cos(t*2.0)*spine_gain,axial,load_balance*0.025*spine_gain)
-	waist_motion = waist_motion.lerp(waist_target,blend) if spine_gain>0.0 or settle_secondary else Vector3.ZERO
+	waist_motion = waist_motion.lerp(waist_target,secondary_blend) if spine_gain>0.0 or settle_secondary else Vector3.ZERO
 	waist.rotation = waist_motion
-	shoulder_motion = lerpf(shoulder_motion,-sin(t)*spine_gain,blend) if spine_gain>0.0 or settle_secondary else 0.0
+	shoulder_motion = lerpf(shoulder_motion,-sin(t)*spine_gain,secondary_blend) if spine_gain>0.0 or settle_secondary else 0.0
 	var chest_counter := Vector3(-waist_motion.x*0.6,-waist_motion.y*1.65-crawl_twist*0.55,-waist_motion.z*0.6)
 	var ambient_torso := Vector3(ambient.x*0.012,ambient.y*0.025,ambient.y*0.018)
 	var clearance_torso := Vector3.ZERO
