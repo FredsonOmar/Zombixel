@@ -357,6 +357,7 @@ func _run() -> void:
 	await reload_audio_transition_checks()
 	await resisted_push_audio_checks()
 	await spatial_audio_checks()
+	await inactive_presentation_checks()
 	await resolved_session_presentation_checks()
 	await session_tick_effect_checks()
 	await session_feedback_checks()
@@ -5445,6 +5446,69 @@ func resolved_session_presentation_checks() -> void:
 				combat.tick(0.18)
 				check(sound_is("melee_light") and burst.visible and victim.health == health - 25, "fresh melee still resolves normally")
 		check(original.inventory.ammo == 9 and replacement.inventory.ammo == 12, "session cosmetics never transfer reserve ammo: " + scenario)
+		combat.reset()
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func inactive_presentation_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["dodge_render", "perfect_render", "dodge_paused_tick", "shot_render", "shot_paused_tick", "reload_paused_tick"]:
+		game.session = SessionFixture.new()
+		game.player.active = true
+		game.player.stun_time = 0.0
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		combat.reset()
+		combat.magazine = 2
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		var dodging: bool = scenario.contains("dodge") or scenario.contains("perfect")
+		var reloading: bool = scenario == "reload_paused_tick"
+		var rendering: bool = scenario.ends_with("render")
+		if dodging:
+			game.session.skills.combat_counter = scenario == "perfect_render"
+			combat.dodge()
+			combat.receive_attack(victim, 12)
+		elif reloading:
+			combat.reload()
+			combat.tick(combat.reload_remaining)
+		else:
+			combat.shoot()
+		var burst = combat.impact_fx
+		var trail = combat.shot_trail
+		var position_before: Vector3 = burst.global_position if is_instance_valid(burst) else Vector3.ZERO
+		var ammo: int = combat.magazine
+		var reserve: int = game.session.inventory.ammo
+		var stamina: float = game.session.stamina
+		var health: int = victim.health
+		var recovery: float = combat.shot_cooldown
+		var dodge_time: float = combat.dodge_remaining
+		check(sound_is("reload_click", "ReloadHandlingAudio") if reloading else burst_visible(), "inactive presentation fixture confirms event: " + scenario)
+		game.player.active = false
+		game.paused = true
+		if rendering:
+			combat._process(0.01)
+		else:
+			combat.tick(0.0)
+		check(not combat._voice_has_stream(combat.combat_audio) and not combat._voice_has_stream(combat.contact_audio) and not combat._voice_has_stream(combat.handling_audio) and not is_instance_valid(combat.firearm_pose_sprite), "inactive presentation retires audio and recoil before pause gate: " + scenario)
+		check(combat.feedback_text.is_empty() and combat.feedback_remaining == 0.0, "inactive presentation retires old HUD confirmation: " + scenario)
+		if dodging:
+			check(not burst.visible and not combat.impact_fx_follows_owner, "inactive owner loses survivor-bound dodge burst: " + scenario)
+			if rendering:
+				check(combat.dodge_remaining == dodge_time, "inactive render never advances dodge gameplay")
+				combat.tick(0.0)
+			check(not combat._has_pending_action() and combat.counter_target == null, "inactive tick retires dodge even while paused: " + scenario)
+		elif not reloading:
+			check(burst.visible and trail.visible and burst.global_position.is_equal_approx(position_before), "resolved world impact retains independent lifetime: " + scenario)
+		check(combat.magazine == ammo and game.session.inventory.ammo == reserve and game.session.stamina == stamina and victim.health == health and combat.shot_cooldown == recovery, "inactive cleanup preserves committed resources and damage: " + scenario)
+		game.player.active = true
+		game.paused = false
+		combat._process(0.5)
+		check(not burst_visible() and not combat.is_processing() and combat.feedback_text.is_empty(), "revived owner cannot resurrect retired presentation: " + scenario)
 		combat.reset()
 		game.enemies.erase(victim)
 		victim.queue_free()

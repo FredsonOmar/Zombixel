@@ -386,6 +386,16 @@ func _clear_presentation() -> void:
 	_hide_shot_trail()
 	_stop_sound()
 
+# An inactive survivor owns no live pose, movement cue or HUD outcome.
+# Resolved world-space impacts keep their independent visual lifetime.
+func _clear_inactive_owner_presentation() -> void:
+	_clear_feedback()
+	_release_melee_pose()
+	_release_firearm_pose()
+	_stop_sound()
+	if impact_fx_follows_owner:
+		_hide_impact()
+
 func _process(delta: float) -> void:
 	if _observe_replica() or authority_action_invalidated or not _owner_present() or _pending_session_changed():
 		_clear_presentation()
@@ -394,9 +404,7 @@ func _process(delta: float) -> void:
 		_clear_feedback()
 	_reconcile_effect_context()
 	if not is_instance_valid(world.player) or not world.player.active:
-		_release_melee_pose()
-		_release_firearm_pose()
-		_stop_sound()
+		_clear_inactive_owner_presentation()
 	else:
 		_prune_finished_audio()
 		_sync_audio_positions()
@@ -894,6 +902,13 @@ func tick(delta: float) -> void:
 	if feedback_authority_invalidated or _feedback_session_changed():
 		_clear_feedback()
 	_reconcile_effect_context()
+	# Retirement is not ordinary simulation advancement: reconcile even
+	# during pause, preserving committed resource and recovery state.
+	if not world.player.active:
+		if _has_pending_action():
+			_cancel_retired_actions()
+			return
+		_clear_inactive_owner_presentation()
 	if world.simulation_paused():
 		return
 	feedback_remaining = _timer_after(feedback_remaining, delta)
@@ -901,9 +916,6 @@ func tick(delta: float) -> void:
 		_clear_feedback()
 	# A remote panel, stun or inactive owner can invalidate an action between inputs.
 	# A live struggle still runs under panels; opening a menu is not an escape.
-	if not world.player.active and _has_pending_action():
-		_cancel_retired_actions()
-		return
 	if mode != "struggle" and not _available() and _has_pending_action():
 		interrupt()
 		return
