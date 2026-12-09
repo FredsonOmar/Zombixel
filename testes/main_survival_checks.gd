@@ -35,6 +35,7 @@ func _run() -> void:
 	await _check_compact_2d_pursuit(passed, failed)
 	await _check_compact_2d_route_stability(passed, failed)
 	await _check_compact_2d_corner_clearance(passed, failed)
+	await _check_compact_2d_group_pursuit(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -354,6 +355,61 @@ func _check_compact_2d_corner_clearance(passed: Array[String], failed: Array[Str
 			break
 	_check(not collided, "compact 2D overlapping obstacles preserve physical clearance", passed, failed)
 	_check(world.player.health == 91, "compact 2D overlapping obstacle chain can be traversed within ten seconds", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_group_pursuit(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactRouteProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	world.player.position = Vector2(55, 100)
+	world.enemies[0].position = Vector2(-55, 100)
+	world.enemies[1].position = Vector2(-95, 100)
+	world._add_enemy(Vector2(-135, 100))
+	var attackers: Dictionary = {}
+	for enemy in world.enemies:
+		enemy.attacked_player.connect(func(_amount: int, _at: Vector2): attackers[enemy.get_instance_id()] = true)
+	var closest := INF
+	await physics_frame
+	for i in range(260):
+		await physics_frame
+		for a in range(world.enemies.size()):
+			for b in range(a + 1, world.enemies.size()):
+				closest = minf(closest, world.enemies[a].position.distance_to(world.enemies[b].position))
+		if attackers.size() == 3 or world.finished:
+			break
+	_check(closest >= 25.5, "compact 2D group pursuit preserves separation between three infected", passed, failed)
+	_check(attackers.size() == 3, "compact 2D followers flank stationary leader and all reach attack range", passed, failed)
+	world.queue_free()
+	await process_frame
+	world = CompactRouteProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	world._add_obstacle(Vector2(-50, -300), Vector2(100, 40), Color.WHITE)
+	world._add_obstacle(Vector2(-50, -232), Vector2(100, 40), Color.WHITE)
+	world.player.position = Vector2(-5, -266)
+	var leader = world.enemies[0]
+	var follower = world.enemies[1]
+	leader.position = Vector2(-85, -266)
+	follower.position = Vector2(-120, -266)
+	var hits := {"leader": 0, "follower": 0}
+	leader.attacked_player.connect(func(_amount: int, _at: Vector2): hits.leader += 1)
+	follower.attacked_player.connect(func(_amount: int, _at: Vector2): hits.follower += 1)
+	closest = INF
+	await physics_frame
+	for i in range(130):
+		await physics_frame
+		closest = minf(closest, leader.position.distance_to(follower.position))
+	_check(hits.leader > 0 and hits.follower == 0 and closest >= 25.5, "compact 2D narrow corridor queues followers without overlap", passed, failed)
+	_check(absf(follower.position.y + 266.0) < 1.5 and follower.position.x > -100.0, "compact 2D queued follower remains aligned inside corridor", passed, failed)
+	leader.take_damage(100)
+	for i in range(120):
+		await physics_frame
+		if hits.follower > 0:
+			break
+	_check(hits.follower > 0 and world.enemies.size() == 1, "compact 2D follower resumes pursuit after leader removal", passed, failed)
 	world.queue_free()
 	await process_frame
 

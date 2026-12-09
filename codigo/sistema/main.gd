@@ -20,6 +20,60 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 	var planned_origin := Vector2.ZERO
 	var planned_revision := -1
 	var has_waypoint := false
+	var passing_side := 0.0
+	var passing_blocker: CharacterBody2D
+	var passing_goal := Vector2.ZERO
+
+	func _ready() -> void:
+		super._ready()
+		collision_mask |= 2
+
+	func _advance_pursuit(offset: Vector2, delta: float) -> void:
+		var direction := offset.normalized()
+		var speed := minf(WALK_SPEED, offset.length() / maxf(delta, 0.001))
+		var lookahead := minf(10.0, offset.length())
+		# Finish a chosen pass before steering back toward the target. Otherwise
+		# a follower can oscillate between two stationary attackers.
+		if is_instance_valid(passing_blocker) and not passing_blocker.is_queued_for_deletion():
+			var pass_offset := passing_goal - global_position
+			if pass_offset.length() > 2.0 and not test_move(global_transform, pass_offset.normalized() * minf(10.0, pass_offset.length())):
+				velocity = pass_offset.normalized() * minf(WALK_SPEED, pass_offset.length() / maxf(delta, 0.001))
+				move_and_slide()
+				return
+		passing_blocker = null
+		var collision := KinematicCollision2D.new()
+		if test_move(global_transform, direction * lookahead, collision):
+			var collider := collision.get_collider()
+			if collider is CharacterBody2D and collider.collision_layer & 2 != 0:
+				# Pass a blocking infected on a consistent side. If neither
+				# side fits, queue behind it rather than pushing the group.
+				var sides := [1.0, -1.0] if passing_side >= 0.0 else [-1.0, 1.0]
+				for side: float in sides:
+					# Try a committed tangent around the current blocker first.
+					var radial: Vector2 = global_position - collider.global_position
+					var tangent := radial.normalized().rotated(-side * PI * 0.5)
+					var pass_offset := tangent * 22.0 + radial.normalized() * 4.0
+					if not test_move(global_transform, pass_offset):
+						passing_side = side
+						passing_blocker = collider
+						passing_goal = global_position + pass_offset
+						velocity = pass_offset.normalized() * speed
+						move_and_slide()
+						return
+				for side: float in sides:
+					for degrees: float in [35.0, 65.0, 90.0]:
+						var candidate := direction.rotated(deg_to_rad(degrees) * side)
+						if not test_move(global_transform, candidate * lookahead):
+							passing_side = side
+							velocity = candidate * speed
+							move_and_slide()
+							return
+				# Close the remaining gap with a short safe step.
+				if test_move(global_transform, direction * speed * delta):
+					velocity = Vector2.ZERO
+					return
+		velocity = direction * speed
+		move_and_slide()
 
 	func _physics_process(delta: float) -> void:
 		if is_dead or not is_instance_valid(target):
@@ -32,6 +86,7 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 			has_waypoint = false
 			planned_revision = -1
 			replan_time = 0.0
+			passing_blocker = null
 			velocity = Vector2.ZERO
 			super._physics_process(delta)
 			return
@@ -39,7 +94,10 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 			has_waypoint = false
 			planned_revision = -1
 			replan_time = 0.0
-			super._physics_process(delta)
+			attack_timer = maxf(0.0, attack_timer - delta)
+			wobble += delta * 4.0
+			_advance_pursuit(goal - global_position, delta)
+			queue_redraw()
 			return
 		attack_timer = maxf(0.0, attack_timer - delta)
 		wobble += delta * 4.0
@@ -67,8 +125,7 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 		if has_waypoint:
 			var offset := waypoint - global_position
 			if offset.length() > 0.01:
-				velocity = offset.normalized() * minf(WALK_SPEED, offset.length() / maxf(delta, 0.001))
-				move_and_slide()
+				_advance_pursuit(offset, delta)
 		queue_redraw()
 
 var navigation_obstacles: Array[Rect2] = []
@@ -194,7 +251,10 @@ func _build_enemies() -> void:
 	_add_enemy(Vector2(-350, 70))
 
 func _add_enemy(at: Vector2) -> void:
-	var enemy: CharacterBody2D = CompactEnemy.new()
+	var enemy := CompactEnemy.new()
+	# Alternate the preferred passing side so followers don't all crowd
+	# the same flank. The collision probes can still choose the other side.
+	enemy.passing_side = 1.0 if enemies.size() % 2 == 0 else -1.0
 	enemy.position = at
 	enemy.target = player
 	enemy.attacked_player.connect(_on_enemy_attack)
