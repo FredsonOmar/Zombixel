@@ -355,6 +355,7 @@ func _run() -> void:
 	await simultaneous_hint_checks()
 	await consecutive_contact_checks()
 	await reload_audio_transition_checks()
+	await spatial_audio_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -5108,6 +5109,79 @@ func reload_audio_transition_checks() -> void:
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func spatial_audio_checks() -> void:
+	var combat = game.combat
+	var player = game.player
+	player.stun_time = 0.0
+	player.network_input = {}
+	for scenario: String in ["reload", "miss", "dodge", "perfect", "melee", "push"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 4
+		player.position = Vector3.ZERO
+		player.aim_direction = Vector3.RIGHT
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		match scenario:
+			"reload":
+				combat.shoot()
+				combat.reload()
+			"miss":
+				player.aim_direction = Vector3.LEFT
+				combat.attack_pressed()
+				combat.tick(0.18)
+			"dodge", "perfect":
+				game.session.skills.combat_counter = scenario == "perfect"
+				combat.dodge()
+				combat.receive_attack(victim, 12)
+			"melee":
+				combat.attack_pressed()
+				combat.tick(0.18)
+			"push":
+				combat.push()
+		var voice = combat.combat_audio
+		var expected: String = {"reload": "firearm_shot", "miss": "melee_miss", "dodge": "dodge_evade", "perfect": "dodge_perfect", "melee": "melee_light", "push": "push_contact"}[scenario]
+		check(sound_is(expected), "spatial test starts actual cue: " + scenario)
+		var original: Vector3 = voice.global_position
+		var contact_origin: Vector3 = combat.contact_audio.global_position if is_instance_valid(combat.contact_audio) else Vector3.ZERO
+		var noise: float = game.last_noise_radius
+		var stamina: float = game.session.stamina
+		var ammo: int = combat.magazine
+		var remaining: float = combat.reload_remaining
+		player.position = Vector3(2.0, 0.0, -3.0)
+		victim.position += Vector3.FORWARD
+		combat._process(0.01)
+		var follows: bool = scenario in ["miss", "dodge", "perfect"]
+		var offset: float = 0.4 if scenario == "miss" else 0.5
+		var expected_position: Vector3 = player.global_position + Vector3.UP * offset if follows else original
+		check(sound_is(expected) and voice.global_position.is_equal_approx(expected_position), "movement preserves correct spatial source: " + scenario)
+		check(game.last_noise_radius == noise and game.session.stamina == stamina and combat.magazine == ammo and combat.reload_remaining == remaining, "spatial presentation does not change gameplay: " + scenario)
+		if scenario == "reload":
+			var handling = combat.handling_audio
+			check(sound_is("reload_open", "ReloadHandlingAudio") and handling.global_position.is_equal_approx(player.global_position + Vector3.UP * 0.4), "opening follows survivor while shot stays fixed")
+			check(sound_is("shot_impact_flesh", "ShotContactAudio") and combat.contact_audio.global_position.is_equal_approx(contact_origin), "shot contact stays at resolved ray point")
+			combat.tick(combat.reload_remaining)
+			check(sound_is("reload_click", "ReloadHandlingAudio") and handling.global_position.is_equal_approx(player.global_position + Vector3.UP * 0.4), "completion starts at current survivor position")
+			player.position += Vector3.RIGHT
+			combat._process(0.01)
+			check(sound_is("reload_click", "ReloadHandlingAudio") and handling.global_position.is_equal_approx(player.global_position + Vector3.UP * 0.4), "completion follows moving survivor")
+			game.authoritative = false
+			combat._process(0.01)
+			check(handling.stream == null and voice.stream == null and combat.contact_audio.stream == null and combat.magazine == 4, "authority loss stops moving and fixed cues without changing ammo")
+			game.authoritative = true
+		combat.reset()
+		var retired_position: Vector3 = voice.global_position
+		player.position += Vector3.LEFT
+		combat._process(0.01)
+		check(voice.stream == null and voice.global_position.is_equal_approx(retired_position), "cleared voice no longer follows survivor: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	player.position = Vector3.ZERO
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4

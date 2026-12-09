@@ -110,6 +110,18 @@ func _prune_finished_audio() -> void:
 		if _voice_has_stream(voice) and not voice.playing:
 			_clear_voice(voice)
 
+func _sync_audio_positions() -> void:
+	# Handling and movement cues originate on the survivor. Keep resolved
+	# shots and contacts at the event position, even if the actor moves.
+	var origin: Vector3 = world.player.global_position
+	if _voice_has_stream(handling_audio):
+		handling_audio.global_position = origin + Vector3.UP * 0.4
+	if _voice_has_stream(combat_audio):
+		if combat_audio.stream == SFX_MISS:
+			combat_audio.global_position = origin + Vector3.UP * 0.4
+		elif combat_audio.stream == SFX_DODGE or combat_audio.stream == SFX_PERFECT:
+			combat_audio.global_position = origin + Vector3.UP * 0.5
+
 func _stop_sound() -> void:
 	_clear_voice(combat_audio)
 	_clear_voice(contact_audio)
@@ -344,6 +356,7 @@ func _process(delta: float) -> void:
 		_stop_sound()
 	else:
 		_prune_finished_audio()
+		_sync_audio_positions()
 		# Actor physics can change the directional clip after the combat tick.
 		# Reassert the authoritative frame before rendering, without advancing time.
 		if not world.simulation_paused():
