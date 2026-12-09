@@ -80,7 +80,32 @@ class FixtureWorld extends Node:
 		session.craft_map()
 
 func _initialize() -> void:
-	call_deferred("run")
+	if "--preferences-write" in OS.get_cmdline_user_args():
+		call_deferred("_preferences_process_probe", true)
+	elif "--preferences-read" in OS.get_cmdline_user_args():
+		call_deferred("_preferences_process_probe", false)
+	else:
+		call_deferred("run")
+
+func _preferences_process_probe(write: bool) -> void:
+	var hud = load("res://codigo/interface/full_campaign_hud.gd").new()
+	hud.resource_preferences_path = "user://hud_preferences_restart_test.json"
+	hud._load_resource_preferences()
+	if write:
+		check(hud.resource_filters.inventory == "all" and hud.resource_sort.stock == "default", "fresh process starts with default preferences")
+		hud.resource_filters.inventory = "vitals"
+		hud.resource_hide_empty.inventory = true
+		hud.resource_sort.inventory = "name"
+		hud.resource_filters.stock = "materials"
+		hud.resource_sort.stock = "quantity"
+		hud._save_resource_preferences()
+		check(FileAccess.file_exists(hud.resource_preferences_path) and hud.resource_preferences_warning.is_empty(), "first process saves preferences before exiting")
+	else:
+		check(hud.resource_filters.inventory == "vitals" and hud.resource_hide_empty.inventory and hud.resource_sort.inventory == "name", "second process restores inventory preferences")
+		check(hud.resource_filters.stock == "materials" and not hud.resource_hide_empty.stock and hud.resource_sort.stock == "quantity", "second process restores independent stock preferences")
+		DirAccess.remove_absolute(hud.resource_preferences_path)
+	hud.free()
+	finish()
 
 func check(ok: bool, message: String) -> void:
 	(passed if ok else failed).append(message)
@@ -110,6 +135,7 @@ func run() -> void:
 	root.add_child(world)
 	var hud = load("res://codigo/interface/full_campaign_hud.gd").new()
 	hud.world = world
+	hud.resource_preferences_path = "user://hud_preferences_test_%d.json" % OS.get_process_id()
 	root.add_child(hud)
 	hud.set_details_visible(true)
 	await process_frame
@@ -138,6 +164,7 @@ func run() -> void:
 	await _test_resource_filters(hud, world)
 	await _test_hide_empty_resources(hud, world)
 	await _test_resource_sort(hud, world)
+	await _test_resource_preferences(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -1504,6 +1531,77 @@ func _test_resource_sort(hud, world) -> void:
 	s.stash = stash
 	s.shelter_built = built
 	s.in_shelter = inside
+	hud.close_panels()
+	hud._transfer_prepared = false
+	hud.refresh()
+
+func _test_resource_preferences(hud, world) -> void:
+	var path: String = hud.resource_preferences_path
+	var calls: Array = world.calls.duplicate(true)
+	var inventory: Dictionary = world.session.inventory.duplicate(true)
+	var stash: Dictionary = world.session.stash.duplicate(true)
+	hud.show_tab("inventory")
+	await click_control(hud.resource_filter_buttons.inventory)
+	await click_control(hud.resource_empty_buttons.inventory)
+	await click_control(hud.resource_sort_buttons.inventory)
+	hud.show_tab("stock")
+	hud._cycle_resource_filter("stock", 1)
+	hud._cycle_resource_filter("stock", 1)
+	hud._cycle_resource_sort("stock", 1)
+	hud._cycle_resource_sort("stock", 1)
+	check(FileAccess.file_exists(path) and not FileAccess.file_exists(path + ".tmp"), "preferences save immediately without temporary residue")
+	var saved = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(saved is Dictionary and saved.keys().size() == 3 and saved.inventory.keys().size() == 3 and saved.stock.keys().size() == 3 and saved.version == 1, "preferences store only presentation fields and version")
+	check(saved.inventory == {"category": "vitals", "sort": "name", "hide_empty": true} and saved.stock == {"category": "combat", "sort": "quantity", "hide_empty": false}, "independent preferences survive repeated saves")
+	var before := FileAccess.get_file_as_string(path)
+	hud.refresh()
+	hud.close_panels()
+	check(FileAccess.get_file_as_string(path) == before, "refresh and close never rewrite preferences")
+	var restored = load("res://codigo/interface/full_campaign_hud.gd").new()
+	restored.world = world
+	restored.resource_preferences_path = path
+	root.add_child(restored)
+	await process_frame
+	check(restored.resource_filters == hud.resource_filters and restored.resource_sort == hud.resource_sort and restored.resource_hide_empty == hud.resource_hide_empty, "new HUD restores choices before building controls")
+	restored.show_tab("inventory")
+	check(restored.resource_filter_buttons.inventory.text.begins_with("Consumíveis") and restored.resource_empty_buttons.inventory.text == "Só disponíveis" and restored.resource_sort_buttons.inventory.text.begins_with("Nome A-Z"), "restored choices are visible in actual controls")
+	await _capture_resource_state("inventory-restored-preferences")
+	restored.show_tab("stock")
+	check(restored.resource_filters.stock == "combat" and restored.resource_sort_buttons.stock.text.begins_with("Quantidade"), "stock restores its independent controls")
+	restored.close_panels()
+	restored.queue_free()
+	await process_frame
+	var probe = load("res://codigo/interface/full_campaign_hud.gd").new()
+	probe.resource_preferences_path = path
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string("{broken")
+	file.close()
+	probe._load_resource_preferences()
+	check(probe.resource_filters.inventory == "all" and probe.resource_sort.stock == "default" and not probe.resource_hide_empty.inventory and not probe.resource_preferences_warning.is_empty(), "malformed preferences safely fall back to defaults")
+	file = FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify({"version": 1, "inventory": {"category": "unknown", "sort": "name", "hide_empty": "true"}, "stock": {"category": "maps", "sort": 4, "hide_empty": true}}))
+	file.close()
+	probe._load_resource_preferences()
+	check(probe.resource_filters.inventory == "all" and probe.resource_sort.inventory == "name" and not probe.resource_hide_empty.inventory and probe.resource_filters.stock == "maps" and probe.resource_sort.stock == "default" and probe.resource_hide_empty.stock, "invalid fields fall back independently")
+	file = FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify({"version": 99, "inventory": {"sort": "future"}}))
+	file.close()
+	before = FileAccess.get_file_as_string(path)
+	probe._load_resource_preferences()
+	probe.resource_sort.inventory = "quantity"
+	probe._save_resource_preferences()
+	check(probe.resource_preferences_read_only and FileAccess.get_file_as_string(path) == before, "unknown version is preserved")
+	DirAccess.remove_absolute(path)
+	probe._load_resource_preferences()
+	check(probe.resource_filters.inventory == "all" and probe.resource_sort.inventory == "default" and not probe.resource_hide_empty.stock and not probe.resource_preferences_read_only, "missing file restores defaults")
+	probe.resource_preferences_path = path + "/missing/prefs.json"
+	probe._save_resource_preferences()
+	check(not probe.resource_preferences_warning.is_empty(), "write failure is diagnosed without blocking gameplay")
+	probe.free()
+	check(world.calls == calls and world.session.inventory == inventory and world.session.stash == stash, "preferences never change gameplay or issue commands")
+	hud._load_resource_preferences()
+	hud._update_resource_filter("inventory")
+	hud._update_resource_filter("stock")
 	hud.close_panels()
 	hud._transfer_prepared = false
 	hud.refresh()

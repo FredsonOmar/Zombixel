@@ -82,6 +82,9 @@ var resource_hide_empty := {"inventory": false, "stock": false}
 var resource_empty_buttons: Dictionary = {}
 const RESOURCE_SORT_NAMES := {"default": "Padrão", "name": "Nome A-Z", "quantity": "Quantidade", "category": "Categoria"}
 var resource_sort := {"inventory": "default", "stock": "default"}
+var resource_preferences_path := "user://campaign_resource_preferences_v1.json"
+var resource_preferences_warning := ""
+var resource_preferences_read_only := false
 var resource_sort_buttons: Dictionary = {}
 var resource_row_order: Dictionary = {}
 var resource_empty_labels: Dictionary = {}
@@ -515,6 +518,7 @@ func _bar(at: Vector2, color: Color) -> ProgressBar:
 	return bar
 
 func _ready() -> void:
+	_load_resource_preferences()
 	layer = 4
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	status_panel = _panel(self, Layout.STATUS.position, Layout.STATUS.size)
@@ -675,6 +679,70 @@ func _build_resource_filter(page_key: String, list: VBoxContainer) -> void:
 	resource_empty_labels[page_key] = empty_label
 	_update_resource_filter(page_key)
 
+func _load_resource_preferences() -> void:
+	resource_preferences_warning = ""
+	resource_preferences_read_only = false
+	for page_key in ["inventory", "stock"]:
+		resource_filters[page_key] = "all"
+		resource_hide_empty[page_key] = false
+		resource_sort[page_key] = "default"
+	if resource_preferences_path.is_empty() or not FileAccess.file_exists(resource_preferences_path):
+		return
+	var file := FileAccess.open(resource_preferences_path, FileAccess.READ)
+	var parser := JSON.new()
+	var valid := false
+	if file != null:
+		if file.get_length() <= 16384:
+			valid = parser.parse(file.get_as_text()) == OK and parser.data is Dictionary
+		file.close()
+	if not valid:
+		resource_preferences_warning = "Preferências inválidas; usando padrão."
+		push_warning(resource_preferences_warning)
+		return
+	var data: Dictionary = parser.data
+	if data.get("version", 1) != 1:
+		resource_preferences_read_only = true
+		resource_preferences_warning = "Versão incompatível; preferências apenas nesta sessão."
+		push_warning(resource_preferences_warning)
+		return
+	for page_key in ["inventory", "stock"]:
+		var page = data.get(page_key, {})
+		if not page is Dictionary:
+			continue
+		var category = page.get("category", "all")
+		var sort_mode = page.get("sort", "default")
+		var hide_empty = page.get("hide_empty", false)
+		if category is String and Copy.RESOURCE_CATEGORY_NAMES.has(category) and (category == "all" or ITEM_NAMES.keys().any(func(kind): return _resource_category(kind) == category)):
+			resource_filters[page_key] = category
+		if sort_mode is String and RESOURCE_SORT_NAMES.has(sort_mode):
+			resource_sort[page_key] = sort_mode
+		if hide_empty is bool:
+			resource_hide_empty[page_key] = hide_empty
+
+func _save_resource_preferences() -> void:
+	if resource_preferences_path.is_empty() or resource_preferences_read_only:
+		return
+	var data := {"version": 1}
+	for page_key in ["inventory", "stock"]:
+		data[page_key] = {"category": resource_filters[page_key], "sort": resource_sort[page_key], "hide_empty": resource_hide_empty[page_key]}
+	var temporary := resource_preferences_path + ".tmp"
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	var error := FileAccess.get_open_error()
+	if file != null:
+		file.store_string(JSON.stringify(data, "\t"))
+		file.flush()
+		error = file.get_error()
+		file.close()
+	if error == OK:
+		error = DirAccess.rename_absolute(temporary, resource_preferences_path)
+	if error != OK:
+		if FileAccess.file_exists(temporary):
+			DirAccess.remove_absolute(temporary)
+		resource_preferences_warning = "Preferências não salvas; usando apenas nesta sessão."
+		push_warning(resource_preferences_warning)
+		return
+	resource_preferences_warning = ""
+
 func _resource_category(kind: String) -> String:
 	for category in Copy.RESOURCE_CATEGORIES:
 		if kind in Copy.RESOURCE_CATEGORIES[category]:
@@ -752,6 +820,7 @@ func _cycle_resource_sort(page_key: String, direction: int) -> void:
 		return
 	var modes := RESOURCE_SORT_NAMES.keys()
 	resource_sort[page_key] = modes[posmod(modes.find(resource_sort[page_key]) + direction, modes.size())]
+	_save_resource_preferences()
 	_update_resource_filter(page_key)
 	resource_filter_scrolls[page_key].scroll_vertical = 0
 	_refresh_action_help()
@@ -782,6 +851,7 @@ func _toggle_resource_empty(page_key: String) -> void:
 	if not _built or active_tab != page_key or not modal.visible:
 		return
 	resource_hide_empty[page_key] = not resource_hide_empty[page_key]
+	_save_resource_preferences()
 	_update_resource_filter(page_key)
 	resource_filter_scrolls[page_key].scroll_vertical = 0
 	if page_key == "stock":
@@ -822,6 +892,8 @@ func _update_resource_filter(page_key: String) -> void:
 	var sort_button: Button = resource_sort_buttons[page_key]
 	sort_button.text = "Ordem: " + String(RESOURCE_SORT_NAMES[resource_sort[page_key]]) if resource_sort[page_key] == "default" else String(RESOURCE_SORT_NAMES[resource_sort[page_key]]) + " ›"
 	sort_button.tooltip_text = "Ordenação: " + String(RESOURCE_SORT_NAMES[resource_sort[page_key]]) + "\nClique/A ou esquerda/direita para mudar. Quantidade: maior primeiro" + (" (mochila + depósito)." if page_key == "stock" else " (mochila).") + "\nA ordem não altera a prioridade de depósito."
+	for control in [button, empty_button, sort_button]:
+		control.tooltip_text += "\nPreferências locais salvas automaticamente." if resource_preferences_warning.is_empty() else "\n" + resource_preferences_warning
 	var empty_label: Label = resource_empty_labels[page_key]
 	empty_label.get_parent().visible = visible_kinds.is_empty()
 	empty_label.text = "Nenhum recurso disponível nesta categoria.\nAltere a categoria ou mostre os vazios."
@@ -834,6 +906,7 @@ func _cycle_resource_filter(page_key: String, direction: int) -> void:
 		if category != "all" and _resource_rows(page_key).keys().any(func(kind): return _resource_category(kind) == category):
 			categories.append(category)
 	resource_filters[page_key] = categories[posmod(categories.find(resource_filters[page_key]) + direction, categories.size())]
+	_save_resource_preferences()
 	_update_resource_filter(page_key)
 	resource_filter_scrolls[page_key].scroll_vertical = 0
 	if page_key == "stock":
