@@ -533,14 +533,19 @@ func _claim_navigation_search(enemy: CharacterBody2D) -> bool:
 		navigation_searches_this_frame = 0
 		for i in range(navigation_search_queue.size() - 1, -1, -1):
 			var actor := instance_from_id(navigation_search_queue[i]) as CharacterBody2D if is_instance_id_valid(navigation_search_queue[i]) else null
-			if not is_instance_valid(actor) or actor.is_queued_for_deletion() or not actor.is_physics_processing():
+			if not is_instance_valid(actor) or actor.is_queued_for_deletion() or actor.get_parent() != self or not actor.is_physics_processing():
 				navigation_search_queue.remove_at(i)
 	var id := enemy.get_instance_id()
 	if not navigation_search_queue.has(id):
 		navigation_search_queue.append(id)
-	if navigation_searches_this_frame >= NAV_SEARCHES_PER_FRAME or navigation_search_queue.front() != id:
+	# Reserve the remaining slots for the oldest waiting requests, but
+	# allow those actors to arrive in any callback order within the frame.
+	# A strict head-only check can serialize the queue when priorities change.
+	var remaining := NAV_SEARCHES_PER_FRAME - navigation_searches_this_frame
+	var index := navigation_search_queue.find(id)
+	if index >= remaining:
 		return false
-	navigation_search_queue.pop_front()
+	navigation_search_queue.remove_at(index)
 	navigation_searches_this_frame += 1
 	return true
 

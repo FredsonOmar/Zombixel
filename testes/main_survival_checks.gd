@@ -17,8 +17,24 @@ class CompactRouteProbe extends "res://codigo/sistema/main.gd":
 	var searches_by_frame: Dictionary = {}
 	var searched_origins: Dictionary = {}
 	var force_unlimited_search := false
+	var search_admissions: Dictionary = {}
+	var first_request_frame: Dictionary = {}
+	var max_request_wait := 0
 	func _claim_navigation_search(enemy: CharacterBody2D) -> bool:
-		return true if force_unlimited_search else super._claim_navigation_search(enemy)
+		var id := enemy.get_instance_id()
+		var frame := Engine.get_physics_frames()
+		if not first_request_frame.has(id):
+			first_request_frame[id] = frame
+		var requested_at := int(first_request_frame[id])
+		var admitted := true if force_unlimited_search else super._claim_navigation_search(enemy)
+		if admitted:
+			search_admissions[id] = int(search_admissions.get(id, 0)) + 1
+			max_request_wait = maxi(max_request_wait, frame - requested_at)
+			first_request_frame.erase(id)
+		return admitted
+	func _cancel_navigation_search(enemy: CharacterBody2D) -> void:
+		first_request_frame.erase(enemy.get_instance_id())
+		super._cancel_navigation_search(enemy)
 	func _corner_goal_clear(id: int, point: Vector2, goal: Vector2) -> bool:
 		if force_uncached_goal:
 			goal_geometry_queries += 1
@@ -87,6 +103,7 @@ func _run() -> void:
 	await _check_compact_2d_lazy_graph(passed, failed)
 	await _check_compact_2d_shared_goal(passed, failed)
 	await _check_compact_2d_search_budget(passed, failed)
+	await _check_compact_2d_sustained_budget(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -989,6 +1006,71 @@ func _check_compact_2d_search_budget(passed: Array[String], failed: Array[String
 		world.queue_free()
 		await process_frame
 	_check(peaks.size() == 2 and peaks[0] == 16 and peaks[1] <= 4, "compact 2D search budget reduces simultaneous peak from sixteen to four", passed, failed)
+
+func _check_compact_2d_sustained_budget(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	world.player.position = Vector2(50, 0)
+	world._add_obstacle(Vector2.ZERO, Vector2(20, 420), Color.WHITE)
+	for i in range(32):
+		world._add_obstacle(Vector2(600 + (i % 8) * 96, -600 + (i / 8) * 96), Vector2(26, 38), Color.WHITE)
+	for i in range(64):
+		world._add_enemy(Vector2(-40 - (i / 8) * 27, -98 + (i % 8) * 28))
+	await physics_frame
+	var safe := true
+	var peak_queue := 0
+	for frame in range(100):
+		if frame % 20 == 0:
+			world._add_obstacle(Vector2(500 + frame, 700), Vector2(10, 10), Color.WHITE)
+		world.player.position.y = sin(float(frame) * 0.09) * 20.0
+		await physics_frame
+		peak_queue = maxi(peak_queue, world.navigation_search_queue.size())
+		for enemy in world.enemies:
+			safe = safe and enemy.position.distance_to(enemy.position.clamp(Vector2(-10, -210), Vector2(10, 210))) >= 12.5
+	var peak := 0
+	var least := 100000
+	for value in world.searches_by_frame.values():
+		peak = maxi(peak, int(value))
+	for enemy in world.enemies:
+		least = mini(least, int(world.search_admissions.get(enemy.get_instance_id(), 0)))
+	print("SUSTAINED_BUDGET_METRICS actors=64 searches=", world.route_queries, " peak=", peak, " max_wait=", world.max_request_wait, " min_admissions=", least, " peak_queue=", peak_queue)
+	_check(peak == 4 and world.route_queries >= 300, "compact 2D sustained dense load uses bounded search capacity", passed, failed)
+	var pending_wait := 0
+	for id in world.navigation_search_queue:
+		pending_wait = maxi(pending_wait, Engine.get_physics_frames() - int(world.first_request_frame.get(id, Engine.get_physics_frames())))
+	# Actors may stop requesting detours when a direct path becomes available;
+	# bound waiting age rather than require unnecessary searches.
+	_check(least >= 3 and world.max_request_wait <= 16 and pending_wait <= 16, "compact 2D 64 actors receive repeated service without starvation", passed, failed)
+	_check(safe and world.navigation_search_queue.size() <= 64, "compact 2D moving target and repeated obstacles preserve clearance and bounded queue", passed, failed)
+	# Start a fresh wave with all 64 actors behind the wall; no actor should
+	# become a direct pursuer during these first sixteen steps.
+	world.navigation_search_queue.clear()
+	world.search_admissions.clear()
+	world.first_request_frame.clear()
+	world.player.position = Vector2(50, 0)
+	for i in range(64):
+		var enemy = world.enemies[i]
+		enemy.position = Vector2(-40 - (i / 8) * 27, -98 + (i % 8) * 28)
+		enemy.planned_revision = -1
+		enemy.has_waypoint = false
+		enemy.process_physics_priority = 0
+	var before := world.route_queries
+	await physics_frame
+	for i in range(64):
+		world.enemies[i].process_physics_priority = -i
+	for frame in range(15):
+		await physics_frame
+	var reordered := world.route_queries - before
+	print("REORDERED_BUDGET_METRICS searches=", reordered, " distinct_actors=", world.search_admissions.size())
+	_check(reordered == 64 and world.search_admissions.size() == 64, "compact 2D reversed callback order retains search throughput", passed, failed)
+	world.player.position = Vector2(900, 900)
+	await physics_frame
+	await physics_frame
+	_check(world.navigation_search_queue.is_empty(), "compact 2D sustained queue drains on perception exit", passed, failed)
+	world.queue_free()
+	await process_frame
 
 func _check_checkpoint_interruption(passed: Array[String], failed: Array[String]) -> void:
 	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
