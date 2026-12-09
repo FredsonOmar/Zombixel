@@ -46,6 +46,9 @@ func begin_outing() -> void:
 	condition_index = (expedition - 1) % 3
 
 func return_home() -> void:
+	# A repeated arrival is not a new transition and must not cancel rest.
+	if in_shelter:
+		return
 	in_shelter = true
 	resting = false
 	deposit()

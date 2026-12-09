@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_shelter_rates(script)
 	_test_crafting(script)
 	_test_inventory_guards(script)
+	_test_return_ammo(script)
 	_test_persistence(script)
 	_test_dictionary_checkpoint(script)
 	_finish()
@@ -114,6 +115,31 @@ func _test_inventory_guards(script) -> void:
 		before = session.to_dict()
 		session.return_home()
 		check(session.to_dict() == before and session.bag_count() == 0, label + " duplicate return cannot duplicate deposited items")
+
+func _test_return_ammo(script) -> void:
+	for model in [script, load("res://codigo/sistema/campaign_session.gd")]:
+		var session = model.new()
+		var label: String = model.resource_path.get_file()
+		var initial_ammo: int = session.stash.ammo
+		session.begin_outing()
+		for i in range(8):
+			check(session.collect("round-%d" % i, "ammo"), label + " collects round %d" % i)
+		check(not session.collect("overflow-round", "ammo") and not session.collected.has("overflow-round"),
+			label + " full bag does not reserve an uncollected round")
+		session.return_home()
+		check(session.inventory.ammo == 0 and session.stash.ammo == initial_ammo + 8,
+			label + " return conserves all collected rounds")
+		session.resting = true
+		var before: Dictionary = session.to_dict()
+		session.return_home()
+		check(session.to_dict() == before, label + " duplicate return preserves active rest and ammo")
+		session.begin_outing()
+		check(not session.resting and session.expedition == 2, label + " only genuine departure cancels rest")
+		check(not session.collect("round-0", "ammo") and session.collect("overflow-round", "ammo"),
+			label + " deposited rounds stay collected while rejected round is available")
+		session.return_home()
+		check(session.stash.ammo == initial_ammo + 9 and session.bag_count() == 0,
+			label + " repeated expedition conserves ammunition without duplication")
 
 func _test_dictionary_checkpoint(script) -> void:
 	var session = script.new()
