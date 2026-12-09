@@ -107,3 +107,71 @@ Revisar extensão de escopo nas TASK-002, 004, 006, 007 e 008 (60 caminhos somad
 5. Conciliar trabalho local da main nas TASK-012/013/014/020/024, além das interseções dos grupos anteriores. Rodar integração sobre uma revisão explícita em worktree próprio e preservar resultados por commit.
 
 O próximo ciclo é atualizar este inventário com estado de publicação, alterações pendentes nos worktrees e evidências por HEAD, depois simular a integração de um candidato delimitado sem tocar nas branches produtivas. O status aberto da fila permanece até decisão do usuário.
+
+
+## Triagem de evidências e integração simulada (TASK-024, rodada 18)
+
+Retrato posterior ao inventário da rodada 17, em 09/12/2026, após fetch. A base remota continua `5d41b19`. Avançaram Água (`d655f4c`), Personagem (`5739996`), Combate (`4f1472d`) e a própria documentação (`afb816c`). A classificação é por revisão observada, não por porcentagem de conclusão.
+
+### Estado das frentes e evidência encontrada
+
+"Pend." conta linhas de `git status --porcelain --untracked-files=normal`; diretórios não rastreados podem aparecer agrupados. Não equivale à quantidade de arquivos. "Igual" indica igualdade de HEAD local e ref remota no momento do fetch. Os relatórios listados são os últimos `.regression/results/*/summary.json` encontrados em cada worktree; quando não contêm SHA, não comprovam o HEAD atual. A busca não foi uma auditoria de todos os logs focais, capturas ou evidências externas.
+
+| Task | HEAD | Remota | Pend. | Evidência localizada / encaminhamento |
+|---|---|---|---:|---|
+| 001 | 4b6fa93 | Ausente | 99 | HEAD ancestral de main; alterações locais e diretórios de validação lighting/t09; preservar e revisar. |
+| 002 | d655f4c | Igual | 1 | V124; diretório t09 não comprova rodada atual; revisar evidências e interfaces compartilhadas. |
+| 003 | 8cbf5d9 | Igual | 24 | Simulação Git limpa; diretório t09 sem vínculo com HEAD; requer revisão visual e preservação do trabalho local. |
+| 004 | 5739996 | Ausente | 1 | Mensagem de commit relata V46, 64/67 verificações angulares e três critérios pendentes; diretório V47 observado, ainda não auditado. Publicação e contratos físicos pendentes. |
+| 005 | e9baab9 | Ausente | 6 | Diretório ripple-irregular-stream-v80 e diretórios do runner sem summary.json encontrado; investigar evidência, publicação e possível duplicidade com 002. |
+| 006 | af28713 | Igual | 0 | Diretório task006-v31; falta conferir vínculo com HEAD e integração do HUD. |
+| 007 | ac7229c | Igual | 0 | 20261209T181227.342874Z: falhou, 3.811 verificações, 93 suítes listadas; falha residential_mixed_leaf_profiles_checks. |
+| 008 | 80e78b2 | Igual | 0 | 20261208T021419.070562Z: falhou, 3.884 verificações, 99 suítes listadas; falhas residential_mixed_leaf_profiles_checks e urban_runtime_test. |
+| 009 | 4f1472d | Igual | 2 | Simulação Git limpa; diretório t09 sem vínculo com HEAD; preservar pendências e conciliar contrato de áudio com 007. |
+| 010 | 4b9fb97 | Igual | 0 | Diretório t09; falta evidência vinculada ao HEAD e contrato mapa/HUD com 006. |
+| 011 | ba3ad0c | Igual | 0 | Sem summary.json ou diretório de validação encontrado na busca; verificar evidência focal e contrato com 004. |
+| 012 | 2a64d85 | Igual | 0 | Sem relatório encontrado na busca; conciliar runtime de aliados com main local. |
+| 013 | 3c5025f | Igual | 0 | Sem relatório encontrado na busca; conciliar estado de abrigos com main local. |
+| 014 | 30d9775 | Igual | 0 | 20261208T012346.110041Z: bloqueado, executável Godot indisponível, zero verificações. |
+| 015 | 648ce6b | Igual | 0 | 20261208T012057.617079Z: bloqueado, executável Godot indisponível, zero verificações. |
+| 016 | 4133fc3 | Igual | 0 | 20261208T112455.665344Z: bloqueado, executável Godot indisponível, zero verificações; simulação Git limpa. |
+| 017 | 443cf4d | Igual | 0 | 20261208T023328.523851Z: bloqueado, executável Godot indisponível, zero verificações. |
+| 018 | f8d55a8 | Igual | 0 | 20261207T225821.587952Z: bloqueado, executável Godot indisponível, zero verificações; simulação Git limpa. |
+| 019 | 12cda5d | Igual | 0 | 20261208T023208.290963Z: bloqueado, executável Godot indisponível, zero verificações; simulação Git limpa. |
+| 020 | 062795d | Igual | 0 | Diretório catalog-hardening; conferir testes e reconciliar catálogo com main local. |
+| 021 | ab2a854 | Igual | 0 | Simulação Git limpa; 16/16 testes Python de contratos reproduzidos nesta rodada, sem Godot. |
+| 022 | 0f6f769 | Igual | 0 | 20261208T023332.068376Z: bloqueado por orçamento de RAM, zero verificações; relatório seletivo de c92154d, árvore suja, não HEAD atual. |
+| 023 | 45885c4 | Igual | 0 | Diretórios task23-urban e task23-survival; conferir evidência e contrato com 004. |
+| 024 | afb816c | Igual | 0 | Rodada 17 documentada e publicada; rodada 18 em curso no momento do retrato. |
+
+Resultado: 6 worktrees com pendências, 3 branches sem ref remota (001, 004 e 005), 9 relatórios recentes efetivamente lidos (6 bloqueados por executável, 1 por recursos, 2 com falhas). Nenhum desses nove relatórios comprova uma regressão integral verde do HEAD atual. A falha de folhas residenciais aparece em duas frentes e deve ser investigada contra a mesma baseline antes de atribuir causa. O GDD vivo registra o executável local Godot 4.7.2; a correção do caminho deve ser coordenada com 022, sem editar configurações de outras frentes.
+
+### Simulação individual de candidatos
+
+Executado `git merge-tree --write-tree 5d41b19 <HEAD>` (Git 2.56.1.windows.1), sem checkout, merge commit ou alteração de branch produtiva. As seis simulações retornaram código 0. Os IDs de árvore são evidência reproduzível pelos commits; não são commits de integração nem garantia de retenção de objetos inalcançáveis.
+
+| Task | HEAD simulado | Árvore resultante |
+|---|---|---|
+| 003 | 8cbf5d9 | 85741b90848a95565f18edcf4c5a86dea83ed234 |
+| 009 | 4f1472d | f039834ca90545ed2d60a340f9a99be859e591dc |
+| 016 | 4133fc3 | 33f3257e09afe7a219564af454c0c1b58961e439 |
+| 018 | f8d55a8 | 40c0a96f7b0a9254dd27be446bd5720efc516be9 |
+| 019 | 12cda5d | 1ab74369386589c346db3826ee6a97efac3619be |
+| 021 | ab2a854 | f964430e08d4c0a465edf7ce9a046c2d79a8cac8 |
+
+Cada simulação parte apenas da main commitada, não inclui alterações locais nem as outras cinco candidatas.
+
+### Primeira candidata: TASK-021
+
+Escolhida por escopo delimitado (3 arquivos, ferramenta de auditoria GLB, testes Python e documentação de integração), HEAD publicado e worktree limpo. Da árvore simulada `f964430e...`, materializados somente 222 arquivos versionados necessários à reprodução: contrato do runner, testes, scripts de captura/validação, project.godot e cena de referência. Sem baixar assets LFS ou rodar engine.
+
+Comando na cópia temporária: `python -m unittest discover -s ferramentas -p test_capture_transform_sync.py -v`, com PYTHONUTF8=1 e PYTHONDONTWRITEBYTECODE=1.
+
+- 5/5 contratos de sincronização de captura.
+- 5/5 contratos da ferramenta de seleção e execução física.
+- 6/6 contratos de auditoria de GLB sintético.
+- Total 16/16, 1,218 s, exit code 0. Cópia removida após execução.
+
+Resultado: candidata à revisão de integração de ferramentas, não aprovada para merge final. Não houve teste de colisão, importação gráfica, asset real ou regressão geral. Não interpretar os 16 testes Python como gameplay.
+
+Próxima rodada: testar a composição cumulativa dos candidatos em árvores Git isoladas, revisar referências cruzadas (especialmente áudio 007/009 e runner 004/022) e preparar a validação física da 021 usando o executável confirmado, após preflight de recursos. Manter os status da fila abertos.

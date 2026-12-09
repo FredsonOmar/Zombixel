@@ -677,3 +677,18 @@ não como promessa desta rodada documental.
 | INT-08 | Decisão | Separar rodada validada, candidata à integração, integrada e aceite do usuário. Não encerrar frente só porque houve commit ou push. |
 
 Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, alterações locais, dependências, evidência/resultado, limitações, próximo passo e decisão pendente. Não converter contagem de commits em progresso percentual. Atualizar o retrato se qualquer HEAD mudar antes da integração.
+
+
+### Resultado da primeira triagem (rodada 18)
+
+- [x] INT-01: HEAD e publicação das 24 frentes observados após fetch.
+- [x] INT-02: pendências nos 24 worktrees inventariadas sem alterá-los.
+- [x] INT-05 (levantamento inicial): nove summaries recentes lidos; bloqueios e falhas separados de ausência de evidência. Não equivale à aprovação das frentes.
+- [x] INT-06 (parcial): seis simulações Git individuais limpas contra 5d41b19.
+- [x] TASK-021: 16 testes Python reproduzidos de árvore simulada, 222 arquivos extraídos e cópia removida.
+- [ ] INT-03/04: justificar desvios de escopo e conferir dependências sem sobreposição textual.
+- [ ] INT-06: testar composição cumulativa e conciliar main local.
+- [ ] INT-07: regressão e validação gráfica/física nos candidatos, com recursos disponíveis.
+- [ ] INT-08: decisão de integração e aceite; nenhuma frente encerrada.
+
+[Inventário e resultados da rodada 18](README.md#triagem-de-evidências-e-integração-simulada-task-024-rodada-18).
