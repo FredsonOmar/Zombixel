@@ -227,6 +227,17 @@ func voxel_finish_support_rising() -> bool:
 	var target = finish_support_target.get_ref() if finish_support_target != null else null
 	return is_instance_valid(target) and target.active and target.knockdown_time<=0.0 and is_instance_valid(target.voxel_visual) and target.voxel_visual.collapse_progress>0.0
 
+func voxel_finish_support_prebrace() -> bool:
+	# When the head fell away, the legs sweep toward us during recovery.
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target) or not target.active or not is_instance_valid(target.voxel_visual):
+		return false
+	if target.knockdown_time>0.35 or (target.knockdown_time<=0.0 and target.voxel_visual.collapse_progress<=0.0):
+		return false
+	var away: Vector3 = target.global_position-global_position
+	away.y = 0.0
+	return away.length()<0.75 and away.length_squared()>0.001 and target.voxel_visual.impact_direction.dot(away.normalized())>0.65
+
 func voxel_rise_clearance_direction() -> Vector3:
 	# Only the recently interrupted finish target, not the entire crowd.
 	if home==null or not active or not ("player" in home):

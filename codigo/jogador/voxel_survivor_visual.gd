@@ -833,9 +833,11 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	var finish_bounds: Array[AABB] = []
 	var finish_adjusted := [false,false]
 	var finish_rising := false
+	var finish_prebrace := false
 	if survivor_lock and actor.has_method("voxel_finish_visual_bounds"):
 		finish_bounds = actor.voxel_finish_visual_bounds()
 		finish_rising = actor.has_method("voxel_finish_support_rising") and actor.voxel_finish_support_rising()
+		finish_prebrace = not moving and actor.has_method("voxel_finish_support_prebrace") and actor.voxel_finish_support_prebrace()
 	var offsets_sum := 0.0
 	var supported_weight := 0.0
 	var support_weights := Vector2.ZERO
@@ -890,9 +892,13 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 			if not finish_bounds.is_empty():
 				var safe_at := _finish_safe_ankle(i,at,finish_bounds)
 				var desired := body_basis.inverse()*(safe_at-at)
+				if finish_prebrace:
+					var brace := Vector3(-0.24 if i==0 else 0.24,0,-0.08)
+					if _finish_boot_overlap(i,at+body_basis*brace,finish_bounds)<=0.0 and not _ground_probe(at+body_basis*brace+sole_forward).is_empty():
+						desired = brace
 				# The rising silhouette is moving through the previous support
 				# area. Keep a safe stationary stance until it has cleared.
-				if finish_rising and not moving and _finish_boot_overlap(i,at+body_basis*shift,finish_bounds)<=0.0:
+				if finish_rising and not finish_prebrace and not moving and _finish_boot_overlap(i,at+body_basis*shift,finish_bounds)<=0.0:
 					desired = shift
 				var next := shift.move_toward(desired,return_speed*maxf(delta,0.0))
 				# Safety wins over smoothing if the previous stance already intersects.
