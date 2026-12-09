@@ -86,6 +86,7 @@ var fast_face_terms:=true
 var fast_seam_filter:=false
 var fast_inline_infiltration:=true
 var fast_tracer_endpoints:=false
+var fast_empty_entrainment:=false
 var seam_key: Dictionary={}
 var seam_origins:=PackedByteArray()
 var fast_foam_shelter:=true
@@ -656,9 +657,11 @@ func _step(sub: float, weather: bool) -> void:
 				foam_mass[i]=0.0
 			else:
 				var speed:=flow[i].length()
-				var entrain:=minf(settled[i],maxf(0.0,0.7*water[i]-suspended[i])*smoothstep(0.08,0.6,speed)*entrain_rate)
-				settled[i]-=entrain
-				suspended[i]+=entrain
+				# With no settled material, entrainment is exactly zero.
+				if not fast_empty_entrainment or settled[i]!=0.0:
+					var entrain:=minf(settled[i],maxf(0.0,0.7*water[i]-suspended[i])*smoothstep(0.08,0.6,speed)*entrain_rate)
+					settled[i]-=entrain
+					suspended[i]+=entrain
 				if not fast_wet_updates or suspended[i]!=0.0:
 					var deposit_fraction: float
 					if endpoint_tracers and speed<=0.02:
