@@ -49,6 +49,7 @@ func _run() -> void:
 	await _test_terminal_restart()
 	await _test_recovery_input()
 	await _test_modal_combat()
+	await _test_contextual_combat()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -590,6 +591,71 @@ func _test_modal_combat() -> void:
 	world.session.health = 0.0
 	world.permanent_end()
 	check(world.finished and not world.paused and not world.hud.pause_panel.visible and world.ending_panel.visible, "terminal defeat supersedes pause overlay")
+	world.queue_free()
+	await process_frame
+
+func _test_contextual_combat() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	var target = world.enemies[0]
+	target.position = Vector3(1, 0, 8)
+	target.knock_down(4.0)
+	var press := InputEventKey.new()
+	press.keycode = KEY_E
+	press.pressed = true
+	await physics_frame
+	world._unhandled_input(press)
+	check(world.melee.mode == "finish", "contextual fixture starts grounded finisher")
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.2, 1.2, 0.3)
+	shape.shape = box
+	wall.add_child(shape)
+	world.add_child(wall)
+	wall.position = Vector3(0.5, 0.4, 8)
+	await physics_frame
+	var hp: int = target.health
+	var dead_before: int = world.dead_infected.size()
+	var other = world.enemies[1]
+	world._physics_process(1.2)
+	check(world.melee.mode == "idle" and target.health == hp and world.session.melee_durability == 100 and world.dead_infected.size() == dead_before, "new obstruction cancels finisher without damage wear or reward")
+	wall.position = Vector3(-8, 0.4, 8)
+	if is_instance_valid(target):
+		target.position = Vector3(12, 0, 10)
+	target = other
+	world.session.melee_durability = 100.0
+	await physics_frame
+	world.melee.mode = "struggle"
+	world.melee.target = target
+	world.melee.remaining = 3.0
+	world.melee.struggle_progress = 0.9
+	target.position = Vector3(3, 0, 8)
+	target.knockdown_time = 0.0
+	world._unhandled_input(press)
+	check(world.melee.mode == "idle" and target.knockdown_time == 0.0, "separated struggle target cannot be knocked down by stale press")
+	target.position = Vector3(1, 0, 8)
+	target.knock_down(4.0)
+	await physics_frame
+	world.stamina = 100.0
+	world.request_dodge()
+	world._unhandled_input(press)
+	check(world.melee.mode == "idle" and world.dodge_remaining > 0, "contextual finisher cannot overlap dodge")
+	world.dodge_remaining = 0.0
+	world.melee.reset()
+	world._unhandled_input(press)
+	check(world.melee.mode == "finish", "valid finisher resumes after dodge")
+	world._physics_process(1.2)
+	check(not world.enemies.has(target) and world.session.melee_durability == 92.0, "unobstructed finisher retains normal damage and wear")
 	world.queue_free()
 	await process_frame
 

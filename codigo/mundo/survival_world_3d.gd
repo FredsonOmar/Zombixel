@@ -427,7 +427,7 @@ func _physics_process(delta: float) -> void:
 	if not finished:
 		regenerate_stamina(delta)
 	dodge_remaining = maxf(0, dodge_remaining - delta)
-	if not finished:
+	if not finished and _validate_contextual_target():
 		melee.tick(delta)
 	notice_time = maxf(0, notice_time - delta)
 	_loot_prompt_remaining = maxf(0.0, _loot_prompt_remaining - delta)
@@ -585,10 +585,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif key == KEY_Q:
 			request_dodge()
 		elif key == KEY_E:
-			if not controls_blocked():
+			if not controls_blocked() and dodge_remaining <= 0.0 and _validate_contextual_target():
 				melee.press()
 				if melee.mode != "idle":
 					_melee_impact_armed = false
+					_validate_contextual_target()
+
+func _validate_contextual_target() -> bool:
+	if melee.mode == "idle":
+		return true
+	var target = melee.target
+	if not is_instance_valid(target) or target not in enemies or not target.active or target.health <= 0 or target.global_position.distance_to(player.global_position) > 1.65 or not _clear_combat_line(player.global_position, target.global_position):
+		melee.reset()
+		_show_notice("Combate interrompido: alvo indisponível ou obstruído.")
+		return false
+	return true
 
 func _request_new_run() -> void:
 	# Reloading is only safe when this prototype owns the current scene.
