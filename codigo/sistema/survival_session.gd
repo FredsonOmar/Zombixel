@@ -88,10 +88,12 @@ func tick(delta: float) -> void:
 		health = minf(100.0, health + healing_seconds * 0.25)
 		health = maxf(0.0, health - starvation_seconds * 0.8)
 	else:
-		if resting:
-			health = minf(100.0, health + delta * 2.0)
+		# Shelter needs stay constant: simultaneous recovery and starvation
+		# combine before applying the health bounds, regardless of tick size.
+		var health_rate := 2.0 if resting else 0.0
 		if hunger <= 0.0 or thirst <= 0.0:
-			health = maxf(0.0, health - delta * 0.8)
+			health_rate -= 0.8
+		health = clampf(health + delta * health_rate, 0.0, 100.0)
 
 func is_night() -> bool:
 	return minute >= 1080.0 or minute < 360.0

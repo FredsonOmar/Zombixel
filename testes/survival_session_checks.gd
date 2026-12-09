@@ -33,6 +33,7 @@ func _run() -> void:
 	check(not session.collect("first-food", "food"), "deposited pickup remains collected")
 	_test_survival(script)
 	_test_tick_thresholds(script)
+	_test_shelter_rates(script)
 	_test_crafting(script)
 	_test_inventory_guards(script)
 	_test_persistence(script)
@@ -59,6 +60,39 @@ func _test_tick_thresholds(script) -> void:
 			"threshold health independent of tick size at needs %s/%s" % [scenario.hunger, scenario.thirst])
 		check(is_equal_approx(coarse.hunger, fine.hunger) and is_equal_approx(coarse.thirst, fine.thirst)
 			and is_equal_approx(coarse.minute, fine.minute), "threshold tick preserves needs and clock at %s/%s" % [scenario.hunger, scenario.thirst])
+
+func _test_shelter_rates(script) -> void:
+	for scenario in [{"hunger": 0.0, "thirst": 100.0, "health": 99.0, "expected": 100.0},
+		{"hunger": 100.0, "thirst": 0.0, "health": 90.0, "expected": 100.0},
+		{"hunger": 0.0, "thirst": 0.0, "health": 50.0, "expected": 62.0},
+		{"hunger": 100.0, "thirst": 100.0, "health": 90.0, "expected": 100.0}]:
+		var coarse = script.new()
+		var fine = script.new()
+		for model in [coarse, fine]:
+			model.begin_outing()
+			model.return_home()
+			model.hunger = scenario.hunger
+			model.thirst = scenario.thirst
+			model.health = scenario.health
+			model.resting = true
+		coarse.tick(10.0)
+		for step in range(10):
+			fine.tick(1.0)
+		var label := "%s/%s/%s" % [scenario.hunger, scenario.thirst, scenario.health]
+		check(is_equal_approx(coarse.health, scenario.expected) and is_equal_approx(fine.health, scenario.expected),
+			"rest combines simultaneous health rates before clamping " + label)
+		check(coarse.minute == 975.0 and fine.minute == 975.0 and coarse.hunger == scenario.hunger
+			and fine.thirst == scenario.thirst, "rest preserves needs and advances clock " + label)
+		coarse.begin_outing()
+		check(not coarse.resting and not coarse.in_shelter and coarse.expedition == 2,
+			"departure cancels rest and advances expedition " + label)
+		coarse.return_home()
+		check(coarse.in_shelter and not coarse.resting, "return does not resume rest " + label)
+	var idle = script.new()
+	idle.hunger = 0.0
+	idle.health = 5.0
+	idle.tick(10.0)
+	check(idle.health == 0.0 and idle.minute == 960.0, "idle shelter preserves starvation and freezes clock")
 
 func _test_inventory_guards(script) -> void:
 	for model in [script, load("res://codigo/sistema/campaign_session.gd")]:
