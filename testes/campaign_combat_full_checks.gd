@@ -328,6 +328,7 @@ func _run() -> void:
 	await owner_binding_checks()
 	await authority_handoff_checks()
 	await session_handoff_checks()
+	await temporary_session_handoff_checks()
 	await committed_skill_checks()
 	await counter_skill_commitment_checks()
 	crouched_aim_checks()
@@ -3235,6 +3236,80 @@ func authority_handoff_checks() -> void:
 	victim.queue_free()
 	game.enemies.clear()
 	await frames(2)
+
+func temporary_session_handoff_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["reload", "charge", "swing", "dodge", "finish", "struggle"]:
+		var original = SessionFixture.new()
+		var replacement = SessionFixture.new()
+		game.session = original
+		game.player.active = true
+		game.player.stun_time = 0.0
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		game.player.controlled_locally = false
+		game.player.network_input = {"crouch": true}
+		combat.reset()
+		combat.magazine = 1
+		var victim = enemy(Vector3.RIGHT, "runner")
+		victim.aim_direction = Vector3.RIGHT
+		await frames(2)
+		match scenario:
+			"reload":
+				combat.reload()
+			"charge":
+				original.skills.combat_heavy = true
+				combat.attack_pressed()
+			"swing":
+				combat.attack_pressed()
+			"dodge":
+				original.skills.combat_counter = true
+				combat.dodge()
+				combat.receive_attack(victim, 12)
+			"finish":
+				victim.knock_down(3.5)
+				combat.contextual()
+			"struggle":
+				combat.contextual()
+				combat.interrupt()
+		check(combat._has_pending_action(), "temporary handoff fixture owns pending action: " + scenario)
+		var stamina: float = original.stamina
+		var ammo: int = combat.magazine
+		var wear: float = original.weapon_durability("melee")
+		var health: int = victim.health
+		var recovery: float = combat.melee_cooldown
+		var old_mode: String = combat.mode
+		var old_reload: float = combat.reload_remaining
+		var old_swing: float = combat.swing_remaining
+		var old_dodge: float = combat.dodge_remaining
+		game.session = replacement
+		match scenario:
+			"reload", "charge":
+				check(combat.prompt().contains("sincroniza"), "temporary session HUD sees handoff: " + scenario)
+			"swing", "finish":
+				combat._process(0.01)
+			_:
+				check(not combat.receive_attack(victim, 12), "temporary session input cannot resolve old dodge: " + scenario)
+		check(combat.mode == old_mode and combat.reload_remaining == old_reload and combat.swing_remaining == old_swing and combat.dodge_remaining == old_dodge, "temporary session observation does not advance gameplay: " + scenario)
+		game.session = original
+		check(not combat._available() and combat.provisions_blocked() and combat.prompt().contains("sincroniza"), "restored session cannot reuse invalidated action: " + scenario)
+		combat.attack_released()
+		combat.contextual()
+		check(not combat.receive_attack(victim, 12) and combat.mode == old_mode, "restored session input cannot settle old action: " + scenario)
+		game.paused = true
+		combat.tick(3.5)
+		check(not combat._has_pending_action() and combat.counter_target == null and combat.action_target == null and combat.feedback_text.contains("alterada"), "temporary session retirement reconciles during pause: " + scenario)
+		check(combat.magazine == ammo and original.inventory.ammo == 12 and replacement.inventory.ammo == 12 and original.stamina == stamina and replacement.stamina == 100.0 and original.weapon_durability("melee") == wear and victim.health == health and combat.melee_cooldown == recovery, "temporary session retirement preserves both sessions and committed recovery: " + scenario)
+		game.paused = false
+		check(combat._available() and not combat._has_pending_action(), "restored session permits fresh actions after retirement: " + scenario)
+		combat.reset()
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.player.network_input = {}
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
 
 func session_handoff_checks() -> void:
 	for old in game.get_node("Actors").get_children():

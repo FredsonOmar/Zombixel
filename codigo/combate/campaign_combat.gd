@@ -5,6 +5,7 @@ var observed_owner: CharacterBody3D
 var authority_action_invalidated: bool = false
 var inactive_action_invalidated: bool = false
 var action_session_id: int = 0
+var session_action_invalidated: bool = false
 var effect_session_id: int = 0
 var effect_authority_invalidated: bool = false
 var effect_inactive_invalidated: bool = false
@@ -193,11 +194,16 @@ func _ready() -> void:
 func _has_pending_action() -> bool:
 	return mode != "idle" or swing_remaining > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or counter_remaining > 0.0
 
+# Once observed, a session handoff retires the pending action even if the
+# original session returns before simulation reconciliation.
 func _pending_session_changed() -> bool:
+	if session_action_invalidated:
+		return true
 	if action_session_id == 0 or not _has_pending_action() or not _owner_present():
 		return false
 	var current = world.session
-	return not is_instance_valid(current) or current.get_instance_id() != action_session_id
+	session_action_invalidated = not is_instance_valid(current) or current.get_instance_id() != action_session_id
+	return session_action_invalidated
 
 # Observe incapacitation without advancing an action from a HUD/render read.
 # A later revival cannot resurrect an action seen on an inactive owner.
@@ -528,6 +534,7 @@ func reset(clear_actor: bool = true) -> void:
 	authority_action_invalidated = false
 	inactive_action_invalidated = false
 	action_session_id = 0
+	session_action_invalidated = false
 	effect_session_id = 0
 	effect_authority_invalidated = false
 	effect_inactive_invalidated = false
