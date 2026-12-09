@@ -32,6 +32,7 @@ var action_target: CharacterBody3D
 var action_remaining: float = 0.0
 var struggle_presses: int = 0
 var melee_weapon_id: String = ""
+var committed_melee_wear_scale: float = 1.0
 var reload_weapon_id: String = ""
 var feedback_text: String = ""
 var feedback_remaining: float = 0.0
@@ -450,6 +451,7 @@ func reset(clear_actor: bool = true) -> void:
 	action_remaining = 0.0
 	struggle_presses = 0
 	melee_weapon_id = ""
+	committed_melee_wear_scale = 1.0
 	reload_weapon_id = ""
 	_clear_feedback()
 	_hide_impact()
@@ -561,6 +563,8 @@ func _start_swing(kind: String) -> void:
 	_discard_counter()
 	melee_weapon_id = _weapon_id("melee")
 	swing_kind = kind
+	# Like recovery and effort, conservation is fixed when the swing commits.
+	committed_melee_wear_scale = _wear_scale(kind)
 	swing_remaining = 0.38
 	swing_pending = true
 	_clear_feedback()
@@ -658,8 +662,10 @@ func _recoil(target: CharacterBody3D, distance: float) -> void:
 	# The actor's existing collision mask stops motion at walls and other bodies.
 	target.move_and_collide(motion, false, 0.001, true)
 
-func _wear(kind: String, amount: float, action: String = "other") -> void:
-	var scale_value: float = world.session.weapon_wear_scale(action) if world.session.has_method("weapon_wear_scale") else (0.8 if world.session.has_skill("workshop_1") else 1.0) * (0.5 if action == "normal" and world.session.has_skill("combat_wear") else 1.0)
+func _wear_scale(action: String) -> float:
+	return world.session.weapon_wear_scale(action) if world.session.has_method("weapon_wear_scale") else (0.8 if world.session.has_skill("workshop_1") else 1.0) * (0.5 if action == "normal" and world.session.has_skill("combat_wear") else 1.0)
+
+func _wear(kind: String, amount: float, scale_value: float) -> void:
 	var previous: float = world.session.weapon_durability(kind)
 	var resolved_wear: float = amount * scale_value
 	# Fractional conservation bonuses must not leave a usable rounding residue.
@@ -687,7 +693,8 @@ func _impact() -> void:
 	var label: String = "Golpe pesado" if swing_kind == "heavy" else "Contra-ataque" if swing_kind == "counter" else "Golpe leve"
 	_feedback(label + (" • Acerto" if is_instance_valid(target) else " • Errou"))
 	if swing_kind != "heavy" or is_instance_valid(target):
-		_wear("melee", 9.0 if swing_kind == "heavy" else 4.0, swing_kind)
+		_wear("melee", 9.0 if swing_kind == "heavy" else 4.0, committed_melee_wear_scale)
+	committed_melee_wear_scale = 1.0
 	if is_instance_valid(target):
 		var contact := _contact_point(target)
 		_play_sound(SFX_HEAVY if swing_kind == "heavy" else SFX_COUNTER if swing_kind == "counter" else SFX_LIGHT, contact)
@@ -873,6 +880,7 @@ func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	_clear_feedback()
 	mode = kind
 	melee_weapon_id = _weapon_id("melee")
+	committed_melee_wear_scale = _wear_scale("other")
 	action_target = target
 	if kind == "finish":
 		action_remaining = world.session.execution_duration() if world.session.has_method("execution_duration") else (0.65 if world.session.has_skill("combat_special") else 1.0)
@@ -894,6 +902,7 @@ func _end_execution() -> void:
 	action_remaining = 0.0
 	struggle_presses = 0
 	melee_weapon_id = ""
+	committed_melee_wear_scale = 1.0
 	world.player.attack_time = 0.0
 	world.player.attack_pending = false
 
@@ -933,12 +942,13 @@ func _tick_execution(delta: float) -> void:
 		return
 	var target: CharacterBody3D = action_target
 	var kind: String = mode
+	var wear_scale := committed_melee_wear_scale
 	_end_execution()
 	if is_instance_valid(target) and target.active and target.infected_type != "special" and world.session.has_weapon("melee"):
 		var contact := _contact_point(target)
 		_play_sound(SFX_EXECUTION, contact)
 		_show_impact(contact, Color(0.65, 0.9, 0.75) if kind == "stealth" else Color(1.0, 0.85, 0.65), 0.42, 0.20)
-		_wear("melee", 8.0)
+		_wear("melee", 8.0, wear_scale)
 		world.damage_enemy(target, target.health)
 		world.emit_noise(world.player.global_position, 1.8)
 		_feedback("Execução furtiva • Abate" if kind == "stealth" else "Finalização • Abate")
@@ -980,7 +990,7 @@ func shoot() -> void:
 	else:
 		_feedback("Disparo • Errou")
 	spread = minf(0.75, spread + 0.18)
-	_wear("firearm", 2.0)
+	_wear("firearm", 2.0, _wear_scale("other"))
 	world.emit_noise(world.player.global_position, 32.0)
 
 func _cancel_reload(message: String) -> void:
@@ -1151,6 +1161,7 @@ func interrupt() -> void:
 		reload_remaining = 0.0
 		reload_weapon_id = ""
 	melee_weapon_id = ""
+	committed_melee_wear_scale = 1.0
 	swing_pending = false
 	swing_remaining = 0.0
 	world.player.attack_pending = false

@@ -327,6 +327,7 @@ func _run() -> void:
 	await owner_binding_checks()
 	await authority_handoff_checks()
 	await session_handoff_checks()
+	await committed_skill_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3268,6 +3269,87 @@ func session_handoff_checks() -> void:
 	combat.magazine = 4
 	game.enemies.clear()
 	victim.queue_free()
+	await frames(2)
+
+func committed_skill_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	game.session.skills = {"workshop_1": true, "combat_wear": true}
+	combat.attack_pressed()
+	game.session.skills.clear()
+	combat.tick(0.2)
+	check(is_equal_approx(game.session.weapon_durability("melee"), 98.4), "committed light miss retains conservation after skill removal")
+	combat.reset()
+	game.session.weapons.melee.durability = 100.0
+	combat.attack_pressed()
+	game.session.skills = {"workshop_1": true, "combat_wear": true}
+	combat.tick(0.2)
+	check(is_equal_approx(game.session.weapon_durability("melee"), 96.0), "new conservation skills cannot retroactively discount committed swing")
+	combat.reset()
+	combat.attack_pressed()
+	combat.tick(0.2)
+	check(is_equal_approx(game.session.weapon_durability("melee"), 94.4), "next swing uses newly acquired conservation skills")
+	combat.reset()
+	game.session.stamina = 100.0
+	game.session.weapons.melee.durability = 100.0
+	game.session.skills = {"combat_heavy": true}
+	combat.attack_pressed()
+	combat.tick(0.15)
+	game.session.skills.workshop_1 = true
+	game.session.skills.combat_wear = true
+	combat.attack_released()
+	game.session.skills.clear()
+	combat.tick(0.2)
+	check(is_equal_approx(game.session.weapon_durability("melee"), 98.4) and game.session.stamina == 90.0, "quick release commits light wear at release and settles original stamina reservation")
+	combat.reset()
+	game.session.stamina = 100.0
+	game.session.weapons.melee.durability = 100.0
+	game.session.skills = {"combat_heavy": true, "workshop_1": true}
+	var victim = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	combat.attack_pressed()
+	combat.tick(0.45)
+	combat.attack_released()
+	game.session.skills.clear()
+	combat.tick(0.2)
+	check(is_equal_approx(game.session.weapon_durability("melee"), 92.8) and victim.health < victim.max_health, "committed heavy impact retains workshop conservation")
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
+	combat.reset()
+	game.session.stamina = 100.0
+	game.session.weapons.melee.durability = 100.0
+	game.session.skills = {"workshop_1": true, "combat_special": true}
+	victim = enemy(Vector3.RIGHT, "runner")
+	victim.knockdown_time = 3.5
+	await frames(2)
+	combat.contextual()
+	check(combat.mode == "finish" and is_equal_approx(combat.action_remaining, 0.65), "execution commits skill-adjusted duration")
+	game.session.skills.clear()
+	combat.tick(0.65)
+	check(not victim.active and is_equal_approx(game.session.weapon_durability("melee"), 93.6), "execution retains committed duration and conservation after skill removal")
+	combat.reset()
+	game.session.stamina = 100.0
+	game.session.weapons.melee.durability = 100.0
+	game.session.skills = {"workshop_1": true, "combat_wear": true}
+	combat.attack_pressed()
+	combat.interrupt()
+	game.session.skills.clear()
+	combat.tick(1.0)
+	check(game.session.weapon_durability("melee") == 100.0, "interrupted committed swing never spends reserved wear")
+	combat.attack_pressed()
+	combat.tick(0.2)
+	check(game.session.weapon_durability("melee") == 96.0, "interrupted conservation does not leak into later swing")
+	combat.reset()
+	combat.magazine = 4
 	await frames(2)
 
 func queued_group_checks() -> void:
