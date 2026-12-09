@@ -94,6 +94,12 @@ var fast_dry_faces:=true
 var fast_dry_cells:=true
 var fast_wetness_only:=true
 var fast_single_wetness_write:=true
+var fast_sparse_faces:=false
+var sparse_face_steps:=0
+var sparse_face_candidates:=0
+var sparse_face_key: Array[Vector2i]=[]
+var sparse_face_slots:=PackedInt32Array()
+var sparse_face_index_valid:=false
 var single_wetness_steps:=0
 var wetness_only_steps:=0
 var dry_cell_steps:=0
@@ -493,6 +499,46 @@ func _remove_tracers(i: int,amount: float,drain: bool) -> void:
 func surface_bed(i: int) -> float:
 	return (natural_bed[i] if natural_weather else weather_bed[i]) if weather_surface else bed[i]
 
+# Keep face indices in the original traversal order, even at chunk seams.
+# Cache the actual topology rather than deriving faces from the solid mask.
+func _sparse_faces() -> Array[Vector2i]:
+	var n:=water.size()
+	if sparse_face_key!=faces or sparse_face_slots.size()!=n*4:
+		sparse_face_key=faces.duplicate()
+		sparse_face_slots.resize(n*4)
+		sparse_face_slots.fill(-1)
+		sparse_face_index_valid=true
+		for j in faces.size():
+			var face:=faces[j]
+			for endpoint in [face.x,face.y]:
+				var slot: int=endpoint*4
+				var limit:=slot+4
+				while slot<limit and sparse_face_slots[slot]!=-1: slot+=1
+				if slot==limit:
+					sparse_face_index_valid=false
+					return faces
+				sparse_face_slots[slot]=j
+	if not sparse_face_index_valid: return faces
+	var ids:=PackedInt32Array()
+	for i in n:
+		# NaN is not equal to zero and must take the reference path.
+		if water[i]==0.0: continue
+		var first:=i*4
+		for slot in range(first,first+4):
+			var id:=sparse_face_slots[slot]
+			if id<0: break
+			ids.append(id)
+	ids.sort()
+	var selected: Array[Vector2i]=[]
+	var last:=-1
+	for id in ids:
+		if id==last: continue
+		selected.append(faces[id])
+		last=id
+	sparse_face_steps+=1
+	sparse_face_candidates+=selected.size()
+	return selected
+
 func _step(sub: float, weather: bool) -> void:
 	var phase_start:=Time.get_ticks_usec() if profile_step_phases else 0
 	var floor_heights := (natural_bed if natural_weather else weather_bed) if weather_surface else bed
@@ -585,7 +631,10 @@ func _step(sub: float, weather: bool) -> void:
 	if dry_faces:
 		dry_face_steps+=1
 	else:
-		for face in faces:
+		var active_faces: Array[Vector2i]=faces
+		if fast_sparse_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
+			active_faces=_sparse_faces()
+		for face in active_faces:
 			var a := face.x
 			var b := face.y
 			var wa:=water[a]
