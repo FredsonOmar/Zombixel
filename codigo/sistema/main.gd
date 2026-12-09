@@ -17,6 +17,8 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 	var replan_time := 0.0
 	var waypoint := Vector2.ZERO
 	var planned_target := Vector2.ZERO
+	var planned_origin := Vector2.ZERO
+	var planned_revision := -1
 	var has_waypoint := false
 
 	func _physics_process(delta: float) -> void:
@@ -28,24 +30,38 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 		var distance := global_position.distance_to(goal)
 		if distance > NOTICE_RANGE or (distance <= STRIKE_RANGE and world._clear_scenery_path(global_position, goal)):
 			has_waypoint = false
+			planned_revision = -1
 			replan_time = 0.0
 			velocity = Vector2.ZERO
 			super._physics_process(delta)
 			return
 		if distance > STRIKE_RANGE and world._navigation_segment_clear(global_position, goal):
 			has_waypoint = false
+			planned_revision = -1
 			replan_time = 0.0
 			super._physics_process(delta)
 			return
 		attack_timer = maxf(0.0, attack_timer - delta)
 		wobble += delta * 4.0
 		replan_time -= delta
-		if replan_time <= 0.0 or planned_target.distance_to(goal) > 16.0 or (has_waypoint and (global_position.distance_to(waypoint) <= 1.0 or not world._navigation_segment_clear(global_position, waypoint))):
+		# Keep valid corners until reached; searching every quarter second
+		# can switch between equal-cost detours and wastes work for static goals.
+		var target_shift := planned_target.distance_to(goal)
+		var refresh := planned_revision != int(world.navigation_revision)
+		if has_waypoint:
+			refresh = refresh or global_position.distance_to(waypoint) <= 0.05 or not world._navigation_segment_clear(global_position, waypoint)
+			refresh = refresh or (target_shift > 16.0 and replan_time <= 0.0)
+		else:
+			# A failed search remains valid until geometry or either endpoint changes.
+			refresh = refresh or (replan_time <= 0.0 and (target_shift > 0.5 or planned_origin.distance_to(global_position) > 0.5))
+		if refresh:
 			var next_point: Variant = world._next_detour_waypoint(global_position, goal)
-			has_waypoint = next_point is Vector2
+			has_waypoint = next_point is Vector2 and global_position.distance_to(next_point) > 0.05
 			if has_waypoint:
 				waypoint = next_point
 			planned_target = goal
+			planned_origin = global_position
+			planned_revision = world.navigation_revision
 			replan_time = 0.25
 		velocity = Vector2.ZERO
 		if has_waypoint:
@@ -58,6 +74,7 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 var navigation_obstacles: Array[Rect2] = []
 var navigation_graph := AStar2D.new()
 var navigation_dirty := true
+var navigation_revision := 0
 
 var player: CharacterBody2D
 var shelter: Node2D
@@ -122,6 +139,7 @@ func _build_obstacles() -> void:
 func _add_obstacle(at: Vector2, dimensions: Vector2, color: Color) -> void:
 	navigation_obstacles.append(Rect2(at - dimensions * 0.5, dimensions).grow(ENEMY_RADIUS))
 	navigation_dirty = true
+	navigation_revision += 1
 	var body := StaticBody2D.new()
 	body.position = at
 	body.collision_layer = 1

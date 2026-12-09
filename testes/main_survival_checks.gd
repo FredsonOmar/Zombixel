@@ -6,6 +6,12 @@ class HudProbe extends "res://codigo/mundo/survival_world_3d.gd":
 		loot_queries += 1
 		return super.nearest_loot()
 
+class CompactRouteProbe extends "res://codigo/sistema/main.gd":
+	var route_queries := 0
+	func _next_detour_waypoint(from: Vector2, to: Vector2) -> Variant:
+		route_queries += 1
+		return super._next_detour_waypoint(from, to)
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -27,6 +33,7 @@ func _run() -> void:
 	await _check_compact_2d_terminal(passed, failed)
 	await _check_compact_2d_obstacles(passed, failed)
 	await _check_compact_2d_pursuit(passed, failed)
+	await _check_compact_2d_route_stability(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -188,6 +195,81 @@ func _check_compact_2d_pursuit(passed: Array[String], failed: Array[String]) -> 
 	for i in range(30):
 		await physics_frame
 	_check(enemy.position.x > 20.0 and absf(enemy.position.y - 400.0) < 1.0, "compact 2D clear pursuit preserves straight movement", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_route_stability(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactRouteProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	for other in world.enemies:
+		other.set_physics_process(false)
+	var enemy = world.enemies[0]
+	world.player.position = Vector2(120, 300)
+	enemy.position = Vector2(-120, 300)
+	world._add_obstacle(Vector2(-45, 275), Vector2(28, 120), Color.WHITE)
+	world._add_obstacle(Vector2(45, 325), Vector2(28, 120), Color.WHITE)
+	await physics_frame
+	enemy.set_physics_process(true)
+	for i in range(60):
+		await physics_frame
+	_check(enemy.has_waypoint and world.route_queries <= 2, "compact 2D stable target retains detour without periodic graph searches", passed, failed)
+	var before_turn := world.route_queries
+	world.player.position = Vector2(125, 235)
+	for i in range(24):
+		await physics_frame
+	_check(world.route_queries > before_turn or not enemy.has_waypoint, "compact 2D abrupt target movement refreshes detour", passed, failed)
+	for i in range(450):
+		await physics_frame
+		if world.player.health < 100:
+			break
+	_check(world.player.health == 91 and enemy.position.distance_to(world.player.position) <= 28.0, "compact 2D pursuit crosses consecutive obstacles and reaches moved target", passed, failed)
+	enemy.set_physics_process(false)
+	world.player.position = Vector2(0, -180)
+	enemy.position = Vector2(-120, -180)
+	world.player.health = 100
+	enemy.attack_timer = 0.0
+	world._add_obstacle(Vector2(-38, -180), Vector2(12, 88), Color.WHITE)
+	world._add_obstacle(Vector2(38, -180), Vector2(12, 88), Color.WHITE)
+	world._add_obstacle(Vector2(0, -218), Vector2(88, 12), Color.WHITE)
+	world._add_obstacle(Vector2(0, -142), Vector2(88, 12), Color.WHITE)
+	await physics_frame
+	var before_closed := world.route_queries
+	enemy.set_physics_process(true)
+	for i in range(120):
+		await physics_frame
+	_check(world.route_queries - before_closed == 1, "compact 2D inaccessible stationary target caches failed search", passed, failed)
+	_check(enemy.position.is_equal_approx(Vector2(-120, -180)) and enemy.velocity == Vector2.ZERO and world.player.health == 100, "compact 2D unreachable target neither moves nor attacks through enclosure", passed, failed)
+	var before_recovery := world.route_queries
+	world.player.position = Vector2(0, -100)
+	for i in range(270):
+		await physics_frame
+		if world.player.health < 100:
+			break
+	_check(world.player.health == 91 and (world.route_queries > before_recovery or not enemy.has_waypoint), "compact 2D unreachable route recovers after target leaves enclosure", passed, failed)
+	enemy.set_physics_process(false)
+	world.player.position = Vector2(100, -340)
+	enemy.position = Vector2(-100, -340)
+	world.player.health = 100
+	enemy.attack_timer = 0.0
+	world._add_obstacle(Vector2(0, -340), Vector2(12, 70), Color.WHITE)
+	await physics_frame
+	enemy.set_physics_process(true)
+	for i in range(8):
+		await physics_frame
+	var before_change := world.route_queries
+	world._add_obstacle(Vector2(100, -610), Vector2(20, 20), Color.WHITE)
+	for i in range(3):
+		await physics_frame
+	_check(world.route_queries > before_change, "compact 2D obstacle registration invalidates cached route immediately", passed, failed)
+	var graph_size: int = world.navigation_graph.get_point_count()
+	for i in range(280):
+		await physics_frame
+		if world.player.health < 100:
+			break
+	_check(world.player.health == 91, "compact 2D refreshed route still reaches target", passed, failed)
+	_check(graph_size > 0 and not world.navigation_dirty and world.navigation_graph.get_point_count() == graph_size, "compact 2D repeated searches leave no temporary graph vertices", passed, failed)
 	world.queue_free()
 	await process_frame
 
