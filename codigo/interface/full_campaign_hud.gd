@@ -79,6 +79,9 @@ var stock_counts: Dictionary = {}
 var stock_bag_quantities: Dictionary = {}
 var stock_stored_quantities: Dictionary = {}
 var withdraw_buttons: Dictionary = {}
+var withdraw_kind := ""
+var withdraw_quantity: SpinBox
+var _withdraw_result := ""
 var deposit_preview: Dictionary = {"accepted": {}, "excess": {}}
 var deposit_receipt: Dictionary = {}
 var _receipt_session
@@ -152,6 +155,19 @@ func _input(event: InputEvent) -> void:
 	if not _built or active_tab != "stock" or not modal.visible or not event is InputEventJoypadButton:
 		return
 	var focused := get_viewport().gui_get_focus_owner()
+	if not withdraw_kind.is_empty() and focused == withdraw_quantity.get_line_edit():
+		if event.button_index not in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_X, JOY_BUTTON_A]:
+			return
+		get_viewport().set_input_as_handled()
+		if not event.pressed:
+			return
+		match event.button_index:
+			JOY_BUTTON_DPAD_LEFT: withdraw_quantity.value -= 1
+			JOY_BUTTON_DPAD_RIGHT: withdraw_quantity.value += 1
+			JOY_BUTTON_X: withdraw_quantity.value = 0
+			JOY_BUTTON_DPAD_UP: _focus_deposit_shortcut()
+			JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_A: review_scroll.grab_focus()
+		return
 	var kinds := quantity_inputs.keys()
 	for index in kinds.size():
 		var spin: SpinBox = quantity_inputs[kinds[index]]
@@ -446,7 +462,9 @@ func _refresh_action_help() -> void:
 	action_help_button.disabled = blocked.is_empty()
 	action_help_button.text = "Motivos %d/%d ›" % [blocked.find(_blocked_action) + 1, blocked.size()] if not blocked.is_empty() else "Sem bloqueios"
 	var focused := get_viewport().gui_get_focus_owner()
-	if active_tab == "stock" and focused is LineEdit and quantity_inputs.values().any(func(spin): return spin.get_line_edit() == focused):
+	if active_tab == "stock" and not withdraw_kind.is_empty() and focused == withdraw_quantity.get_line_edit():
+		action_help_label.text = "Retirada: esquerda/direita ajustam; X zera.\nCima: atalhos. A/baixo: revisar."
+	elif active_tab == "stock" and focused is LineEdit and quantity_inputs.values().any(func(spin): return spin.get_line_edit() == focused):
 		action_help_label.text = "Controle: esquerda/direita ajustam; X zera.\nCima/baixo: itens. A: revisar."
 	elif active_tab == "stock" and focused == review_scroll:
 		action_help_label.text = "Ler detalhes: cima/baixo rolam.\nEsq.: itens. Dir.: sair. No topo, cima: seleção rápida."
@@ -1094,6 +1112,8 @@ func show_tab(tab: String) -> void:
 		_shelter_abandon_confirmation.clear()
 	var same_tab := active_tab == tab and modal.visible
 	if active_tab != tab:
+		withdraw_kind = ""
+		_withdraw_result = ""
 		_blocked_action = null
 	active_tab = tab
 	if tab == "stock" and not _transfer_prepared:
@@ -1124,6 +1144,8 @@ func _focus_modal(enter_page: bool = true) -> void:
 		target.grab_focus()
 
 func close_panels() -> void:
+	withdraw_kind = ""
+	_withdraw_result = ""
 	_shelter_abandon_confirmation.clear()
 	active_tab = ""
 	if modal != null:
@@ -1362,11 +1384,26 @@ func _build_stock() -> void:
 				deposit_receipt.clear()
 				_refresh_stock())
 		quantity_inputs[kind] = spin
-		withdraw_buttons[kind] = _button(row, Vector2(225, 5), Vector2(47, 25), "Ret. 1", _invoke.bind("withdraw", [kind]))
+		withdraw_buttons[kind] = _button(row, Vector2(225, 5), Vector2(47, 25), "Ret.", _open_withdraw.bind(kind))
 	review_selected = _quantity_label(page, Vector2(306, 25), 91)
 	review_accepted = _quantity_label(page, Vector2(399, 25), 77)
 	review_excess = _quantity_label(page, Vector2(478, 25), 84)
 	review_capacity = _quantity_label(page, Vector2(306, 41), 256)
+	withdraw_quantity = SpinBox.new()
+	page.add_child(withdraw_quantity)
+	withdraw_quantity.position = Vector2(306, 25)
+	withdraw_quantity.size = Vector2(96, 29)
+	withdraw_quantity.min_value = 0
+	withdraw_quantity.max_value = 0
+	withdraw_quantity.step = 1
+	withdraw_quantity.get_line_edit().add_theme_font_size_override("font_size", 11)
+	withdraw_quantity.get_line_edit().add_theme_stylebox_override("focus", _focus_style())
+	withdraw_quantity.get_line_edit().tooltip_text = "Quantidade a retirar; A revisa."
+	withdraw_quantity.value_changed.connect(func(_value):
+		if not _sync_quantities and not withdraw_kind.is_empty():
+			_withdraw_result = ""
+			_refresh_stock())
+	withdraw_quantity.hide()
 	var review_list := _scroll(page, Vector2(306, 59), Vector2(256, 85))
 	review_scroll = review_list.get_parent() as ScrollContainer
 	review_scroll.focus_mode = Control.FOCUS_ALL
@@ -1377,13 +1414,20 @@ func _build_stock() -> void:
 	review_label = _label(review_list, Vector2.ZERO, Vector2(250, 100), "", 11)
 	review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	review_label.custom_minimum_size = Vector2(250, 0)
-	confirm_button = _button(modal, Vector2(402, 209), Vector2(190, 24), "Confirmar depósito", _confirm_deposit)
+	confirm_button = _button(modal, Vector2(402, 209), Vector2(190, 24), "Confirmar depósito", _confirm_stock)
 	_action_role(confirm_button, "primary")
 	confirm_button.visible = false
 
 ## Batch shortcuts edit only the draft; the root still owns confirmation.
 func _set_deposit_selection(select_all: bool) -> void:
 	if not _built or active_tab != "stock" or not modal.visible or world == null:
+		return
+	if not withdraw_kind.is_empty():
+		if select_all:
+			withdraw_quantity.value = withdraw_quantity.max_value
+			review_scroll.grab_focus()
+		else:
+			_cancel_withdraw()
 		return
 	deposit_receipt.clear()
 	_sync_quantities = true
@@ -1438,7 +1482,10 @@ func _review_input(event: InputEvent) -> void:
 		review_scroll.scroll_vertical += step
 		review_scroll.accept_event()
 	elif event.is_action_pressed("ui_left"):
-		quantity_inputs.values().front().get_line_edit().grab_focus()
+		if not withdraw_kind.is_empty():
+			withdraw_quantity.get_line_edit().grab_focus()
+		else:
+			quantity_inputs.values().front().get_line_edit().grab_focus()
 		review_scroll.accept_event()
 	elif event.is_action_pressed("ui_right"):
 		if Navigation.can_focus(confirm_button):
@@ -1550,12 +1597,137 @@ func _deposit_receipt_lines() -> Array[String]:
 	lines.append("NOVA REVISÃO (PREVISÃO)")
 	return lines
 
+## Withdrawal is a separate draft. The existing root API accepts one unit per call.
+func _withdraw_limit(kind: String) -> int:
+	var s = world.session
+	if s.permadead or not s.shelter_built or not s.in_shelter:
+		return 0
+	if not world.authoritative and (world.network == null or not world.network.active):
+		return 0
+	var available := mini(int(s.stash.get(kind, 0)), maxi(0, int(s.capacity) - int(s.bag_count())))
+	return available if world.authoritative else mini(1, available)
+
+func _open_withdraw(kind: String) -> void:
+	if not _built or active_tab != "stock" or not modal.visible or not withdraw_buttons.has(kind) or withdraw_buttons[kind].disabled or _withdraw_limit(kind) <= 0:
+		return
+	withdraw_kind = kind
+	_withdraw_result = ""
+	_sync_quantities = true
+	withdraw_quantity.max_value = _withdraw_limit(kind)
+	withdraw_quantity.value = 1
+	_sync_quantities = false
+	_refresh_stock()
+	withdraw_quantity.get_line_edit().grab_focus()
+
+func _cancel_withdraw() -> void:
+	var previous := withdraw_kind
+	withdraw_kind = ""
+	_withdraw_result = ""
+	_refresh_stock()
+	if withdraw_buttons.has(previous) and Navigation.can_focus(withdraw_buttons[previous]):
+		withdraw_buttons[previous].grab_focus()
+	else:
+		review_scroll.grab_focus()
+
+func _confirm_stock() -> void:
+	if withdraw_kind.is_empty():
+		_confirm_deposit()
+		return
+	if not _built or active_tab != "stock" or not modal.visible or confirm_button.disabled or not world.has_method("withdraw"):
+		return
+	var kind := withdraw_kind
+	var requested := int(withdraw_quantity.value)
+	var limit := mini(requested, _withdraw_limit(kind))
+	if limit <= 0:
+		_refresh_stock()
+		return
+	var s = world.session
+	var local: bool = world.authoritative
+	var moved := 0
+	var verified := true
+	if local:
+		# Capacity is at most 12 in the current model. Revalidate each root call.
+		for i in range(limit):
+			if world.session != s or not world.authoritative or _withdraw_limit(kind) <= 0:
+				break
+			var bag := int(s.inventory.get(kind, 0))
+			var stock := int(s.stash.get(kind, 0))
+			world.call("withdraw", kind)
+			if world.session != s or not world.authoritative:
+				verified = false
+				break
+			var gained := int(s.inventory.get(kind, 0)) - bag
+			var removed := stock - int(s.stash.get(kind, 0))
+			if gained != removed or gained < 0 or gained > 1:
+				verified = false
+				break
+			if gained == 0:
+				break
+			moved += gained
+		_withdraw_result = "Retirados: %d de %d solicitados." % [moved, requested] if verified else "Resultado da retirada não verificado."
+	else:
+		world.call("withdraw", kind)
+		_withdraw_result = "Pedido sem confirmação do anfitrião."
+	_sync_quantities = true
+	withdraw_quantity.value = 0
+	_sync_quantities = false
+	_refresh_notice()
+	_show_notice(_withdraw_result)
+	refresh()
+	if active_tab == "stock" and modal.visible:
+		review_scroll.scroll_vertical = 0
+		review_scroll.grab_focus()
+
+func _refresh_withdraw(access_reason: String) -> void:
+	var choosing := not withdraw_kind.is_empty()
+	withdraw_quantity.visible = choosing
+	for spin: SpinBox in quantity_inputs.values():
+		spin.editable = not choosing
+		spin.get_line_edit().focus_mode = Control.FOCUS_NONE if choosing else Control.FOCUS_ALL
+	for label in [review_selected, review_accepted, review_excess]:
+		label.visible = not choosing
+	select_all_button.text = "Máximo" if choosing else "Selecionar tudo"
+	clear_selection_button.text = "Cancelar retirada" if choosing else "Limpar seleção"
+	confirm_button.text = "Confirmar retirada" if choosing else "Confirmar depósito"
+	if not choosing:
+		return
+	var s = world.session
+	var limit := _withdraw_limit(withdraw_kind)
+	_sync_quantities = true
+	withdraw_quantity.max_value = limit
+	_sync_quantities = false
+	var wanted := int(withdraw_quantity.value)
+	var reason := access_reason
+	if reason.is_empty() and limit == 0:
+		reason = "Sem conexão com o anfitrião." if not world.authoritative and (world.network == null or not world.network.active) else "Mochila cheia ou item esgotado."
+	_action_feedback(select_all_button, "Selecionar o máximo para retirada (não transfere)", reason if not reason.is_empty() else "Quantidade máxima selecionada." if wanted == limit else "")
+	_action_feedback(clear_selection_button, "Cancelar retirada sem alterar o rascunho de depósito", "")
+	_action_feedback(confirm_button, "Retirar %d %s" % [wanted, ITEM_NAMES[withdraw_kind]], reason if not reason.is_empty() else "Escolha uma quantidade." if wanted == 0 else "")
+	review_capacity.text = "Mochila: %d/%d após retirar" % [int(s.bag_count()) + wanted, s.capacity]
+	review_capacity.position.x = 410
+	review_capacity.size.x = 166
+	review_capacity.add_theme_color_override("font_color", INK)
+	var lines: Array[String] = ["RETIRAR: " + String(ITEM_NAMES[withdraw_kind]), "No depósito: %d | Máximo: %d" % [s.stash[withdraw_kind], limit], "Quantidade escolhida: %d" % wanted]
+	if not _withdraw_result.is_empty():
+		lines.append(_withdraw_result)
+	if not reason.is_empty():
+		lines.append(reason)
+	if not world.authoritative:
+		lines.append("Rede: uma unidade por pedido; sem recibo individual.")
+	lines.append("Apenas confirmar transfere.")
+	review_label.text = "\n".join(lines)
+	review_label.custom_minimum_size.y = maxf(100.0, lines.size() * 20.0)
+	footer.text = _withdraw_result if not _withdraw_result.is_empty() else "Retirada: escolha a quantidade e confirme."
+	footer.tooltip_text = review_label.text
+
 func _refresh_stock() -> void:
 	if world == null or not _built:
 		return
 	var s = world.session
 	if _receipt_session != s:
 		deposit_receipt.clear()
+		withdraw_kind = ""
+		_withdraw_result = ""
 		_receipt_session = s
 	var access_reason := ""
 	if s.permadead:
@@ -1573,7 +1745,9 @@ func _refresh_stock() -> void:
 				reason = "Mochila cheia."
 			elif int(s.stash.get(kind, 0)) == 0:
 				reason = "Nenhuma unidade no depósito."
-		_action_feedback(withdraw_buttons[kind], "Retirar 1 " + String(ITEM_NAMES[kind]) + " do depósito", reason)
+			elif not world.authoritative and (world.network == null or not world.network.active):
+				reason = "Sem conexão com o anfitrião."
+		_action_feedback(withdraw_buttons[kind], "Escolher quantidade de " + String(ITEM_NAMES[kind]) + " para retirar", reason)
 	_sync_quantities = false
 	var selection := selected_quantities()
 	var can_select_more := false
@@ -1581,8 +1755,9 @@ func _refresh_stock() -> void:
 		if spin.value < spin.max_value:
 			can_select_more = true
 			break
-	_action_feedback(select_all_button, "Selecionar todos os recursos da mochila para revisão (não transfere)", "Todos os recursos disponíveis já estão selecionados." if not can_select_more else "")
-	_action_feedback(clear_selection_button, "Limpar todas as quantidades selecionadas (não transfere)", "Nenhum recurso selecionado." if selection.is_empty() else "")
+	if withdraw_kind.is_empty():
+		_action_feedback(select_all_button, "Selecionar todos os recursos da mochila para revisão (não transfere)", "Todos os recursos disponíveis já estão selecionados." if not can_select_more else "")
+		_action_feedback(clear_selection_button, "Limpar todas as quantidades selecionadas (não transfere)", "Nenhum recurso selecionado." if selection.is_empty() else "")
 	deposit_preview = s.preview_deposit(selection)
 	_show_capacity(stock_title, "DEPÓSITO", s.stash_count(), s.stash_capacity())
 	var lines: Array[String] = _deposit_receipt_lines()
@@ -1603,6 +1778,8 @@ func _refresh_stock() -> void:
 	_show_quantity(review_excess, "Exced. ", excess_total)
 	if excess_total > 0:
 		review_excess.add_theme_color_override("font_color", GOLD)
+	review_capacity.position.x = 306
+	review_capacity.size.x = 256
 	var projected := int(s.stash_count()) + total
 	var capacity := int(s.stash_capacity())
 	var free := maxi(0, capacity - projected)
@@ -1630,13 +1807,15 @@ func _refresh_stock() -> void:
 	var deposit_reason := access_reason
 	if deposit_reason.is_empty() and total == 0:
 		deposit_reason = "Nenhum item cabe nesta seleção." if not selection.is_empty() else "Selecione pelo menos um item."
-	_action_feedback(confirm_button, "Confirmar depósito • %d unidades aceitas" % total, deposit_reason)
+	if withdraw_kind.is_empty():
+		_action_feedback(confirm_button, "Confirmar depósito • %d unidades aceitas" % total, deposit_reason)
+	_refresh_withdraw(access_reason)
 	var focused := get_viewport().gui_get_focus_owner()
 	if active_tab == "stock" and (focused == select_all_button or focused == clear_selection_button) and not Navigation.can_focus(focused):
 		review_scroll.grab_focus()
-	if active_tab == "stock" and deposit_receipt.is_empty():
-		footer.text = "Revisão não reserva slots • excesso não é descartado." if access_reason.is_empty() else access_reason
-		footer.tooltip_text = ""
+	if active_tab == "stock" and withdraw_kind.is_empty():
+		footer.text = _deposit_receipt_summary() if not deposit_receipt.is_empty() else "Revisão não reserva slots • excesso não é descartado." if access_reason.is_empty() else access_reason
+		footer.tooltip_text = "\n".join(_deposit_receipt_lines()) if not deposit_receipt.is_empty() else ""
 	_refresh_action_help()
 
 func _ensure_maps() -> void:
@@ -1822,7 +2001,10 @@ func refresh() -> void:
 		footer.text = "Revisão não reserva slots • excesso não é descartado."
 		if not s.shelter_built or not s.in_shelter:
 			footer.text = "Construa e entre no abrigo para transferir."
-		if not deposit_receipt.is_empty():
+		if not withdraw_kind.is_empty():
+			footer.text = _withdraw_result if not _withdraw_result.is_empty() else "Retirada: escolha a quantidade e confirme."
+			footer.tooltip_text = review_label.text
+		elif not deposit_receipt.is_empty():
 			footer.text = _deposit_receipt_summary()
 			footer.tooltip_text = "\n".join(_deposit_receipt_lines())
 	elif active_tab == "craft":

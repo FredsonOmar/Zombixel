@@ -41,9 +41,12 @@ class FixtureWorld extends Node:
 	func expand_storage() -> void:
 		calls.append(["expand"])
 		session.expand_storage()
+	var withdraw_budget := -1
 	func withdraw(kind: String) -> void:
 		calls.append(["withdraw", kind])
-		session.withdraw_item(kind, 1)
+		if authoritative and withdraw_budget != 0:
+			session.withdraw_item(kind, 1)
+			if withdraw_budget > 0: withdraw_budget -= 1
 	func repair(kind: String) -> void:
 		calls.append(["repair", kind])
 		session.repair_weapon(kind)
@@ -131,6 +134,7 @@ func run() -> void:
 	await _test_quantity_controller(hud, world)
 	await _test_batch_selection(hud, world)
 	await _test_deposit_receipt(hud, world)
+	await _test_withdraw_quantities(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -294,13 +298,14 @@ func click_control(control: Control) -> void:
 	await process_frame
 
 func _test_withdraw(hud, world) -> void:
-	check(hud.get("withdraw_buttons") != null, "stock offers explicit one-unit withdrawal controls")
+	check(hud.get("withdraw_buttons") != null, "stock offers explicit withdrawal controls")
 	if hud.get("withdraw_buttons") == null:
 		return
 	world.session.in_shelter = true
 	hud.show_tab("stock")
 	var before: int = world.session.inventory.food
 	hud.withdraw_buttons.food.pressed.emit()
+	hud.confirm_button.pressed.emit()
 	check(world.calls.back() == ["withdraw", "food"] and world.session.inventory.food == before + 1, "withdraw kind callback moves exactly one real stored resource")
 	world.session.in_shelter = false
 	hud.refresh()
@@ -1163,6 +1168,86 @@ func _test_deposit_receipt(hud, world) -> void:
 	world.calls = calls
 	world.notice_text = old_notice
 	hud.deposit_receipt.clear()
+	hud.close_panels()
+	hud._transfer_prepared = false
+	hud.refresh()
+
+func _test_withdraw_quantities(hud, world) -> void:
+	var s = world.session
+	var inventory: Dictionary = s.inventory.duplicate(true)
+	var stash: Dictionary = s.stash.duplicate(true)
+	var built: bool = s.shelter_built
+	var inside: bool = s.in_shelter
+	var calls: Array = world.calls.duplicate(true)
+	s.shelter_built = true
+	s.in_shelter = true
+	for kind in s.inventory: s.inventory[kind] = 0
+	s.inventory.water = 8
+	s.stash.food = 7
+	hud.show_tab("stock")
+	hud.quantity_inputs.water.value = 2
+	var draft: Dictionary = hud.selected_quantities()
+	await click_control(hud.withdraw_buttons.food)
+	check(hud.withdraw_kind == "food" and hud.withdraw_quantity.value == 1 and hud.withdraw_quantity.max_value == 4, "withdrawal selector is bounded by stock and free backpack slots")
+	check(world.calls == calls and s.stash.food == 7 and hud.selected_quantities() == draft, "opening withdrawal is read-only and preserves deposit draft")
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(hud.withdraw_quantity.value == 2 and world.calls == calls, "controller adjusts withdrawal quantity without transferring")
+	await tap_controller(JOY_BUTTON_A)
+	check(root.gui_get_focus_owner() == hud.review_scroll and world.calls == calls, "controller A reviews rather than withdrawing")
+	await click_control(hud.select_all_button)
+	check(hud.withdraw_quantity.value == 4 and hud.review_capacity.text.contains("12/12"), "maximum previews filled backpack without mutation")
+	await _capture_resource_state("withdraw-review-max")
+	await click_control(hud.clear_selection_button)
+	check(hud.withdraw_kind.is_empty() and hud.selected_quantities() == draft and world.calls == calls, "cancel restores deposit draft without transferring")
+	await click_control(hud.withdraw_buttons.food)
+	hud.withdraw_quantity.value = 3
+	await click_control(hud.confirm_button)
+	check(s.inventory.food == 3 and s.stash.food == 4 and world.calls.size() == calls.size() + 3, "confirmed local quantity uses exactly three validated one-unit root calls")
+	check(hud.review_label.text.contains("Retirados: 3 de 3") and hud.confirm_button.disabled and root.gui_get_focus_owner() == hud.review_scroll, "withdrawal reports actual result and prevents accidental repeat")
+	await _capture_resource_state("withdraw-result")
+	await tap_controller(JOY_BUTTON_A)
+	check(world.calls.size() == calls.size() + 3, "reading withdrawal result cannot repeat transaction")
+	await click_control(hud.clear_selection_button)
+	s.inventory.water = 0
+	hud.quantity_inputs.water.value = 0
+	await click_control(hud.withdraw_buttons.food)
+	hud.withdraw_quantity.value = 3
+	hud.confirm_button.grab_focus()
+	hud.refresh()
+	check(root.gui_get_focus_owner() == hud.confirm_button, "live refresh preserves withdrawal confirmation focus independently of deposit draft")
+	world.withdraw_budget = 1
+	await click_control(hud.confirm_button)
+	check(s.inventory.food == 4 and s.stash.food == 3 and world.calls.size() == calls.size() + 5 and hud.review_label.text.contains("Retirados: 1 de 3"), "batch stops immediately after root refuses a unit and reports partial result")
+	world.withdraw_budget = -1
+	await click_control(hud.clear_selection_button)
+	await click_control(hud.withdraw_buttons.food)
+	s.inventory.water = 8
+	hud.refresh()
+	check(hud.withdraw_quantity.value == 0 and hud.confirm_button.disabled, "live capacity loss clamps draft and disables confirmation")
+	await click_control(hud.clear_selection_button)
+	s.inventory.water = 0
+	world.authoritative = false
+	world.network = FixtureNetwork.new()
+	hud.refresh()
+	await click_control(hud.withdraw_buttons.food)
+	check(hud.withdraw_quantity.max_value == 1 and hud.review_label.text.contains("uma unidade por pedido"), "remote withdrawal avoids unacknowledged batch commands")
+	var before: int = s.inventory.food
+	await click_control(hud.confirm_button)
+	check(s.inventory.food == before and hud.review_label.text.contains("sem confirma") and world.calls.size() == calls.size() + 6, "remote withdrawal submits one request without claiming success")
+	await _capture_resource_state("withdraw-remote")
+	world.network.active = false
+	hud.refresh()
+	check(hud.confirm_button.disabled and hud.withdraw_buttons.food.disabled, "disconnection disables withdrawal")
+	world.authoritative = true
+	world.network = null
+	hud.close_panels()
+	hud.show_tab("stock")
+	check(hud.withdraw_kind.is_empty() and not hud.withdraw_quantity.visible, "closing and reopening discards withdrawal draft")
+	s.inventory = inventory
+	s.stash = stash
+	s.shelter_built = built
+	s.in_shelter = inside
+	world.calls = calls
 	hud.close_panels()
 	hud._transfer_prepared = false
 	hud.refresh()
