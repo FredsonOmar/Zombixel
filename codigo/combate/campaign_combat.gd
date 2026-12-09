@@ -1480,7 +1480,10 @@ func interrupt() -> void:
 	dodge_direction = Vector3.ZERO
 	dodge_elapsed = 0.0
 	if interrupted_reload:
-		_cancel_reload("Recarga cancelada • ação interrompida")
+		# Preserve a known equipment mismatch even when damage or a panel
+		# reaches the interruption path before the regular reload tick.
+		var weapon_changed: bool = not _same_weapon("firearm", reload_weapon_id)
+		_cancel_reload("Recarga cancelada • arma alterada" if weapon_changed else "Recarga cancelada • ação interrompida")
 	else:
 		reload_remaining = 0.0
 		reload_binding_invalidated = false

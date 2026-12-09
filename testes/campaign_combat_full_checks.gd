@@ -351,6 +351,7 @@ func _run() -> void:
 	await equipment_hint_checks()
 	await temporary_equipment_checks()
 	await invalid_equipment_presentation_checks()
+	reload_interruption_cause_checks()
 	await pending_target_hint_checks()
 	await dodge_notice_checks()
 	await recovery_hint_checks()
@@ -4614,6 +4615,59 @@ func blocked_panel_hint_checks() -> void:
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
+
+func reload_interruption_cause_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["direct", "damage", "map", "inventory", "stun", "restored", "ordinary"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 1
+		game.player.active = true
+		game.player.health = 100
+		game.player.stun_time = 0.0
+		game.player.sprinting = false
+		combat.reload()
+		combat.tick(0.1)
+		combat.effort_remaining = 1.25
+		check(combat.reload_remaining > 0.0, "interruption cause fixture has pending reload: " + scenario)
+		var original: Dictionary = game.session.weapons.firearm.duplicate(true)
+		if scenario != "ordinary":
+			game.session.weapons.firearm = {}
+		if scenario == "restored":
+			combat.prompt()
+			game.session.weapons.firearm = original
+		match scenario:
+			"damage":
+				game.player.take_damage(5)
+			"map":
+				game.map_open = true
+				combat.tick(0.1)
+			"inventory":
+				game.inventory_open = true
+				combat.tick(0.1)
+			"stun":
+				game.player.stun_time = 0.5
+				combat.tick(0.1)
+			_:
+				combat.interrupt()
+		var reason: String = "ação interrompida" if scenario == "ordinary" else "arma alterada"
+		check(combat.feedback_text.contains(reason) and combat.prompt(true).contains(reason), "reload cancellation retains actual equipment cause: " + scenario)
+		check(combat.reload_remaining == 0.0 and combat.reload_weapon_id.is_empty() and combat.magazine == 1 and game.session.inventory.ammo == 12 and combat.effort_remaining == 1.25, "reload cause cancellation preserves resources and recovery: " + scenario)
+		check(not sound_is("reload_open", "ReloadHandlingAudio") and not sound_is("reload_click", "ReloadHandlingAudio") and not is_instance_valid(combat.firearm_pose_sprite), "reload cause cancellation retires handling: " + scenario)
+		var notice: String = combat.feedback_text
+		combat.interrupt()
+		check(combat.feedback_text == notice and combat.feedback_remaining == 0.75 and combat.effort_remaining == 1.25, "duplicate interruption preserves precise cancellation: " + scenario)
+		game.map_open = false
+		game.inventory_open = false
+		game.player.stun_time = 0.0
+		game.session.weapons.firearm = original
+		combat.reload()
+		combat.tick(2.2)
+		check(combat.magazine == 4 and game.session.inventory.ammo == 9 and sound_is("reload_click", "ReloadHandlingAudio"), "fresh reload succeeds after combined interruption: " + scenario)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+	game.player.health = 100
 
 func invalid_equipment_presentation_checks() -> void:
 	var combat = game.combat
