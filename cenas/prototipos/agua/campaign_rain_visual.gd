@@ -6,11 +6,16 @@ const MAX_EAVES := 256
 const MAX_INSTANCES := MAX_SAMPLES*2+MAX_EAVES
 
 # Shuffle once globally, so density and placement do not change with streaming.
-static func select_cells(grid: RefCounted) -> Dictionary:
+static func select_cells(grid: RefCounted,fast_scan: bool=false) -> Dictionary:
 	var candidates:=PackedInt32Array()
-	for i in grid.water.size():
-		if grid.rain_exposed[i]!=0:
-			candidates.append(i)
+	if fast_scan:
+		var exposed: PackedByteArray=grid.rain_exposed
+		for i in exposed.size():
+			if exposed[i]!=0: candidates.append(i)
+	else:
+		for i in grid.water.size():
+			if grid.rain_exposed[i]!=0:
+				candidates.append(i)
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=int(grid.layout.seed_value)+roundi(grid.origin.x*41.0)+roundi(grid.origin.y*73.0)
 	var chosen: Dictionary={}
@@ -22,7 +27,7 @@ static func select_cells(grid: RefCounted) -> Dictionary:
 		chosen[candidates[i]]=true
 	return chosen
 
-static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, chosen: Dictionary,fast: bool=true) -> MultiMeshInstance3D:
+static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, chosen: Dictionary,fast: bool=true,cold_fast: bool=false) -> MultiMeshInstance3D:
 	var cells: PackedInt32Array=grid.chunk_cells[key]
 	var eaves: Array=grid.roof_weights.keys()
 	eaves.sort()
@@ -31,20 +36,27 @@ static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, cho
 	var metadata: Array[Color]=[]
 	var rng := RandomNumberGenerator.new()
 	rng.seed=int(grid.layout.seed_value)+key.x*8317+key.y*131
+	var origin: Vector2=grid.origin
+	var width: int=grid.size.x
+	var step: float=grid.DX
+	var heights: PackedFloat64Array=grid.weather_bed
 	for i in cells:
 		if not chosen.has(i):
 			continue
-		var p: Vector2=grid.center_at(i)-grid.origin+Vector2(rng.randf_range(-0.20,0.20),rng.randf_range(-0.20,0.20))
+		var world: Vector2=(origin+Vector2(float(i%width)+0.5,float(i/width)+0.5)*step) if cold_fast else grid.center_at(i)
+		var p: Vector2=world-origin+Vector2(rng.randf_range(-0.20,0.20),rng.randf_range(-0.20,0.20))
 		var phase:=rng.randf()
 		var threshold:=rng.randf()
-		var h: float=grid.weather_bed[i]
+		var h: float=heights[i] if cold_fast else grid.weather_bed[i]
 		samples.append(Vector4(p.x,h,p.y,0))
 		metadata.append(Color(phase,threshold,0,0))
 		samples.append(Vector4(p.x,h,p.y,0))
 		metadata.append(Color(phase,threshold,0.5,0))
 	# Filter once per patch; preserve original building order for equal-distance ties.
 	var candidates: Array=grid.layout.buildings
-	if fast:
+	var filtered:=false
+	if fast and not cold_fast:
+		filtered=true
 		candidates=[]
 		var patch:=Rect2(Vector2(key)*grid.layout.CHUNK,Vector2.ONE*grid.layout.CHUNK)
 		for b: Dictionary in grid.layout.buildings:
@@ -56,6 +68,15 @@ static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, cho
 		var world: Vector2=grid.center_at(i)
 		if grid.layout.chunk_key(world)!=key:
 			continue
+		# No building scan at all for patches without sampled eaves.
+		if fast and cold_fast and not filtered:
+			filtered=true
+			candidates=[]
+			var patch:=Rect2(Vector2(key)*grid.layout.CHUNK,Vector2.ONE*grid.layout.CHUNK)
+			for b: Dictionary in grid.layout.buildings:
+				var center:=Vector2(b.position.x,b.position.z)
+				if Rect2(center-b.size*0.5,b.size).grow(2.0).intersects(patch,true):
+					candidates.append(b)
 		var p: Vector2=world-grid.origin
 		var height: float=grid.layout.FLOOR_HEIGHT
 		# Match the nearest existing building's approximate eave height.

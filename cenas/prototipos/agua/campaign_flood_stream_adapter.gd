@@ -98,6 +98,7 @@ var base_builds:=0
 var base_reuses:=0
 var rain_builds:=0
 var fast_rain_build:=true
+var fast_cold_rain:=true
 var rain_reuses:=0
 var detail_mesh_us:=0
 var rain_detail_retry:=0
@@ -828,7 +829,7 @@ func _sync_rain() -> void:
 		var node:=holder.get_node_or_null("RainVisual") as MultiMeshInstance3D
 		if active and node==null:
 			if rain_cells.is_empty():
-				rain_cells=RAIN.select_cells(grid)
+				rain_cells=RAIN.select_cells(grid,fast_cold_rain)
 			if dormant_enabled and holder.has_meta("dormant_rain"):
 				var entry: Dictionary=holder.get_meta("dormant_rain")
 				holder.remove_meta("dormant_rain")
@@ -841,7 +842,7 @@ func _sync_rain() -> void:
 				rain_reuses+=1
 			else:
 				if holder.has_meta("dormant_rain"): holder.remove_meta("dormant_rain")
-				node=RAIN.build(grid,key,rain_material,rain_cells,fast_rain_build)
+				node=RAIN.build(grid,key,rain_material,rain_cells,fast_rain_build,fast_cold_rain)
 				rain_builds+=1
 			holder.add_child(node)
 		if node!=null:
