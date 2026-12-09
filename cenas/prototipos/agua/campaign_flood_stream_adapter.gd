@@ -12,6 +12,7 @@ var sync_overlay_us:=0
 var sync_field_us:=0
 var sync_total_us:=0
 var bulk_fields:=true
+var fast_flow_pack:=true
 var field_us:=0
 var field_calls:=0
 var contact_us:=0
@@ -605,13 +606,19 @@ func pack_fields() -> float:
 	texture.update(field)
 	if flow_texture!=null and (grid.contact_enabled or grid.sediment_enabled):
 		var flow: PackedVector2Array=grid.flow
-		var values:=PackedFloat32Array()
-		values.resize(n*2)
-		for i in n:
-			values[i*2]=flow[i].x
-			values[i*2+1]=flow[i].y
-		flow_image.set_data(dims.x,dims.y,false,Image.FORMAT_RGF,values.to_byte_array())
+		var bytes:=flow.to_byte_array() if fast_flow_pack else PackedByteArray()
+		# Standard builds use two float32 components per Vector2. Fall back
+		# to explicit conversion on double-precision engine builds.
+		if bytes.size()!=n*8:
+			var values:=PackedFloat32Array()
+			values.resize(n*2)
+			for i in n:
+				values[i*2]=flow[i].x
+				values[i*2+1]=flow[i].y
+			bytes=values.to_byte_array()
+		flow_image.set_data(dims.x,dims.y,false,Image.FORMAT_RGF,bytes)
 		flow_texture.update(flow_image)
+
 	if tracer_texture!=null and grid.sediment_enabled:
 		var suspended: PackedFloat64Array=grid.suspended
 		var foam: PackedFloat64Array=grid.foam_mass
