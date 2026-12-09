@@ -1302,12 +1302,6 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 	for candidate in get_tree().get_nodes_in_group(BUDGET_GROUP):
 		if not candidate.is_physics_processing() or candidate.get_viewport()!=viewport or not candidate.animation_budget_enabled or not candidate.visible:
 			continue
-		if not preparation_fast_enabled:
-			candidate.budget_interval = 1
-			candidate.budget_slot = 0
-			candidate.budget_dense = false
-			candidate.budget_smooth_priority = false
-			candidate.crowd_preferred = false
 		var point := Vector2.ZERO
 		if ranking_shared_projection:
 			var world_point: Vector3 = candidate.global_position+Vector3.UP*0.55
@@ -1323,16 +1317,16 @@ func _refresh_animation_budget(camera: Camera3D) -> void:
 		candidate.crowd_camera_stamp = tick
 		candidate.crowd_camera_id = camera_id
 		if candidate.crowd_camera_tier!=0:
-			if preparation_fast_enabled:
-				candidate.budget_interval = 1
-				candidate.budget_slot = 0
-				candidate.budget_dense = false
-				candidate.budget_smooth_priority = false
-				candidate.crowd_preferred = false
+			# Only excluded rigs need defaults; ranked rigs receive every field
+			# in _assign_pose_budget below, without intermediate writes.
+			candidate.budget_interval = 1
+			candidate.budget_slot = 0
+			candidate.budget_dense = false
+			candidate.budget_smooth_priority = false
+			candidate.crowd_preferred = false
 			outside.append(candidate)
 			continue
-		if preparation_fast_enabled:
-			preparation_budget_reset_skips += 1
+		preparation_budget_reset_skips += 1
 		if not ranking_shared_projection:
 			point = camera.unproject_position(candidate.global_position+Vector3.UP*0.55)
 		ranked.append([point.distance_squared_to(center),candidate.get_instance_id(),candidate])
