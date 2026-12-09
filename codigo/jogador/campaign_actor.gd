@@ -227,6 +227,24 @@ func voxel_finish_support_rising() -> bool:
 	var target = finish_support_target.get_ref() if finish_support_target != null else null
 	return is_instance_valid(target) and target.active and target.knockdown_time<=0.0 and is_instance_valid(target.voxel_visual) and target.voxel_visual.collapse_progress>0.0
 
+func voxel_finish_upper_clearance() -> Vector3:
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target) or not target.active or not is_instance_valid(target.voxel_visual):
+		return Vector3.ZERO
+	if target.knockdown_time>0.18 or (target.knockdown_time<=0.0 and target.voxel_visual.collapse_progress<=0.0):
+		return Vector3.ZERO
+	var away: Vector3 = global_position-target.global_position
+	away.y = 0.0
+	var distance := away.length()
+	if distance<0.001 or distance>1.1:
+		return Vector3.ZERO
+	var weight := 1.0-smoothstep(0.55,1.1,distance)
+	if target.knockdown_time>0.0:
+		weight *= 1.0-smoothstep(0.0,0.18,target.knockdown_time)
+	else:
+		weight *= smoothstep(0.0,0.22,target.voxel_visual.collapse_progress)
+	return away.normalized()*weight
+
 func voxel_finish_support_prebrace() -> bool:
 	# When the head fell away, the legs sweep toward us during recovery.
 	var target = finish_support_target.get_ref() if finish_support_target != null else null

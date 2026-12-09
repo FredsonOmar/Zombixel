@@ -504,8 +504,13 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		# translating the character or stretching the arm.
 		lean = 0.18+lerpf(0.40,0.78,finish_reach)*smoothstep(0.62,0.92,action.y)
 		twist = -0.28*(1.0-smoothstep(0.62,0.90,action.y))
+	var clearance := Vector3.ZERO
+	if alive and action.x==0.0 and state in ["idle","crouch_idle","hurt"] and actor.has_method("voxel_finish_upper_clearance"):
+		clearance = body.global_basis.inverse()*actor.voxel_finish_upper_clearance()
+	# Both rigs yield around the same recovery event, keeping leg IK independent.
+	lean += 0.60*clearance.z
 	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
-	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing-dodge_local.x*0.38*dodge_load)+inertial,upper_blend)
+	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing-dodge_local.x*0.38*dodge_load-0.60*clearance.x)+inertial,upper_blend)
 	var head_yaw_compensation := 0.70 if moving else 0.40
 	head.rotation = head.rotation.lerp(Vector3(-lean*0.55,-twist*head_yaw_compensation,0)-inertial*0.55,blend)
 	backpack.rotation = pack_angles
@@ -582,6 +587,8 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 			var drop := smoothstep(0.66,0.94,action.y)
 			arm = lerpf(-2.05,-0.38,drop) if i==1 else -0.58
 			elbow = lerpf(-0.85,-0.16,drop) if i==1 else -0.52
+		arm += 0.50*clearance.length()
+		arm_roll -= side*0.20*clearance.length()
 		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,arm_yaw,arm_roll),upper_blend)
 		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,upper_blend)
 		# The contextual arm solve can rotate all three axes. The authored

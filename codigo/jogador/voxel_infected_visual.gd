@@ -2187,7 +2187,12 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	shoulder_motion = lerpf(shoulder_motion,-sin(t)*spine_gain,blend) if spine_gain>0.0 else 0.0
 	var chest_counter := Vector3(-waist_motion.x*0.6,-waist_motion.y*1.65-crawl_twist*0.55,-waist_motion.z*0.6)
 	var ambient_torso := Vector3(ambient.x*0.012,ambient.y*0.025,ambient.y*0.018)
-	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift+recoil_roll-load_balance*0.055)+inertial+ambient_torso+terrain_lean+chest_counter,blend)
+	var clearance_torso := Vector3.ZERO
+	if rising and not crawler and is_instance_valid(actor) and actor.has_method("voxel_rise_clearance_direction"):
+		var away: Vector3 = waist.global_basis.inverse()*actor.voxel_rise_clearance_direction()
+		var amount := 0.50*sin(PI*rise_phase)
+		clearance_torso = Vector3(away.z,0,-away.x)*amount
+	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift+recoil_roll-load_balance*0.055)+inertial+ambient_torso+terrain_lean+chest_counter+clearance_torso,blend)
 	var expression := Vector3.ZERO
 	var opening := 0.04+0.035*float(appearance_variant)+0.025*(0.5+0.5*sin(t))
 	match alert:
