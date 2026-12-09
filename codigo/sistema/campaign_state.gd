@@ -2910,6 +2910,105 @@ func shelter_contingency_collection_status(identities: Array, building_id: Strin
 	result.reason = "ready" if result.covered else "supplies_required"
 	return result
 
+## Rank a personal collection sequence by unmet units, then interaction
+## count, remaining autonomy and free slots. Negative margin distinguishes
+## equally incomplete plans without treating surplus as someone else's stock.
+func _collection_sequence_score(identity: String, baseline: Dictionary, bag, sequence: Array) -> Dictionary:
+	var session = players[identity].session
+	var missing: int = 0
+	var margin: float = PROVISION_MAX_HORIZON - baseline.total_minutes
+	for kind: String in PROVISION_DRAIN:
+		var forecast: Dictionary = baseline.members[identity][kind]
+		var count: int = int(bag.inventory[kind])
+		missing += maxi(0, int(forecast.required) - count)
+		var rate: float = float(PROVISION_DRAIN[kind]) * session.needs_drain_scale() / session.GAME_MINUTES_PER_SECOND
+		margin = minf(margin, (float(forecast.current) + count * float(PROVISION_GAIN[kind]) - PROVISION_RESERVE) / rate - baseline.total_minutes)
+	return {"missing": missing, "margin": margin, "free": maxi(0, bag.capacity - bag.bag_count()), "sequence": sequence.duplicate()}
+
+func _better_collection_sequence(a: Dictionary, b: Dictionary) -> bool:
+	if a.missing != b.missing:
+		return a.missing < b.missing
+	if a.sequence.size() != b.sequence.size():
+		return a.sequence.size() < b.sequence.size()
+	if not is_equal_approx(a.margin, b.margin):
+		return a.margin > b.margin
+	return a.free > b.free
+
+## Exhaustive prefixes over at most four distinct local containers: at
+## most 65 states per owner. Sorted input and first-wins ties are stable.
+func _search_collection_sequences(identity: String, baseline: Dictionary, bag, remaining: Array, sequence: Array, best: Dictionary) -> void:
+	var score: Dictionary = _collection_sequence_score(identity, baseline, bag, sequence)
+	if best.is_empty() or _better_collection_sequence(score, best):
+		best.merge(score, true)
+	if score.missing == 0 or score.free == 0:
+		return
+	for id: String in remaining:
+		var trial = _resupply_scratch(bag)
+		if _preview_resupply_take(trial, players[identity].loot[id].remaining).is_empty():
+			continue
+		var suffix: Array = remaining.duplicate()
+		suffix.erase(id)
+		var next: Array = sequence.duplicate()
+		next.append(id)
+		_search_collection_sequences(identity, baseline, trial, suffix, next, best)
+
+## Bounded optimizer over explicitly selected local containers. Owners
+## have independent loot and bags, so optimize each separately. Do not
+## spend actions once the requested reserve is covered, and do not pool
+## surplus or predict movement, future refills, or transfers.
+func shelter_contingency_collection_optimization(identities: Array, building_id: String, container_ids: Array, horizon_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "baseline": {}, "members": {}, "steps": [], "collection": {}, "projected_shortfall": {}, "projected_margin_minutes": 0.0, "covered": false, "can_collect_now": false}
+	var building: Dictionary = _contingency_emergency_building(building_id)
+	if building.is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if container_ids.is_empty() or container_ids.size() > 4:
+		return result
+	var seen: Dictionary = {}
+	for id: Variant in container_ids:
+		if not id is String or seen.has(id) or not layout.containers.has(id) or layout.containers[id].building != building_id:
+			return result
+		seen[id] = true
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, horizon_minutes, 0.0, buffer_minutes)
+	result.baseline = baseline
+	if not baseline.valid:
+		result.reason = baseline.reason
+		return result
+	result.valid = true
+	var ids: Array = container_ids.duplicate()
+	ids.sort()
+	for who: String in baseline.members:
+		var admitted: Array = []
+		var rejected: Dictionary = {}
+		for id: String in ids:
+			var reason: String = _resupply_access_reason(who, building, id, baseline.security)
+			if reason == "ready":
+				admitted.append(id)
+			else:
+				rejected[id] = reason
+		var best: Dictionary = {}
+		_search_collection_sequences(who, baseline, _resupply_scratch(players[who].session), admitted, [], best)
+		result.members[who] = {"selected": best.sequence, "rejected": rejected, "missing_units": best.missing, "margin_minutes": maxf(0.0, best.margin), "free_after": best.free}
+		for id: String in best.sequence:
+			result.steps.append({"identity": who, "container_id": id})
+	if result.steps.is_empty():
+		result.projected_shortfall = baseline.shortfall.duplicate()
+		result.projected_margin_minutes = maxf(0.0, baseline.max_stay_minutes - horizon_minutes)
+		result.covered = baseline.covered
+		result.reason = "already_covered" if baseline.covered else "no_local_improvement"
+		return result
+	var collection: Dictionary = shelter_contingency_collection_status(identities, building_id, result.steps, horizon_minutes, buffer_minutes)
+	result.collection = collection
+	if not collection.valid or not collection.all_steps_ready:
+		result.reason = "collection_revalidation_failed"
+		return result
+	result.projected_shortfall = collection.projected_shortfall
+	result.projected_margin_minutes = collection.projected_margin_minutes
+	result.covered = collection.covered
+	result.can_collect_now = true
+	result.reason = "ready" if result.covered else "supplies_required"
+	return result
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:

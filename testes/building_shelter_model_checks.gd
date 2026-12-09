@@ -106,6 +106,7 @@ func _run_travel_checks(c) -> void:
 	_test_contingency_replan(c)
 	_test_contingency_resupply(c)
 	_test_contingency_collection(c)
+	_test_contingency_collection_optimization(c)
 
 func _run_persistence_checks(c) -> void:
 	if c.to_dict().version != 6:
@@ -3119,6 +3120,108 @@ func _test_contingency_collection(c) -> void:
 	restored.threat_at = func(_pos: Vector3) -> bool: return false
 	restored.building_threat = func(_id: String) -> bool: return false
 	check(restored.shelter_contingency_collection_status(["b"], aid, [steps[2]], 120, 30) == c.shelter_contingency_collection_status(["b"], aid, [steps[2]], 120, 30), "refuge collection reconstructs personal depletion without persistent plan")
+
+func _test_contingency_collection_optimization(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var pid: String = primary.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var first := ""
+	var second := ""
+	for id: String in c.layout.containers:
+		var box: Dictionary = c.layout.containers[id]
+		if box.building == pid or str(box.building).is_empty() or box.kind != "pantry":
+			continue
+		for other: String in c.layout.containers:
+			if other != id and c.layout.containers[other].building == box.building:
+				first = id
+				second = other
+				break
+		if not first.is_empty():
+			break
+	check(not first.is_empty() and not second.is_empty(), "collection optimizer fixture finds same-site containers")
+	if first.is_empty() or second.is_empty():
+		return
+	var aid: String = c.layout.containers[first].building
+	var point: Vector3 = c.layout.containers[first].position
+	var original_point: Vector3 = c.layout.containers[second].position
+	var threats := {"local": false}
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_pos: Vector3) -> bool: return threats.local
+	var boxes: Array = [first, second]
+	check(not c.shelter_contingency_collection_optimization(["a"], aid, boxes, 120, 30).valid, "collection optimizer requires primary context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", pid)
+	c.set_position("a", point)
+	c.set_position("b", point)
+	a.session.hunger = 20.0
+	a.session.thirst = 20.0
+	b.session.hunger = 100.0
+	b.session.thirst = 20.0
+	a.session.inventory.scrap = a.session.capacity - 2
+	b.session.inventory.scrap = b.session.capacity - 1
+	c.shelter.stash.food = 10
+	c.shelter.stash.water = 10
+	# Controlled counterexample: taking food first fills the bag with junk.
+	# Fixture stock and position are restored before the persistence check.
+	var original_a: Dictionary = a.loot.duplicate(true)
+	var original_b: Dictionary = b.loot.duplicate(true)
+	c.layout.containers[second].position = point
+	for record: Dictionary in [a, b]:
+		record.loot[first].remaining = {"food": 1, "scrap": 2}
+		record.loot[second].remaining = {"water": 1}
+	var bad_steps: Array = [{"identity": "a", "container_id": first}, {"identity": "a", "container_id": second}, {"identity": "b", "container_id": second}]
+	var bad: Dictionary = c.shelter_contingency_collection_status(["a", "b"], aid, bad_steps, 120, 30)
+	check(bad.all_steps_ready and not bad.covered and bad.projected_shortfall.water == 1, "collection optimizer counterexample loses water with wrong order")
+	var before: Dictionary = c.to_dict()
+	var best: Dictionary = c.shelter_contingency_collection_optimization(["b", "a"], aid, boxes, 120, 30)
+	var expected: Array = [{"identity": "a", "container_id": second}, {"identity": "a", "container_id": first}, {"identity": "b", "container_id": second}]
+	check(best.valid and best.covered and best.can_collect_now and best.steps == expected, "collection optimizer finds complete order instead of greedy food first")
+	check(best.members.a.selected == [second, first] and best.members.b.selected == [second] and best.members.a.free_after == 0 and best.members.b.free_after == 0, "collection optimizer prioritizes individual deficiencies and capacity")
+	check(best.projected_shortfall == {"food": 0, "water": 0} and best.collection.steps[1].taken == {"food": 1}, "collection optimizer forecasts actual accepted items not all stock")
+	check(c.to_dict() == before and c.shelter_contingency_collection_optimization(["a", "b"], aid, [second, first], 120, 30) == best, "collection optimizer is deterministic and read-only")
+	check(not c.shelter_contingency_collection_optimization(["a"], aid, [first, first], 120, 30).valid and not c.shelter_contingency_collection_optimization(["a"], aid, [], 120, 30).valid and not c.shelter_contingency_collection_optimization(["a"], aid, boxes, NAN, 30).valid, "collection optimizer rejects invalid selections and duration")
+	c.set_position("b", p)
+	var remote: Dictionary = c.shelter_contingency_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(remote.can_collect_now and not remote.covered and remote.members.b.selected.is_empty() and remote.members.b.rejected == {first: "out_of_reach", second: "out_of_reach"} and remote.projected_shortfall.water == 1, "collection optimizer omits inaccessible owner without pooling surplus")
+	c.set_position("b", point)
+	threats.local = true
+	var danger: Dictionary = c.shelter_contingency_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(danger.valid and not danger.can_collect_now and danger.steps.is_empty() and danger.members.a.rejected[first] == "local_threat", "collection optimizer refuses unsafe interactions")
+	threats.local = false
+	a.session.inventory.scrap += 1
+	var tight: Dictionary = c.shelter_contingency_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(tight.can_collect_now and not tight.covered and tight.members.a.selected.size() == 1 and tight.members.a.missing_units == 1, "collection optimizer minimizes unresolved shortage without inventing slots")
+	a.session.inventory.scrap -= 1
+	for step: Dictionary in best.collection.steps:
+		check(c.loot(step.identity, step.container_id).taken == step.taken, "collection optimizer matches executed step " + str(step.index))
+	var actual: Dictionary = c.shelter_contingency_provision_status(["a", "b"], aid, 0, 120, 0, 30)
+	check(actual.covered and actual.shortfall == best.projected_shortfall and is_equal_approx(actual.max_stay_minutes - 120.0, best.projected_margin_minutes), "collection optimizer matches actual collective autonomy")
+	var enough: Dictionary = c.shelter_contingency_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(enough.covered and enough.reason == "already_covered" and enough.steps.is_empty() and not enough.can_collect_now, "collection optimizer stops when requested reserve is covered")
+	_empty(a.session)
+	var depleted: Dictionary = c.shelter_contingency_collection_optimization(["a"], aid, boxes, 120, 30)
+	check(not depleted.covered and depleted.reason == "no_local_improvement" and depleted.steps.is_empty(), "collection optimizer never collects irrelevant junk or predicts future refill")
+	c.set_connected("b", false)
+	check(not c.shelter_contingency_collection_optimization(["a", "b"], aid, boxes, 120, 30).valid, "collection optimizer rejects unavailable team member")
+	c.set_connected("b", true)
+	check(c.shelter.stash.food == 10 and c.shelter.stash.water == 10 and c.shelter.position == p, "collection optimizer preserves depot and base")
+	a.loot = original_a
+	b.loot = original_b
+	c.layout.containers[second].position = original_point
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.shelter_contingency_collection_optimization(["a"], aid, boxes, 120, 30).can_collect_now, "collection optimizer reload requires fresh observations")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.shelter_contingency_collection_optimization(["a"], aid, boxes, 120, 30) == c.shelter_contingency_collection_optimization(["a"], aid, boxes, 120, 30), "collection optimizer reconstructs without new persistent state")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
