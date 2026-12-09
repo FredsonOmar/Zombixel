@@ -45,6 +45,7 @@ var shot_trail: MeshInstance3D
 var shot_trail_remaining: float = 0.0
 const TIMER_EPSILON: float = 0.0000001
 const DURABILITY_EPSILON: float = 0.0000001
+const CRITICAL_DURABILITY: float = 15.0
 const CROUCHED_SPREAD_SCALE: float = 0.75
 const SHOT_TRAIL_DURATION: float = 0.10
 const SHOT_POSE_DURATION: float = 0.12
@@ -668,6 +669,9 @@ func _recoil(target: CharacterBody3D, distance: float) -> void:
 func _wear_scale(action: String) -> float:
 	return world.session.weapon_wear_scale(action) if world.session.has_method("weapon_wear_scale") else (0.8 if world.session.has_skill("workshop_1") else 1.0) * (0.5 if action == "normal" and world.session.has_skill("combat_wear") else 1.0)
 
+func _critical_durability(value: float) -> bool:
+	return value <= CRITICAL_DURABILITY + DURABILITY_EPSILON
+
 func _wear(kind: String, amount: float, scale_value: float) -> void:
 	var previous: float = world.session.weapon_durability(kind)
 	var resolved_wear: float = amount * scale_value
@@ -681,7 +685,7 @@ func _wear(kind: String, amount: float, scale_value: float) -> void:
 			# Discard loaded rounds immediately, before any replacement can be equipped.
 			magazine = 0
 		world._show_notice(label + " destruída. Substitua-a; não pode ser reparada.")
-	elif previous > 15.0 + DURABILITY_EPSILON and world.session.weapon_durability(kind) <= 15.0 + DURABILITY_EPSILON:
+	elif previous > CRITICAL_DURABILITY + DURABILITY_EPSILON and _critical_durability(world.session.weapon_durability(kind)):
 		world._show_notice(label + " perto de quebrar.")
 
 func _impact() -> void:
@@ -1203,6 +1207,18 @@ func _aim_hint() -> String:
 	var meter: String = "[" + "#".repeat(bars) + "-".repeat(5 - bars) + "]"
 	return status + " " + meter + (" recuperando" if current_spread > floor_spread + TIMER_EPSILON else "")
 
+func _durability_suffix() -> String:
+	var parts := PackedStringArray()
+	for kind in ["melee", "firearm"]:
+		if not world.session.has_weapon(kind):
+			continue
+		var value: float = world.session.weapon_durability(kind)
+		# Round upward to a tenth so a usable weapon never displays zero.
+		var displayed: float = clampf(ceilf((value - DURABILITY_EPSILON) * 10.0) / 10.0, 0.1, 100.0)
+		var label: String = "Corpo a corpo" if kind == "melee" else "Fogo"
+		parts.append(("%s %.1f%%" % [label, displayed]) + (" (crítica)" if _critical_durability(value) else ""))
+	return " • " + " | ".join(parts) if not parts.is_empty() else ""
+
 func _ammo_hint() -> String:
 	return "Munição %d/4 + %d reserva" % [magazine, int(world.session.inventory.get("ammo", 0))]
 
@@ -1231,7 +1247,7 @@ func prompt() -> String:
 		"struggle": return "Disputa • pressione [E] repetidamente (%d/5) • %.1fs" % [struggle_presses, action_remaining]
 	if reload_remaining > 0.0:
 		var reload_status: String = "Recarregando • %.1fs • vulnerável" % reload_remaining
-		return reload_status + " • " + _ammo_hint() if world.authoritative and world.session.has_weapon("firearm") else reload_status
+		return reload_status + " • " + _ammo_hint() + _durability_suffix() if world.authoritative and world.session.has_weapon("firearm") else reload_status
 	if dodge_remaining > 0.0:
 		if counter_remaining > 0.0 and _live_target(counter_target) and counter_target in world.enemies:
 			return "Esquiva perfeita • prepare o contra-ataque" if world.session.has_weapon("melee") else "Esquiva perfeita • sem arma corpo a corpo"
@@ -1250,7 +1266,7 @@ func prompt() -> String:
 		var label: String = "Golpe pesado" if swing_kind == "heavy" else ("Contra-ataque" if swing_kind == "counter" else "Golpe")
 		return label + " • preparando impacto"
 	if heavy_recovery:
-		return (feedback_text + " • " if feedback_remaining > 0.0 else "") + "Recuperando golpe pesado"
+		return (feedback_text + " • " if feedback_remaining > 0.0 else "") + "Recuperando golpe pesado" + (_durability_suffix() if _available() else "")
 	if is_instance_valid(world) and is_instance_valid(world.player) and world.authoritative:
 		var target = _target(1.45, true, true)
 		if is_instance_valid(target):
@@ -1272,8 +1288,10 @@ func prompt() -> String:
 				return prefix + "[E] Executar furtivamente"
 	if feedback_remaining > 0.0:
 		# Keep contact feedback first, but expose recovery while the next shot settles.
-		if swing_remaining <= 0.0 and _available() and world.session.has_weapon("firearm"):
-			return feedback_text + " • " + _aim_hint() + " • " + _shot_hint()
+		if _available():
+			if swing_remaining <= 0.0 and world.session.has_weapon("firearm"):
+				return feedback_text + " • " + _aim_hint() + " • " + _shot_hint() + _durability_suffix()
+			return feedback_text + _durability_suffix()
 		return feedback_text
 	var controls: String = "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"
 	if world.authoritative:
@@ -1296,6 +1314,8 @@ func prompt() -> String:
 		elif int(world.session.inventory.get("ammo", 0)) <= 0:
 			reload_hint = "Sem munição de reserva"
 		controls = attack_hint + " • " + dodge_hint + " • " + reload_hint
-	if world.authoritative and world.session.has_weapon("firearm"):
-		return _aim_hint() + " • " + _shot_hint() + " • " + controls
+	if world.authoritative:
+		if world.session.has_weapon("firearm"):
+			return _aim_hint() + " • " + _shot_hint() + _durability_suffix() + " • " + controls
+		return controls + _durability_suffix()
 	return controls

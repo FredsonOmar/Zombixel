@@ -332,6 +332,7 @@ func _run() -> void:
 	crouched_aim_checks()
 	aim_meter_checks()
 	shot_readiness_checks()
+	durability_hint_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3579,6 +3580,52 @@ func shot_readiness_checks() -> void:
 	game.authoritative = true
 	game.session.weapons.firearm = {}
 	check(not combat.prompt().contains("Tiro pronto") and not combat.prompt().contains("Munição 2/4"), "missing firearm suppresses stale loaded count")
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func durability_hint_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	var combat = game.combat
+	combat.reset()
+	combat.magazine = 4
+	game.session.skills = {"workshop_1": true, "combat_wear": true}
+	game.session.weapons.melee.durability = 16.6
+	game.session.weapons.firearm.durability = 16.6
+	check(combat.prompt().contains("Corpo a corpo 16.6% | Fogo 16.6%") and not combat.prompt().contains("(crítica)"), "equipped weapon condition is displayed independently before critical wear")
+	game.notice = ""
+	combat.shoot()
+	check(combat.prompt().begins_with("Disparo") and combat.prompt().contains("Fogo 15.0% (crítica)") and game.notice.contains("Arma de fogo perto"), "shot displays fractional wear and same threshold as warning")
+	combat.tick(0.4)
+	game.notice = ""
+	combat.shoot()
+	check(combat.prompt().contains("Fogo 13.4% (crítica)") and game.notice.is_empty(), "critical condition persists without repeating notice")
+	combat.attack_pressed()
+	combat.tick(0.2)
+	check(combat.prompt().begins_with("Golpe leve") and combat.prompt().contains("Corpo a corpo 15.0% (crítica)"), "normal melee displays committed fractional wear during follow-through")
+	combat.tick(0.4)
+	game.session.weapons.firearm.durability = 0.02
+	check(combat.prompt().contains("Fogo 0.1% (crítica)"), "usable fractional durability never displays zero")
+	combat.shoot()
+	check(not game.session.has_weapon("firearm") and combat.magazine == 0 and not combat.prompt().contains("Fogo 0.") and game.notice.contains("Arma de fogo destruída"), "destroyed firearm disappears from condition display immediately")
+	game.session.replace_weapon("firearm")
+	check(combat.prompt().contains("Fogo 100.0%") and combat.magazine == 0, "replacement shows intact condition without restoring lost rounds")
+	game.session.shelter_built = true
+	game.session.in_shelter = true
+	game.session.stash.scrap = 100
+	check(game.session.repair_weapon("melee") and combat.prompt().contains("Corpo a corpo 100.0% | Fogo 100.0%") and not combat.prompt().contains("(crítica)"), "repair removes critical marker immediately")
+	game.session.inventory.ammo = 2
+	combat.reload()
+	check(combat.prompt().begins_with("Recarregando") and combat.prompt().contains("Fogo 100.0%"), "reload retains condition while prioritizing progress")
+	combat.interrupt()
+	game.authoritative = false
+	check(not combat.prompt().contains("100.0%") and not combat.prompt().contains("(crítica)"), "replica does not expose local condition as authoritative")
+	game.authoritative = true
+	combat.reset()
+	game.session.weapons.firearm = {}
+	check(combat.prompt().contains("Corpo a corpo 100.0%") and not combat.prompt().contains("Fogo 100.0%"), "melee-only owner sees remaining equipment condition")
+	game.session.weapons.melee = {}
+	check(not combat.prompt().contains("100.0%") and combat.prompt().contains("Sem arma corpo a corpo"), "unarmed owner sees availability rather than stale durability")
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
