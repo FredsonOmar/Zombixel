@@ -255,7 +255,7 @@ func _sync_firearm_pose() -> void:
 		return
 	# A missing or retiring sprite is not an interrupted combat action.
 	var sprite = world.player.sprite
-	if not is_instance_valid(sprite) or sprite.is_queued_for_deletion() or not sprite.is_inside_tree():
+	if not _node_present(sprite):
 		_detach_firearm_pose()
 		_refresh_presentation_processing()
 		return
@@ -335,7 +335,7 @@ func _set_melee_pose(frame_index: int) -> void:
 		return
 	melee_pose_requested = true
 	var sprite = actor.sprite
-	if not is_instance_valid(sprite) or sprite.is_queued_for_deletion() or not sprite.is_inside_tree() or sprite.sprite_frames == null:
+	if not _node_present(sprite) or sprite.sprite_frames == null:
 		_detach_melee_pose()
 		_refresh_presentation_processing()
 		return
@@ -425,8 +425,19 @@ func _feedback(message: String) -> void:
 	feedback_text = message
 	feedback_remaining = 0.75
 
+func _node_present(node) -> bool:
+	if not is_instance_valid(node) or not node.is_inside_tree():
+		return false
+	# Descendants are still individually valid until their queued parent is freed.
+	var ancestor: Node = node
+	while ancestor != null:
+		if ancestor.is_queued_for_deletion():
+			return false
+		ancestor = ancestor.get_parent()
+	return true
+
 func _owner_present() -> bool:
-	return is_inside_tree() and not is_queued_for_deletion() and is_instance_valid(world) and world.is_inside_tree() and not world.is_queued_for_deletion() and is_instance_valid(world.player) and world.player.is_inside_tree() and not world.player.is_queued_for_deletion()
+	return _node_present(self) and _node_present(world) and _node_present(world.player)
 
 func _available() -> bool:
 	return _owner_present() and world.player.active and world.authoritative and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
@@ -533,7 +544,7 @@ func _clear_line(enemy: CharacterBody3D) -> bool:
 
 func _live_target(candidate) -> bool:
 	# queue_free leaves a valid object and collider until the end of the frame.
-	return is_instance_valid(candidate) and candidate is CharacterBody3D and not candidate.is_queued_for_deletion() and candidate.is_inside_tree() and candidate.active
+	return is_instance_valid(candidate) and candidate is CharacterBody3D and _node_present(candidate) and candidate.active
 
 func _within_reach(candidate, max_distance: float, facing: bool) -> bool:
 	if not _live_target(candidate):

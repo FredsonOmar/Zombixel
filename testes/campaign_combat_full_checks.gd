@@ -324,6 +324,7 @@ func _run() -> void:
 	await melee_sprite_lifecycle_checks()
 	await combat_exit_checks()
 	await combat_reentry_checks()
+	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
 	await done()
@@ -3013,6 +3014,97 @@ func combat_reentry_checks() -> void:
 	check(combat.reload_remaining == remaining and not is_instance_valid(combat.firearm_pose_sprite) and not sound_is("reload_open", "ReloadHandlingAudio"), "replica exit clears presentation without mutating authoritative action state")
 	game.authoritative = true
 	combat.reset()
+
+func queued_group_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	var actors: Node = game.player.get_parent()
+	var group := Node3D.new()
+	actors.add_child(group)
+	var retiring = enemy(Vector3(0.7, 0, 0), "runner")
+	retiring.reparent(group)
+	var survivor = enemy(Vector3(1.2, 0, 0.2), "runner")
+	await frames(2)
+	group.queue_free()
+	check(retiring.active and not retiring.is_queued_for_deletion() and retiring.is_inside_tree(), "queued parent leaves descendant individually live until frame ends")
+	check(combat._target() == survivor, "enemy with queued ancestor cannot mask live target")
+	combat.attack_pressed()
+	combat.tick(0.2)
+	check(retiring.health == retiring.max_health and survivor.health == survivor.max_health - 25, "melee ignores retiring subtree")
+	game.enemies.erase(retiring)
+	game.enemies.erase(survivor)
+	survivor.queue_free()
+	await frames(2)
+	combat.reset()
+	game.session.stamina = 100.0
+	group = Node3D.new()
+	actors.add_child(group)
+	var victim = enemy(Vector3.RIGHT)
+	victim.reparent(group)
+	victim.knockdown_time = 3.5
+	combat.contextual()
+	var wear: float = game.session.weapon_durability("melee")
+	group.queue_free()
+	combat.tick(2.0)
+	check(combat.mode == "idle" and victim.health == victim.max_health and game.session.weapon_durability("melee") == wear, "execution cancels when victim ancestor is queued")
+	game.enemies.erase(victim)
+	await frames(2)
+	combat.reset()
+	game.session.skills.combat_counter = true
+	game.session.stamina = 100.0
+	group = Node3D.new()
+	actors.add_child(group)
+	var attacker = enemy(Vector3.RIGHT)
+	attacker.reparent(group)
+	combat.dodge()
+	combat.receive_attack(attacker, 12)
+	check(combat.counter_target == attacker, "group fixture earns counter before retirement")
+	group.queue_free()
+	combat.tick(0.01)
+	check(combat.counter_target == null and combat.counter_remaining == 0.0, "queued attacker ancestor expires counter")
+	game.enemies.erase(attacker)
+	await frames(2)
+	combat.reset()
+	combat.magazine = 4
+	group = Node3D.new()
+	actors.add_child(group)
+	victim = enemy(Vector3(0.1, 0, 0), "runner")
+	victim.reparent(group)
+	await frames(2)
+	group.queue_free()
+	combat.shoot()
+	check(victim.health == victim.max_health and combat.magazine == 3 and sound_is("shot_impact_surface", "ShotContactAudio"), "retiring subtree collider stops shot without live damage")
+	game.enemies.erase(victim)
+	await frames(2)
+	combat.reset()
+	group = Node3D.new()
+	actors.add_child(group)
+	game.player.reparent(group)
+	game.player.set_physics_process(false)
+	combat.magazine = 1
+	combat.reload()
+	combat.tick(2.1)
+	group.queue_free()
+	check(not combat._available() and combat.provisions_blocked() and combat.prompt().contains("personagem removido"), "queued owner ancestor blocks combat and provisions before deletion")
+	game.paused = true
+	combat._process(0.01)
+	check(not is_instance_valid(combat.firearm_pose_sprite) and not sound_is("reload_open", "ReloadHandlingAudio"), "queued owner ancestor clears presentation during pause")
+	combat.tick(0.2)
+	check(combat.reload_remaining == 0.0 and combat.magazine == 1 and game.session.inventory.ammo == 12, "queued owner ancestor cancels reload without transfer")
+	game.paused = false
+	game.player.reparent(actors)
+	game.player.set_physics_process(false)
+	await frames(2)
+	combat.reset()
+	combat.magazine = 4
 
 func queued_target_checks() -> void:
 	for old in game.get_node("Actors").get_children():
