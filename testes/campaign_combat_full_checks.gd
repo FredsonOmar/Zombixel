@@ -358,6 +358,7 @@ func _run() -> void:
 	await resisted_push_audio_checks()
 	await spatial_audio_checks()
 	await inactive_presentation_checks()
+	await revived_pending_action_checks()
 	await resolved_session_presentation_checks()
 	await session_tick_effect_checks()
 	await session_feedback_checks()
@@ -5450,6 +5451,79 @@ func resolved_session_presentation_checks() -> void:
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func revived_pending_action_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["reload", "charge", "swing", "dodge", "finish", "struggle"]:
+		game.session = SessionFixture.new()
+		game.player.active = true
+		game.player.health = 100
+		game.player.stun_time = 0.0
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		game.player.controlled_locally = false
+		game.player.network_input = {"crouch": true}
+		combat.reset()
+		combat.magazine = 1
+		var victim = enemy(Vector3.RIGHT, "runner")
+		victim.aim_direction = Vector3.RIGHT
+		await frames(2)
+		match scenario:
+			"reload":
+				combat.reload()
+			"charge":
+				game.session.skills.combat_heavy = true
+				combat.attack_pressed()
+			"swing":
+				combat.attack_pressed()
+			"dodge":
+				game.session.skills.combat_counter = true
+				combat.dodge()
+				combat.receive_attack(victim, 12)
+			"finish":
+				victim.knock_down(3.5)
+				combat.contextual()
+			"struggle":
+				combat.contextual()
+				combat.interrupt()
+		check(combat._has_pending_action(), "revival fixture has pending action: " + scenario)
+		var stamina: float = game.session.stamina
+		var recovery: float = combat.melee_cooldown
+		var ammo: int = combat.magazine
+		var reserve: int = game.session.inventory.ammo
+		var wear: float = game.session.weapon_durability("melee")
+		var health: int = victim.health
+		var mode_before: String = combat.mode
+		var reload_before: float = combat.reload_remaining
+		var swing_before: float = combat.swing_remaining
+		var dodge_before: float = combat.dodge_remaining
+		game.player.active = false
+		if scenario in ["reload", "charge"]:
+			check(combat.prompt().contains("incapacitado"), "inactive HUD observes interruption: " + scenario)
+		elif scenario in ["swing", "finish"]:
+			combat._process(0.01)
+		else:
+			check(not combat.receive_attack(victim, 12), "inactive input rejects immunity: " + scenario)
+		check(combat.mode == mode_before and combat.reload_remaining == reload_before and combat.swing_remaining == swing_before and combat.dodge_remaining == dodge_before, "inactive observation does not advance action: " + scenario)
+		game.player.active = true
+		check(not combat._available() and combat.provisions_blocked() and combat.prompt().contains("sincroniza"), "revived owner waits for retirement of old action: " + scenario)
+		combat.attack_released()
+		combat.contextual()
+		check(not combat.receive_attack(victim, 12) and combat.mode == mode_before, "revived input cannot settle stale action: " + scenario)
+		game.paused = true
+		combat.tick(3.5)
+		check(not combat._has_pending_action() and combat.mode == "idle" and combat.counter_target == null and combat.action_target == null, "revival reconciliation cancels stale action during pause: " + scenario)
+		check(combat.magazine == ammo and game.session.inventory.ammo == reserve and game.session.stamina == stamina and game.session.weapon_durability("melee") == wear and victim.health == health and combat.melee_cooldown == recovery, "revival reconciliation preserves all committed costs: " + scenario)
+		game.paused = false
+		check(combat._available() and not combat._has_pending_action(), "revived survivor accepts fresh input after reconciliation: " + scenario)
+		combat.reset()
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.player.network_input = {}
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4

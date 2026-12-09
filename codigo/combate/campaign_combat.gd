@@ -3,6 +3,7 @@ extends Node
 var world: Node3D
 var observed_owner: CharacterBody3D
 var authority_action_invalidated: bool = false
+var inactive_action_invalidated: bool = false
 var action_session_id: int = 0
 var effect_session_id: int = 0
 var effect_authority_invalidated: bool = false
@@ -188,6 +189,13 @@ func _pending_session_changed() -> bool:
 		return false
 	var current = world.session
 	return not is_instance_valid(current) or current.get_instance_id() != action_session_id
+
+# Observe incapacitation without advancing an action from a HUD/render read.
+# A later revival cannot resurrect an action seen on an inactive owner.
+func _observe_inactive_owner() -> bool:
+	if _owner_present() and not world.player.active and _has_pending_action():
+		inactive_action_invalidated = true
+	return inactive_action_invalidated
 
 func _observe_replica() -> bool:
 	if not is_instance_valid(world):
@@ -403,6 +411,9 @@ func _process(delta: float) -> void:
 	if feedback_authority_invalidated or _feedback_session_changed():
 		_clear_feedback()
 	_reconcile_effect_context()
+	if _observe_inactive_owner() and world.player.active:
+		_clear_presentation()
+		return
 	if not is_instance_valid(world.player) or not world.player.active:
 		_clear_inactive_owner_presentation()
 	else:
@@ -502,6 +513,7 @@ func _sync_swing_pose() -> void:
 
 func reset(clear_actor: bool = true) -> void:
 	authority_action_invalidated = false
+	inactive_action_invalidated = false
 	action_session_id = 0
 	effect_session_id = 0
 	effect_authority_invalidated = false
@@ -575,7 +587,7 @@ func _owner_present() -> bool:
 	return _node_present(self) and _node_present(world) and _node_present(world.player) and world.player == observed_owner
 
 func _available() -> bool:
-	return not _observe_replica() and not authority_action_invalidated and _owner_present() and not _pending_session_changed() and world.player.active and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
+	return not _observe_replica() and not authority_action_invalidated and not _observe_inactive_owner() and _owner_present() and not _pending_session_changed() and world.player.active and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
 
 ## Pending actions belong to the equipped instance, not merely its weapon class.
 func _weapon_id(kind: String) -> String:
@@ -608,7 +620,7 @@ func _extend_effort_recovery(duration: float = 0.6) -> void:
 func provisions_blocked() -> bool:
 	# Provisions and regeneration are authoritative simulation operations.
 	# Unlike combat inputs, ordinary inventory panels must permit provisions.
-	if _observe_replica() or authority_action_invalidated or not _owner_present() or _pending_session_changed() or world.simulation_paused():
+	if _observe_replica() or authority_action_invalidated or _observe_inactive_owner() or not _owner_present() or _pending_session_changed() or world.simulation_paused():
 		return true
 	# The actor owns the stun clock, independently of committed effort.
 	return not world.player.active or world.player.stun_time > 0.0 or mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
@@ -646,7 +658,7 @@ func attack_pressed() -> void:
 		_start_swing("normal")
 
 func attack_released() -> void:
-	if _observe_replica() or authority_action_invalidated or _pending_session_changed() or mode != "charge":
+	if _observe_replica() or authority_action_invalidated or _observe_inactive_owner() or _pending_session_changed() or mode != "charge":
 		return
 	if _available() and _same_weapon("melee", melee_weapon_id):
 		mode = "idle"
@@ -904,10 +916,10 @@ func tick(delta: float) -> void:
 	_reconcile_effect_context()
 	# Retirement is not ordinary simulation advancement: reconcile even
 	# during pause, preserving committed resource and recovery state.
+	if _observe_inactive_owner():
+		_cancel_retired_actions()
+		return
 	if not world.player.active:
-		if _has_pending_action():
-			_cancel_retired_actions()
-			return
 		_clear_inactive_owner_presentation()
 	if world.simulation_paused():
 		return
@@ -1327,11 +1339,11 @@ func interrupt() -> void:
 		return
 	# An incapacitated survivor cannot resolve a struggle, even if an ally
 	# simultaneously downs the victim. Do not create noise or contact feedback.
+	if _observe_inactive_owner():
+		_cancel_retired_actions()
+		return
 	if not world.player.active:
-		if _has_pending_action():
-			_cancel_retired_actions()
-		else:
-			_clear_presentation()
+		_clear_inactive_owner_presentation()
 		return
 	if (mode == "struggle" and _resolve_struggle_target()) or _cancel_downed_stealth():
 		return
@@ -1516,6 +1528,7 @@ func _pending_target_hint() -> String:
 
 func prompt(detailed: bool = false) -> String:
 	_observe_replica()
+	_observe_inactive_owner()
 	if authority_action_invalidated:
 		return "Combate aguardando sincronização"
 	if not _owner_present():
@@ -1524,6 +1537,8 @@ func prompt(detailed: bool = false) -> String:
 		return "Combate aguardando sincronização da sessão"
 	if not world.player.active:
 		return "Combate indisponível • sobrevivente incapacitado"
+	if inactive_action_invalidated:
+		return "Combate aguardando sincronização do sobrevivente"
 	if world.authoritative and world.player.stun_time > 0.0:
 		var stun_hint: String = "Atordoado • ações bloqueadas"
 		if mode == "struggle":
