@@ -78,6 +78,9 @@ var inventory_rows: Dictionary = {}
 var stock_rows: Dictionary = {}
 var resource_filters := {"inventory": "all", "stock": "all"}
 var resource_filter_buttons: Dictionary = {}
+var resource_hide_empty := {"inventory": false, "stock": false}
+var resource_empty_buttons: Dictionary = {}
+var resource_empty_labels: Dictionary = {}
 var resource_filter_scrolls: Dictionary = {}
 var quantity_inputs: Dictionary = {}
 var stock_counts: Dictionary = {}
@@ -157,9 +160,16 @@ func _process(_delta: float) -> void:
 
 ## Handle pad quantity editing before LineEdit can request a virtual keyboard.
 func _input(event: InputEvent) -> void:
-	if not _built or active_tab != "stock" or not modal.visible or not event is InputEventJoypadButton:
+	if not _built or not modal.visible or not event is InputEventJoypadButton:
 		return
 	var focused := get_viewport().gui_get_focus_owner()
+	if resource_filter_buttons.has(active_tab) and focused == resource_filter_buttons[active_tab] and event.button_index == JOY_BUTTON_X:
+		get_viewport().set_input_as_handled()
+		if event.pressed:
+			_toggle_resource_empty(active_tab)
+		return
+	if active_tab != "stock":
+		return
 	if not withdraw_kind.is_empty() and focused == withdraw_quantity.get_line_edit():
 		if event.button_index not in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_X, JOY_BUTTON_A]:
 			return
@@ -454,7 +464,7 @@ func _refresh_action_help() -> void:
 	if not _built:
 		return
 	var actions := _visible_action_buttons()
-	action_help_panel.visible = modal.visible and not actions.is_empty()
+	action_help_panel.visible = modal.visible and (not actions.is_empty() or resource_filter_buttons.has(active_tab))
 	help_panel.visible = details_visible and not action_help_panel.visible
 	if not action_help_panel.visible:
 		_blocked_action = null
@@ -468,7 +478,9 @@ func _refresh_action_help() -> void:
 	action_help_button.text = "Motivos %d/%d ›" % [blocked.find(_blocked_action) + 1, blocked.size()] if not blocked.is_empty() else "Sem bloqueios"
 	var focused := get_viewport().gui_get_focus_owner()
 	if resource_filter_buttons.get(active_tab) == focused and is_instance_valid(focused):
-		action_help_label.text = "Categoria: esquerda/direita ou A.\nBaixo: itens visíveis. Filtro não transfere recursos."
+		action_help_label.text = "Categoria: esquerda/direita ou A; X alterna vazios.\nBaixo: itens visíveis. Filtros não transferem."
+	elif resource_empty_buttons.get(active_tab) == focused and is_instance_valid(focused):
+		action_help_label.text = "A: mostrar/ocultar zerados. Esquerda: categoria.\nBaixo: itens visíveis. Filtros não transferem."
 	elif active_tab == "stock" and not withdraw_kind.is_empty() and focused == withdraw_quantity.get_line_edit():
 		action_help_label.text = "Retirada: esquerda/direita ajustam; X zera.\nCima: atalhos. A/baixo: revisar."
 	elif active_tab == "stock" and focused is LineEdit and quantity_inputs.values().any(func(spin): return spin.get_line_edit() == focused):
@@ -636,9 +648,18 @@ func _show_capacity(label: Label, title: String, used: int, limit: int) -> void:
 func _build_resource_filter(page_key: String, list: VBoxContainer) -> void:
 	var scroll := list.get_parent() as ScrollContainer
 	resource_filter_scrolls[page_key] = scroll
-	var button := _button(pages[page_key], Vector2(0, 23), Vector2(290, 22), "", _cycle_resource_filter.bind(page_key, 1))
+	var button := _button(pages[page_key], Vector2(0, 23), Vector2(190, 22), "", _cycle_resource_filter.bind(page_key, 1))
 	resource_filter_buttons[page_key] = button
 	button.gui_input.connect(_resource_filter_input.bind(page_key))
+	button.add_theme_font_size_override("font_size", 10)
+	var empty_button := _button(pages[page_key], Vector2(194, 23), Vector2(96, 22), "", _toggle_resource_empty.bind(page_key))
+	empty_button.add_theme_font_size_override("font_size", 10)
+	resource_empty_buttons[page_key] = empty_button
+	empty_button.gui_input.connect(_resource_empty_input.bind(page_key))
+	var empty_label := _label(_row(list, 44), Vector2.ZERO, Vector2(270, 42), "", 11)
+	empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	empty_label.add_theme_color_override("font_color", MUTED)
+	resource_empty_labels[page_key] = empty_label
 	_update_resource_filter(page_key)
 
 func _resource_category(kind: String) -> String:
@@ -654,9 +675,40 @@ func _visible_resource_kinds(page_key: String) -> Array:
 	var result: Array = []
 	var category: String = resource_filters[page_key]
 	for kind in _resource_rows(page_key):
-		if category == "all" or _resource_category(kind) == category:
+		if (category == "all" or _resource_category(kind) == category) and (not resource_hide_empty[page_key] or _resource_has_units(page_key, kind)):
 			result.append(kind)
 	return result
+
+func _resource_has_units(page_key: String, kind: String) -> bool:
+	if world == null or world.session == null:
+		return false
+	var s = world.session
+	return int(s.inventory.get(kind, 0)) > 0 or (page_key == "stock" and int(s.stash.get(kind, 0)) > 0)
+
+func _toggle_resource_empty(page_key: String) -> void:
+	if not _built or active_tab != page_key or not modal.visible:
+		return
+	resource_hide_empty[page_key] = not resource_hide_empty[page_key]
+	_update_resource_filter(page_key)
+	resource_filter_scrolls[page_key].scroll_vertical = 0
+	if page_key == "stock":
+		_refresh_stock()
+	else:
+		_refresh_action_help()
+
+func _resource_empty_input(event: InputEvent, page_key: String) -> void:
+	var button: Button = resource_empty_buttons[page_key]
+	if active_tab != page_key or not button.has_focus():
+		return
+	if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
+		resource_filter_buttons[page_key].grab_focus()
+	elif event.is_action_pressed("ui_down"):
+		_focus_first_resource(page_key)
+	elif event.is_action_pressed("ui_up"):
+		nav_buttons[page_key].grab_focus()
+	else:
+		return
+	button.accept_event()
 
 func _update_resource_filter(page_key: String) -> void:
 	var rows := _resource_rows(page_key)
@@ -668,8 +720,14 @@ func _update_resource_filter(page_key: String) -> void:
 		if not visible_kinds.has(kind) and is_instance_valid(focused) and row.is_ancestor_of(focused):
 			button.grab_focus()
 		row.visible = visible_kinds.has(kind)
-	button.text = "Categoria: %s (%d/%d)  ›" % [Copy.RESOURCE_CATEGORY_NAMES[resource_filters[page_key]], visible_kinds.size(), rows.size()]
-	button.tooltip_text = "Clique/A: próxima categoria. Esquerda/direita: escolher. O filtro não altera itens nem seleções."
+	button.text = "%s (%d/%d) ›" % [Copy.RESOURCE_CATEGORY_NAMES[resource_filters[page_key]], visible_kinds.size(), rows.size()]
+	button.tooltip_text = "Categoria: " + String(Copy.RESOURCE_CATEGORY_NAMES[resource_filters[page_key]]) + "\nClique/A: próxima. Esquerda/direita: escolher. X: alternar vazios."
+	var empty_button: Button = resource_empty_buttons[page_key]
+	empty_button.text = "Só disponíveis" if resource_hide_empty[page_key] else "Com vazios"
+	empty_button.tooltip_text = "Exibindo apenas recursos com unidades. Clique/A para mostrar todos." if resource_hide_empty[page_key] else "Exibindo também recursos zerados. Clique/A para ocultar vazios."
+	var empty_label: Label = resource_empty_labels[page_key]
+	empty_label.get_parent().visible = visible_kinds.is_empty()
+	empty_label.text = "Nenhum recurso disponível nesta categoria.\nAltere a categoria ou mostre os vazios."
 
 func _cycle_resource_filter(page_key: String, direction: int) -> void:
 	if not _built or active_tab != page_key or not modal.visible:
@@ -700,6 +758,8 @@ func _focus_first_resource(page_key: String) -> void:
 			return
 	if page_key == "stock":
 		review_scroll.grab_focus()
+	else:
+		resource_empty_buttons[page_key].grab_focus()
 
 func _resource_filter_input(event: InputEvent, page_key: String) -> void:
 	var button: Button = resource_filter_buttons[page_key]
@@ -1846,6 +1906,7 @@ func _refresh_stock() -> void:
 				reason = "Sem conexão com o anfitrião."
 		_action_feedback(withdraw_buttons[kind], "Escolher quantidade de " + String(ITEM_NAMES[kind]) + " para retirar", reason)
 	_sync_quantities = false
+	_update_resource_filter("stock")
 	var selection := selected_quantities()
 	var can_select_more := false
 	for spin: SpinBox in quantity_inputs.values():
@@ -2093,6 +2154,7 @@ func refresh() -> void:
 		_action_feedback(transfer_buttons[kind], "Passar 1 %s a um aliado próximo" % ITEM_NAMES[kind], reason)
 		if consume_buttons.has(kind):
 			_action_feedback(consume_buttons[kind], "Usar: " + String(ITEM_NAMES[kind]), reason)
+	_update_resource_filter("inventory")
 	footer.text = "Mundo ativo • vulnerável. Comer/beber: caminhar sim; correr/lutar não."
 	footer.tooltip_text = ""
 	modal_title.text = "HABILIDADES  /  Campanha pausada" if active_tab == "skills" else "SOBREVIVENTE  /  O mundo continua ativo"

@@ -136,6 +136,7 @@ func run() -> void:
 	await _test_deposit_receipt(hud, world)
 	await _test_withdraw_quantities(hud, world)
 	await _test_resource_filters(hud, world)
+	await _test_hide_empty_resources(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -1321,6 +1322,99 @@ func _test_resource_filters(hud, world) -> void:
 	check(world.calls == calls and s.inventory.food == 2 and s.stash.food == 2, "filtering and navigation never transfer resources")
 	while hud.resource_filters.inventory != "all": hud._cycle_resource_filter("inventory", 1)
 	hud.show_tab("stock")
+	while hud.resource_filters.stock != "all": hud._cycle_resource_filter("stock", 1)
+	s.inventory = inventory
+	s.stash = stash
+	s.shelter_built = built
+	s.in_shelter = inside
+	hud.close_panels()
+	hud._transfer_prepared = false
+	hud.refresh()
+
+func _test_hide_empty_resources(hud, world) -> void:
+	var s = world.session
+	var inventory: Dictionary = s.inventory.duplicate(true)
+	var stash: Dictionary = s.stash.duplicate(true)
+	var calls: Array = world.calls.duplicate(true)
+	var built: bool = s.shelter_built
+	var inside: bool = s.in_shelter
+	s.shelter_built = true
+	s.in_shelter = true
+	for kind in s.inventory: s.inventory[kind] = 0
+	for kind in s.stash: s.stash[kind] = 0
+	s.inventory.food = 2
+	s.stash.paper = 3
+	hud.show_tab("inventory")
+	var toggle: Button = hud.resource_empty_buttons.inventory
+	check(not hud.resource_hide_empty.inventory and hud.inventory_rows.paper.visible, "default keeps empty resources visible")
+	await click_control(toggle)
+	check(hud.resource_hide_empty.inventory and hud._visible_resource_kinds("inventory") == ["food"], "inventory hides zero counts, including stash-only items")
+	check(toggle.text == "Só disponíveis" and not hud.resource_empty_labels.inventory.get_parent().visible, "toggle indicates available-only mode")
+	await _capture_resource_state("inventory-available-only")
+	hud.consume_buttons.food.grab_focus()
+	s.inventory.food = 0
+	hud.refresh()
+	check(hud._visible_resource_kinds("inventory").is_empty() and hud.resource_empty_labels.inventory.get_parent().visible, "live depletion displays explicit empty state")
+	check(root.gui_get_focus_owner() == hud.resource_filter_buttons.inventory and hud.action_help_panel.visible, "live depletion recovers focus and retains filter help")
+	await _capture_resource_state("inventory-empty-category")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == toggle, "empty inventory navigation reaches display toggle")
+	await tap_controller(JOY_BUTTON_A)
+	check(not hud.resource_hide_empty.inventory and hud.inventory_rows.food.visible, "controller can restore zero-count rows from empty state")
+	hud.resource_filter_buttons.inventory.grab_focus()
+	await tap_controller(JOY_BUTTON_X)
+	check(hud.resource_hide_empty.inventory and hud._visible_resource_kinds("inventory").is_empty(), "controller X toggles availability on category button")
+	s.inventory.food = 2
+	hud.refresh()
+	check(hud.inventory_rows.food.visible and not hud.resource_empty_labels.inventory.get_parent().visible, "live pickup restores row without reopening")
+	hud._cycle_resource_filter("inventory", 1)
+	hud._cycle_resource_filter("inventory", 1)
+	check(hud.resource_filters.inventory == "combat" and hud._visible_resource_kinds("inventory").is_empty(), "availability combines with category filter")
+	hud.show_tab("stock")
+	check(not hud.resource_hide_empty.stock, "stock availability preference is independent")
+	hud._set_deposit_selection(false)
+	hud.quantity_inputs.food.value = 2
+	var draft: Dictionary = hud.selected_quantities()
+	var preview: Dictionary = hud.deposit_preview.duplicate(true)
+	await click_control(hud.resource_empty_buttons.stock)
+	check(hud._visible_resource_kinds("stock").size() == 2 and hud.stock_rows.food.visible and hud.stock_rows.paper.visible, "stock shows backpack-only and stash-only resources")
+	check(hud.selected_quantities() == draft and hud.deposit_preview == preview, "availability toggle preserves deposit draft and preview")
+	await _capture_resource_state("stock-available-only")
+	hud._cycle_resource_filter("stock", 1)
+	check(hud.stock_rows.food.visible and not hud.stock_rows.paper.visible, "stock combines category and availability")
+	hud._cycle_resource_filter("stock", 1)
+	check(hud._visible_resource_kinds("stock").is_empty() and hud.review_label.text.contains("Fora do filtro: 2 un."), "empty category retains hidden deposit selection")
+	hud.resource_filter_buttons.stock.grab_focus()
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == hud.review_scroll, "empty stock navigation reaches review")
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	check(root.gui_get_focus_owner() == hud.review_scroll, "empty stock review never focuses hidden rows")
+	await _capture_resource_state("stock-empty-hidden-draft")
+	hud.show_tab("inventory")
+	check(hud.resource_hide_empty.inventory and hud.resource_filters.inventory == "combat", "availability and category survive tab changes")
+	check(world.calls == calls and s.inventory.food == 2 and s.stash.paper == 3, "display filters never mutate resources or submit commands")
+	toggle.grab_focus()
+	await _tap_review_key(KEY_SPACE)
+	check(not hud.resource_hide_empty.inventory and hud.inventory_rows.ammo.visible, "keyboard activates display toggle")
+	await _tap_review_key(KEY_SPACE)
+	check(hud.resource_hide_empty.inventory and not hud.inventory_rows.ammo.visible, "keyboard restores available-only mode")
+	hud.show_tab("stock")
+	while hud.resource_filters.stock != "all": hud._cycle_resource_filter("stock", 1)
+	hud.quantity_inputs.food.get_line_edit().grab_focus()
+	s.inventory.food = 0
+	hud.refresh()
+	check(not hud.stock_rows.food.visible and hud.stock_rows.paper.visible and root.gui_get_focus_owner() == hud.resource_filter_buttons.stock, "live stock depletion hides row and recovers focus")
+	check(hud.selected_quantities().is_empty() and hud.confirm_button.disabled, "live depletion clamps stale selection and blocks deposit")
+	s.stash.food = 1
+	hud.refresh()
+	check(hud.stock_rows.food.visible and hud.quantity_inputs.food.max_value == 0, "stash refill restores withdrawal row without inventing backpack units")
+	s.inventory.food = 2
+	s.stash.food = 0
+	hud.show_tab("inventory")
+	hud._toggle_resource_empty("inventory")
+	while hud.resource_filters.inventory != "all": hud._cycle_resource_filter("inventory", 1)
+	hud.show_tab("stock")
+	hud._toggle_resource_empty("stock")
 	while hud.resource_filters.stock != "all": hud._cycle_resource_filter("stock", 1)
 	s.inventory = inventory
 	s.stash = stash
