@@ -37,6 +37,10 @@ var help_panel: Panel
 var modal: Panel
 var body: Control
 var footer: Label
+var action_help_panel: Panel
+var action_help_label: Label
+var action_help_button: Button
+var _blocked_action: Button
 var status_label: Label
 var conditions_label: Label
 var help_label: Label
@@ -270,6 +274,62 @@ func _button(parent: Node, at: Vector2, dimensions: Vector2, text: String, actio
 func _action_feedback(button: Button, description: String, reason: String = "") -> void:
 	button.disabled = not reason.is_empty()
 	button.tooltip_text = description if reason.is_empty() else description + "\nIndisponível: " + reason
+	button.set_meta("action_description", description.get_slice("\n", 0))
+	button.set_meta("action_reason", reason)
+
+func _visible_action_buttons() -> Array[Button]:
+	var candidates: Array = []
+	match active_tab:
+		"inventory":
+			candidates = consume_buttons.values() + transfer_buttons.values()
+		"stock":
+			candidates = withdraw_buttons.values() + [confirm_button]
+		"workshop":
+			candidates = repair_buttons.values() + upgrade_buttons.values() + [expand_button]
+		"skills":
+			candidates = skill_buttons.values()
+	var result: Array[Button] = []
+	for button in candidates:
+		if button.is_visible_in_tree() and button.has_meta("action_description"):
+			result.append(button)
+	return result
+
+func _blocked_actions() -> Array[Button]:
+	var result: Array[Button] = []
+	for button in _visible_action_buttons():
+		if button.disabled and not String(button.get_meta("action_reason", "")).is_empty():
+			result.append(button)
+	return result
+
+func _cycle_blocked_action() -> void:
+	var blocked := _blocked_actions()
+	if not blocked.is_empty():
+		_blocked_action = blocked[(blocked.find(_blocked_action) + 1) % blocked.size()]
+	_refresh_action_help()
+
+func _refresh_action_help() -> void:
+	if not _built:
+		return
+	var actions := _visible_action_buttons()
+	action_help_panel.visible = modal.visible and not actions.is_empty()
+	help_panel.visible = details_visible and not action_help_panel.visible
+	if not action_help_panel.visible:
+		_blocked_action = null
+		action_help_label.text = ""
+		return
+	var blocked := _blocked_actions()
+	if not blocked.has(_blocked_action):
+		_blocked_action = blocked.front() if not blocked.is_empty() else null
+	action_help_button.disabled = blocked.is_empty()
+	action_help_button.text = "Motivos %d/%d ›" % [blocked.find(_blocked_action) + 1, blocked.size()] if not blocked.is_empty() else "Sem bloqueios"
+	var focused := get_viewport().gui_get_focus_owner()
+	if focused is Button and actions.has(focused) and not focused.disabled:
+		action_help_label.text = String(focused.get_meta("action_description"))
+	elif _blocked_action != null:
+		action_help_label.text = String(_blocked_action.get_meta("action_description")) + "\nIndisponível: " + String(_blocked_action.get_meta("action_reason")).replace("\n", " • ")
+	else:
+		action_help_label.text = "Ações disponíveis. Selecione uma para consultar."
+	action_help_label.tooltip_text = action_help_label.text
 
 func _bar(at: Vector2, color: Color) -> ProgressBar:
 	var bar := ProgressBar.new()
@@ -366,6 +426,15 @@ func _ready() -> void:
 	_build_network()
 	_build_skills()
 	_build_map_settings()
+	# Separate contextual strip; preserves the modal footer and world notices.
+	action_help_panel = _panel(modal, Vector2(0, 240), Vector2(604, 40))
+	action_help_label = _label(action_help_panel, Vector2(8, 2), Vector2(466, 36), "", 10)
+	action_help_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	action_help_label.add_theme_constant_override("line_spacing", 0)
+	action_help_button = _button(action_help_panel, Vector2(480, 7), Vector2(116, 26), "Motivos ›", _cycle_blocked_action)
+	action_help_button.tooltip_text = "Consultar o próximo motivo de bloqueio, sem executar ações."
+	action_help_panel.hide()
+	get_viewport().gui_focus_changed.connect(func(_control): _refresh_action_help())
 	modal.visible = false
 	_built = true
 	refresh()
@@ -744,7 +813,8 @@ func _refresh_workshop() -> void:
 				repair_reason = "Não há reparo disponível."
 			elif not developer and scrap < cost:
 				repair_reason = "Faltam %d sucata no depósito." % (cost - scrap)
-		_action_feedback(repair_buttons[kind], repair_buttons[kind].text, repair_reason)
+		var weapon_name: String = "Corpo a corpo" if kind == "melee" else "Arma de fogo"
+		_action_feedback(repair_buttons[kind], weapon_name + " • " + repair_buttons[kind].text, repair_reason)
 		var upgraded: bool = exists and s.weapons[kind].handling > 0
 		upgrade_buttons[kind].text = "Manuseio aplicado ✓" if upgraded else "Manuseio desta arma • 4 sucata"
 		var upgrade_reason := facility_reason
@@ -755,7 +825,7 @@ func _refresh_workshop() -> void:
 				upgrade_reason = "Aprimoramento já aplicado."
 			elif scrap < 4:
 				upgrade_reason = "Faltam %d sucata no depósito." % (4 - scrap)
-		_action_feedback(upgrade_buttons[kind], upgrade_buttons[kind].text, upgrade_reason)
+		_action_feedback(upgrade_buttons[kind], weapon_name + " • " + upgrade_buttons[kind].text, upgrade_reason)
 	var expansion: int = s.storage_expansion_cost()
 	expand_button.text = "Depósito no nível máximo" if expansion == 0 else "Ampliar depósito • %d sucata" % expansion
 	var expansion_reason := facility_reason
@@ -783,6 +853,8 @@ func show_tab(tab: String) -> void:
 	_map_access_denied = false
 	if tab != "shelter":
 		_shelter_abandon_confirmation.clear()
+	if active_tab != tab:
+		_blocked_action = null
 	active_tab = tab
 	if tab == "stock" and not _transfer_prepared:
 		prepare_transfer()
@@ -868,6 +940,7 @@ func show_skill_tree(tree: String) -> void:
 		skill_tree_buttons[id].modulate = GOLD if id == tree else Color.WHITE
 	if _built:
 		_refresh_skills()
+		_refresh_action_help()
 
 func _refresh_skills() -> void:
 	var s = world.session
@@ -895,6 +968,8 @@ func _refresh_skills() -> void:
 		if learned:
 			skill_buttons[id].disabled = true
 			skill_buttons[id].tooltip_text = description
+			skill_buttons[id].set_meta("action_description", String(definition.title))
+			skill_buttons[id].set_meta("action_reason", "")
 		else:
 			var reason := ""
 			if s.permadead:
@@ -1086,6 +1161,7 @@ func _refresh_stock() -> void:
 	if deposit_reason.is_empty() and total == 0:
 		deposit_reason = "Nenhum item cabe nesta seleção." if not selected_quantities().is_empty() else "Selecione pelo menos um item."
 	_action_feedback(confirm_button, "Confirmar depósito • %d unidades aceitas" % total, deposit_reason)
+	_refresh_action_help()
 
 func _ensure_maps() -> void:
 	if minimap != null or not ResourceLoader.exists("res://codigo/mundo/campaign_map_view.gd"):
@@ -1294,4 +1370,7 @@ func refresh() -> void:
 	if had_modal_focus and modal.visible:
 		var current_focus := get_viewport().gui_get_focus_owner()
 		if not Navigation.can_focus(current_focus) or not modal.is_ancestor_of(current_focus):
+			if previous_focus is Button and _blocked_actions().has(previous_focus):
+				_blocked_action = previous_focus
 			_focus_modal(false)
+	_refresh_action_help()

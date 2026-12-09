@@ -149,6 +149,7 @@ func run() -> void:
 	_test_withdraw(hud, world)
 	await _test_map(hud, world)
 	await _test_input_and_restart(hud, world)
+	await _test_action_help(hud, world)
 	await capture_panels(hud)
 	world.queue_free()
 	hud.queue_free()
@@ -410,6 +411,50 @@ func _test_focus_recovery(hud, world) -> void:
 	hud.close_panels()
 	hud.refresh()
 	check(root.gui_get_focus_owner() == null and world.calls == calls_before, "focus recovery never steals world input or invokes gameplay")
+
+func _test_action_help(hud, world) -> void:
+	if not hud.has_method("_cycle_blocked_action"):
+		check(false, "modal exposes blocked action help without a mouse")
+		return
+	var calls_before: Array = world.calls.duplicate()
+	var food: int = world.session.inventory.food
+	world.session.inventory.food = 0
+	hud.show_tab("inventory")
+	await process_frame
+	check(hud.action_help_panel.visible and hud.action_help_button.visible, "inventory exposes blocked action help even with disabled actions")
+	var next: Control = hud.nav_buttons.inventory
+	var reachable := false
+	for i in range(100):
+		next = next.find_next_valid_focus()
+		if next == null:
+			break
+		if next == hud.action_help_button:
+			reachable = true
+			break
+	check(reachable, "blocked help button participates in keyboard focus traversal")
+	hud.action_help_button.grab_focus()
+	var first: String = hud.action_help_label.text
+	await tap_controller(JOY_BUTTON_A)
+	check(hud.action_help_label.text != first and world.calls == calls_before, "controller cycles blocked reasons without executing gameplay")
+	var selected: String = hud.action_help_label.text
+	hud.refresh()
+	check(hud.action_help_label.text == selected, "ordinary refresh preserves selected blocked reason")
+	world.session.inventory.food = maxi(1, food)
+	hud.refresh()
+	hud.consume_buttons.food.grab_focus()
+	await process_frame
+	check(hud.action_help_label.text.contains("Comida") and not hud.action_help_label.text.contains("Indisponível"), "focused available action displays current description without hover")
+	world.session.inventory.food = 0
+	hud.refresh()
+	check(hud.action_help_label.text.contains("Comida") and hud.action_help_label.text.contains("mochila"), "depleted focused action displays reason after safe focus recovery")
+	hud.show_tab("stock")
+	check(not hud.action_help_label.text.contains("Usar:"), "switching tabs removes stale action help")
+	hud.close_panels()
+	check(not hud.action_help_panel.visible and root.gui_get_focus_owner() == null, "closing menu hides action help and releases focus")
+	check(hud.help_panel.visible == hud.details_visible, "closing contextual help restores optional world controls")
+	world.session.inventory.food = food
+	hud.refresh()
+	check(world.calls == calls_before, "reading action help never invokes root actions")
 
 func _test_input_and_restart(hud, world) -> void:
 	hud.show_tab("stock")
