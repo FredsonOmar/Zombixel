@@ -290,6 +290,11 @@ func _visible_action_buttons() -> Array[Button]:
 			candidates = repair_buttons.values() + upgrade_buttons.values() + [expand_button]
 		"skills":
 			candidates = skill_buttons.values()
+		"shelter":
+			candidates = shelter_buttons.values()
+		"allies":
+			for id in _ally_ids:
+				candidates.append_array(ally_buttons[id].values())
 	var result: Array[Button] = []
 	for button in candidates:
 		if button.is_visible_in_tree() and button.has_meta("action_description"):
@@ -665,7 +670,12 @@ func _refresh_allies() -> void:
 		for label: Label in [row.title, row.status, row.location]:
 			label.tooltip_text = label.text
 		for action in ally_buttons[id]:
-			ally_buttons[id][action].disabled = not _ally_allowed(action, id, c)
+			var button: Button = ally_buttons[id][action]
+			var description := "%s: %s" % [button.text, str(record.get("name", id))]
+			if action == "call_radio":
+				description += " • texto, sem microfone"
+			var reason := "" if _ally_allowed(action, id, c) else _ally_block_reason(action, record, c)
+			_action_feedback(button, description, reason)
 	var message := str(c.get("message", ""))
 	footer.text = message if not message.is_empty() else "Mundo ativo · rádio por texto, sem microfone · role a lista."
 	footer.tooltip_text = footer.text
@@ -708,6 +718,21 @@ func _ally_allowed(action: String, id: String, c: Dictionary) -> bool:
 		if str(record.get("id", "")) == id:
 			return bool(record.get(flag, false))
 	return false
+
+func _ally_block_reason(action: String, record: Dictionary, c: Dictionary) -> String:
+	# Permission flags remain authoritative. Explain known restrictions, not inferred causes.
+	if str(record.get("state", "")) == "dead":
+		return "Aliado morto."
+	if action in ["send", "rescue"] and not c.get("has_shelter", false):
+		return "A equipe não tem abrigo ativo."
+	if action in ["send", "call_local"] and not record.get("nearby", false):
+		return "Aproxime-se do aliado."
+	match action:
+		"send": return "Confira o estado do aliado e do sobrevivente."
+		"call_local": return "O aliado precisa estar aguardando no abrigo."
+		"call_radio": return "Confira o rádio e se o aliado aguarda no abrigo."
+		"rescue": return "Confira a situação do aliado e as ameaças próximas."
+	return "Ordem não autorizada no momento."
 
 func _ally_request(action: String, id: String) -> void:
 	# Displayed permission is never a reservation; reconsult this exact identity.
@@ -756,6 +781,39 @@ func _shelter_allowed(op: String, c: Dictionary) -> bool:
 		"reinforce_entry": return bool(c.get("can_reinforce", false)) and not str(c.get("entry_id", "")).is_empty()
 		"repair_barricade": return bool(c.get("can_repair", false)) and not c.get("entry_attacked", false) and not str(c.get("entry_id", "")).is_empty() and not c.get("repair_recipe", {}).is_empty()
 	return false
+
+func _shelter_block_reason(op: String, c: Dictionary) -> String:
+	if not _shelter_actor_ready():
+		return "Sobrevivente indisponível."
+	if not world.has_method("shelter_action") or c.is_empty():
+		return "Ações de abrigo indisponíveis nesta sessão."
+	match op:
+		"craft_bed":
+			if c.get("bed_recipe", {}).is_empty(): return "Receita da cama não configurada."
+			return "Confira os materiais e o espaço na mochila."
+		"place_bed":
+			if str(c.get("building", "")).is_empty(): return "Entre em um prédio."
+			if c.get("bed", false): return "Já existe cama neste prédio."
+			if int(c.get("bed_count", 0)) == 0: return "Nenhuma cama na mochila."
+		"pickup_bed":
+			if c.get("active", false): return "Cama de abrigo ativo; conclua o abandono primeiro."
+			if not c.get("bed", false): return "Nenhuma cama colocada."
+			return "Confira a distância da cama e o espaço na mochila."
+		"activate_shelter":
+			return str(c.get("reason", "Confira a cama, os cômodos e as ameaças.")) if not str(c.get("reason", "")).is_empty() else "Ativação não autorizada."
+		"abandon_shelter":
+			if int(c.get("stash_count", -1)) > 0: return "Esvazie o depósito da equipe."
+			return "Confira o abrigo ativo, a distância e o espaço na mochila."
+		"reinforce_entry", "repair_barricade":
+			if str(c.get("entry_id", "")).is_empty(): return "Aproxime-se de uma entrada."
+			if op == "repair_barricade":
+				if c.get("entry_attacked", false): return "Entrada sob ataque."
+				if c.get("repair_recipe", {}).is_empty(): return "Receita de reparo não configurada."
+				if not c.get("entry_reinforced", false): return "Entrada ainda sem reforço."
+				if float(c.get("entry_health", 0)) >= 100.0: return "Barricada com vida máxima."
+			elif c.get("entry_reinforced", false): return "Entrada já reforçada."
+			return "Confira os materiais necessários."
+	return "Ação não autorizada no momento."
 
 func _shelter_request(op: String) -> void:
 	# Query authority again at the click, not just at presentation time.
@@ -807,10 +865,15 @@ func _refresh_shelter() -> void:
 	shelter_buttons.abandon_shelter.text = "Confirmar abandono do abrigo" if not _shelter_abandon_confirmation.is_empty() else "Abandonar abrigo"
 	if not _shelter_actor_ready():
 		shelter_reason_label.text = "Ações bloqueadas: morte ou sobrevivente indisponível. O abrigo da equipe é preservado."
-	for op in shelter_buttons:
-		shelter_buttons[op].disabled = not _shelter_allowed(op, c)
 	if c.has("barricade_recipe"):
 		shelter_buttons.reinforce_entry.text = "Reforçar entrada • " + _shelter_recipe_text("", c.barricade_recipe).trim_prefix(": ")
+	for op in shelter_buttons:
+		var button: Button = shelter_buttons[op]
+		var description := button.text
+		if op == "abandon_shelter":
+			description += " • devolve a cama; mantém barricadas."
+		var reason := "" if _shelter_allowed(op, c) else _shelter_block_reason(op, c)
+		_action_feedback(button, description, reason)
 
 func _refresh_workshop() -> void:
 	var s = world.session

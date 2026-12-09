@@ -181,6 +181,7 @@ func test_roster(hud, world) -> void:
 	world.context.events_enabled = false
 	hud.refresh()
 	check(hud.ally_buttons.is_empty() and hud.ally_empty_label.visible and hud.ally_summary_label.text.contains("desabilitados"), "restart/empty authoritative roster clears old rows and travel-event presentation")
+	check(not hud.action_help_panel.visible and hud.action_help_label.text.is_empty(), "empty roster clears help and removed target references")
 
 func test_sos(hud, world) -> void:
 	world.context = {"rows": [{"id": "sos-ally", "name": "Clara", "state": "stranded", "status": "Aguarda ajuda", "nearby": false, "can_send": false, "can_call_local": false, "can_call_radio": false, "can_rescue": false, "approx": "perto da igreja, a leste", "remaining": 0.0}], "message": "SOS · Clara · localização aproximada: perto da igreja, a leste", "has_shelter": true, "events_enabled": true}
@@ -199,6 +200,12 @@ func test_sos(hud, world) -> void:
 	await process_frame
 	check(hud.ally_rows["sos-ally"].location.text == "SOS · Local aproximado: perto da igreja, a leste" and hud.footer.text == world.context.message and not hud.notice_label.visible, "approximate SOS stays in roster after transient notice expires even when rescue permission is unavailable")
 	check(hud.ally_buttons["sos-ally"].call_radio.disabled and hud.ally_buttons["sos-ally"].rescue.disabled, "persistent SOS does not manufacture radio or rescue permissions")
+	check(hud.action_help_panel.visible and hud.action_help_label.text.contains("Clara"), "ally contextual help identifies exact blocked target")
+	check(hud.ally_buttons["sos-ally"].call_radio.tooltip_text.contains("rádio") and hud.ally_buttons["sos-ally"].call_radio.tooltip_text.contains("microfone"), "radio help explains text-only operation")
+	var before: Array = world.calls.duplicate()
+	var first: String = hud.action_help_label.text
+	await click_control(hud.action_help_button)
+	check(hud.action_help_label.text != first and world.calls == before, "cycling ally reasons never issues an order")
 	check(world.voice == null and world.calls.all(func(command): return command[0] == "ally_action"), "page, SOS and radio action never activate microphone or invent voiced dialogue")
 	if DisplayServer.get_name() != "headless":
 		await process_frame
@@ -210,6 +217,7 @@ func test_sos(hud, world) -> void:
 		print("ALLY_HUD_CAPTURE ", path)
 	hud.show_tab("network")
 	check(not hud.footer.tooltip_text.contains("Clara"), "leaving allies does not leak stale SOS tooltip into another page")
+	check(not hud.action_help_panel.visible and not hud.action_help_label.text.contains("Clara"), "leaving allies clears contextual help")
 
 func run() -> void:
 	create_timer(35).timeout.connect(func(): check(false, "ally HUD watchdog"); finish())
