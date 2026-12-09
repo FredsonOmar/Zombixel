@@ -319,6 +319,7 @@ func _run() -> void:
 	await recoil_and_recovery_checks()
 	await actor_checks()
 	await counter_commitment_checks()
+	await directional_pose_checks()
 	await queued_target_checks()
 	queued_owner_checks()
 	await done()
@@ -2692,6 +2693,73 @@ func counter_commitment_checks() -> void:
 	_open_counter_for(attacker)
 	game.combat.attack_pressed()
 	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0 and game.combat.swing_kind == "counter" and game.combat.swing_target == attacker, "counter still transfers bound attacker into committed swing")
+	game.combat.reset()
+
+func directional_pose_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	game.combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.velocity = Vector3.ZERO
+	game.player.stun_time = 0.0
+	game.player.aim_at(Vector3.RIGHT)
+	var right = enemy(Vector3.RIGHT, "runner")
+	var left = enemy(Vector3.LEFT, "runner")
+	await frames(2)
+	var sprite: AnimatedSprite3D = game.player.sprite
+	game.combat.attack_pressed()
+	game.combat.tick(0.10)
+	var initial_clip: StringName = sprite.animation
+	var remaining: float = game.combat.swing_remaining
+	# The actor's physics update can switch clips after the world combat tick.
+	game.player.aim_at(Vector3.LEFT)
+	game.player.animate_actor("attack", game.player.facing)
+	check(sprite.animation != initial_clip and sprite.is_playing(), "actor direction update restarts a different directional clip")
+	game.combat._process(0.016)
+	check(sprite.frame == 1 and not sprite.is_playing() and sprite.frame_progress == 0.0, "presentation restores anticipation after directional clip restart")
+	check(game.combat.swing_remaining == remaining and right.health == right.max_health and left.health == left.max_health, "presentation resync never advances windup or applies damage")
+	game.combat.tick(0.09)
+	check(left.health == left.max_health - 25 and right.health == right.max_health and sprite.frame == 2, "contact uses current aim and correct impact frame")
+	game.player.aim_at(Vector3.RIGHT)
+	game.player.animate_actor("attack", game.player.facing)
+	game.combat._process(0.016)
+	check(sprite.animation == initial_clip and sprite.frame == 2 and not sprite.is_playing(), "turning after contact restores impact frame without replay")
+	game.combat.tick(0.10)
+	game.player.aim_at(Vector3.LEFT)
+	game.player.animate_actor("attack", game.player.facing)
+	game.combat._process(0.016)
+	check(sprite.frame == 4 and not sprite.is_playing() and left.health == left.max_health - 25 and right.health == right.max_health, "turning during follow-through preserves frame and single contact")
+	game.paused = true
+	remaining = game.combat.swing_remaining
+	game.player.aim_at(Vector3.RIGHT)
+	var paused_clip: StringName = sprite.animation
+	game.combat._process(0.5)
+	check(sprite.animation == paused_clip and sprite.frame == 4 and game.combat.swing_remaining == remaining, "paused presentation preserves committed pose and clock")
+	game.paused = false
+	game.combat._process(0.016)
+	check(sprite.animation == initial_clip and sprite.frame == 4 and not sprite.is_playing(), "resuming presentation adopts current direction at same phase")
+	game.combat.tick(0.10)
+	check(sprite.is_playing() and not game.combat.melee_pose_owned, "finished swing releases pose after directional resync")
+	game.combat.reset()
+	game.session.skills.combat_heavy = true
+	game.session.stamina = 100.0
+	game.combat.attack_pressed()
+	game.combat.tick(0.45)
+	game.player.aim_at(Vector3.LEFT)
+	game.player.animate_actor("attack", game.player.facing)
+	game.combat._process(0.016)
+	check(sprite.frame == 1 and not sprite.is_playing() and is_equal_approx(game.combat.charge_elapsed, 0.45), "held heavy charge restores raised frame without advancing charge")
+	game.player.stun_time = 0.22
+	game.player.animate_actor("hurt", game.player.facing)
+	game.combat._process(0.016)
+	check(str(sprite.animation).begins_with("hurt_") and not game.combat.melee_pose_owned and sprite.is_playing(), "hurt presentation overrides held attack pose before next combat tick")
+	game.combat.tick(0.016)
+	check(game.combat.mode == "idle" and not game.combat.melee_pose_owned, "next authoritative tick cancels interrupted charge")
+	game.player.stun_time = 0.0
 	game.combat.reset()
 
 func queued_target_checks() -> void:

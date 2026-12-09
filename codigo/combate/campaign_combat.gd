@@ -237,6 +237,10 @@ func _process(delta: float) -> void:
 		_stop_sound()
 	else:
 		_prune_finished_audio()
+		# Actor physics can change the directional clip after the combat tick.
+		# Reassert the authoritative frame before rendering, without advancing time.
+		if melee_pose_owned and not world.simulation_paused():
+			_sync_melee_pose()
 	# Presentation expires even if the owner dies or the simulation pauses.
 	impact_fx_remaining = _timer_after(impact_fx_remaining, delta)
 	if impact_fx_remaining <= 0.0 or not is_instance_valid(impact_fx):
@@ -272,8 +276,10 @@ func _set_melee_pose(frame_index: int) -> void:
 		_release_melee_pose()
 		return
 	actor.animate_actor("attack", actor.facing)
-	actor.sprite.pause()
-	actor.sprite.set_frame_and_progress(frame_index, 0.0)
+	if actor.sprite.is_playing():
+		actor.sprite.pause()
+	if actor.sprite.frame != frame_index or actor.sprite.frame_progress != 0.0:
+		actor.sprite.set_frame_and_progress(frame_index, 0.0)
 	melee_pose_owned = true
 	_refresh_presentation_processing()
 
@@ -286,6 +292,12 @@ func _release_melee_pose() -> void:
 		if str(sprite.animation).begins_with("attack_"):
 			sprite.play()
 	_refresh_presentation_processing()
+
+func _sync_melee_pose() -> void:
+	if mode == "charge":
+		_set_melee_pose(1 if charge_elapsed >= 0.10 - TIMER_EPSILON else 0)
+	else:
+		_sync_swing_pose()
 
 func _sync_swing_pose() -> void:
 	if swing_remaining <= 0.0:
@@ -633,7 +645,7 @@ func tick(delta: float) -> void:
 		if world.controls_blocked() or not world.player.active:
 			interrupt()
 		else:
-			_set_melee_pose(1 if charge_elapsed >= 0.10 - TIMER_EPSILON else 0)
+			_sync_melee_pose()
 	effort_remaining = _timer_after(effort_remaining, delta)
 	shot_cooldown = _timer_after(shot_cooldown, delta)
 	shot_pose_remaining = _timer_after(shot_pose_remaining, delta)
