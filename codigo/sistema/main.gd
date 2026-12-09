@@ -23,6 +23,13 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 	var passing_side := 0.0
 	var passing_blocker: CharacterBody2D
 	var passing_goal := Vector2.ZERO
+	var crowd_wait_time := 0.0
+	var crowd_blocker: CharacterBody2D
+	var crowd_blocker_position := Vector2.ZERO
+	var crowd_wait_origin := Vector2.ZERO
+	var crowd_wait_direction := Vector2.ZERO
+	var crowd_wait_revision := -1
+	var pursuit_collision := KinematicCollision2D.new()
 
 	func _ready() -> void:
 		super._ready()
@@ -32,6 +39,16 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 		var direction := offset.normalized()
 		var speed := minf(WALK_SPEED, offset.length() / maxf(delta, 0.001))
 		var lookahead := minf(10.0, offset.length())
+		var world = get_parent()
+		# A packed queue need not test every possible sidestep each frame.
+		# Retry immediately if the blocker moves or disappears, the desired
+		# direction changes, or scenery changes; otherwise retry in 150 ms.
+		if crowd_wait_time > 0.0 and is_instance_valid(crowd_blocker) and not crowd_blocker.is_queued_for_deletion():
+			if crowd_wait_revision == int(world.navigation_revision) and crowd_blocker.global_position.distance_squared_to(crowd_blocker_position) <= 0.25 and global_position.distance_squared_to(crowd_wait_origin) <= 0.25 and direction.dot(crowd_wait_direction) > 0.995:
+				velocity = Vector2.ZERO
+				return
+		crowd_wait_time = 0.0
+		crowd_blocker = null
 		# Finish a chosen pass before steering back toward the target. Otherwise
 		# a follower can oscillate between two stationary attackers.
 		if is_instance_valid(passing_blocker) and not passing_blocker.is_queued_for_deletion():
@@ -41,9 +58,8 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 				move_and_slide()
 				return
 		passing_blocker = null
-		var collision := KinematicCollision2D.new()
-		if test_move(global_transform, direction * lookahead, collision):
-			var collider := collision.get_collider()
+		if test_move(global_transform, direction * lookahead, pursuit_collision):
+			var collider := pursuit_collision.get_collider()
 			if collider is CharacterBody2D and collider.collision_layer & 2 != 0:
 				# Pass a blocking infected on a consistent side. If neither
 				# side fits, queue behind it rather than pushing the group.
@@ -70,6 +86,12 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 							return
 				# Close the remaining gap with a short safe step.
 				if test_move(global_transform, direction * speed * delta):
+					crowd_wait_time = 0.15
+					crowd_blocker = collider
+					crowd_blocker_position = collider.global_position
+					crowd_wait_origin = global_position
+					crowd_wait_direction = direction
+					crowd_wait_revision = world.navigation_revision
 					velocity = Vector2.ZERO
 					return
 		velocity = direction * speed
@@ -79,6 +101,7 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 		if is_dead or not is_instance_valid(target):
 			velocity = Vector2.ZERO
 			return
+		crowd_wait_time = maxf(0.0, crowd_wait_time - delta)
 		var world = get_parent()
 		var goal := target.global_position
 		var distance := global_position.distance_to(goal)
@@ -87,6 +110,8 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 			planned_revision = -1
 			replan_time = 0.0
 			passing_blocker = null
+			crowd_wait_time = 0.0
+			crowd_blocker = null
 			velocity = Vector2.ZERO
 			super._physics_process(delta)
 			return

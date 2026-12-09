@@ -36,6 +36,7 @@ func _run() -> void:
 	await _check_compact_2d_route_stability(passed, failed)
 	await _check_compact_2d_corner_clearance(passed, failed)
 	await _check_compact_2d_group_pursuit(passed, failed)
+	await _check_compact_2d_horde_queue(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -410,6 +411,65 @@ func _check_compact_2d_group_pursuit(passed: Array[String], failed: Array[String
 		if hits.follower > 0:
 			break
 	_check(hits.follower > 0 and world.enemies.size() == 1, "compact 2D follower resumes pursuit after leader removal", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_horde_queue(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactRouteProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	# Long narrow lane, clear of the original obstacles.
+	world._add_obstacle(Vector2(-100, -320), Vector2(310, 40), Color.WHITE)
+	world._add_obstacle(Vector2(-100, -252), Vector2(310, 40), Color.WHITE)
+	world.player.position = Vector2(40, -286)
+	world.enemies[0].position = Vector2(-2, -286)
+	world.enemies[1].position = Vector2(-36, -286)
+	for i in range(2, 8):
+		world._add_enemy(Vector2(-2 - i * 34, -286))
+	var hits: Dictionary = {}
+	for enemy in world.enemies:
+		enemy.attacked_player.disconnect(world._on_enemy_attack)
+		enemy.attacked_player.connect(func(_amount: int, _at: Vector2): hits[enemy.get_instance_id()] = true)
+	var separated := true
+	var aligned := true
+	await physics_frame
+	for i in range(180):
+		await physics_frame
+		for a in range(world.enemies.size()):
+			aligned = aligned and absf(world.enemies[a].position.y + 286.0) <= 1.5
+			for b in range(a + 1, world.enemies.size()):
+				separated = separated and world.enemies[a].position.distance_to(world.enemies[b].position) >= 25.5
+	_check(separated and aligned and hits.size() == 1, "compact 2D eight infected queue without overlap or attack through leader", passed, failed)
+	var tail = world.enemies.back()
+	var tail_position: Vector2 = tail.position
+	var wait_frames := 0
+	for i in range(120):
+		await physics_frame
+		var wait: Variant = tail.get("crowd_wait_time")
+		if wait is float and wait > 0.0:
+			wait_frames += 1
+	_check(wait_frames >= 80 and tail.position.distance_to(tail_position) < 1.0, "compact 2D stationary congestion backs off repeated collision probes", passed, failed)
+	var advanced := true
+	for removed_count in range(3):
+		var leader = world.enemies[0]
+		leader.take_damage(100)
+		var next_leader = world.enemies[0]
+		var id: int = next_leader.get_instance_id()
+		for i in range(90):
+			await physics_frame
+			if hits.has(id):
+				break
+		advanced = advanced and hits.has(id)
+	_check(advanced and world.enemies.size() == 5 and hits.size() == 4, "compact 2D horde advances after three successive leader removals", passed, failed)
+	_check(world.route_queries == 0, "compact 2D straight horde congestion does not invoke AStar", passed, failed)
+	world.player.position = Vector2(600, -286)
+	await physics_frame
+	await physics_frame
+	var stopped := true
+	for enemy in world.enemies:
+		stopped = stopped and enemy.velocity == Vector2.ZERO
+	_check(stopped, "compact 2D queued horde stops when player leaves perception range", passed, failed)
 	world.queue_free()
 	await process_frame
 
