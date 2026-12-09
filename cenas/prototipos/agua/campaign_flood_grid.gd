@@ -88,6 +88,11 @@ var fast_inline_infiltration:=true
 var fast_tracer_endpoints:=false
 var fast_empty_entrainment:=false
 var fast_soil_locals:=true
+var fast_rain_scan:=false
+var fast_quiescent_window:=true
+var quiescent_steps:=0
+var rain_mask_key:=PackedByteArray()
+var exposed_rain_cells:=PackedInt32Array()
 var seam_key: Dictionary={}
 var seam_origins:=PackedByteArray()
 var fast_foam_shelter:=true
@@ -489,10 +494,17 @@ func _step(sub: float, weather: bool) -> void:
 	var rain_wet:=clampf(rain_rate/20.0,0.0,1.0)
 	if weather and rain_rate>0.0:
 		var amount := rain_rate*0.001/3600.0*AREA*sub
-		for i in range(water.size()):
-			if rain_exposed[i]!=0:
+		if fast_rain_scan:
+			if rain_mask_key!=rain_exposed or rain_mask_key.is_empty():
+				rain_mask_key=rain_exposed.duplicate()
+				exposed_rain_cells.clear()
+				for i in rain_exposed.size():
+					if rain_exposed[i]!=0: exposed_rain_cells.append(i)
+			# Preserve ascending indices, including canopy runoff into later cells.
+			var use_canopy:=canopy_enabled
+			for i in exposed_rain_cells:
 				var intercepted:=0.0
-				if canopy_enabled and canopy_capacity[i]>0.0:
+				if use_canopy and canopy_capacity[i]>0.0:
 					intercepted=amount*0.65*canopy_coverage[i]
 					var retained:=minf(intercepted,maxf(0.0,canopy_capacity[i]-canopy_water[i]))
 					canopy_water[i]+=retained
@@ -501,6 +513,19 @@ func _step(sub: float, weather: bool) -> void:
 				rain_total+=amount
 				input_total+=amount
 				wetness[i]=maxf(wetness[i],rain_wet)
+		else:
+			for i in range(water.size()):
+				if rain_exposed[i]!=0:
+					var intercepted:=0.0
+					if canopy_enabled and canopy_capacity[i]>0.0:
+						intercepted=amount*0.65*canopy_coverage[i]
+						var retained:=minf(intercepted,maxf(0.0,canopy_capacity[i]-canopy_water[i]))
+						canopy_water[i]+=retained
+						water[canopy_targets[i]]+=intercepted-retained
+					water[i]+=amount-intercepted
+					rain_total+=amount
+					input_total+=amount
+					wetness[i]=maxf(wetness[i],rain_wet)
 		if natural_weather:
 			var roof_amount := 0.0
 			for target in roof_weights:
@@ -524,6 +549,18 @@ func _step(sub: float, weather: bool) -> void:
 	if profile_step_phases:
 		phase_rain_us=Time.get_ticks_usec()-phase_start
 		phase_start=Time.get_ticks_usec()
+	# All scratch deltas and tracked flow have already been reset.
+	# Match the existing per-cell quiescence guard, without scanning faces.
+	if fast_quiescent_window and fast_solver and fast_cell_updates and (not weather or rain_rate<=0.0):
+		var n:=water.size()
+		if water.count(0.0)==n and wetness.count(0.0)==n:
+			if (not weather or not soil_weather or soil_water.count(0.0)==n) and (not sediment_enabled or (suspended.count(0.0)==n and foam_mass.count(0.0)==n)):
+				quiescent_steps+=1
+				if fast_face_terms: face_power.fill(-1.0)
+				if profile_step_phases:
+					phase_faces_us=Time.get_ticks_usec()-phase_start
+					phase_cells_us=0
+				return
 	var has_seams:=not seam_faces.is_empty()
 	var filter_seams:=fast_seam_filter and has_seams
 	if filter_seams and (seam_key!=seam_faces or seam_origins.size()!=water.size()):
