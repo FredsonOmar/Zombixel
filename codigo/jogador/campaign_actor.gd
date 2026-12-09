@@ -337,6 +337,31 @@ func voxel_finish_support_prebrace() -> bool:
 	away.y = 0.0
 	return away.length()<0.75 and away.length_squared()>0.001 and target.voxel_visual.impact_direction.dot(away.normalized())>0.65
 
+func voxel_rise_arm_bounds() -> Array[AABB]:
+	var result: Array[AABB] = []
+	if voxel_rise_clearance_direction()==Vector3.ZERO:
+		return result
+	var player = home.player
+	if not is_instance_valid(player.voxel_visual):
+		return result
+	var rig = player.voxel_visual
+	for i in range(2):
+		for mesh: MeshInstance3D in [rig.shoulders[i].get_node("Sleeve"),rig.forearms[i].get_node("Forearm"),rig.hands[i].get_node("Glove")]:
+			result.append(mesh.global_transform*mesh.get_aabb())
+	return result
+
+func voxel_rise_boot_bounds() -> Array[AABB]:
+	var result: Array[AABB] = []
+	if voxel_rise_clearance_direction()==Vector3.ZERO:
+		return result
+	var player = home.player
+	if not is_instance_valid(player.voxel_visual):
+		return result
+	for foot in player.voxel_visual.feet:
+		var boot: MeshInstance3D = foot.get_node("Boot")
+		result.append(boot.global_transform*boot.get_aabb())
+	return result
+
 func voxel_rise_clearance_direction() -> Vector3:
 	# Only the recently interrupted finish target, not the entire crowd.
 	if home==null or not active or not ("player" in home):

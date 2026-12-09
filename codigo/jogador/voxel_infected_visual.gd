@@ -1229,6 +1229,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		reset_terrain_contact()
 		_reset_palm_contact()
+	if tier==0 and not downed and state not in ["attack","hurt"]:
+		_early_rise_chest_clearance()
 	_end_contact_probes()
 	if smooth and not changed and not pivot_active:
 		_finish_pose_smoothing(maxf(delta,0.0)*interval)
@@ -2042,6 +2044,44 @@ func _ambient_pose(clock: float) -> Vector3:
 	var burst := smoothstep(0.0,0.09,window)*(1.0-smoothstep(0.12,0.48,window))
 	var twitch := burst*sin(window*TAU*5.0)
 	return Vector3(breathing,twitch,burst)
+
+func _early_rise_chest_cost(boots: Array[AABB]) -> float:
+	var score := 0.0
+	for part: MeshInstance3D in enemy_meshes:
+		if not is_instance_valid(part) or not part.is_visible_in_tree(): continue
+		var box := part.global_transform*part.get_aabb()
+		for boot in boots:
+			var hit := box.intersection(boot.grow(0.004))
+			if hit.has_volume(): score=maxf(score,minf(hit.size.x,minf(hit.size.y,hit.size.z)))
+	return score
+
+func _early_rise_chest_clearance() -> void:
+	# Correct only the tracked target's first recovery samples. The last
+	# survivor pose supplies conservative boot and arm envelopes; this is
+	# not a physics collision response or a change to the recovery clock.
+	if infected_kind=="crawler" or not is_instance_valid(actor):
+		return
+	if collapse_progress<0.83 or collapse_progress>=1.0 or absf(rise_clearance_turn)<0.01 or not actor.has_method("voxel_rise_boot_bounds") or not actor.has_method("voxel_rise_arm_bounds"):
+		return
+	var boots: Array[AABB] = actor.voxel_rise_boot_bounds()
+	if boots.is_empty():
+		return
+	var base := torso.rotation
+	var cost := _early_rise_chest_cost(boots)
+	if cost<0.008:
+		return
+	var arms: Array[AABB] = actor.voxel_rise_arm_bounds()
+	var arm_cost := _early_rise_chest_cost(arms)
+	var best := base
+	var up: Vector3 = waist.global_basis.inverse()*Vector3.UP
+	for amount in [0.3*0.5,0.3]:
+		var candidate: Vector3 = base+Vector3(up.z,0,-up.x)*amount
+		torso.rotation=candidate
+		var score: float = _early_rise_chest_cost(boots)+amount*0.01+maxf(0.0,_early_rise_chest_cost(arms)-arm_cost)*0.25
+		if score<cost and _lowest_mesh_y()>=global_position.y-0.006:
+			best=candidate
+			cost=score
+	torso.rotation=best
 
 func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle",clock: float=-1.0,detail_update: bool=true,detail_ambient: bool=true) -> void:
 	var attacking := state == "attack" and not downed
