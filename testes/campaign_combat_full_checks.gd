@@ -333,6 +333,7 @@ func _run() -> void:
 	aim_meter_checks()
 	shot_readiness_checks()
 	durability_hint_checks()
+	await vigor_hint_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3628,6 +3629,63 @@ func durability_hint_checks() -> void:
 	check(not combat.prompt().contains("100.0%") and combat.prompt().contains("Sem arma corpo a corpo"), "unarmed owner sees availability rather than stale durability")
 	game.session = SessionFixture.new()
 	combat.reset()
+	combat.magazine = 4
+
+func vigor_hint_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	var combat = game.combat
+	combat.reset()
+	combat.magazine = 4
+	game.player.sprinting = false
+	game.player.velocity = Vector3.ZERO
+	game.session.hunger = 100.0
+	game.session.thirst = 100.0
+	game.session.stamina = 100.0
+	check(combat.prompt().contains("Vigor 100.0/100.0") and combat.prompt().contains("Golpear (12.00 vigor)") and combat.prompt().contains("Esquiva (22.00 vigor)") and combat.prompt().contains("Empurrão (18.00 vigor)"), "idle hint uses actual session costs and stamina")
+	check(not combat.prompt().contains("/ pesado"), "untrained owner does not advertise heavy attack")
+	game.session.skills = {"combat_heavy": true, "combat_push": true, "survival_effort": true}
+	check(combat.prompt().contains("Golpear (9.60 vigor) / pesado (22.40 vigor)") and combat.prompt().contains("Esquiva (17.60 vigor)") and combat.prompt().contains("Empurrão (8.64 vigor)"), "skill-adjusted costs are displayed including combined fractional discounts")
+	game.session.stamina = 12.0
+	check(combat.prompt().contains("Golpear (9.60 vigor) / pesado • sem vigor (22.40 vigor)") and combat.prompt().contains("Esquiva • sem vigor (17.60 vigor)") and combat.prompt().contains("Empurrão (8.64 vigor)"), "low vigor distinguishes affordable light and push from unaffordable heavy and dodge")
+	var before: float = game.session.stamina
+	combat.prompt()
+	check(game.session.stamina == before, "reading vigor hint never spends resources")
+	combat.push()
+	check(is_equal_approx(game.session.stamina, 3.36) and combat.prompt().begins_with("Empurrão") and combat.prompt().contains("Vigor 3.3/100.0") and combat.prompt().contains("recuperação de vigor bloqueada"), "paid push updates displayed vigor and recovery block")
+	combat.tick(0.6)
+	check(not combat.prompt().contains("recuperação de vigor bloqueada") and is_equal_approx(game.session.stamina, 3.36), "hint releases recovery block without granting stamina itself")
+	combat.reset()
+	game.session.hunger = 50.0
+	game.session.thirst = 50.0
+	game.session.infection = 35.0
+	game.session.stamina = 15.0
+	check(combat.prompt().contains("Vigor 15.0/35.0"), "vigor limit reflects hunger thirst and infection")
+	game.player.sprinting = true
+	check(combat.prompt().contains("recuperação de vigor bloqueada"), "sprinting blocks recovery indication even without pending combat")
+	game.player.sprinting = false
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	var victim = enemy(Vector3.RIGHT)
+	victim.knockdown_time = 3.0
+	await frames(2)
+	check(combat.prompt().contains("Finalização indisponível • sem vigor (16.00 vigor)") and combat.prompt().contains("Vigor 15.0/35.0"), "contextual hint uses execution cost instead of light cost")
+	game.session.stamina = 16.0
+	check(combat.prompt().contains("Finalizar infectado caído (16.00 vigor)"), "execution becomes affordable at exact cost")
+	victim.knockdown_time = 0.0
+	combat.counter_target = victim
+	combat.counter_remaining = 0.4
+	game.session.stamina = 8.0
+	check(combat.prompt().contains("Contra-ataque indisponível • sem vigor (9.60 vigor)"), "counter hint uses discounted light cost")
+	combat.reset()
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
+	game.authoritative = false
+	check(not combat.prompt().contains("Vigor ") and not combat.prompt().contains(" vigor)"), "replica suppresses unreplicated vigor and costs")
+	game.authoritative = true
+	game.session = SessionFixture.new()
+	combat.reset()
+	check(combat.prompt().contains("Golpear (10.00 vigor)") and combat.prompt().contains("Vigor 100.0/100.0"), "fixture session uses its own cost and limit rather than hardcoded campaign values")
 	combat.magazine = 4
 
 func queued_group_checks() -> void:
