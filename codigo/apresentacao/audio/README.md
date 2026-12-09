@@ -77,3 +77,7 @@ residential_mixed_leaf_profiles_checks SHA-256 assertion failed.
 21 original synthetic PCM samples (three per surface), regenerated with `python assets/audio/passos/gerar.py`. Initial gain, stride, distance and pitch are tuning values; human listening and complete campaign integration remain to be validated.
 
 Focused probe: `godot --headless --audio-driver Dummy --script res://codigo/apresentacao/audio/passos_probe.gd`.
+
+## V6 - Banco inicial de efeitos
+
+18 amostras sinteticas originais PCM, seis familias com tres variantes cada. Canal Combate separado, perfil de ganho e alcance inicial. O probe combate_assets_probe.gd verifica importacao e reproducao 3D no mixer Dummy. Ainda nao conectado aos eventos da campanha; escuta humana e integracao pendentes.
