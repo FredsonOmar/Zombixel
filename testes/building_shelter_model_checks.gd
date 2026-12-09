@@ -3193,6 +3193,9 @@ func _test_contingency_collection_optimization(c) -> void:
 	check(c.to_dict() == before and c.shelter_contingency_collection_optimization(["a", "b"], aid, [second, first], 120, 30) == best, "collection optimizer is deterministic and read-only")
 	var team: Dictionary = c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30)
 	check(team.covered and team.steps == expected and not team.globally_optimal, "team collection optimizer preserves non-greedy personal order")
+	var interleaved: Dictionary = c.shelter_contingency_interleaved_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(interleaved.covered and interleaved.steps.size() == 3 and interleaved.steps.find(expected[0]) < interleaved.steps.find(expected[1]) and interleaved.steps.has(expected[2]), "interleaved optimizer finds water-first capacity counterexample")
+	check(interleaved.plan.actions.size() == 3 and interleaved.projected_shortfall == {"food": 0, "water": 0}, "interleaved optimizer avoids unnecessary transfers")
 	check(not c.shelter_contingency_collection_optimization(["a"], aid, [first, first], 120, 30).valid and not c.shelter_contingency_collection_optimization(["a"], aid, [], 120, 30).valid and not c.shelter_contingency_collection_optimization(["a"], aid, boxes, NAN, 30).valid, "collection optimizer rejects invalid selections and duration")
 	c.set_position("b", p)
 	var remote: Dictionary = c.shelter_contingency_collection_optimization(["a", "b"], aid, boxes, 120, 30)
@@ -3471,6 +3474,41 @@ func _test_contingency_interleaved_collection(c) -> void:
 	check(plan.rounds.size() == 3 and plan.rounds[0].shortfall.water == 2 and plan.rounds[1].shortfall.water == 1 and plan.rounds[2].shortfall.water == 0, "interleaved collection reports progressive shortage recovery")
 	check(plan.final_sharing.members.a.food == 1 and plan.final_sharing.members.a.water == 1 and plan.final_sharing.members.a.free == 1, "interleaved collection preserves donor's full reserve")
 	check(c.to_dict() == before and c.shelter_contingency_interleaved_collection_status(["scout", "b", "a"], aid, steps, 120, 30) == plan, "interleaved collection is deterministic and read-only")
+	# Restrict the controlled optimizer counterexample to the donor's stock.
+	var original_b: Dictionary = b.loot.duplicate(true)
+	var original_scout: Dictionary = scout.loot.duplicate(true)
+	for record: Dictionary in [b, scout]:
+		record.loot[first].remaining = {}
+		record.loot[second].remaining = {}
+	var boxes: Array = [first, second]
+	var optimizer_before: Dictionary = c.to_dict()
+	var optimized: Dictionary = c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30)
+	check(optimized.valid and optimized.covered and optimized.can_plan and optimized.steps.size() == 2 and optimized.steps.has(steps[0]) and optimized.steps.has(steps[1]), "interleaved optimizer discovers donor collection after capacity release")
+	check(optimized.plan.actions.size() == 5 and optimized.projected_shortfall == {"food": 0, "water": 0} and optimized.plan.final_sharing.members.a.free == 1, "interleaved optimizer preserves reserve and uses five real interactions")
+	check(optimized.plan == c.shelter_contingency_interleaved_collection_status(roster, aid, optimized.steps, 120, 30), "interleaved optimizer output matches explicit ordered preview")
+	check(optimized.evaluated > 1 and optimized.evaluated <= optimized.evaluation_limit and optimized.beam_width == 4 and optimized.depth_limit == 8 and not optimized.globally_optimal, "interleaved optimizer discloses bounded search")
+	check(c.to_dict() == optimizer_before and c.shelter_contingency_interleaved_collection_optimization(["scout", "b", "a"], aid, [second, first], 120, 30) == optimized, "interleaved optimizer deterministic and read-only")
+	check(not c.shelter_contingency_interleaved_collection_optimization(roster, aid, [first, first], 120, 30).valid and not c.shelter_contingency_interleaved_collection_optimization(roster, aid, [], 120, 30).valid and not c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, NAN, 30).valid, "interleaved optimizer rejects malformed input")
+	c.set_position("scout", p)
+	var absent_opt: Dictionary = c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30)
+	check(absent_opt.can_plan and not absent_opt.covered and absent_opt.projected_shortfall.water == 1 and absent_opt.rejected.scout[first] == "out_of_reach", "interleaved optimizer omits inaccessible members and cannot share remotely")
+	c.set_position("scout", point)
+	threats.local = true
+	var danger_opt: Dictionary = c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30)
+	check(not danger_opt.can_plan and danger_opt.evaluated == 1 and danger_opt.steps.is_empty() and danger_opt.rejected.a[first] == "local_threat", "interleaved optimizer refuses threatened interactions")
+	threats.local = false
+	c.set_connected("scout", false)
+	check(not c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30).valid, "interleaved optimizer rejects unavailable roster")
+	c.set_connected("scout", true)
+	# Four yielding branches at the first depth produce more than four
+	# prefixes at the next depth. The high horizon prevents early coverage.
+	for record: Dictionary in [b, scout]:
+		record.loot[first].remaining = {"water": 1}
+		record.loot[second].remaining = {"water": 1}
+	var limited: Dictionary = c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 900, 30)
+	check(limited.valid and limited.search_truncated and not limited.covered and limited.evaluated <= limited.evaluation_limit, "interleaved optimizer reports pruning rather than claiming exhaustive search")
+	b.loot = original_b
+	scout.loot = original_scout
 	check(not c.shelter_contingency_interleaved_collection_status(roster, aid, [steps[0], steps[0]], 120, 30).valid and not c.shelter_contingency_interleaved_collection_status(roster, aid, [null], 120, 30).valid and not c.shelter_contingency_interleaved_collection_status(roster, aid, steps, NAN, 30).valid, "interleaved collection rejects invalid selections")
 	var transfer_only: Dictionary = c.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30)
 	check(transfer_only.valid and transfer_only.actions.size() == 1 and transfer_only.projected_shortfall == batch.projected_shortfall, "interleaved collection supports existing-stock redistribution")
@@ -3505,6 +3543,9 @@ func _test_contingency_interleaved_collection(c) -> void:
 		check(matched, "interleaved collection matches actual action " + str(i))
 	var actual: Dictionary = c.shelter_contingency_provision_status(roster, aid, 0, 120, 0, 30)
 	check(actual.covered and actual.shortfall == plan.projected_shortfall and is_equal_approx(actual.max_stay_minutes - 120.0, plan.projected_margin_minutes), "interleaved collection matches actual team autonomy")
+	check(actual.shortfall == optimized.projected_shortfall and is_equal_approx(actual.max_stay_minutes - 120.0, optimized.projected_margin_minutes), "interleaved optimizer matches final executed autonomy")
+	var enough: Dictionary = c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30)
+	check(enough.covered and not enough.can_plan and enough.evaluated == 1 and enough.steps.is_empty() and enough.reason == "already_covered", "interleaved optimizer stops when reserves are satisfied")
 	var depleted: Dictionary = c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30)
 	check(depleted.covered and not depleted.can_plan and depleted.actions.size() == 2 and depleted.actions[0].taken.is_empty() and depleted.actions[1].taken.is_empty(), "interleaved collection never reuses depleted stock")
 	check(c.shelter.stash.food == 10 and c.shelter.stash.water == 10 and c.shelter.position == p, "interleaved collection preserves depot and anchor")
@@ -3515,6 +3556,7 @@ func _test_contingency_interleaved_collection(c) -> void:
 	restored.threat_at = func(_pos: Vector3) -> bool: return false
 	restored.building_threat = func(_id: String) -> bool: return false
 	check(restored.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30) == c.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30), "interleaved collection reconstructs without persistent plan")
+	check(restored.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30) == c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30), "interleaved optimizer reconstructs without persistent state")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

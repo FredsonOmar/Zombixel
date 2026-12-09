@@ -3167,6 +3167,113 @@ func shelter_contingency_interleaved_collection_status(identities: Array, buildi
 	result.reason = "ready" if result.covered else "supplies_required" if result.can_plan else "no_local_improvement"
 	return result
 
+## Compare complete interleaved prefixes. A lower shortage wins; ties
+## prefer fewer interactions and then greater remaining autonomy.
+func _better_interleaved_collection(a: Dictionary, b: Dictionary) -> bool:
+	var missing: int = _team_collection_missing(a.plan)
+	var previous: int = _team_collection_missing(b.plan)
+	if missing != previous:
+		return missing < previous
+	if a.plan.actions.size() != b.plan.actions.size():
+		return a.plan.actions.size() < b.plan.actions.size()
+	if a.plan.projected_margin_minutes != b.plan.projected_margin_minutes:
+		return a.plan.projected_margin_minutes > b.plan.projected_margin_minutes
+	return a.key < b.key
+
+## Bounded beam search over distinct owner/container pairs. Keep a few
+## promising prefixes, including neutral steps that actually yield items:
+## those can prepare a later transfer or change first-map loot priority.
+## Every branch uses V46's exact local preview, including its initial and
+## intermediate sharing rounds. The empty (transfer-only) plan competes
+## too. No claim of global optimality, no real inventory or stock changes.
+func shelter_contingency_interleaved_collection_optimization(identities: Array, building_id: String, container_ids: Array, horizon_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "baseline": {}, "steps": [], "plan": {}, "rejected": {}, "projected_shortfall": {}, "projected_margin_minutes": 0.0, "covered": false, "can_plan": false, "evaluated": 0, "evaluation_limit": 256, "beam_width": 4, "depth_limit": 8, "search_truncated": false, "globally_optimal": false}
+	var building: Dictionary = _contingency_emergency_building(building_id)
+	if building.is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if container_ids.is_empty() or container_ids.size() > 4:
+		return result
+	var seen: Dictionary = {}
+	for id: Variant in container_ids:
+		if not id is String or seen.has(id) or not layout.containers.has(id) or layout.containers[id].building != building_id:
+			return result
+		seen[id] = true
+	var base: Dictionary = shelter_contingency_interleaved_collection_status(identities, building_id, [], horizon_minutes, buffer_minutes)
+	result.baseline = base.baseline
+	if not base.valid or base.final_sharing.is_empty():
+		result.reason = base.reason
+		return result
+	result.valid = true
+	result.evaluated = 1
+	var best := {"steps": [], "plan": base, "key": ""}
+	var frontier: Array = [best]
+	var candidates: Array = []
+	var ids: Array = container_ids.duplicate()
+	ids.sort()
+	for who: String in base.baseline.members:
+		var rejected: Dictionary = {}
+		for id: String in ids:
+			var reason: String = _resupply_access_reason(who, building, id, base.baseline.security)
+			if reason == "ready":
+				candidates.append({"identity": who, "container_id": id})
+			else:
+				rejected[id] = reason
+		result.rejected[who] = rejected
+	if not base.covered:
+		for depth: int in range(mini(result.depth_limit, candidates.size())):
+			var next: Array = []
+			for prefix: Dictionary in frontier:
+				if prefix.plan.covered:
+					continue
+				for index: int in range(candidates.size()):
+					var candidate: Dictionary = candidates[index]
+					if prefix.steps.has(candidate):
+						continue
+					if result.evaluated >= result.evaluation_limit:
+						result.search_truncated = true
+						break
+					var sequence: Array = prefix.steps.duplicate()
+					sequence.append(candidate)
+					var plan: Dictionary = shelter_contingency_interleaved_collection_status(identities, building_id, sequence, horizon_minutes, buffer_minutes)
+					result.evaluated += 1
+					if not plan.valid or plan.final_sharing.is_empty():
+						continue
+					var yielded: bool = false
+					for action: Dictionary in plan.actions:
+						if action.action == "loot" and action.identity == candidate.identity and action.container_id == candidate.container_id:
+							yielded = not action.taken.is_empty()
+							break
+					if not yielded:
+						continue
+					var branch := {"steps": sequence, "plan": plan, "key": prefix.key + "%02d," % index}
+					if _better_interleaved_collection(branch, best):
+						best = branch
+					if not plan.covered:
+						next.append(branch)
+				if result.evaluated >= result.evaluation_limit:
+					break
+			if next.is_empty():
+				break
+			next.sort_custom(_better_interleaved_collection)
+			if next.size() > result.beam_width:
+				result.search_truncated = true
+				next.resize(result.beam_width)
+			frontier = next
+			if result.evaluated >= result.evaluation_limit:
+				result.search_truncated = true
+				break
+			if depth + 1 == result.depth_limit and depth + 1 < candidates.size():
+				result.search_truncated = true
+	result.steps = best.steps
+	result.plan = best.plan
+	result.projected_shortfall = best.plan.projected_shortfall
+	result.projected_margin_minutes = best.plan.projected_margin_minutes
+	result.covered = best.plan.covered
+	result.can_plan = best.plan.can_plan
+	result.reason = "already_covered" if base.baseline.covered else best.plan.reason
+	return result
+
 ## Compare whole plans AFTER local sharing, not just the collector's
 ## individual shortage. Stable candidate order breaks exact ties.
 func _team_collection_missing(plan: Dictionary) -> int:
