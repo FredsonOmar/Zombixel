@@ -291,8 +291,8 @@ func voxel_finish_upper_clearance() -> Vector3:
 	return away.normalized()*weight
 
 func voxel_finish_uphill_weight() -> float:
-	# Extra upper-body clearance only while sharing inclined ground.
-	if not is_on_floor() or get_floor_normal().y>=0.999:
+	# Height difference also matters across flat stair treads.
+	if not is_on_floor():
 		return 0.0
 	var target = finish_support_target.get_ref() if finish_support_target != null else null
 	if not is_instance_valid(target):

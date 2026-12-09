@@ -1155,6 +1155,10 @@ func _finish_boot_overlap(index: int,at: Vector3,bounds: Array[AABB]) -> float:
 	# Inclined soles and height correction make the flat boot estimate less
 	# conservative. Reserve extra clearance only on a physical slope.
 	var margin := 0.02 if actor.is_on_floor() and actor.get_floor_normal().y<0.999 else 0.004
+	# A flat tread can still sit below a higher target. Preserve the
+	# slope margin, and add a height-weighted reserve on flat supports.
+	if margin==0.004 and actor.has_method("voxel_finish_uphill_weight"):
+		margin=lerpf(0.004,0.03,actor.voxel_finish_uphill_weight())
 	var overlap := 0.0
 	for other in bounds:
 		var hit := box.intersection(other.grow(margin))
