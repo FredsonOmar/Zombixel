@@ -7,7 +7,7 @@ var inactive_action_invalidated: bool = false
 var action_session_id: int = 0
 var session_action_invalidated: bool = false
 var effect_session_id: int = 0
-var effect_authority_invalidated: bool = false
+var effect_context_invalidated: bool = false
 var effect_inactive_invalidated: bool = false
 var magazine: int = 4
 var reload_remaining: float = 0.0
@@ -93,8 +93,8 @@ func _retire_inactive_effects() -> void:
 func _sync_effect_session() -> void:
 	if effect_inactive_invalidated:
 		_retire_inactive_effects()
-	if effect_authority_invalidated or _effect_session_changed():
-		effect_authority_invalidated = false
+	if effect_context_invalidated or _effect_session_changed():
+		effect_context_invalidated = false
 		_hide_impact()
 		_hide_shot_trail()
 		_stop_sound()
@@ -103,7 +103,7 @@ func _sync_effect_session() -> void:
 # Both simulation and rendering must retire resolved presentation before
 # their pause gates, without releasing a newly committed action's pose.
 func _reconcile_effect_context() -> void:
-	if not effect_inactive_invalidated and not effect_authority_invalidated and not _effect_session_changed():
+	if not effect_inactive_invalidated and not effect_context_invalidated and not _effect_session_changed():
 		return
 	if not _has_pending_action():
 		_release_firearm_pose()
@@ -197,6 +197,13 @@ func _has_pending_action() -> bool:
 # Once observed, a session handoff retires the pending action even if the
 # original session returns before simulation reconciliation.
 func _pending_session_changed() -> bool:
+	# A read may observe a temporary handoff after the action has resolved.
+	# Latch presentation invalidation independently of pending gameplay.
+	if _owner_present():
+		if _effect_session_changed():
+			effect_context_invalidated = true
+		if _feedback_session_changed():
+			feedback_context_invalidated = true
 	if session_action_invalidated:
 		return true
 	if action_session_id == 0 or not _has_pending_action() or not _owner_present():
@@ -224,7 +231,7 @@ func _observe_replica() -> bool:
 		return false
 	# Only record invalidation here; replicas must not mutate gameplay state.
 	if effect_session_id != 0:
-		effect_authority_invalidated = true
+		effect_context_invalidated = true
 	if feedback_remaining > 0.0:
 		feedback_context_invalidated = true
 	if _has_pending_action():
@@ -407,7 +414,7 @@ func _clear_presentation() -> void:
 	if feedback_context_invalidated:
 		_clear_feedback()
 	effect_session_id = 0
-	effect_authority_invalidated = false
+	effect_context_invalidated = false
 	effect_inactive_invalidated = false
 	_release_melee_pose()
 	_release_firearm_pose()
@@ -536,7 +543,7 @@ func reset(clear_actor: bool = true) -> void:
 	action_session_id = 0
 	session_action_invalidated = false
 	effect_session_id = 0
-	effect_authority_invalidated = false
+	effect_context_invalidated = false
 	effect_inactive_invalidated = false
 	_release_firearm_pose()
 	_release_melee_pose()

@@ -362,6 +362,7 @@ func _run() -> void:
 	await revived_pending_action_checks()
 	await revived_resolved_presentation_checks()
 	await resolved_session_presentation_checks()
+	await temporary_session_effect_checks()
 	await session_tick_effect_checks()
 	await session_feedback_checks()
 	await authority_feedback_checks()
@@ -5470,6 +5471,75 @@ func session_tick_effect_checks() -> void:
 				check(not combat.is_processing() and combat.shot_cooldown == cooldown and victim.health == health, "session tick leaves committed shot recovery and damage unchanged: " + scenario)
 		check(combat.magazine == ammo and original.inventory.ammo == reserve and replacement.inventory.ammo == 12, "session tick never duplicates ammo transfer: " + scenario)
 		game.paused = false
+		combat.reset()
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func temporary_session_effect_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["tick", "render", "input", "new_shot", "new_reload", "notice"]:
+		var original = SessionFixture.new()
+		var replacement = SessionFixture.new()
+		game.session = original
+		combat.reset()
+		combat.magazine = 2
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		game.player.stun_time = 0.0
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		if scenario == "notice":
+			original.inventory.ammo = 0
+			combat.reload()
+		else:
+			combat.shoot()
+			if scenario in ["new_shot", "new_reload"]:
+				combat.reload()
+				combat.tick(combat.reload_remaining)
+		var old_text: String = combat.feedback_text
+		var old_remaining: float = combat.feedback_remaining
+		var ammo: int = combat.magazine
+		var reserve: int = original.inventory.ammo
+		var health: int = victim.health
+		var cooldown: float = combat.shot_cooldown
+		check(not combat._has_pending_action() and not old_text.is_empty() and combat.prompt(true).contains(old_text), "temporary session effect fixture retains outcome: " + scenario)
+		game.session = replacement
+		if scenario == "input":
+			game.player.stun_time = 0.5
+			combat.shoot()
+			game.player.stun_time = 0.0
+		else:
+			check(not combat.prompt().contains(old_text) and not combat.prompt(true).contains(old_text), "temporary session hides retired outcome: " + scenario)
+		check(combat.feedback_text == old_text and combat.feedback_remaining == old_remaining, "temporary session observation preserves stored feedback: " + scenario)
+		game.session = original
+		if scenario == "notice":
+			original.inventory.ammo = 12
+			reserve = 12
+		check(not combat.prompt().contains(old_text) and not combat.prompt(true).contains(old_text), "restored session never resurrects outcome: " + scenario)
+		match scenario:
+			"new_shot":
+				combat.shoot()
+				check(not sound_is("reload_click", "ReloadHandlingAudio") and sound_is("firearm_shot") and burst_visible() and combat.magazine == ammo - 1 and victim.health == health - 35, "restored session fresh shot retires old handling")
+				check(is_instance_valid(combat.firearm_pose_sprite), "restored session new recoil survives cleanup")
+			"new_reload":
+				combat.magazine = 2
+				combat.reload()
+				check(not combat._voice_has_stream(combat.combat_audio) and not combat._voice_has_stream(combat.contact_audio) and not burst_visible() and not combat.shot_trail.visible and sound_is("reload_open", "ReloadHandlingAudio"), "restored session fresh reload retires old world effects")
+				check(combat.reload_remaining > 0.0 and is_instance_valid(combat.firearm_pose_sprite), "restored session new reload survives cleanup")
+			_:
+				game.paused = true
+				if scenario == "render":
+					combat._process(0.01)
+				else:
+					combat.tick(0.0)
+				check(combat.feedback_text.is_empty() and combat.feedback_remaining == 0.0 and not combat._voice_has_stream(combat.combat_audio) and not combat._voice_has_stream(combat.contact_audio) and not combat._voice_has_stream(combat.handling_audio) and not is_instance_valid(combat.firearm_pose_sprite) and not burst_visible() and not combat.is_processing(), "restored session clears all retired presentation during pause: " + scenario)
+				check(combat.magazine == ammo and victim.health == health and combat.shot_cooldown == cooldown, "temporary session cleanup preserves committed shot: " + scenario)
+				game.paused = false
+		check(original.inventory.ammo == reserve and replacement.inventory.ammo == 12, "temporary session effect cleanup never transfers reserve: " + scenario)
 		combat.reset()
 		game.enemies.erase(victim)
 		victim.queue_free()
