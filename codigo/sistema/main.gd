@@ -461,20 +461,6 @@ func _rebuild_horde_slots(goal: Vector2) -> void:
 	horde_slot_count = enemies.size()
 	horde_slot_revision = navigation_revision
 	horde_next_scan_frame = Engine.get_physics_frames() + 30
-	# Rings of 6, 12, 18, ... need only the radius of the final ring.
-	var capacity := 0
-	var radius := 27.0
-	var ring := 1
-	while capacity < enemies.size():
-		capacity += 6 * ring
-		if capacity < enemies.size():
-			ring += 1
-			radius += 30.0
-	var local_goal := to_local(goal)
-	for rect in navigation_obstacles:
-		if local_goal.distance_to(local_goal.clamp(rect.position, rect.end)) <= radius + 4.0:
-			horde_slots.clear()
-			return
 	var available: Array[CharacterBody2D] = []
 	for infected in enemies:
 		if is_instance_valid(infected) and not infected.is_queued_for_deletion() and infected.global_position.distance_to(goal) <= ENEMY_SCRIPT.NOTICE_RANGE:
@@ -482,6 +468,21 @@ func _rebuild_horde_slots(goal: Vector2) -> void:
 	if available.size() < 12:
 		horde_slots.clear()
 		return
+	# Only nearby participants determine the formation footprint.
+	# Rings of 6, 12, 18, ... need only the radius of the final ring.
+	var capacity := 0
+	var radius := 27.0
+	var ring := 1
+	while capacity < available.size():
+		capacity += 6 * ring
+		if capacity < available.size():
+			ring += 1
+			radius += 30.0
+	var local_goal := to_local(goal)
+	for rect in navigation_obstacles:
+		if local_goal.distance_to(local_goal.clamp(rect.position, rect.end)) <= radius + 4.0:
+			horde_slots.clear()
+			return
 	# Keep ownership stable while the player moves through open space, but
 	# rescan for arrivals and departures even when the player stands still.
 	if old_count == horde_slot_count and old_revision == horde_slot_revision and horde_slots.size() == available.size() and old_origin.distance_to(goal) < 32.0:

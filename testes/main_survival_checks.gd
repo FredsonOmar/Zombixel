@@ -49,6 +49,7 @@ func _run() -> void:
 	await _check_compact_2d_group_pursuit(passed, failed)
 	await _check_compact_2d_horde_queue(passed, failed)
 	await _check_compact_2d_open_hordes(passed, failed)
+	await _check_compact_2d_horde_transitions(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -486,7 +487,7 @@ func _check_compact_2d_horde_queue(passed: Array[String], failed: Array[String])
 	await process_frame
 
 func _check_compact_2d_open_hordes(passed: Array[String], failed: Array[String]) -> void:
-	for count: int in [16, 32]:
+	for count: int in [16, 32, 64]:
 		var world := CompactArenaProbe.new()
 		root.add_child(world)
 		world.set_process(false)
@@ -548,6 +549,52 @@ func _check_compact_2d_open_hordes(passed: Array[String], failed: Array[String])
 		_check(world.horde_slots.is_empty(), "compact 2D %d infected disable formation near new obstacle" % count, passed, failed)
 		world.queue_free()
 		await process_frame
+
+func _check_compact_2d_horde_transitions(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	world.player.position = Vector2.ZERO
+	for i in range(64):
+		var angle := TAU * float(i % 16) / 16.0
+		var radius := 90.0 + 45.0 * float(i / 16)
+		world._add_enemy(Vector2.from_angle(angle) * radius)
+		var enemy = world.enemies.back()
+		enemy.set_physics_process(false)
+	var probe = world.enemies[0]
+	var result: Variant = world._open_horde_goal(probe, Vector2.ZERO)
+	_check(result is Vector2 and world.horde_slots.size() == 64, "compact 2D all 64 nearby infected receive approach slots", passed, failed)
+	# Dormant distant actors must not enlarge the local formation footprint.
+	for i in range(12, 64):
+		world.enemies[i].position += Vector2(1000, 1000)
+	world.player.position = Vector2(300, 0)
+	for i in range(12):
+		world.enemies[i].position = world.player.position + Vector2.from_angle(TAU * i / 12.0) * 90.0
+	world._add_obstacle(Vector2(420, 0), Vector2(20, 20), Color.WHITE)
+	result = world._open_horde_goal(probe, world.player.position)
+	_check(result is Vector2 and world.horde_slots.size() == 12, "compact 2D distant horde members do not disable local open formation", passed, failed)
+	# A corridor entrance must disable formation while preserving ordinary navigation.
+	world._add_obstacle(Vector2(300, 34), Vector2(100, 40), Color.WHITE)
+	world._add_obstacle(Vector2(300, -34), Vector2(100, 40), Color.WHITE)
+	result = world._open_horde_goal(probe, world.player.position)
+	_check(result == null and world.horde_slots.is_empty(), "compact 2D corridor cancels open formation", passed, failed)
+	# Move both the player and the nearby actors back into clear terrain.
+	world.player.position = Vector2(-250, 0)
+	for i in range(12):
+		world.enemies[i].position = world.player.position + Vector2.from_angle(TAU * i / 12.0) * 90.0
+	result = world._open_horde_goal(probe, world.player.position)
+	_check(result is Vector2 and world.horde_slots.size() == 12, "compact 2D formation returns after leaving corridor", passed, failed)
+	# All inactive actors leave perception; no stale slot ownership may survive.
+	for enemy in world.enemies:
+		enemy.position = Vector2(900, 900) + Vector2(40 * world.enemies.find(enemy), 0)
+	await physics_frame
+	for i in range(32):
+		await physics_frame
+	result = world._open_horde_goal(probe, world.player.position)
+	_check(result == null and world.horde_slots.is_empty(), "compact 2D membership rescan clears out-of-range slots", passed, failed)
+	world.queue_free()
+	await process_frame
 
 func _check_checkpoint_interruption(passed: Array[String], failed: Array[String]) -> void:
 	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
