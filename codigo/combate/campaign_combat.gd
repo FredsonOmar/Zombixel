@@ -776,6 +776,10 @@ func _timer_after(remaining: float, delta: float) -> float:
 	var next: float = remaining - delta
 	return 0.0 if next <= TIMER_EPSILON else next
 
+# Display a positive countdown until the authoritative timer actually expires.
+func _display_seconds(remaining: float) -> float:
+	return maxf(0.1, ceilf(remaining * 10.0 - TIMER_EPSILON) / 10.0) if remaining > 0.0 else 0.0
+
 func _heavy_ready() -> bool:
 	return charge_elapsed >= 0.4 - TIMER_EPSILON
 
@@ -1033,7 +1037,7 @@ func _shot_busy_reason() -> String:
 	if dodge_remaining > 0.0:
 		return "Tiro bloqueado durante esquiva"
 	if shot_cooldown > 0.0:
-		return "Próximo tiro %.1fs" % (ceilf(shot_cooldown * 10.0 - TIMER_EPSILON) / 10.0)
+		return "Próximo tiro %.1fs" % _display_seconds(shot_cooldown)
 	return ""
 
 func shoot() -> void:
@@ -1351,7 +1355,7 @@ func _melee_recovery_hint() -> String:
 	if remaining <= 0.0:
 		return ""
 	var label: String = "Recuperando golpe pesado" if heavy_recovery else "Recuperação corpo a corpo"
-	return "%s %.1fs" % [label, ceilf(remaining * 10.0 - TIMER_EPSILON) / 10.0]
+	return "%s %.1fs" % [label, _display_seconds(remaining)]
 
 # Detailed output remains available to consumers with more presentation space.
 # Read-only preview: the next authoritative tick/input owns resolution.
@@ -1386,7 +1390,9 @@ func prompt(detailed: bool = false) -> String:
 	if world.authoritative and world.player.stun_time > 0.0:
 		var stun_hint: String = "Atordoado • ações bloqueadas"
 		if mode == "struggle":
-			stun_hint = "Disputa • atordoado (%d/5) • %.1fs" % [struggle_presses, action_remaining]
+			stun_hint = "Disputa • atordoado (%d/5) • %.1fs" % [struggle_presses, _display_seconds(action_remaining)]
+		if world.simulation_paused():
+			stun_hint = "Combate pausado • " + stun_hint
 		var outcome: String = feedback_text if feedback_remaining > 0.0 else ""
 		if detailed:
 			return stun_hint + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
@@ -1397,9 +1403,17 @@ func prompt(detailed: bool = false) -> String:
 		var blocked_hint: String = "Combate pausado • controles bloqueados" if world.simulation_paused() else "Combate indisponível • controles bloqueados"
 		var pending_hint: String = ""
 		if mode == "struggle":
-			pending_hint = "Disputa (%d/5) • %.1fs" % [struggle_presses, action_remaining]
+			pending_hint = "Disputa (%d/5) • %.1fs" % [struggle_presses, _display_seconds(action_remaining)]
 		elif heavy_recovery:
-			pending_hint = "Recuperando golpe pesado"
+			pending_hint = _melee_recovery_hint()
+		elif world.simulation_paused():
+			# These actions are frozen in a true pause, but ordinary panels
+			# interrupt them. Do not advertise a usable input or a completion.
+			if reload_remaining > 0.0:
+				pending_hint = "Recarga pendente • %.1fs" % _display_seconds(reload_remaining)
+			elif mode in ["finish", "stealth"]:
+				var action_label: String = "Finalização pendente" if mode == "finish" else "Execução furtiva pendente"
+				pending_hint = "%s • %.1fs" % [action_label, _display_seconds(action_remaining)]
 		var outcome: String = feedback_text if feedback_remaining > 0.0 else ""
 		if detailed:
 			return blocked_hint + (" • " + pending_hint if not pending_hint.is_empty() else "") + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
@@ -1420,11 +1434,11 @@ func prompt(detailed: bool = false) -> String:
 	match mode:
 		"charge":
 			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if _heavy_ready() else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
-		"finish": return "Finalizando • %.1fs • dano interrompe" % action_remaining
-		"stealth": return "Execução furtiva • %.1fs • não faça barulho" % action_remaining
-		"struggle": return "Disputa • pressione [E] repetidamente (%d/5) • %.1fs" % [struggle_presses, action_remaining]
+		"finish": return "Finalizando • %.1fs • dano interrompe" % _display_seconds(action_remaining)
+		"stealth": return "Execução furtiva • %.1fs • não faça barulho" % _display_seconds(action_remaining)
+		"struggle": return "Disputa • pressione [E] repetidamente (%d/5) • %.1fs" % [struggle_presses, _display_seconds(action_remaining)]
 	if reload_remaining > 0.0:
-		var reload_status: String = "Recarregando • %.1fs • vulnerável" % reload_remaining
+		var reload_status: String = "Recarregando • %.1fs • vulnerável" % _display_seconds(reload_remaining)
 		if not _available() or not world.session.has_weapon("firearm"):
 			return reload_status
 		if detailed:

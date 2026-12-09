@@ -350,6 +350,7 @@ func _run() -> void:
 	await pending_target_hint_checks()
 	await dodge_notice_checks()
 	await recovery_hint_checks()
+	await action_countdown_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4743,6 +4744,79 @@ func recovery_hint_checks() -> void:
 			victim.queue_free()
 			await frames(2)
 	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func action_countdown_checks() -> void:
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.controlled_locally = false
+	for scenario: String in ["reload", "finish", "stealth", "struggle"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 1
+		game.player.network_input = {}
+		var victim = enemy(Vector3.RIGHT, "runner")
+		victim.aim_direction = Vector3.RIGHT
+		await frames(2)
+		if scenario == "reload":
+			combat.reload()
+		else:
+			if scenario == "finish":
+				victim.knock_down(2.0)
+			else:
+				game.player.network_input = {"crouch": true}
+			combat.contextual()
+			if scenario == "struggle":
+				combat.interrupt()
+				combat.contextual()
+		var remaining: float = combat.reload_remaining if scenario == "reload" else combat.action_remaining
+		combat.tick(remaining - 0.14)
+		check(combat.prompt().contains("0.2s") and combat.prompt(true).contains("0.2s"), "active countdown rounds up to next tenth: " + scenario)
+		combat.tick(0.13)
+		check(combat.prompt().contains("0.1s") and combat.prompt(true).contains("0.1s") and not combat.prompt().contains("0.0s"), "last positive interval remains visible: " + scenario)
+		var health: int = victim.health
+		var ammo: int = int(game.session.inventory.ammo)
+		var stamina: float = game.session.stamina
+		var durability: float = game.session.weapon_durability("melee")
+		var last: float = combat.reload_remaining if scenario == "reload" else combat.action_remaining
+		for panel: String in ["pause", "skills"]:
+			game.paused = panel == "pause"
+			game.skills_open = panel == "skills"
+			var hint: String = combat.prompt()
+			check(hint.contains("Combate pausado") and hint.contains("0.1s") and combat.prompt(true).contains("0.1s") and not hint.contains("pressione [E]"), "true pause retains frozen countdown without shortcut: " + scenario + "/" + panel)
+			combat.tick(1.0)
+			check((combat.reload_remaining if scenario == "reload" else combat.action_remaining) == last and combat.magazine == 1 and victim.health == health and game.session.stamina == stamina and game.session.weapon_durability("melee") == durability and int(game.session.inventory.ammo) == ammo, "pause and preview never resolve pending action: " + scenario + "/" + panel)
+		game.paused = false
+		game.skills_open = false
+		if scenario == "struggle":
+			game.player.stun_time = 0.2
+			game.paused = true
+			check(combat.prompt().contains("Combate pausado") and combat.prompt().contains("atordoado (1/5)") and combat.prompt().contains("0.1s"), "paused stun preserves struggle deadline and progress")
+			game.paused = false
+			check(combat.prompt().contains("atordoado (1/5)") and combat.prompt(true).contains("0.1s"), "live stun preserves positive struggle deadline")
+			game.player.stun_time = 0.0
+			game.inventory_open = true
+			check(combat.prompt().contains("Disputa (1/5)") and combat.prompt().contains("0.1s") and not combat.prompt().contains("Combate pausado"), "ordinary inventory keeps live struggle deadline")
+			game.inventory_open = false
+		else:
+			game.inventory_open = true
+			check(not combat.prompt().contains("pendente") and not combat.prompt().contains("Combate pausado"), "ordinary panel does not imply frozen action: " + scenario)
+			game.inventory_open = false
+		combat.tick(last)
+		if scenario == "reload":
+			check(combat.reload_remaining == 0.0 and combat.magazine == 4 and int(game.session.inventory.ammo) == ammo - 3 and combat.feedback_text.contains("Recarga concluída"), "reload transfers rounds only at expiry")
+		elif scenario == "struggle":
+			check(combat.mode == "idle" and combat.feedback_text.contains("Disputa perdida") and victim.health == health, "struggle timeout still resolves normally")
+		else:
+			check(combat.mode == "idle" and not victim.active and game.session.weapon_durability("melee") == durability - 8.0, "execution resolves once at expiry: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	game.player.network_input = {}
 	combat.reset()
 	combat.magazine = 4
 
