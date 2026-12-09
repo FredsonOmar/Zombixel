@@ -46,6 +46,7 @@ func _run() -> void:
 	await _test_melee_targets()
 	await _test_shot_targets()
 	await _test_checkpoint_roundtrip()
+	await _test_terminal_restart()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -453,6 +454,49 @@ func _test_checkpoint_roundtrip() -> void:
 	check(world.load_game(path) == OK and world.session.to_dict() == before and world.enemies.size() + world.dead_infected.size() == 6 and world.pickups.size() == 16, "committed checkpoint repairs stale actor and pickup references after failed save")
 	DirAccess.remove_absolute(path)
 	world.queue_free()
+	await process_frame
+
+func _test_terminal_restart() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.session.xp = 17
+	world.session.skills["combat_1"] = true
+	world.session.infection = 100.0
+	world.session.health = 0.0
+	world.session.permadead = true
+	world.permanent_end()
+	var press := InputEventKey.new()
+	press.keycode = KEY_N
+	press.pressed = true
+	world._unhandled_input(press)
+	check(not world.new_run_armed and world.finished and world.session.permadead, "embedded terminal prototype cannot arm a reload of another scene")
+	world.new_run_armed = false
+	current_scene = world
+	press.keycode = 0
+	press.physical_keycode = KEY_N
+	world._unhandled_input(press)
+	check(world.new_run_armed and current_scene == world, "physical N arms terminal restart without replacing scene")
+	var echo := press.duplicate() as InputEventKey
+	echo.echo = true
+	world._unhandled_input(echo)
+	check(current_scene == world and world.new_run_armed, "held restart key cannot confirm new run")
+	var release := press.duplicate() as InputEventKey
+	release.pressed = false
+	world._unhandled_input(release)
+	world._unhandled_input(press)
+	# SceneTree clears current_scene until the deferred replacement is ready.
+	if current_scene == null:
+		await scene_changed
+	var fresh = current_scene
+	check(is_instance_valid(fresh) and fresh != world, "confirmed restart replaces the terminal scene")
+	if is_instance_valid(fresh) and fresh != world:
+		check(not fresh.finished and not fresh.session.permadead and fresh.session.xp == 0 and fresh.session.skills.is_empty() and fresh.magazine == 4 and fresh.dead_infected.is_empty() and fresh.session.collected.is_empty(), "new run starts with clean progression ammunition and resources")
+	else:
+		check(false, "new run starts with clean progression ammunition and resources")
+	if is_instance_valid(fresh):
+		current_scene = null
+		fresh.queue_free()
 	await process_frame
 
 func _test_tick_thresholds(script) -> void:

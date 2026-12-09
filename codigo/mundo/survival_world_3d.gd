@@ -538,12 +538,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_ESCAPE and map_open:
 			toggle_map()
 			return
-		if event.keycode == KEY_N and finished and session.permadead:
-			if new_run_armed:
-				get_tree().reload_current_scene()
-			else:
-				new_run_armed = true
-				ending_panel.get_node("EndingText").text = "INICIAR OUTRA PARTIDA?\nO progresso desta partida não será transferido.\n[N] Confirmar nova partida"
+		if (event.keycode == KEY_N or (event.keycode == 0 and event.physical_keycode == KEY_N)) and finished and session.permadead:
+			_request_new_run()
 			return
 		if simulation_paused() and event.keycode != KEY_ESCAPE:
 			return
@@ -584,6 +580,23 @@ func _unhandled_input(event: InputEvent) -> void:
 				melee.press()
 				if melee.mode != "idle":
 					_melee_impact_armed = false
+
+func _request_new_run() -> void:
+	# Reloading is only safe when this prototype owns the current scene.
+	var tree := get_tree()
+	if tree == null or tree.current_scene != self or scene_file_path.is_empty():
+		new_run_armed = false
+		_show_notice("Não é possível reiniciar esta cena isolada.")
+		return
+	if not new_run_armed:
+		new_run_armed = true
+		ending_panel.get_node("EndingText").text = "INICIAR OUTRA PARTIDA?\nO progresso desta partida não será transferido.\n[N] Confirmar nova partida"
+		return
+	var error := tree.reload_current_scene()
+	if error != OK:
+		new_run_armed = false
+		ending_panel.get_node("EndingText").text = "MORTE DEFINITIVA\n[N] Nova partida (confirmar duas vezes)"
+		_show_notice("Não foi possível reiniciar: " + error_string(error))
 
 func skill_active(id: String) -> bool:
 	return session.has_skill(id) if session.has_method("has_skill") else false
