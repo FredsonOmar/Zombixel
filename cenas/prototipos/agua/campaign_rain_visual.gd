@@ -27,13 +27,18 @@ static func select_cells(grid: RefCounted,fast_scan: bool=false) -> Dictionary:
 		chosen[candidates[i]]=true
 	return chosen
 
-static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, chosen: Dictionary,fast: bool=true,cold_fast: bool=false) -> MultiMeshInstance3D:
+static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, chosen: Dictionary,fast: bool=true,cold_fast: bool=false,direct_pack: bool=false,shared_quad: ArrayMesh=null) -> MultiMeshInstance3D:
 	var cells: PackedInt32Array=grid.chunk_cells[key]
 	var eaves: Array=grid.roof_weights.keys()
 	eaves.sort()
 	var roof_stride := maxi(1,ceili(float(eaves.size())/MAX_EAVES))
 	var samples: Array[Vector4]=[]
 	var metadata: Array[Color]=[]
+	var direct:=fast and direct_pack
+	var buffer:=PackedFloat32Array()
+	var used:=0
+	if direct:
+		buffer.resize((mini(cells.size(),chosen.size())*2+ceili(float(eaves.size())/roof_stride))*16)
 	var rng := RandomNumberGenerator.new()
 	rng.seed=int(grid.layout.seed_value)+key.x*8317+key.y*131
 	var origin: Vector2=grid.origin
@@ -48,10 +53,27 @@ static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, cho
 		var phase:=rng.randf()
 		var threshold:=rng.randf()
 		var h: float=heights[i] if cold_fast else grid.weather_bed[i]
-		samples.append(Vector4(p.x,h,p.y,0))
-		metadata.append(Color(phase,threshold,0,0))
-		samples.append(Vector4(p.x,h,p.y,0))
-		metadata.append(Color(phase,threshold,0.5,0))
+		if direct:
+			# Match Vector4/Color float32 conversion before writing the two instances.
+			var pose:=Vector4(p.x,h,p.y,0)
+			var color:=Color(phase,threshold,0,0)
+			for layer in 2:
+				var j:=used*16
+				buffer[j]=1.0
+				buffer[j+3]=pose.x
+				buffer[j+5]=1.0
+				buffer[j+7]=pose.y
+				buffer[j+10]=1.0
+				buffer[j+11]=pose.z
+				buffer[j+12]=color.r
+				buffer[j+13]=color.g
+				buffer[j+14]=float(layer)*0.5
+				used+=1
+		else:
+			samples.append(Vector4(p.x,h,p.y,0))
+			metadata.append(Color(phase,threshold,0,0))
+			samples.append(Vector4(p.x,h,p.y,0))
+			metadata.append(Color(phase,threshold,0.5,0))
 	# Filter once per patch; preserve original building order for equal-distance ties.
 	var candidates: Array=grid.layout.buildings
 	var filtered:=false
@@ -90,35 +112,34 @@ static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, cho
 			if d<nearest:
 				nearest=d
 				height=float(b.floors)*grid.layout.FLOOR_HEIGHT
-		samples.append(Vector4(p.x,grid.weather_bed[i],p.y,0))
-		metadata.append(Color(rng.randf(),rng.randf()*0.6,1,clampf(height/12.0,0.08,1.0)))
+		var pose:=Vector4(p.x,grid.weather_bed[i],p.y,0)
+		var color:=Color(rng.randf(),rng.randf()*0.6,1,clampf(height/12.0,0.08,1.0))
+		if direct:
+			var slot:=used*16
+			buffer[slot]=1.0
+			buffer[slot+3]=pose.x
+			buffer[slot+5]=1.0
+			buffer[slot+7]=pose.y
+			buffer[slot+10]=1.0
+			buffer[slot+11]=pose.z
+			buffer[slot+12]=color.r
+			buffer[slot+13]=color.g
+			buffer[slot+14]=color.b
+			buffer[slot+15]=color.a
+			used+=1
+		else:
+			samples.append(pose)
+			metadata.append(color)
 	var mm:=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.use_custom_data=true
-	# Two sheets per instance: the original streak/ring and an optional crown.
-	# The shader collapses the second sheet for non-splash instances.
-	var arrays:=[]
-	arrays.resize(Mesh.ARRAY_MAX)
-	var verts:=PackedVector3Array()
-	var uv:=PackedVector2Array()
-	var uv2:=PackedVector2Array()
-	var idx:=PackedInt32Array()
-	for layer in 2:
-		var start:=verts.size()
-		verts.append_array(PackedVector3Array([Vector3(-0.5,-0.5,0),Vector3(0.5,-0.5,0),Vector3(-0.5,0.5,0),Vector3(0.5,0.5,0)]))
-		uv.append_array(PackedVector2Array([Vector2(0,1),Vector2(1,1),Vector2(0,0),Vector2(1,0)]))
-		for j in 4: uv2.append(Vector2(float(layer),0))
-		idx.append_array(PackedInt32Array([start,start+2,start+1,start+1,start+2,start+3]))
-	arrays[Mesh.ARRAY_VERTEX]=verts
-	arrays[Mesh.ARRAY_TEX_UV]=uv
-	arrays[Mesh.ARRAY_TEX_UV2]=uv2
-	arrays[Mesh.ARRAY_INDEX]=idx
-	var quad:=ArrayMesh.new()
-	quad.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	var quad:=shared_quad if shared_quad!=null else make_quad()
 	mm.mesh=quad
-	mm.instance_count=samples.size()
-	if fast and not samples.is_empty():
-		var buffer:=PackedFloat32Array()
+	mm.instance_count=used if direct else samples.size()
+	if direct:
+		buffer.resize(used*16)
+		if used>0: mm.buffer=buffer
+	elif fast and not samples.is_empty():
 		buffer.resize(samples.size()*16)
 		for i in samples.size():
 			var p:=samples[i]
@@ -150,3 +171,26 @@ static func build(grid: RefCounted, key: Vector2i, material: ShaderMaterial, cho
 	node.custom_aabb=box.grow(27.0)
 	node.custom_aabb=AABB(node.custom_aabb.position,node.custom_aabb.size+Vector3(0,14,0))
 	return node
+
+static func make_quad() -> ArrayMesh:
+	# Two sheets per instance: the original streak/ring and an optional crown.
+	# The shader collapses the second sheet for non-splash instances.
+	var arrays:=[]
+	arrays.resize(Mesh.ARRAY_MAX)
+	var verts:=PackedVector3Array()
+	var uv:=PackedVector2Array()
+	var uv2:=PackedVector2Array()
+	var idx:=PackedInt32Array()
+	for layer in 2:
+		var start:=verts.size()
+		verts.append_array(PackedVector3Array([Vector3(-0.5,-0.5,0),Vector3(0.5,-0.5,0),Vector3(-0.5,0.5,0),Vector3(0.5,0.5,0)]))
+		uv.append_array(PackedVector2Array([Vector2(0,1),Vector2(1,1),Vector2(0,0),Vector2(1,0)]))
+		for j in 4: uv2.append(Vector2(float(layer),0))
+		idx.append_array(PackedInt32Array([start,start+2,start+1,start+1,start+2,start+3]))
+	arrays[Mesh.ARRAY_VERTEX]=verts
+	arrays[Mesh.ARRAY_TEX_UV]=uv
+	arrays[Mesh.ARRAY_TEX_UV2]=uv2
+	arrays[Mesh.ARRAY_INDEX]=idx
+	var quad:=ArrayMesh.new()
+	quad.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+	return quad
