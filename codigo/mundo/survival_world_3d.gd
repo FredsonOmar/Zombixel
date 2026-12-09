@@ -210,11 +210,14 @@ func player_attack(attacker: CharacterBody3D, _direction: Vector2) -> void:
 				_remove_if_dead(enemy)
 
 func _remove_if_dead(enemy: CharacterBody3D) -> void:
-	if enemy.health <= 0 and enemy in enemies:
-		dead_infected.append(str(enemy.get_meta("id")))
+	if not is_instance_valid(enemy) or enemy not in enemies or enemy.health > 0:
+		return
+	var id := str(enemy.get_meta("id"))
+	enemies.erase(enemy)
+	enemy.queue_free()
+	if not dead_infected.has(id):
+		dead_infected.append(id)
 		session.award_xp("combat", 1)
-		enemies.erase(enemy)
-		enemy.queue_free()
 		_show_notice("Infectado eliminado")
 
 func enemy_attack(enemy: CharacterBody3D) -> void:
@@ -271,12 +274,14 @@ func shoot() -> void:
 	var origin := player.global_position + Vector3(0, 0.43, 0)
 	var end: Vector3 = origin + player.aim_direction * 16.0
 	var query := PhysicsRayQueryParameters3D.create(origin, end, 1 | 4)
+	query.hit_from_inside = true
 	var hit := get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
 		end = hit.position
-		if hit.collider is CharacterBody3D and hit.collider in enemies:
-			hit.collider.take_damage(35)
-			_remove_if_dead(hit.collider)
+		var target = hit.collider
+		if is_instance_valid(target) and target is CharacterBody3D and target in enemies and target.active and target.health > 0:
+			target.take_damage(35)
+			_remove_if_dead(target)
 	if is_instance_valid(tracer):
 		tracer.queue_free()
 	tracer = MeshInstance3D.new()

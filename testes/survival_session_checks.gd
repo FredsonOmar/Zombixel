@@ -44,6 +44,7 @@ func _run() -> void:
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
+	await _test_shot_targets()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -333,6 +334,63 @@ func _test_melee_targets() -> void:
 	check(world.begin_melee_swing(), "second sweep starts")
 	world.player_attack(world.player, Vector2.RIGHT)
 	check(first.health == hp_after, "sweep starting inside solid geometry cannot hit through it")
+	world.queue_free()
+	await process_frame
+
+func _test_shot_targets() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	world.player.aim_at(Vector3(1, 0, 8))
+	var first = world.enemies[0]
+	var second = world.enemies[1]
+	first.position = Vector3(1, 0, 8)
+	second.position = Vector3(2, 0, 8)
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.2, 1.2, 0.3)
+	shape.shape = box
+	wall.add_child(shape)
+	world.add_child(wall)
+	wall.position = world.player.position + Vector3(0, 0.43, 0)
+	await physics_frame
+	var hp: int = first.health
+	var hp2: int = second.health
+	var xp: int = world.session.xp
+	world.shoot()
+	check(first.health == hp and second.health == hp2, "shot originating inside solid geometry cannot reach enemies")
+	check(world.magazine == 3 and world.session.firearm_durability == 95.0, "blocked shot pays one ammunition and wear cost")
+	wall.position = Vector3(-8, 0.4, 8)
+	await physics_frame
+	first.health = 0
+	first.active = false
+	world.shot_cooldown = 0.0
+	world.shoot()
+	check(world.session.xp == xp and not world.dead_infected.has(str(first.get_meta("id"))), "shot against inactive corpse cannot award kill")
+	check(second.health == hp2, "first collider stops shot rather than hitting through it")
+	first.position = Vector3(12, 0, 10)
+	await physics_frame
+	second.health = 30
+	var id: String = str(second.get_meta("id"))
+	world.shot_cooldown = 0.0
+	world.shoot()
+	check(second.health == 0 and not world.enemies.has(second) and world.dead_infected.count(id) == 1 and world.session.xp == xp + 1, "live lethal shot records one kill and one XP")
+	world._remove_if_dead(second)
+	check(world.dead_infected.count(id) == 1 and world.session.xp == xp + 1, "repeated removal does not duplicate kill or XP")
+	var duplicate = world.enemies[2]
+	duplicate.set_meta("id", id)
+	duplicate.health = 0
+	world._remove_if_dead(duplicate)
+	check(not world.enemies.has(duplicate) and world.dead_infected.count(id) == 1 and world.session.xp == xp + 1, "duplicate enemy ID cannot award a second kill")
 	world.queue_free()
 	await process_frame
 
