@@ -175,3 +175,69 @@ Comando na cópia temporária: `python -m unittest discover -s ferramentas -p te
 Resultado: candidata à revisão de integração de ferramentas, não aprovada para merge final. Não houve teste de colisão, importação gráfica, asset real ou regressão geral. Não interpretar os 16 testes Python como gameplay.
 
 Próxima rodada: testar a composição cumulativa dos candidatos em árvores Git isoladas, revisar referências cruzadas (especialmente áudio 007/009 e runner 004/022) e preparar a validação física da 021 usando o executável confirmado, após preflight de recursos. Manter os status da fila abertos.
+
+
+## Integração cumulativa e contratos cruzados (TASK-024, rodada 19)
+
+Base `5d41b19`, 09/12/2026. O combate avançou durante a inspeção: `508c9ce` no primeiro fetch e `a983fbe` na simulação cumulativa. Os resultados abaixo são restritos aos SHAs indicados, não ao HEAD móvel. Usados `git merge-tree --write-tree` e `git commit-tree` para representar cada etapa com dois pais, sem criar branch, mover ref, fazer checkout ou alterar o trabalho de outro agente. Os objetos sintéticos são descartáveis e não constituem publicação.
+
+### Composição cumulativa de seis candidatas
+
+| Ordem | Task | Revisão | Árvore resultante | Git |
+|---|---|---|---|---|
+| 1 | 021 | ab2a854 | f964430e08d4c0a465edf7ce9a046c2d79a8cac8 | Limpo |
+| 2 | 003 | 8cbf5d9 | d6bd71e8d81a0ea47337c1f0666734165f01a05e | Limpo |
+| 3 | 019 | 12cda5d | 7a55c019142ec84f9dcb20abca6931900985ab64 | Limpo |
+| 4 | 018 | f8d55a8 | 4c28222dff8088bdef9f9f0980b4a26eb2825c9c | Limpo |
+| 5 | 009 | a983fbe | 51b10fa9d26394b6a8dd7c13a0d9db0abfedaa76 | Limpo |
+| 6 | 016 | 4133fc3 | 6bd50b90b91c299177540430f0b23e0304917c76 | Limpo |
+
+Resultado: 67 arquivos, +18.295/-256 linhas em relação à base; `git diff --check` sem ocorrências. O commit sintético final é `fadc0067fa9c6491ba49084a1a4a26c0d739c060`. Não inclui main local, outras frentes ou alterações pendentes. Não houve validação de runtime.
+
+### Simulações cruzadas
+
+16 pares testados com `merge-tree`: 11 limpos e 5 com conflito textual. Mesmo um par limpo exige revisão semântica. As revisões de cada par são as da rodada 18, salvo 009 em `a983fbe`.
+
+| Par | Resultado | Ponto de atenção |
+|---|---|---|
+| 007/009 | Limpo | Dois bancos de efeitos de combate; contrato de reprodução abaixo. |
+| 004/022 | Conflito | .regression/run.py |
+| 002/005 | Limpo | Possível duplicação de solver/espuma; não resolvida. |
+| 006/010 | Limpo | Teste de mapa/HUD compartilhado. |
+| 002/015 | Conflito | codigo/sistema/streamed_environment.gd |
+| 021/022 | Limpo | Contratos Python reproduzidos abaixo. |
+| 002/004 | Limpo | Ator e campanha. |
+| 002/007 | Limpo | Atualização de água/áudio na campanha. |
+| 002/017 | Conflito | codigo/sistema/expedition_campaign.gd |
+| 004/007 | Limpo | Campanha. |
+| 004/008 | Conflito | codigo/jogador/campaign_actor.gd |
+| 004/011 | Limpo | Testes de câmera. |
+| 004/017 | Limpo | Campanha. |
+| 004/023 | Limpo | Mundo isométrico. |
+| 007/017 | Conflito | codigo/sistema/expedition_campaign.gd |
+| 002/008 | Limpo | Ator. |
+
+### Fichas de resolução para as cinco colisões
+
+- **004/022 (5739996/0f6f769):** a 004 exige Forward+ a 640x360 para `voxel_crowd_batch_checks` (leitura de buffer MultiMesh), sem headless. A 022 reestrutura execução sequencial, paralela, orçamento de recursos, checkpoints e diagnóstico. Não escolher o bloco antigo inteiro; transportar a exigência gráfica para a criação de comando nos caminhos relevantes do runner atual. Testar descoberta, argumentos, execução sequencial/paralela e preservação dos marcadores e contagens. Preservar o runner central.
+- **002/015 (d655f4c/648ce6b):** duas regiões em `_refresh_positions`: invalidação de flood na troca de layout versus invalidação de cache por geração, e sincronização do render de inundação versus agendamento de prefetch. Preservar as duas responsabilidades; definir ordem após construir os chunks. Testar mudança de seed, versão e objeto de layout, cruzamento de chunk, água ativa/inativa e ausência de colisão/terreno obsoleto. Medir custo com água e prefetch juntos.
+- **002/017 (d655f4c/443cf4d):** após recarga do mundo, a 002 instala o checkpoint de inundação e define `checkpoint_path`; a 017 protege o checkpoint original na recuperação e reinicializa autosave. Preservar instalação de água validada e seleção de novo caminho de recuperação sem sobrescrever o original. Testar save íntegro, corrompido, recuperação, autosave e roundtrip de água.
+- **004/008 (5739996/80e78b2):** conflitos em membros do ator, inicialização dos infectados e transições de ataque. A 004 introduz visual voxel e fixação de direção do golpe; a 008 introduz perfil de ataque, steering, alvo e recuperação. Preservar contrato autoritativo de ataque e direção usada pela apresentação, sem duplicar cooldown, lunge ou dano. Testar ataque comum/especial, alvo inválido, réplica coop, interrupção, recuperação e sincronização da pose. Não resolver apenas concatenando os blocos.
+- **007/017 (ac7229c/443cf4d):** na inicialização da campanha, atualização da ambiência disputa posição com a oferta de retomada do save. Preservar ambas e garantir que o áudio reflita o layout efetivo depois de carregar ou cancelar. Testar primeiro acesso, retomada, troca de seed, pausa e ausência de reprodução duplicada.
+
+Os conflitos acima foram observados no resultado Git, não solucionados. Responsáveis precisam coordenar as alterações e novas regressões antes de integrar.
+
+### Contrato de áudio 007/009
+
+A 007 define `dados/audio/perfil_combate.gd` com barramento Combate, pool de 16, seis categorias de efeitos, três amostras por categoria, ganho e alcance; a integração em `expedition_campaign.gd` instancia ambiência e passos. A 009 implementa no próprio `campaign_combat.gd` três vozes 3D reutilizáveis com amostras de `assets/weapons/sfx/`, guarda de autoridade, distância de 32 m e limpeza de reprodução. O trecho de criação dessas vozes não atribui barramento Combate. Os bancos diferentes não causam conflito textual, mas disparo, golpe, impacto e recarga têm cobertura funcional concorrente. Não remover amostras nem ligar um segundo produtor sem definir evento único, seleção de amostra, roteamento, alcance e ciclo de vida. Preservar sons especiais de esquiva/contra-ataque e separar áudio cosmético do ruído de IA. Critérios: uma emissão por evento, sem duplicação host/cliente, vozes limitadas, pausa e término corretos, ganho/barramento verificáveis. A recepção de som em clientes deve ser verificada, não presumida pelo código autoritativo.
+
+### Validação de contratos em árvores simuladas
+
+Repetido o teste Python da 021 em dois conjuntos: árvore cumulativa de seis candidatas `6bd50b90...` e par 021/022 `41e3c5edea0e01041dff067224e7ead3fb1ff242`. Cada cópia extraiu 222 arquivos necessários, sem assets LFS. Comando `python -m unittest discover -s ferramentas -p test_capture_transform_sync.py -v`.
+
+- Seis candidatas: 16/16, 0,843 s, exit 0 do unittest.
+- Pipeline/runner: 16/16, 0,663 s, exit 0 do unittest.
+- São 32 execuções de 16 contratos, não 32 testes distintos nem gameplay.
+- O wrapper MCP retornou timeout após imprimir os dois resultados completos e `TEMP_CLEANED True` para ambas as cópias. A inspeção posterior confirmou ausência dos diretórios task024-r19-* e worktree documental limpo antes da edição.
+
+As validações não executaram Godot, não demonstram os novos contratos gráficos da 004 nem a integração total do runner. Próximo ciclo: verificar cruzamento funcional 002/005, reproduzir falhas de folhas residenciais contra a baseline e/ou preparar validação focal em árvore própria com orçamento de recursos. Nenhum merge definitivo, fechamento de task ou mudança de prioridade de outra IA.

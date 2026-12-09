@@ -692,3 +692,16 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] INT-08: decisão de integração e aceite; nenhuma frente encerrada.
 
 [Inventário e resultados da rodada 18](README.md#triagem-de-evidências-e-integração-simulada-task-024-rodada-18).
+
+
+### Resultado de composição (rodada 19)
+
+- [x] INT-06: seis candidatas compostas cumulativamente por Git, sem refs produtivas alteradas.
+- [x] INT-04: 16 pares testados, cinco conflitos reais localizados; fichas de resolução registradas.
+- [x] INT-04: contrato concorrente de efeitos de combate 007/009 identificado.
+- [x] INT-05: 16/16 contratos Python em cada uma de duas árvores simuladas; 32 execuções, sem gameplay.
+- [ ] INT-03/04: conciliar os cinco conflitos com responsáveis e investigar duplicidade 002/005.
+- [ ] INT-07: executar testes Godot na revisão integrada, após conciliar main local e recursos.
+- [ ] INT-08: aceite humano e decisão de integração.
+
+[Composição e fichas da rodada 19](README.md#integração-cumulativa-e-contratos-cruzados-task-024-rodada-19).
