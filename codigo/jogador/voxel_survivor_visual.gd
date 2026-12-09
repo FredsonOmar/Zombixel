@@ -927,11 +927,11 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 				if _finish_boot_overlap(i,at+body_basis*next,finish_bounds)>0.0:
 					# A new gait sample can prefer a different escape direction.
 					# Keep the previous safe offset rather than jumping across the target.
-					if moving and shift.length_squared()>0.000001:
+					if (moving or finish_rising) and shift.length_squared()>0.000001:
 						if _finish_boot_overlap(i,at+body_basis*shift,finish_bounds)<=0.0:
 							next = shift
 						else:
-							next = body_basis.inverse()*(_finish_safe_ankle(i,at,finish_bounds,shift)-at)
+							next = body_basis.inverse()*(_finish_safe_ankle(i,at,finish_bounds,shift,finish_rising and not moving)-at)
 					else:
 						next = desired
 				shift = next
@@ -1046,17 +1046,22 @@ func _finish_boot_overlap(index: int,at: Vector3,bounds: Array[AABB]) -> float:
 			overlap = maxf(overlap,minf(hit.size.x,minf(hit.size.y,hit.size.z)))
 	return overlap
 
-func _finish_safe_ankle(index: int,at: Vector3,bounds: Array[AABB],preferred: Vector3=Vector3.ZERO) -> Vector3:
+func _finish_safe_ankle(index: int,at: Vector3,bounds: Array[AABB],preferred: Vector3=Vector3.ZERO,refine: bool=false) -> Vector3:
 	# Only adjust the visual support where the fallen mesh occupies it.
 	# Search short backward/outward placements, accepting supported terrain.
 	var score := _finish_boot_overlap(index,at,bounds)
-	if score<=0.0:
+	if score<=0.0 and not refine:
 		return at
 	var best := at
 	var best_cost := INF
 	var side := -1.0 if index==0 else 1.0
-	for back in [0.0,0.08,0.16,0.24,0.32]:
-		for outward in [0.0,0.08,0.16,0.24,0.32]:
+	# Refine only an obstructed, already displaced recovery stance. Keep
+	# the normal entry and locomotion search inexpensive and unchanged.
+	var grid := [0.0,0.08,0.16,0.24,0.32]
+	if refine:
+		grid = [0.0,0.02,0.04,0.06,0.08,0.10,0.12,0.14,0.16,0.18,0.20,0.22,0.24,0.26,0.28,0.30,0.32]
+	for back in grid:
+		for outward in grid:
 			var shift := Vector3(side*outward,0,-back)
 			if shift.length()>0.34:
 				continue
