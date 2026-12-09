@@ -25,6 +25,10 @@ var profile_tracer_pack:=false
 var profile_refresh_phases:=false
 var skip_equal_field_uploads:=false
 var fast_dry_field_reuse:=true
+var fast_dry_deposit_reuse:=true
+var dry_deposit_key:=PackedByteArray()
+var dry_deposit_skips:=0
+var dry_deposit_builds:=0
 var dry_state_valid:=false
 var dry_flow_valid:=false
 var dry_state_highest:=0.0
@@ -412,6 +416,7 @@ func setup(model: RefCounted) -> void:
 	zero_wet_source.fill(0)
 	dry_state_valid=false
 	dry_flow_valid=false
+	dry_deposit_key.clear()
 	super.setup(model)
 	position = Vector3(grid.origin.x, 0.0, grid.origin.y)
 	water_mat.shader = OPTICS
@@ -426,6 +431,7 @@ func setup(model: RefCounted) -> void:
 	water_mat.set_shader_parameter("flow_field",flow_texture)
 	tracer_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RGBAF)
 	tracer_texture=ImageTexture.create_from_image(tracer_image)
+	dry_deposit_key.clear()
 	water_mat.set_shader_parameter("tracer_field",tracer_texture)
 	contact_fx=CONTACT.new()
 	contact_fx.grid=grid
@@ -619,6 +625,7 @@ func refresh_field() -> void:
 	else:
 		dry_state_valid=false
 		dry_flow_valid=false
+		dry_deposit_key.clear()
 		tracer_is_zero=false
 		soil_is_zero=false
 		super.refresh_field()
@@ -752,6 +759,7 @@ func pack_fields() -> float:
 				soil[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
 			if upload_packed_field(tracer_image,tracer_texture,dims,Image.FORMAT_RGBAF,tracers.to_byte_array()): tracer_uploads+=1
 			if upload_packed_field(soil_image,soil_texture,dims,Image.FORMAT_RF,soil.to_byte_array()): soil_uploads+=1
+			dry_deposit_key.clear()
 			tracer_is_zero=false
 			soil_is_zero=false
 			fused=true
@@ -808,14 +816,31 @@ func pack_fields() -> float:
 		var settled: PackedFloat64Array=grid.settled
 		# Compare raw float64 bytes: negative zero is not canonical positive zero.
 		var mobile_empty:=(fast_empty_aux_fields or fast_deposit_pack) and suspended.to_byte_array()==zero_aux_source and foam.to_byte_array()==zero_aux_source
-		var empty:=fast_empty_aux_fields and mobile_empty and settled.to_byte_array()==zero_aux_source
+		var cache_deposit:=fast_dry_deposit_reuse and canonical_dry and mobile_empty and not profile_tracer_pack and not fast_deposit_pack
+		var deposit_key:=settled.to_byte_array() if mobile_empty and (fast_empty_aux_fields or cache_deposit) else PackedByteArray()
+		var empty:=fast_empty_aux_fields and mobile_empty and deposit_key==zero_aux_source
 		if empty:
+			dry_deposit_key.clear()
 			if not tracer_is_zero:
 				tracer_image.fill(Color(0,0,0,0))
 				tracer_texture.update(tracer_image)
 				tracer_uploads+=1
 			tracer_is_zero=true
+		elif cache_deposit:
+			# Dry canonical zero mobile channels are independent of the water denominator.
+			if dry_deposit_key==deposit_key:
+				dry_deposit_skips+=1
+			else:
+				var values:=PackedFloat32Array()
+				values.resize(n*4)
+				for i in n:
+					values[i*4+2]=settled[i]/area
+				if upload_packed_field(tracer_image,tracer_texture,dims,Image.FORMAT_RGBAF,values.to_byte_array()): tracer_uploads+=1
+				dry_deposit_key=deposit_key
+				dry_deposit_builds+=1
+			tracer_is_zero=false
 		else:
+			dry_deposit_key.clear()
 			var values:=PackedFloat32Array()
 			values.resize(n*4)
 			if fast_deposit_pack and mobile_empty:

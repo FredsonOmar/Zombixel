@@ -34,6 +34,8 @@ func run() -> void:
 		check(stream.enable_local_flood(at,dims),"resident window "+label)
 		var g=stream.flood_grid
 		var a=stream.flood_renderer
+		# Isolate V135 from the later deposit-only cache.
+		a.fast_dry_deposit_reuse=false
 		a.set_process(false)
 		g.contact_enabled=true
 		g.enable_soil_weather()
