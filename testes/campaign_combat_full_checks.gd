@@ -358,6 +358,7 @@ func _run() -> void:
 	await resisted_push_audio_checks()
 	await spatial_audio_checks()
 	await resolved_session_presentation_checks()
+	await session_tick_effect_checks()
 	await session_feedback_checks()
 	await authority_feedback_checks()
 	await authority_effect_handoff_checks()
@@ -5333,6 +5334,64 @@ func session_feedback_checks() -> void:
 		check(not new_text.is_empty() and combat.prompt(true).contains(new_text), "new session produces current feedback: " + scenario)
 		combat._process(0.01)
 		check(combat.feedback_text == new_text and combat.prompt(true).contains(new_text), "old effect cleanup preserves new feedback: " + scenario)
+		combat.reset()
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func session_tick_effect_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["tick", "paused", "recoil", "paused_recoil", "melee", "same_session"]:
+		var original = SessionFixture.new()
+		game.session = original
+		combat.reset()
+		combat.magazine = 2
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		game.player.stun_time = 0.0
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		var sprite = game.player.sprite
+		var base_position: Vector3 = sprite.position
+		combat.shoot()
+		var recoil_only: bool = scenario in ["recoil", "paused_recoil"]
+		if not recoil_only:
+			combat.reload()
+			combat.tick(combat.reload_remaining)
+		var burst = combat.impact_fx
+		var trail = combat.shot_trail
+		var ammo: int = combat.magazine
+		var reserve: int = original.inventory.ammo
+		var health: int = victim.health
+		var cooldown: float = combat.shot_cooldown
+		check(not combat._has_pending_action() and burst.visible and trail.visible and sound_is("firearm_shot"), "session tick fixture owns resolved effects: " + scenario)
+		if recoil_only:
+			check(is_instance_valid(combat.firearm_pose_sprite) and not sprite.position.is_equal_approx(base_position), "session tick fixture retains live recoil: " + scenario)
+		else:
+			check(sound_is("reload_click", "ReloadHandlingAudio"), "session tick fixture retains completed reload: " + scenario)
+		var replacement = SessionFixture.new()
+		if scenario != "same_session":
+			game.session = replacement
+		if scenario == "melee":
+			combat.attack_pressed()
+		game.paused = scenario in ["paused", "paused_recoil", "same_session"]
+		combat.tick(0.0)
+		if scenario == "same_session":
+			check(burst.visible and trail.visible and sound_is("firearm_shot") and sound_is("reload_click", "ReloadHandlingAudio"), "same session pause preserves existing presentation")
+		else:
+			check(not burst.visible and not trail.visible and combat.combat_audio.stream == null and combat.contact_audio.stream == null and not sound_is("reload_click", "ReloadHandlingAudio"), "session tick clears retired presentation before any render: " + scenario)
+			check(not is_instance_valid(combat.firearm_pose_sprite) and sprite.position.is_equal_approx(base_position), "session tick releases retired recoil: " + scenario)
+			if scenario == "melee":
+				check(combat.swing_pending and combat.melee_pose_requested and combat.is_processing(), "session tick retains new melee windup")
+				combat.tick(0.18)
+				check(victim.health == health - 25 and sound_is("melee_light") and burst.visible, "session tick preserves new melee contact")
+			else:
+				check(not combat.is_processing() and combat.shot_cooldown == cooldown and victim.health == health, "session tick leaves committed shot recovery and damage unchanged: " + scenario)
+		check(combat.magazine == ammo and original.inventory.ammo == reserve and replacement.inventory.ammo == 12, "session tick never duplicates ammo transfer: " + scenario)
+		game.paused = false
 		combat.reset()
 		game.enemies.erase(victim)
 		victim.queue_free()

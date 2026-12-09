@@ -89,6 +89,15 @@ func _sync_effect_session() -> void:
 		_stop_sound()
 	effect_session_id = world.session.get_instance_id() if is_instance_valid(world.session) else 0
 
+# Both simulation and rendering must retire resolved presentation before
+# their pause gates, without releasing a newly committed action's pose.
+func _reconcile_effect_context() -> void:
+	if not effect_authority_invalidated and not _effect_session_changed():
+		return
+	if not _has_pending_action():
+		_release_firearm_pose()
+	_sync_effect_session()
+
 ## Separate reusable voices keep the shot, contact and reload handling from cutting each other off.
 ## Cosmetic sound is independent of the AI's authoritative noise radius.
 func _play_cue(voice: AudioStreamPlayer3D, node_name: String, stream: AudioStream, point: Vector3, volume: float) -> AudioStreamPlayer3D:
@@ -383,12 +392,7 @@ func _process(delta: float) -> void:
 		return
 	if feedback_authority_invalidated or _feedback_session_changed():
 		_clear_feedback()
-	if effect_authority_invalidated or _effect_session_changed():
-		# An idle recoil belongs to the retired session; do not release a
-		# new pending action's pose when clearing only its predecessor's cues.
-		if not _has_pending_action():
-			_release_firearm_pose()
-		_sync_effect_session()
+	_reconcile_effect_context()
 	if not is_instance_valid(world.player) or not world.player.active:
 		_release_melee_pose()
 		_release_firearm_pose()
@@ -889,10 +893,7 @@ func tick(delta: float) -> void:
 		return
 	if feedback_authority_invalidated or _feedback_session_changed():
 		_clear_feedback()
-	if effect_authority_invalidated:
-		if not _has_pending_action():
-			_release_firearm_pose()
-		_sync_effect_session()
+	_reconcile_effect_context()
 	if world.simulation_paused():
 		return
 	feedback_remaining = _timer_after(feedback_remaining, delta)
