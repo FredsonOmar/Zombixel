@@ -3167,6 +3167,118 @@ func shelter_contingency_interleaved_collection_status(identities: Array, buildi
 	result.reason = "ready" if result.covered else "supplies_required" if result.can_plan else "no_local_improvement"
 	return result
 
+## Revalidate one previously forecast action using the CURRENT needs,
+## actual inventory and local observations. No persistent cursor or
+## reservation: the caller advances only after the real action succeeds.
+func shelter_contingency_next_action_status(identities: Array, building_id: String, action: Variant, horizon_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_refuge", "id": building_id, "baseline": {}, "observed": {}, "can_execute": false, "replan_required": false}
+	var building: Dictionary = _contingency_emergency_building(building_id)
+	if building.is_empty():
+		return result
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, horizon_minutes, 0.0, buffer_minutes)
+	result.baseline = baseline
+	if not baseline.valid:
+		result.reason = baseline.reason
+		return result
+	result.reason = "invalid_action"
+	if action == null:
+		result.valid = true
+		result.reason = "already_covered" if baseline.covered else "plan_exhausted"
+		result.replan_required = not baseline.covered
+		return result
+	if not action is Dictionary:
+		return result
+	var kind: Variant = action.get("action")
+	if not kind is String:
+		return result
+	if kind == "loot":
+		if not _keys(action, ["action", "identity", "container_id", "taken", "free_before", "free_after"]) or not action.identity is String or not baseline.members.has(action.identity) or not action.container_id is String or not layout.containers.has(action.container_id) or layout.containers[action.container_id].building != building_id or not action.taken is Dictionary or not _whole(action.free_before, 0, 12) or not _whole(action.free_after, 0, 12):
+			return result
+		var units: int = 0
+		for item: Variant in action.taken:
+			if not item is String or not DEPOT_KINDS.has(item) or not _whole(action.taken[item], 1, 12):
+				return result
+			units += int(action.taken[item])
+		if int(action.free_before) - int(action.free_after) != units:
+			return result
+	elif kind == "transfer":
+		if not _keys(action, ["action", "sender", "receiver", "kind", "count"]) or not action.sender is String or not action.receiver is String or action.sender == action.receiver or not baseline.members.has(action.sender) or not baseline.members.has(action.receiver) or not action.kind is String or not PROVISION_DRAIN.has(action.kind) or not _whole(action.count, 1, 12):
+			return result
+	else:
+		return result
+	result.valid = true
+	if baseline.covered:
+		result.reason = "already_covered"
+		return result
+	result.replan_required = true
+	if kind == "loot":
+		var reason: String = _resupply_access_reason(action.identity, building, action.container_id, baseline.security)
+		if reason != "ready":
+			result.reason = reason
+			return result
+		var bag = _resupply_scratch(players[action.identity].session)
+		var free_before: int = maxi(0, bag.capacity - bag.bag_count())
+		var taken: Dictionary = _preview_resupply_take(bag, players[action.identity].loot[action.container_id].remaining)
+		var free_after: int = maxi(0, bag.capacity - bag.bag_count())
+		result.observed = {"taken": taken, "free_before": free_before, "free_after": free_after}
+		if taken != action.taken:
+			result.reason = "loot_changed"
+			return result
+		if free_before != int(action.free_before) or free_after != int(action.free_after):
+			result.reason = "capacity_changed"
+			return result
+		if taken.is_empty():
+			result.reason = "empty_collection"
+			return result
+	else:
+		for who: String in [action.sender, action.receiver]:
+			var reason: String = _local_provision_sharing_reason(who, building, baseline.security)
+			if reason != "ready":
+				result.reason = reason
+				return result
+		var from: Vector3 = players[action.sender].position
+		var to: Vector3 = players[action.receiver].position
+		if not _near(from, to) or absf(from.y - to.y) > 0.25:
+			result.reason = "out_of_reach"
+			return result
+		from -= building.position
+		to -= building.position
+		if not _egress_segment_clear(building, roundi(from.y / 3.2), Vector2(from.x, from.z), Vector2(to.x, to.z)):
+			result.reason = "approach_obstructed"
+			return result
+		var source: Dictionary = baseline.members[action.sender][action.kind]
+		var target: Dictionary = baseline.members[action.receiver][action.kind]
+		var session = players[action.receiver].session
+		var spare: int = maxi(0, int(source.carried) - int(source.required))
+		var missing: int = int(target.shortfall)
+		var free: int = maxi(0, session.capacity - session.bag_count())
+		result.observed = {"donor_spare": spare, "receiver_shortfall": missing, "receiver_free": free, "max_transfer": mini(spare, mini(missing, free))}
+		if spare < int(action.count):
+			result.reason = "donor_reserve_changed"
+			return result
+		if missing < int(action.count):
+			result.reason = "receiver_needs_changed"
+			return result
+		if free < int(action.count):
+			result.reason = "capacity_changed"
+			return result
+	result.reason = "ready"
+	result.can_execute = true
+	result.replan_required = false
+	return result
+
+## Recovery is explicit and read-only. Replan only when the next action
+## became stale or the supplied plan ran out, from actual live bags and
+## an explicit candidate list. No completed action is presumed or replayed.
+func shelter_contingency_resume_collection_status(identities: Array, building_id: String, next_action: Variant, container_ids: Array, horizon_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var check: Dictionary = shelter_contingency_next_action_status(identities, building_id, next_action, horizon_minutes, buffer_minutes)
+	var result := {"valid": check.valid, "reason": check.reason, "next": check, "replacement": {}, "can_continue": check.can_execute, "can_replace": false}
+	if check.valid and check.replan_required:
+		var replacement: Dictionary = shelter_contingency_interleaved_collection_optimization(identities, building_id, container_ids, horizon_minutes, buffer_minutes)
+		result.replacement = replacement
+		result.can_replace = replacement.valid and replacement.can_plan
+	return result
+
 ## Compare complete interleaved prefixes. A lower shortage wins; ties
 ## prefer fewer interactions and then greater remaining autonomy.
 func _better_interleaved_collection(a: Dictionary, b: Dictionary) -> bool:

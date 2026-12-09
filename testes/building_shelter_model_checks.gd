@@ -3483,11 +3483,49 @@ func _test_contingency_interleaved_collection(c) -> void:
 	var boxes: Array = [first, second]
 	var optimizer_before: Dictionary = c.to_dict()
 	var optimized: Dictionary = c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30)
+	check(c.to_dict() == optimizer_before and c.shelter_contingency_interleaved_collection_optimization(["scout", "b", "a"], aid, [second, first], 120, 30) == optimized, "interleaved optimizer deterministic and read-only")
+	var next_transfer: Dictionary = plan.actions[0]
+	var next_loot: Dictionary = plan.actions[1]
+	var ready: Dictionary = c.shelter_contingency_resume_collection_status(roster, aid, next_transfer, boxes, 120, 30)
+	check(ready.valid and ready.can_continue and not ready.can_replace and ready.replacement.is_empty(), "collection execution keeps valid action without expensive replanning")
+	var stale: Dictionary = c.shelter_contingency_resume_collection_status(roster, aid, next_loot, boxes, 120, 30)
+	check(stale.valid and not stale.can_continue and stale.reason == "loot_changed" and stale.can_replace and stale.replacement == optimized, "collection execution replans from live inventory when loot is premature")
+	check(c.to_dict() == optimizer_before, "collection execution checks and replanning are read-only")
+	check(c.shelter_contingency_next_action_status(roster, aid, null, 120, 30).reason == "plan_exhausted", "collection execution recognizes incomplete exhausted plan")
+	var malformed: Dictionary = next_transfer.duplicate()
+	malformed.count = 0.5
+	check(not c.shelter_contingency_next_action_status(roster, aid, malformed, 120, 30).valid and not c.shelter_contingency_next_action_status(roster, aid, {"action": []}, 120, 30).valid and not c.shelter_contingency_next_action_status(roster, aid, 9, 120, 30).valid, "collection execution rejects malformed actions")
+	malformed = next_loot.duplicate(true)
+	malformed.free_after = 1
+	check(not c.shelter_contingency_next_action_status(roster, aid, malformed, 120, 30).valid, "collection execution rejects inconsistent expected loot counts")
+	check(c.shelter_contingency_next_action_status(roster, aid, next_transfer, 600, 30).reason == "donor_reserve_changed", "collection execution recomputes donor reserve for changed horizon")
+	b.session.hunger = 100.0
+	check(c.shelter_contingency_next_action_status(roster, aid, next_transfer, 120, 30).reason == "receiver_needs_changed", "collection execution detects changed recipient needs")
+	b.session.hunger = 20.0
+	b.session.inventory.scrap = b.session.capacity
+	check(c.shelter_contingency_next_action_status(roster, aid, next_transfer, 120, 30).reason == "capacity_changed", "collection execution detects full recipient bag")
+	_empty(b.session)
+	c.set_position("b", p)
+	check(c.shelter_contingency_next_action_status(roster, aid, next_transfer, 120, 30).reason == "outside_refuge", "collection execution rejects unavailable local recipient")
+	c.set_position("b", point)
+	threats.local = true
+	var unsafe: Dictionary = c.shelter_contingency_resume_collection_status(roster, aid, next_transfer, boxes, 120, 30)
+	check(unsafe.reason == "local_threat" and not unsafe.can_continue and not unsafe.can_replace, "collection execution refuses continuation and unsafe replacements")
+	threats.local = false
+	threats.inside = true
+	check(c.shelter_contingency_next_action_status(roster, aid, next_loot, 120, 30).reason == "security_infected", "collection execution rechecks building infection")
+	threats.inside = false
+	c.threat_at = Callable()
+	check(c.shelter_contingency_next_action_status(roster, aid, next_transfer, 120, 30).reason == "threat_unknown", "collection execution requires live observations")
+	c.threat_at = func(_pos: Vector3) -> bool: return threats.local
+	c.set_connected("scout", false)
+	var unavailable: Dictionary = c.shelter_contingency_resume_collection_status(roster, aid, next_transfer, boxes, 120, 30)
+	check(not unavailable.valid and unavailable.reason == "member_unavailable" and unavailable.replacement.is_empty(), "collection execution never silently drops unavailable roster member")
+	c.set_connected("scout", true)
 	check(optimized.valid and optimized.covered and optimized.can_plan and optimized.steps.size() == 2 and optimized.steps.has(steps[0]) and optimized.steps.has(steps[1]), "interleaved optimizer discovers donor collection after capacity release")
 	check(optimized.plan.actions.size() == 5 and optimized.projected_shortfall == {"food": 0, "water": 0} and optimized.plan.final_sharing.members.a.free == 1, "interleaved optimizer preserves reserve and uses five real interactions")
 	check(optimized.plan == c.shelter_contingency_interleaved_collection_status(roster, aid, optimized.steps, 120, 30), "interleaved optimizer output matches explicit ordered preview")
 	check(optimized.evaluated > 1 and optimized.evaluated <= optimized.evaluation_limit and optimized.beam_width == 4 and optimized.depth_limit == 8 and not optimized.globally_optimal, "interleaved optimizer discloses bounded search")
-	check(c.to_dict() == optimizer_before and c.shelter_contingency_interleaved_collection_optimization(["scout", "b", "a"], aid, [second, first], 120, 30) == optimized, "interleaved optimizer deterministic and read-only")
 	check(not c.shelter_contingency_interleaved_collection_optimization(roster, aid, [first, first], 120, 30).valid and not c.shelter_contingency_interleaved_collection_optimization(roster, aid, [], 120, 30).valid and not c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, NAN, 30).valid, "interleaved optimizer rejects malformed input")
 	c.set_position("scout", p)
 	var absent_opt: Dictionary = c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30)
@@ -3535,17 +3573,32 @@ func _test_contingency_interleaved_collection(c) -> void:
 	c.set_connected("scout", true)
 	for i: int in range(plan.actions.size()):
 		var action: Dictionary = plan.actions[i]
+		var snapshot: Dictionary = c.to_dict()
+		var verification: Dictionary = c.shelter_contingency_next_action_status(roster, aid, action, 120, 30)
+		check(verification.can_execute and not verification.replan_required and c.to_dict() == snapshot, "collection execution validates live action " + str(i))
+		if i == 1:
+			a.session.inventory.scrap -= 1
+			check(c.shelter_contingency_next_action_status(roster, aid, action, 120, 30).reason == "capacity_changed", "collection execution detects changed free slots even with same loot")
+			a.session.inventory.scrap += 1
+			a.loot[first].remaining = {}
+			var changed: Dictionary = c.shelter_contingency_resume_collection_status(roster, aid, action, boxes, 120, 30)
+			check(changed.reason == "loot_changed" and not changed.can_continue and changed.can_replace and not changed.replacement.steps.has(steps[0]), "collection execution detects stock depletion and offers current-stock alternative")
+			a.loot[first].remaining = {"water": 1}
 		var matched: bool = false
 		if action.action == "transfer":
 			matched = c.transfer(action.sender, action.receiver, action.kind, action.count) == action.count
 		else:
 			matched = c.loot(action.identity, action.container_id).taken == action.taken
 		check(matched, "interleaved collection matches actual action " + str(i))
+		if i == 1:
+			check(c.shelter_contingency_next_action_status(roster, aid, action, 120, 30).reason == "loot_changed", "collection execution rejects replay of consumed loot")
 	var actual: Dictionary = c.shelter_contingency_provision_status(roster, aid, 0, 120, 0, 30)
 	check(actual.covered and actual.shortfall == plan.projected_shortfall and is_equal_approx(actual.max_stay_minutes - 120.0, plan.projected_margin_minutes), "interleaved collection matches actual team autonomy")
 	check(actual.shortfall == optimized.projected_shortfall and is_equal_approx(actual.max_stay_minutes - 120.0, optimized.projected_margin_minutes), "interleaved optimizer matches final executed autonomy")
 	var enough: Dictionary = c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30)
 	check(enough.covered and not enough.can_plan and enough.evaluated == 1 and enough.steps.is_empty() and enough.reason == "already_covered", "interleaved optimizer stops when reserves are satisfied")
+	var complete: Dictionary = c.shelter_contingency_resume_collection_status(roster, aid, null, boxes, 120, 30)
+	check(complete.valid and complete.reason == "already_covered" and not complete.can_continue and not complete.can_replace and complete.replacement.is_empty(), "collection execution stops when actual needs are covered")
 	var depleted: Dictionary = c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30)
 	check(depleted.covered and not depleted.can_plan and depleted.actions.size() == 2 and depleted.actions[0].taken.is_empty() and depleted.actions[1].taken.is_empty(), "interleaved collection never reuses depleted stock")
 	check(c.shelter.stash.food == 10 and c.shelter.stash.water == 10 and c.shelter.position == p, "interleaved collection preserves depot and anchor")
