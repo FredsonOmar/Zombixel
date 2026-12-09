@@ -341,6 +341,7 @@ func _run() -> void:
 	await unavailable_execution_checks()
 	await struggle_rescue_checks()
 	await stealth_fall_checks()
+	await incapacitated_owner_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4141,6 +4142,79 @@ func stealth_fall_checks() -> void:
 		check(combat.mode == "finish" and game.session.stamina == 80.0, "new explicit finish can commit after recovery: " + route)
 		combat.tick(1.0)
 		check(not victim.active and game.session.weapon_durability("melee") == 92.0 and game.last_noise_radius == 1.8, "explicit finish resolves once with normal cost: " + route)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.player.network_input = {}
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func incapacitated_owner_checks() -> void:
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.controlled_locally = false
+	for scenario: String in ["stealth_tick", "stealth_interrupt", "finish", "struggle_lethal", "struggle_rescue", "reload", "heavy"]:
+		game.session = SessionFixture.new()
+		game.player.active = true
+		game.player.health = 100
+		game.player.stun_time = 0.0
+		game.player.network_input = {"crouch": true}
+		combat.reset()
+		combat.magazine = 1
+		var victim = enemy(Vector3.RIGHT)
+		victim.aim_direction = Vector3.RIGHT
+		await frames(2)
+		match scenario:
+			"reload": combat.reload()
+			"heavy":
+				game.session.skills = {"combat_heavy": true}
+				combat.attack_pressed()
+				combat.tick(0.4)
+				combat.attack_released()
+			"finish":
+				victim.knock_down(2.0)
+				combat.contextual()
+			_:
+				combat.contextual()
+				if scenario.begins_with("struggle"):
+					combat.interrupt()
+					combat.contextual()
+		combat.tick(0.1)
+		check(combat.mode != "idle" or combat.reload_remaining > 0.0 or combat.swing_pending, "action pending before incapacitation: " + scenario)
+		var stamina: float = game.session.stamina
+		var cooldown: float = combat.melee_cooldown
+		var effort: float = combat.effort_remaining
+		var heavy: bool = combat.heavy_recovery
+		var aim: float = combat.spread
+		game.last_noise_radius = 7.0
+		if scenario == "struggle_lethal":
+			game.player.take_damage(100)
+			check(not game.player.active and game.session.health == 0.0, "actual lethal damage incapacitates survivor")
+		else:
+			game.player.active = false
+		if scenario == "struggle_rescue":
+			victim.knock_down(0.7)
+		check(combat.prompt().contains("sobrevivente incapacitado"), "inactive HUD hides stale action: " + scenario)
+		if scenario in ["stealth_interrupt", "struggle_rescue"]:
+			combat.interrupt()
+		else:
+			combat.tick(3.1)
+		check(combat.mode == "idle" and combat.action_target == null and combat.struggle_presses == 0 and combat.reload_remaining == 0.0 and combat.swing_remaining == 0.0 and game.player.attack_time == 0.0, "incapacitation clears pending action and pose: " + scenario)
+		check(victim.active and victim.health == victim.max_health and game.last_noise_radius == 7.0 and not sound_is("execution_finish") and not burst_visible(), "incapacitation produces no phantom contact or noise: " + scenario)
+		check(game.session.stamina == stamina and game.session.weapon_durability("melee") == 100.0 and combat.magazine == 1 and game.session.inventory.ammo == 12, "incapacitation never refunds effort or transfers ammo: " + scenario)
+		check(is_equal_approx(combat.melee_cooldown, cooldown) and combat.heavy_recovery == heavy and is_equal_approx(combat.spread, aim) and combat.effort_remaining >= maxf(effort, 0.6) - 0.0001, "incapacitation retains committed recovery at cancellation boundary: " + scenario)
+		var retained: float = combat.effort_remaining
+		combat.interrupt()
+		check(is_equal_approx(combat.effort_remaining, retained), "duplicate inactive callback does not restart recovery: " + scenario)
+		combat.tick(4.0)
+		check(combat.provisions_blocked(), "inactive survivor cannot recover vigor after timers expire: " + scenario)
+		game.player.active = true
+		game.player.health = 100
+		game.player.stun_time = 0.0
+		game.session.health = 100.0
+		check(not combat.provisions_blocked() and combat.mode == "idle", "revived survivor has no stale action after recovery: " + scenario)
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)

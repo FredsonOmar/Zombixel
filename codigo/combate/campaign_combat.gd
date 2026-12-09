@@ -175,7 +175,7 @@ func _exit_tree() -> void:
 	_unbind_owner()
 
 func _cancel_retired_actions() -> void:
-	# Keep committed recovery and aim penalties; removal is not a refund.
+	# Keep committed recovery and aim penalties; retirement or incapacitation is not a refund.
 	var recovery := melee_cooldown
 	var heavy := heavy_recovery
 	var shot := shot_cooldown
@@ -515,7 +515,7 @@ func _extend_effort_recovery(duration: float = 0.6) -> void:
 	effort_remaining = maxf(effort_remaining, duration)
 
 func provisions_blocked() -> bool:
-	return not _owner_present() or mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
+	return not _owner_present() or not world.player.active or mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
 
 # A counter opportunity belongs to the dodge, not to a later committed action.
 func _discard_counter() -> void:
@@ -794,9 +794,10 @@ func tick(delta: float) -> void:
 		_clear_feedback()
 	# A remote panel, stun or inactive owner can invalidate an action between inputs.
 	# A live struggle still runs under panels; opening a menu is not an escape.
-	if mode == "struggle" and not world.player.active:
-		_end_execution()
-	elif mode != "struggle" and not _available() and (mode != "idle" or swing_remaining > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or counter_remaining > 0.0):
+	if not world.player.active and _has_pending_action():
+		_cancel_retired_actions()
+		return
+	if mode != "struggle" and not _available() and _has_pending_action():
 		interrupt()
 		return
 	melee_cooldown = _timer_after(melee_cooldown, delta)
@@ -1189,6 +1190,14 @@ func interrupt() -> void:
 	if not _owner_present() or _pending_session_changed():
 		_cancel_retired_actions()
 		return
+	# An incapacitated survivor cannot resolve a struggle, even if an ally
+	# simultaneously downs the victim. Do not create noise or contact feedback.
+	if not world.player.active:
+		if _has_pending_action():
+			_cancel_retired_actions()
+		else:
+			_clear_presentation()
+		return
 	if (mode == "struggle" and _resolve_struggle_target()) or _cancel_downed_stealth():
 		return
 	# A held charge still requires recovery if interrupted after the initial cost timer.
@@ -1328,6 +1337,8 @@ func prompt(detailed: bool = false) -> String:
 		return "Combate indisponível • personagem removido"
 	if _pending_session_changed():
 		return "Combate aguardando sincronização da sessão"
+	if not world.player.active:
+		return "Combate indisponível • sobrevivente incapacitado"
 	match mode:
 		"charge":
 			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if _heavy_ready() else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
