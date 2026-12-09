@@ -31,6 +31,7 @@ var stamina := 100.0
 var dodge_remaining := 0.0
 var dodge_direction := Vector3.ZERO
 var melee: Node
+var _melee_impact_armed := false
 var special_rng := RandomNumberGenerator.new()
 var special_spawned := false
 var exploration
@@ -155,12 +156,13 @@ func regenerate_stamina(delta: float) -> void:
 	stamina = minf(stamina_limit(), stamina + recovery_seconds * (7.0 if moving else 14.0))
 
 func begin_melee_swing() -> bool:
-	if player_action_locked() or dodge_remaining > 0 or player.stun_time > 0 or player.attack_pending or player.attack_time > 0 or not can_melee():
+	if player_action_locked() or dodge_remaining > 0 or player.stun_time > 0 or player.attack_pending or player.attack_time > 0 or _melee_impact_armed or not can_melee():
 		return false
 	if stamina < 12.0:
 		_show_notice("Sem vigor para golpear. Caminhe ou pare para recuperar.")
 		return false
 	stamina -= 12.0
+	_melee_impact_armed = true
 	return true
 
 func can_melee() -> bool:
@@ -189,7 +191,11 @@ func emit_noise(origin: Vector3, radius: float) -> void:
 		enemy.hear_noise(origin, audible)
 
 func player_attack(attacker: CharacterBody3D, _direction: Vector2) -> void:
-	if controls_blocked():
+	# The paid swing owns exactly one impact, regardless of callback timing.
+	if not _melee_impact_armed or attacker != player or not is_instance_valid(attacker) or player.attack_pending:
+		return
+	_melee_impact_armed = false
+	if player_action_locked() or not player.active or player.stun_time > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or session.melee_durability <= 0.0:
 		return
 	session.melee_durability = maxf(0, session.melee_durability - weapon_wear(4))
 	emit_noise(attacker.global_position, 9)
@@ -228,6 +234,7 @@ func enemy_attack(enemy: CharacterBody3D) -> void:
 		_update_hud()
 
 func damage_flash() -> void:
+	_melee_impact_armed = false
 	damage_time = 0.3
 	damage_overlay.color.a = damage_time * 0.8
 	session.health = player.health
@@ -286,6 +293,7 @@ func shoot() -> void:
 
 ## Reset only transient actions; ammunition, stamina and progression stay owned by the session/world.
 func _clear_player_actions() -> void:
+	_melee_impact_armed = false
 	_interact_requested = false
 	_loot_prompt_remaining = 0.0
 	reload_remaining = 0.0
@@ -568,6 +576,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_E:
 			if not controls_blocked():
 				melee.press()
+				if melee.mode != "idle":
+					_melee_impact_armed = false
 
 func skill_active(id: String) -> bool:
 	return session.has_skill(id) if session.has_method("has_skill") else false
@@ -585,6 +595,7 @@ func toggle_map() -> void:
 		_show_notice("Conclua a ação de combate antes de abrir o mapa.")
 		return
 	map_open = not map_open
+	_melee_impact_armed = false
 	_interact_requested = false
 	_loot_prompt_remaining = 0.0
 	map_panel.visible = map_open
@@ -642,6 +653,7 @@ func request_dodge() -> void:
 	dodge_direction = player.world_to_walk(movement) if movement.length() > 0 else player.aim_direction
 	stamina -= 25
 	dodge_remaining = 0.18
+	_melee_impact_armed = false
 	reload_remaining = 0
 	player.attack_pending = false
 	player.attack_time = 0

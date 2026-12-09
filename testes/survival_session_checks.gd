@@ -42,6 +42,7 @@ func _run() -> void:
 	await _test_world_reload()
 	await _test_world_interaction()
 	await _test_isometric_interaction()
+	await _test_melee_commitment()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -234,6 +235,52 @@ func _test_isometric_interaction() -> void:
 	world._finish(false)
 	world._physics_process(0.016)
 	check(not bool(next.get_meta("collected")) and world.finished and not world.won, "isometric defeat discards queued interaction")
+	world.queue_free()
+	await process_frame
+
+func _test_melee_commitment() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.player.position = Vector3(0, 0, 8)
+	var enemy = world.enemies[0]
+	enemy.position = world.player.position + Vector3(1, 0, 0)
+	world.player.aim_at(enemy.position)
+	await physics_frame
+	var hp: int = enemy.health
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(enemy.health == hp and world.session.melee_durability == 100.0, "uncommitted melee callback cannot spend durability or damage")
+	world.stamina = 100.0
+	check(world.begin_melee_swing() and world.stamina == 88.0, "committed melee spends vigor once")
+	world.player_attack(enemy, Vector2.RIGHT)
+	check(world.session.melee_durability == 100.0 and enemy.health == hp, "foreign actor cannot resolve player swing")
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(world.session.melee_durability == 96.0 and enemy.health == hp - 25, "committed impact resolves once")
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(world.session.melee_durability == 96.0 and enemy.health == hp - 25, "duplicate impact cannot spend durability or damage")
+	world.stamina = 100.0
+	check(world.begin_melee_swing(), "next melee may commit")
+	world.request_dodge()
+	world.dodge_remaining = 0.0
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(world.session.melee_durability == 96.0, "cancelled melee cannot resolve after dodge ends")
+	check(world.begin_melee_swing(), "melee may commit after dodge")
+	world.toggle_map()
+	world.toggle_map()
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(world.session.melee_durability == 96.0, "map cancels stale melee impact")
+	world.stamina = 100.0
+	check(world.begin_melee_swing(), "melee may commit after map closes")
+	world.player.immunity = 0.0
+	world.player.take_damage(1)
+	world.player.stun_time = 0.0
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(world.session.melee_durability == 96.0, "hit cancels stale melee impact")
 	world.queue_free()
 	await process_frame
 
