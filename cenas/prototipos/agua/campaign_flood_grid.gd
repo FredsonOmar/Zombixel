@@ -87,6 +87,7 @@ var fast_seam_filter:=false
 var fast_inline_infiltration:=true
 var fast_tracer_endpoints:=false
 var fast_empty_entrainment:=false
+var fast_soil_locals:=true
 var seam_key: Dictionary={}
 var seam_origins:=PackedByteArray()
 var fast_foam_shelter:=true
@@ -583,6 +584,7 @@ func _step(sub: float, weather: bool) -> void:
 		phase_faces_us=Time.get_ticks_usec()-phase_start
 		phase_start=Time.get_ticks_usec()
 	var soil_active:=weather and soil_weather
+	var local_soil:=fast_soil_locals and soil_active and fast_wet_updates
 	var percolation:=SOIL_PERCOLATION_M_S*AREA*sub
 	var natural_seep:=INFILTRATION*AREA*sub
 	var road_seep:=ROAD_INFILTRATION*AREA*sub
@@ -613,7 +615,18 @@ func _step(sub: float, weather: bool) -> void:
 			foam_mass[i]=maxf(0.0,foam_mass[i]+foam_delta[i])
 		var road_cell:=weather and paved[i]!=0
 		var seep := minf(water[i],(road_seep if road_cell else natural_seep) if fast_wet_updates else (ROAD_INFILTRATION if road_cell else INFILTRATION)*AREA*sub)
-		if weather and soil_weather and soil_capacity[i]>0.0:
+		var cap:=0.0
+		var stored:=0.0
+		if local_soil:
+			cap=soil_capacity[i]
+			if cap>0.0:
+				stored=soil_water[i]
+				stored-=minf(stored,percolation)
+				var sat:=clampf(stored/cap,0.0,1.0)
+				seep=minf(water[i],minf(cap-stored,natural_seep*lerpf(1.0,0.12,sat)))
+				stored+=seep
+				soil_water[i]=stored
+		elif weather and soil_weather and soil_capacity[i]>0.0:
 			# Percolation frees finite pore space; surface infiltration slows as pores fill.
 			soil_water[i]-=minf(soil_water[i],percolation)
 			var sat:=clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if fast_wet_updates else saturation(i)
@@ -643,7 +656,10 @@ func _step(sub: float, weather: bool) -> void:
 			drained_total+=outlet
 			distributed_out+=outlet
 		wetness[i]=maxf(wetness[i]*wet_decay,smoothstep(0.001,0.018,water[i]/AREA))
-		if soil_active:
+		if local_soil:
+			var sat:=clampf(stored/cap,0.0,1.0) if cap>0.0 else 0.0
+			wetness[i]=maxf(wetness[i],sat*0.8)
+		elif soil_active:
 			var sat:= (clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if soil_capacity[i]>0.0 else 0.0) if fast_wet_updates else saturation(i)
 			wetness[i]=maxf(wetness[i],sat*0.8)
 		if track_flow and (not fast_cell_updates or flow[i]!=Vector2.ZERO):
