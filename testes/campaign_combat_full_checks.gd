@@ -340,6 +340,7 @@ func _run() -> void:
 	await overlapping_control_recovery_checks()
 	await unavailable_execution_checks()
 	await struggle_rescue_checks()
+	await stealth_fall_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4084,6 +4085,62 @@ func struggle_rescue_checks() -> void:
 			check(is_equal_approx(victim.knockdown_time, 0.7) and combat.melee_cooldown >= 0.5, "rescue preserves ally fall and prevents immediate execution: " + route)
 			combat.contextual()
 			check(combat.mode == "idle" and game.session.stamina == 90.0, "extra context press during rescue recovery cannot start execution: " + route)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.player.network_input = {}
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func stealth_fall_checks() -> void:
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.controlled_locally = false
+	game.player.network_input = {"crouch": true}
+	for route: String in ["quiet", "alerted", "interrupt", "map", "pause", "weapon"]:
+		combat.reset()
+		game.session = SessionFixture.new()
+		var victim = enemy(Vector3.RIGHT)
+		victim.aim_direction = Vector3.RIGHT
+		await frames(2)
+		combat.contextual()
+		combat.tick(0.2)
+		check(combat.mode == "stealth", "standing stealth committed before external fall: " + route)
+		victim.knock_down(2.0)
+		if route != "quiet":
+			victim.alert_state = "chase"
+		game.last_noise_radius = 7.0
+		match route:
+			"interrupt": combat.interrupt()
+			"map":
+				game.map_open = true
+				combat.tick(1.0)
+				game.map_open = false
+			"pause":
+				game.paused = true
+				combat.tick(1.0)
+				check(combat.mode == "stealth", "pause defers stealth cancellation")
+				game.paused = false
+				combat.tick(1.0)
+			"weapon":
+				game.session.weapons.melee.id = "replacement"
+				combat.tick(1.0)
+			_: combat.tick(1.0)
+		check(combat.mode == "idle" and combat.action_target == null and game.player.attack_time == 0.0, "external fall cancels stealth before kill or struggle: " + route)
+		check(victim.active and victim.health == victim.max_health and is_equal_approx(victim.knockdown_time, 2.0), "external fall preserves ally control and victim health: " + route)
+		check(game.session.stamina == 90.0 and game.session.weapon_durability("melee") == 100.0 and game.last_noise_radius == 7.0, "stealth cancellation retains effort but no extra wear or noise: " + route)
+		check(combat.feedback_text.contains("alvo derrubado") and not sound_is("execution_finish") and not burst_visible() and combat.effort_remaining >= 0.6, "stealth cancellation reports actual outcome without kill cue: " + route)
+		combat.contextual()
+		check(combat.mode == "idle" and combat.melee_cooldown >= 0.5 and game.session.stamina == 90.0, "stealth cancellation prevents accidental immediate finish: " + route)
+		combat.tick(0.5)
+		combat.contextual()
+		check(combat.mode == "finish" and game.session.stamina == 80.0, "new explicit finish can commit after recovery: " + route)
+		combat.tick(1.0)
+		check(not victim.active and game.session.weapon_durability("melee") == 92.0 and game.last_noise_radius == 1.8, "explicit finish resolves once with normal cost: " + route)
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)

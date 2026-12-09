@@ -949,6 +949,16 @@ func _resolve_struggle_target() -> bool:
 		return true
 	return false
 
+# A fall changes a standing stealth attempt into a new contextual opportunity.
+# Do not silently convert the paid action into a kill or start a phantom struggle.
+func _cancel_downed_stealth() -> bool:
+	if mode != "stealth" or not _execution_target_present() or action_target.knockdown_time <= 0.0 or not _execution_target_valid():
+		return false
+	_end_execution()
+	melee_cooldown = maxf(melee_cooldown, 0.5)
+	_feedback("Execução furtiva interrompida • alvo derrubado")
+	return true
+
 func _tick_execution(delta: float) -> void:
 	if mode not in ["finish", "stealth", "struggle"]:
 		return
@@ -957,6 +967,8 @@ func _tick_execution(delta: float) -> void:
 			return
 	elif not _execution_target_valid():
 		interrupt()
+		return
+	if _cancel_downed_stealth():
 		return
 	if mode != "struggle" and world.controls_blocked():
 		interrupt()
@@ -1177,7 +1189,7 @@ func interrupt() -> void:
 	if not _owner_present() or _pending_session_changed():
 		_cancel_retired_actions()
 		return
-	if mode == "struggle" and _resolve_struggle_target():
+	if (mode == "struggle" and _resolve_struggle_target()) or _cancel_downed_stealth():
 		return
 	# A held charge still requires recovery if interrupted after the initial cost timer.
 	if mode == "charge":
