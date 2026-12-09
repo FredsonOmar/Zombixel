@@ -25,6 +25,7 @@ func _run() -> void:
 	await _check_long_run(passed, failed)
 	await _check_checkpoint_interruption(passed, failed)
 	await _check_compact_2d_terminal(passed, failed)
+	await _check_compact_2d_obstacles(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -68,12 +69,68 @@ func _check_compact_2d_terminal(passed: Array[String], failed: Array[String]) ->
 	world = packed.instantiate()
 	root.add_child(world)
 	_check(not world.finished and world.player.health == 100 and world.player.supplies == 0 and world.enemies[0].is_physics_processing(), "compact 2D fresh scene resets terminal state", passed, failed)
+	world.enemies[0].position = world.player.position + Vector2(27, 0)
+	await physics_frame
 	world._on_enemy_attack(100, world.enemies[0].position)
 	ending = world.hud.ending
 	_check(world.finished and world.player.health == 0 and world.hud.health == 0 and ending.contains("não conseguiu"), "compact 2D fatal damage resolves defeat and HUD", passed, failed)
 	world.player.supplies = 3
 	world._on_shelter_activated()
 	_check(world.hud.ending == ending and not world.enemies[0].is_physics_processing(), "compact 2D defeat cannot be replaced by victory", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_obstacles(passed: Array[String], failed: Array[String]) -> void:
+	var world = load("res://cenas/principal/main.tscn").instantiate()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world._add_obstacle(Vector2(0, 200), Vector2(4, 90), Color.WHITE)
+	world.player.position = Vector2(-14, 200)
+	world._add_pickup("Blocked", Color.WHITE, Vector2(6, 200))
+	var blocked = world.pickups.back()
+	await physics_frame
+	world._update_hud()
+	_check(world.hud.prompt.is_empty(), "compact 2D hides prompt for loot behind a wall", passed, failed)
+	world.interact_nearest()
+	_check(world.player.supplies == 0 and not blocked.is_queued_for_deletion(), "compact 2D cannot collect through a wall", passed, failed)
+	world._add_pickup("Accessible", Color.WHITE, Vector2(-44, 200))
+	await physics_frame
+	world._update_hud()
+	_check(world.hud.prompt.contains("Accessible"), "compact 2D selects reachable loot over closer blocked loot", passed, failed)
+	world.interact_nearest()
+	_check(world.player.supplies == 1 and not blocked.is_queued_for_deletion(), "compact 2D reachable pickup still collects", passed, failed)
+	var enemy = world.enemies[0]
+	enemy.position = Vector2(14, 200)
+	world.player.facing = Vector2.RIGHT
+	await physics_frame
+	var hp: int = enemy.health
+	world.perform_melee_attack()
+	_check(enemy.health == hp, "compact 2D melee cannot hit through solid scenery", passed, failed)
+	world._on_enemy_attack(9, enemy.position)
+	_check(world.player.health == 100, "compact 2D infected cannot hit through solid scenery", passed, failed)
+	enemy.position = Vector2(-14, 227)
+	world.player.facing = Vector2.DOWN
+	await physics_frame
+	world.perform_melee_attack()
+	_check(enemy.health == hp - 25, "compact 2D unobstructed melee retains damage", passed, failed)
+	world._on_enemy_attack(9, enemy.position)
+	_check(world.player.health == 91, "compact 2D unobstructed infected attack retains damage", passed, failed)
+	world._on_enemy_attack(9, Vector2(-14, 400))
+	_check(world.player.health == 91, "compact 2D distant enemy callback cannot damage player", passed, failed)
+	world._add_obstacle(Vector2(0, 30), Vector2(100, 4), Color.WHITE)
+	world.player.position = Vector2(0, 60)
+	world.player.supplies = 3
+	await physics_frame
+	world._update_hud()
+	world.interact_nearest()
+	_check(not world.finished and world.hud.prompt.is_empty(), "compact 2D blocked shelter cannot complete expedition", passed, failed)
+	world.player.position = Vector2(0, -20)
+	await physics_frame
+	world.interact_nearest()
+	_check(world.finished and world.hud.ending.contains("concluída"), "compact 2D reachable shelter completes expedition", passed, failed)
 	world.queue_free()
 	await process_frame
 

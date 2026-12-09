@@ -145,19 +145,33 @@ func _update_hud() -> void:
 	var hint := ""
 	if not finished:
 		var nearest: Node2D = _nearest_interactable()
-		if is_instance_valid(nearest) and player.global_position.distance_to(nearest.global_position) <= INTERACTION_RANGE:
+		if is_instance_valid(nearest):
 			hint = nearest.interaction_hint()
 	hud.objective = "Volte ao abrigo" if player.supplies >= SUPPLIES_REQUIRED else "Encontre %d suprimentos e volte ao abrigo." % (SUPPLIES_REQUIRED - player.supplies)
 	hud.set_state(player.health, player.supplies, hint)
 
+# Solid scenery shares layer 1 with the player. Ignore the player itself;
+# enemies (layer 2) should not prevent interacting with nearby loot.
+func _clear_scenery_path(from: Vector2, to: Vector2) -> bool:
+	if from.is_equal_approx(to):
+		return true
+	var query := PhysicsRayQueryParameters2D.create(from, to, 1, [player.get_rid()])
+	query.hit_from_inside = true
+	return get_world_2d().direct_space_state.intersect_ray(query).is_empty()
+
 func _nearest_interactable() -> Node2D:
-	var nearest: Node2D = shelter
-	var nearest_distance := player.global_position.distance_to(shelter.global_position)
+	var nearest: Node2D = null
+	var origin := player.global_position
+	var nearest_distance := INTERACTION_RANGE
+	var shelter_distance := origin.distance_to(shelter.global_position)
+	if shelter_distance <= nearest_distance and _clear_scenery_path(origin, shelter.global_position):
+		nearest = shelter
+		nearest_distance = shelter_distance
 	for pickup in pickups:
 		if not is_instance_valid(pickup) or pickup.is_queued_for_deletion():
 			continue
-		var distance := player.global_position.distance_to(pickup.global_position)
-		if distance < nearest_distance:
+		var distance := origin.distance_to(pickup.global_position)
+		if distance <= nearest_distance and (nearest == null or distance < nearest_distance) and _clear_scenery_path(origin, pickup.global_position):
 			nearest = pickup
 			nearest_distance = distance
 	return nearest
@@ -166,7 +180,7 @@ func interact_nearest() -> void:
 	if finished:
 		return
 	var nearest := _nearest_interactable()
-	if player.global_position.distance_to(nearest.global_position) > INTERACTION_RANGE:
+	if not is_instance_valid(nearest):
 		return
 	# Remove before the synchronous collected signal; queue_free is deferred.
 	if nearest != shelter:
@@ -186,7 +200,7 @@ func _on_attack_requested(origin: Vector2, direction: Vector2) -> void:
 			continue
 		var offset := enemy.global_position - origin
 		var distance := offset.length()
-		if distance < best_distance and distance > 0.0 and direction.dot(offset.normalized()) > 0.15:
+		if distance < best_distance and distance > 0.0 and direction.dot(offset.normalized()) > 0.15 and _clear_scenery_path(origin, enemy.global_position):
 			target_enemy = enemy
 			best_distance = distance
 	if is_instance_valid(target_enemy):
@@ -213,7 +227,9 @@ func _on_shelter_activated() -> void:
 		hud.show_notice("Ainda faltam %d suprimentos." % missing)
 
 func _on_enemy_attack(amount: int, position: Vector2) -> void:
-	if finished:
+	if finished or amount <= 0:
+		return
+	if player.global_position.distance_to(position) > ENEMY_SCRIPT.STRIKE_RANGE or not _clear_scenery_path(position, player.global_position):
 		return
 	player.take_damage(amount, position)
 	if not finished:
