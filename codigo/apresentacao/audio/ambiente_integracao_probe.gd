@@ -41,8 +41,9 @@ func _run() -> void:
 		quit(1)
 		return
 	check(sound._has_context and _matches(game), "initial local spawn context is applied")
+	check(sound._listener.is_current() and sound._listener.global_position.is_equal_approx(game.player.global_position + Vector3.UP * 1.5), "active listener at local actor ear height")
 	await _wait_update()
-	check(sound.get_child_count() == 4 and sound._beds[0].playing, "four bounded players and running bed")
+	check(sound.get_child_count() == 5 and sound._beds[0].playing, "four bounded players, listener and running bed")
 	var city: Vector2 = game.campaign.layout.city.get_center()
 	game.player.position = Vector3(city.x, game.player.position.y, city.y)
 	game.campaign.minute = 720
@@ -58,7 +59,7 @@ func _run() -> void:
 	game.campaign.minute = 360
 	await _wait_update()
 	check(not sound._night, "dawn boundary matches campaign")
-	check(game.get_node("LocalAmbience") == sound and sound.get_child_count() == 4, "context changes never recreate the players")
+	check(game.get_node("LocalAmbience") == sound and sound.get_child_count() == 5, "context changes never recreate the players")
 	game.queue_free()
 	await process_frame
 	check(not is_instance_valid(sound), "campaign teardown releases ambience")

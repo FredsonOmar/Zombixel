@@ -6,6 +6,10 @@ func _initialize() -> void:
 	call_deferred("run")
 
 func run() -> void:
+	var camera := Camera3D.new()
+	root.add_child(camera)
+	camera.make_current()
+	root.audio_listener_enable_3d = true
 	var audio := Ambient.new()
 	root.add_child(audio)
 	var phases := [
@@ -16,13 +20,15 @@ func run() -> void:
 	]
 	for phase in phases:
 		print("AMBIENTE: ", phase[0], " (35 s)")
-		if audio.set_context(phase[1], phase[2], phase[3]) != OK:
+		var bodies := [{"rect": Rect2(12, -10, 10, 20)}] if phase[2] > 0 else []
+		if audio.set_world_context(phase[1], bodies, phase[3]) != OK:
 			push_error("Invalid demo context")
 			quit(1)
 			return
 		await create_timer(35.0).timeout
 	for child in audio.get_children():
-		child.stop()
+		if child is AudioStreamPlayer or child is AudioStreamPlayer3D:
+			child.stop()
 	audio.queue_free()
 	await process_frame
 	OS.delay_msec(150)

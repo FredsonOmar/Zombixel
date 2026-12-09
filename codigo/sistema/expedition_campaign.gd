@@ -439,12 +439,15 @@ func _physics_process(delta: float) -> void:
 ## Presentation-only: use the local actor and current layout on host and client.
 func _update_ambience(delta: float) -> void:
 	_ambience_clock -= delta
-	if _ambience_clock > 0.0 or not is_instance_valid(player) or campaign == null or campaign.layout == null:
+	if not is_instance_valid(player) or campaign == null or campaign.layout == null:
+		return
+	local_ambience.set_listener_pose(player.global_position, camera.global_basis if is_instance_valid(camera) else Basis.IDENTITY)
+	if _ambience_clock > 0.0:
 		return
 	_ambience_clock = 0.25
 	var p := Vector2(player.global_position.x, player.global_position.z)
 	var night: bool = campaign.minute >= 1080 or campaign.minute < 360
-	var err: Error = local_ambience.set_context(campaign.layout.biome_weights(p), local_ambience.water_proximity(p, campaign.layout.water), night)
+	var err: Error = local_ambience.set_world_context(campaign.layout.biome_weights(p), campaign.layout.water, night)
 	if err != OK:
 		push_error("Invalid local ambience context: " + error_string(err))
 
