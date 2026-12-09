@@ -334,6 +334,7 @@ func _run() -> void:
 	shot_readiness_checks()
 	durability_hint_checks()
 	await vigor_hint_checks()
+	await compact_prompt_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -2168,7 +2169,7 @@ func action_prompt_checks() -> void:
 	game.combat.reset()
 	victim.position = Vector3(20, 0, 0)
 	game.combat.magazine = 4
-	check(game.combat.prompt().contains("Golpe • sem vigor") and game.combat.prompt().contains("Esquiva • sem vigor") and game.combat.prompt().contains("Carregador cheio"), "idle hints report low vigor and full magazine")
+	check((game.combat.prompt().contains("Golpe/Esquiva • sem vigor") or (game.combat.prompt().contains("Golpe • sem vigor") and game.combat.prompt().contains("Esquiva • sem vigor"))) and game.combat.prompt().contains("Carregador cheio"), "idle hints report low vigor and full magazine")
 	game.session.stamina = 100.0
 	game.combat.magazine = 2
 	game.session.inventory.ammo = 0
@@ -3503,36 +3504,36 @@ func aim_meter_checks() -> void:
 	game.player.sprinting = false
 	game.player.crouching = false
 	combat.tick(0.1)
-	check(combat.prompt().contains("Mira firme [#####]") and not combat.prompt().contains("recuperando"), "settled aim shows full stability meter")
+	check(combat.prompt(true).contains("Mira firme [#####]") and not combat.prompt(true).contains("recuperando"), "settled aim shows full stability meter")
 	game.player.velocity = Vector3.RIGHT
 	var before: float = combat.spread
-	check(combat.prompt().contains("Mira instável [###--]") and combat.spread == before, "meter reflects immediate movement floor without mutating spread")
+	check(combat.prompt(true).contains("Mira instável [###--]") and combat.spread == before, "meter reflects immediate movement floor without mutating spread")
 	game.session.skills.combat_move = true
-	check(combat.prompt().contains("[####-]"), "movement training improves displayed stability tier")
+	check(combat.prompt(true).contains("[####-]"), "movement training improves displayed stability tier")
 	game.player.sprinting = true
-	check(combat.prompt().contains("Mira muito instável [#----]"), "sprint displays lowest stability tier")
+	check(combat.prompt(true).contains("Mira muito instável [#----]"), "sprint displays lowest stability tier")
 	combat.tick(0.016)
 	game.player.sprinting = false
 	game.player.velocity = Vector3.ZERO
 	combat.tick(0.5)
-	check(combat.prompt().contains("[##---] recuperando"), "settling from sprint restores meter progressively")
+	check(combat.prompt(true).contains("[##---] recuperando"), "settling from sprint restores meter progressively")
 	combat.tick(0.5)
-	check(combat.prompt().contains("[###--] recuperando"), "recovery crosses next stability tier")
+	check(combat.prompt(true).contains("[###--] recuperando"), "recovery crosses next stability tier")
 	combat.tick(1.0)
-	check(combat.prompt().contains("[#####]") and not combat.prompt().contains("recuperando"), "meter stops indicating recovery at posture floor")
+	check(combat.prompt(true).contains("[#####]") and not combat.prompt(true).contains("recuperando"), "meter stops indicating recovery at posture floor")
 	combat.shoot()
-	check(combat.prompt().begins_with("Disparo") and combat.prompt().contains("[##---] recuperando"), "shot feedback remains first while recoil meter is visible")
+	check(combat.prompt(true).begins_with("Disparo") and combat.prompt(true).contains("[##---] recuperando"), "shot feedback remains first while recoil meter is visible")
 	combat.tick(0.4)
-	check(combat.prompt().begins_with("Disparo") and combat.prompt().contains("[####-] recuperando"), "meter updates during existing contact feedback")
+	check(combat.prompt(true).begins_with("Disparo") and combat.prompt(true).contains("[####-] recuperando"), "meter updates during existing contact feedback")
 	combat.reload()
-	check(combat.prompt().begins_with("Recarregando") and not combat.prompt().contains("Mira"), "reload timing takes priority over stability meter")
+	check(combat.prompt(true).begins_with("Recarregando") and not combat.prompt(true).contains("Mira"), "reload timing takes priority over stability meter")
 	combat.interrupt()
 	game.authoritative = false
-	check(not combat.prompt().contains("Mira") and not combat.prompt().contains("[####"), "replica does not display unreplicated stability meter")
+	check(not combat.prompt(true).contains("Mira") and not combat.prompt(true).contains("[####"), "replica does not display unreplicated stability meter")
 	game.authoritative = true
 	combat.reset()
 	game.session.weapons.firearm = {}
-	check(not combat.prompt().contains("Mira"), "unarmed owner has no firearm stability meter")
+	check(not combat.prompt(true).contains("Mira"), "unarmed owner has no firearm stability meter")
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
@@ -3545,42 +3546,42 @@ func shot_readiness_checks() -> void:
 	game.player.velocity = Vector3.ZERO
 	game.player.sprinting = false
 	game.player.crouching = false
-	check(combat.prompt().contains("Tiro pronto • Munição 2/4 + 12 reserva"), "ready firearm displays actual loaded and reserve rounds")
+	check(combat.prompt(true).contains("Tiro pronto • Munição 2/4 + 12 reserva"), "ready firearm displays actual loaded and reserve rounds")
 	combat.shoot()
-	check(combat.prompt().begins_with("Disparo") and combat.prompt().contains("Próximo tiro 0.4s • Munição 1/4 + 12 reserva"), "shot outcome and cooldown coexist with updated ammo")
+	check(combat.prompt(true).begins_with("Disparo") and combat.prompt(true).contains("Próximo tiro 0.4s • Munição 1/4 + 12 reserva"), "shot outcome and cooldown coexist with updated ammo")
 	var wear: float = game.session.weapon_durability("firearm")
 	combat.shoot()
-	check(combat.magazine == 1 and game.session.weapon_durability("firearm") == wear and combat.prompt().begins_with("Disparo"), "repeated trigger during cooldown preserves outcome and resources")
+	check(combat.magazine == 1 and game.session.weapon_durability("firearm") == wear and combat.prompt(true).begins_with("Disparo"), "repeated trigger during cooldown preserves outcome and resources")
 	combat.tick(0.35)
-	check(combat.prompt().contains("Próximo tiro 0.1s") and not combat.prompt().contains("Tiro pronto"), "positive cooldown never displays zero seconds or premature readiness")
+	check(combat.prompt(true).contains("Próximo tiro 0.1s") and not combat.prompt(true).contains("Tiro pronto"), "positive cooldown never displays zero seconds or premature readiness")
 	combat.tick(0.05)
-	check(combat.prompt().contains("Tiro pronto") and combat.prompt().begins_with("Disparo"), "exact cooldown expiry shows readiness before outcome expires")
+	check(combat.prompt(true).contains("Tiro pronto") and combat.prompt(true).begins_with("Disparo"), "exact cooldown expiry shows readiness before outcome expires")
 	combat.shoot()
 	combat.tick(0.4)
-	check(combat.prompt().contains("Tiro indisponível • [R] Recarregar • Munição 0/4 + 12 reserva"), "empty magazine with reserve shows actionable reload hint")
+	check(combat.prompt(true).contains("Tiro indisponível • [R] Recarregar • Munição 0/4 + 12 reserva"), "empty magazine with reserve shows actionable reload hint")
 	game.session.inventory.ammo = 0
-	check(combat.prompt().contains("Tiro indisponível • sem munição • Munição 0/4 + 0 reserva"), "empty reserve immediately removes misleading reload suggestion")
+	check(combat.prompt(true).contains("Tiro indisponível • sem munição • Munição 0/4 + 0 reserva"), "empty reserve immediately removes misleading reload suggestion")
 	game.session.inventory.ammo = 2
 	combat.reload()
-	check(combat.prompt().begins_with("Recarregando") and combat.prompt().contains("Munição 0/4 + 2 reserva") and not combat.prompt().contains("Tiro pronto"), "reload shows actual rounds without premature transfer")
+	check(combat.prompt(true).begins_with("Recarregando") and combat.prompt(true).contains("Munição 0/4 + 2 reserva") and not combat.prompt(true).contains("Tiro pronto"), "reload shows actual rounds without premature transfer")
 	combat.tick(2.2)
-	check(combat.prompt().begins_with("Recarga concluída") and combat.prompt().contains("Tiro pronto • Munição 2/4 + 0 reserva"), "partial reload displays updated readiness and counts")
+	check(combat.prompt(true).begins_with("Recarga concluída") and combat.prompt(true).contains("Tiro pronto • Munição 2/4 + 0 reserva"), "partial reload displays updated readiness and counts")
 	combat.reset()
 	combat.attack_pressed()
 	combat.tick(0.2)
 	combat.shoot()
-	check(combat.magazine == 2 and not combat.prompt().contains("Tiro pronto"), "swing follow-through cannot advertise or accept a shot")
+	check(combat.magazine == 2 and not combat.prompt(true).contains("Tiro pronto"), "swing follow-through cannot advertise or accept a shot")
 	combat.tick(0.4)
-	check(combat.prompt().contains("Tiro pronto"), "ordinary melee recovery permits firearm after swing ends")
+	check(combat.prompt(true).contains("Tiro pronto"), "ordinary melee recovery permits firearm after swing ends")
 	game.paused = true
-	check(not combat.prompt().contains("Tiro pronto"), "blocked controls suppress firearm readiness")
+	check(not combat.prompt(true).contains("Tiro pronto"), "blocked controls suppress firearm readiness")
 	game.paused = false
 	combat.reset()
 	game.authoritative = false
-	check(not combat.prompt().contains("Munição 2/4") and not combat.prompt().contains("Tiro pronto"), "replica does not advertise unreplicated ammo or readiness")
+	check(not combat.prompt(true).contains("Munição 2/4") and not combat.prompt(true).contains("Tiro pronto"), "replica does not advertise unreplicated ammo or readiness")
 	game.authoritative = true
 	game.session.weapons.firearm = {}
-	check(not combat.prompt().contains("Tiro pronto") and not combat.prompt().contains("Munição 2/4"), "missing firearm suppresses stale loaded count")
+	check(not combat.prompt(true).contains("Tiro pronto") and not combat.prompt(true).contains("Munição 2/4"), "missing firearm suppresses stale loaded count")
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
@@ -3593,40 +3594,40 @@ func durability_hint_checks() -> void:
 	game.session.skills = {"workshop_1": true, "combat_wear": true}
 	game.session.weapons.melee.durability = 16.6
 	game.session.weapons.firearm.durability = 16.6
-	check(combat.prompt().contains("Corpo a corpo 16.6% | Fogo 16.6%") and not combat.prompt().contains("(crítica)"), "equipped weapon condition is displayed independently before critical wear")
+	check(combat.prompt(true).contains("Corpo a corpo 16.6% | Fogo 16.6%") and not combat.prompt(true).contains("(crítica)"), "equipped weapon condition is displayed independently before critical wear")
 	game.notice = ""
 	combat.shoot()
-	check(combat.prompt().begins_with("Disparo") and combat.prompt().contains("Fogo 15.0% (crítica)") and game.notice.contains("Arma de fogo perto"), "shot displays fractional wear and same threshold as warning")
+	check(combat.prompt(true).begins_with("Disparo") and combat.prompt(true).contains("Fogo 15.0% (crítica)") and game.notice.contains("Arma de fogo perto"), "shot displays fractional wear and same threshold as warning")
 	combat.tick(0.4)
 	game.notice = ""
 	combat.shoot()
-	check(combat.prompt().contains("Fogo 13.4% (crítica)") and game.notice.is_empty(), "critical condition persists without repeating notice")
+	check(combat.prompt(true).contains("Fogo 13.4% (crítica)") and game.notice.is_empty(), "critical condition persists without repeating notice")
 	combat.attack_pressed()
 	combat.tick(0.2)
-	check(combat.prompt().begins_with("Golpe leve") and combat.prompt().contains("Corpo a corpo 15.0% (crítica)"), "normal melee displays committed fractional wear during follow-through")
+	check(combat.prompt(true).begins_with("Golpe leve") and combat.prompt(true).contains("Corpo a corpo 15.0% (crítica)"), "normal melee displays committed fractional wear during follow-through")
 	combat.tick(0.4)
 	game.session.weapons.firearm.durability = 0.02
-	check(combat.prompt().contains("Fogo 0.1% (crítica)"), "usable fractional durability never displays zero")
+	check(combat.prompt(true).contains("Fogo 0.1% (crítica)"), "usable fractional durability never displays zero")
 	combat.shoot()
-	check(not game.session.has_weapon("firearm") and combat.magazine == 0 and not combat.prompt().contains("Fogo 0.") and game.notice.contains("Arma de fogo destruída"), "destroyed firearm disappears from condition display immediately")
+	check(not game.session.has_weapon("firearm") and combat.magazine == 0 and not combat.prompt(true).contains("Fogo 0.") and game.notice.contains("Arma de fogo destruída"), "destroyed firearm disappears from condition display immediately")
 	game.session.replace_weapon("firearm")
-	check(combat.prompt().contains("Fogo 100.0%") and combat.magazine == 0, "replacement shows intact condition without restoring lost rounds")
+	check(combat.prompt(true).contains("Fogo 100.0%") and combat.magazine == 0, "replacement shows intact condition without restoring lost rounds")
 	game.session.shelter_built = true
 	game.session.in_shelter = true
 	game.session.stash.scrap = 100
-	check(game.session.repair_weapon("melee") and combat.prompt().contains("Corpo a corpo 100.0% | Fogo 100.0%") and not combat.prompt().contains("(crítica)"), "repair removes critical marker immediately")
+	check(game.session.repair_weapon("melee") and combat.prompt(true).contains("Corpo a corpo 100.0% | Fogo 100.0%") and not combat.prompt(true).contains("(crítica)"), "repair removes critical marker immediately")
 	game.session.inventory.ammo = 2
 	combat.reload()
-	check(combat.prompt().begins_with("Recarregando") and combat.prompt().contains("Fogo 100.0%"), "reload retains condition while prioritizing progress")
+	check(combat.prompt(true).begins_with("Recarregando") and combat.prompt(true).contains("Fogo 100.0%"), "reload retains condition while prioritizing progress")
 	combat.interrupt()
 	game.authoritative = false
-	check(not combat.prompt().contains("100.0%") and not combat.prompt().contains("(crítica)"), "replica does not expose local condition as authoritative")
+	check(not combat.prompt(true).contains("100.0%") and not combat.prompt(true).contains("(crítica)"), "replica does not expose local condition as authoritative")
 	game.authoritative = true
 	combat.reset()
 	game.session.weapons.firearm = {}
-	check(combat.prompt().contains("Corpo a corpo 100.0%") and not combat.prompt().contains("Fogo 100.0%"), "melee-only owner sees remaining equipment condition")
+	check(combat.prompt(true).contains("Corpo a corpo 100.0%") and not combat.prompt(true).contains("Fogo 100.0%"), "melee-only owner sees remaining equipment condition")
 	game.session.weapons.melee = {}
-	check(not combat.prompt().contains("100.0%") and combat.prompt().contains("Sem arma corpo a corpo"), "unarmed owner sees availability rather than stale durability")
+	check(not combat.prompt(true).contains("100.0%") and combat.prompt(true).contains("Sem arma corpo a corpo"), "unarmed owner sees availability rather than stale durability")
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
@@ -3641,51 +3642,108 @@ func vigor_hint_checks() -> void:
 	game.session.hunger = 100.0
 	game.session.thirst = 100.0
 	game.session.stamina = 100.0
-	check(combat.prompt().contains("Vigor 100.0/100.0") and combat.prompt().contains("Golpear (12.00 vigor)") and combat.prompt().contains("Esquiva (22.00 vigor)") and combat.prompt().contains("Empurrão (18.00 vigor)"), "idle hint uses actual session costs and stamina")
-	check(not combat.prompt().contains("/ pesado"), "untrained owner does not advertise heavy attack")
+	check(combat.prompt(true).contains("Vigor 100.0/100.0") and combat.prompt(true).contains("Golpear (12.00 vigor)") and combat.prompt(true).contains("Esquiva (22.00 vigor)") and combat.prompt(true).contains("Empurrão (18.00 vigor)"), "idle hint uses actual session costs and stamina")
+	check(not combat.prompt(true).contains("/ pesado"), "untrained owner does not advertise heavy attack")
 	game.session.skills = {"combat_heavy": true, "combat_push": true, "survival_effort": true}
-	check(combat.prompt().contains("Golpear (9.60 vigor) / pesado (22.40 vigor)") and combat.prompt().contains("Esquiva (17.60 vigor)") and combat.prompt().contains("Empurrão (8.64 vigor)"), "skill-adjusted costs are displayed including combined fractional discounts")
+	check(combat.prompt(true).contains("Golpear (9.60 vigor) / pesado (22.40 vigor)") and combat.prompt(true).contains("Esquiva (17.60 vigor)") and combat.prompt(true).contains("Empurrão (8.64 vigor)"), "skill-adjusted costs are displayed including combined fractional discounts")
 	game.session.stamina = 12.0
-	check(combat.prompt().contains("Golpear (9.60 vigor) / pesado • sem vigor (22.40 vigor)") and combat.prompt().contains("Esquiva • sem vigor (17.60 vigor)") and combat.prompt().contains("Empurrão (8.64 vigor)"), "low vigor distinguishes affordable light and push from unaffordable heavy and dodge")
+	check(combat.prompt(true).contains("Golpear (9.60 vigor) / pesado • sem vigor (22.40 vigor)") and combat.prompt(true).contains("Esquiva • sem vigor (17.60 vigor)") and combat.prompt(true).contains("Empurrão (8.64 vigor)"), "low vigor distinguishes affordable light and push from unaffordable heavy and dodge")
 	var before: float = game.session.stamina
-	combat.prompt()
+	combat.prompt(true)
 	check(game.session.stamina == before, "reading vigor hint never spends resources")
 	combat.push()
-	check(is_equal_approx(game.session.stamina, 3.36) and combat.prompt().begins_with("Empurrão") and combat.prompt().contains("Vigor 3.3/100.0") and combat.prompt().contains("recuperação de vigor bloqueada"), "paid push updates displayed vigor and recovery block")
+	check(is_equal_approx(game.session.stamina, 3.36) and combat.prompt(true).begins_with("Empurrão") and combat.prompt(true).contains("Vigor 3.3/100.0") and combat.prompt(true).contains("recuperação de vigor bloqueada"), "paid push updates displayed vigor and recovery block")
 	combat.tick(0.6)
-	check(not combat.prompt().contains("recuperação de vigor bloqueada") and is_equal_approx(game.session.stamina, 3.36), "hint releases recovery block without granting stamina itself")
+	check(not combat.prompt(true).contains("recuperação de vigor bloqueada") and is_equal_approx(game.session.stamina, 3.36), "hint releases recovery block without granting stamina itself")
 	combat.reset()
 	game.session.hunger = 50.0
 	game.session.thirst = 50.0
 	game.session.infection = 35.0
 	game.session.stamina = 15.0
-	check(combat.prompt().contains("Vigor 15.0/35.0"), "vigor limit reflects hunger thirst and infection")
+	check(combat.prompt(true).contains("Vigor 15.0/35.0"), "vigor limit reflects hunger thirst and infection")
 	game.player.sprinting = true
-	check(combat.prompt().contains("recuperação de vigor bloqueada"), "sprinting blocks recovery indication even without pending combat")
+	check(combat.prompt(true).contains("recuperação de vigor bloqueada"), "sprinting blocks recovery indication even without pending combat")
 	game.player.sprinting = false
 	game.player.position = Vector3.ZERO
 	game.player.aim_at(Vector3.RIGHT)
 	var victim = enemy(Vector3.RIGHT)
 	victim.knockdown_time = 3.0
 	await frames(2)
-	check(combat.prompt().contains("Finalização indisponível • sem vigor (16.00 vigor)") and combat.prompt().contains("Vigor 15.0/35.0"), "contextual hint uses execution cost instead of light cost")
+	check(combat.prompt(true).contains("Finalização indisponível • sem vigor (16.00 vigor)") and combat.prompt(true).contains("Vigor 15.0/35.0"), "contextual hint uses execution cost instead of light cost")
 	game.session.stamina = 16.0
-	check(combat.prompt().contains("Finalizar infectado caído (16.00 vigor)"), "execution becomes affordable at exact cost")
+	check(combat.prompt(true).contains("Finalizar infectado caído (16.00 vigor)"), "execution becomes affordable at exact cost")
 	victim.knockdown_time = 0.0
 	combat.counter_target = victim
 	combat.counter_remaining = 0.4
 	game.session.stamina = 8.0
-	check(combat.prompt().contains("Contra-ataque indisponível • sem vigor (9.60 vigor)"), "counter hint uses discounted light cost")
+	check(combat.prompt(true).contains("Contra-ataque indisponível • sem vigor (9.60 vigor)"), "counter hint uses discounted light cost")
 	combat.reset()
 	game.enemies.erase(victim)
 	victim.queue_free()
 	await frames(2)
 	game.authoritative = false
-	check(not combat.prompt().contains("Vigor ") and not combat.prompt().contains(" vigor)"), "replica suppresses unreplicated vigor and costs")
+	check(not combat.prompt(true).contains("Vigor ") and not combat.prompt(true).contains(" vigor)"), "replica suppresses unreplicated vigor and costs")
 	game.authoritative = true
 	game.session = SessionFixture.new()
 	combat.reset()
-	check(combat.prompt().contains("Golpear (10.00 vigor)") and combat.prompt().contains("Vigor 100.0/100.0"), "fixture session uses its own cost and limit rather than hardcoded campaign values")
+	check(combat.prompt(true).contains("Golpear (10.00 vigor)") and combat.prompt(true).contains("Vigor 100.0/100.0"), "fixture session uses its own cost and limit rather than hardcoded campaign values")
+	combat.magazine = 4
+
+func prompt_width(value: String) -> float:
+	return ThemeDB.fallback_font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+
+func compact_prompt_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	var combat = game.combat
+	combat.reset()
+	combat.magazine = 4
+	game.session.skills = {"combat_heavy": true, "combat_push": true, "survival_effort": true}
+	game.player.velocity = Vector3.ZERO
+	game.player.sprinting = false
+	game.player.crouching = false
+	var compact: String = combat.prompt()
+	var detailed: String = combat.prompt(true)
+	check(prompt_width(compact) <= 590.0 and not compact.contains("\n"), "idle HUD fits one measured line with margin")
+	check(compact.length() < detailed.length() and detailed.contains("pesado (22.40 vigor)"), "compact default omits optional detail while detailed mode preserves costs")
+	check(compact.contains("Tiro pronto") and compact.contains("Munição 4/4") and compact.contains("[Espaço] Golpear") and compact.contains("[Q] Esquiva"), "idle compact line preserves readiness ammo and primary shortcuts")
+	game.session.weapons.melee.durability = 14.0
+	game.session.weapons.firearm.durability = 13.0
+	game.session.stamina = 2.0
+	combat.magazine = 0
+	game.session.inventory.ammo = 12
+	compact = combat.prompt()
+	check(prompt_width(compact) <= 590.0 and compact.contains("[R] Recarregar") and compact.contains("Corpo a corpo 14.0% (crítica)") and compact.contains("Fogo 13.0% (crítica)"), "empty magazine and both critical weapons take priority within budget")
+	check(compact.contains("Golpe/Esquiva • sem vigor"), "low stamina warnings are consolidated under competing priorities")
+	combat.reload()
+	compact = combat.prompt()
+	check(prompt_width(compact) <= 590.0 and compact.begins_with("Recarregando") and compact.contains("Munição 0/4") and compact.contains("(crítica)") and not compact.contains("Tiro pronto"), "reload keeps progress and condition within budget")
+	combat.tick(2.2)
+	combat.shoot()
+	compact = combat.prompt()
+	check(prompt_width(compact) <= 590.0 and compact.begins_with("Disparo") and compact.contains("Próximo tiro") and compact.contains("(crítica)"), "shot outcome cooldown and critical wear fit together")
+	combat.reset()
+	game.session.stamina = 100.0
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	var victim = enemy(Vector3.RIGHT)
+	victim.knockdown_time = 3.0
+	await frames(2)
+	combat._feedback("Disparo • Acerto")
+	compact = combat.prompt()
+	check(prompt_width(compact) <= 590.0 and compact.begins_with("[Espaço/E] Finalizar") and compact.contains("Disparo • Acerto"), "contextual shortcut outranks recent feedback without losing it")
+	combat.reset()
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
+	game.session.weapons.melee = {}
+	combat.melee_cooldown = 0.2
+	compact = combat.prompt()
+	check(compact.contains("Sem arma corpo a corpo") and not compact.contains("Golpe em recuperação"), "missing melee weapon outranks recovery hint")
+	game.authoritative = false
+	check(not combat.prompt().contains("Munição") and not combat.prompt(true).contains("Vigor "), "both prompt modes avoid replica resource claims")
+	game.authoritative = true
+	game.session = SessionFixture.new()
+	combat.reset()
 	combat.magazine = 4
 
 func queued_group_checks() -> void:

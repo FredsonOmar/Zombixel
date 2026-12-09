@@ -1216,12 +1216,14 @@ func _vigor_suffix() -> String:
 	var status: String = " • recuperação de vigor bloqueada" if provisions_blocked() else ""
 	return " • Vigor %.1f/%.1f" % [floorf(current * 10.0 + TIMER_EPSILON) / 10.0, floorf(limit * 10.0 + TIMER_EPSILON) / 10.0] + status
 
-func _durability_suffix() -> String:
+func _durability_suffix(critical_only: bool = false) -> String:
 	var parts := PackedStringArray()
 	for kind in ["melee", "firearm"]:
 		if not world.session.has_weapon(kind):
 			continue
 		var value: float = world.session.weapon_durability(kind)
+		if critical_only and not _critical_durability(value):
+			continue
 		# Round upward to a tenth so a usable weapon never displays zero.
 		var displayed: float = clampf(ceilf((value - DURABILITY_EPSILON) * 10.0) / 10.0, 0.1, 100.0)
 		var label: String = "Corpo a corpo" if kind == "melee" else "Fogo"
@@ -1240,7 +1242,33 @@ func _shot_hint() -> String:
 			status = "Tiro pronto"
 	return status + " • " + _ammo_hint()
 
-func prompt() -> String:
+func _compact_shot_hint() -> String:
+	# The empty count already explains why the shot is unavailable.
+	if _shot_busy_reason().is_empty() and magazine <= 0:
+		return ("[R] Recarregar" if int(world.session.inventory.get("ammo", 0)) > 0 else "Sem munição") + " • " + _ammo_hint()
+	return _shot_hint()
+
+# The existing help label is 616px wide at 10px, clips text, and reserves
+# its second line for movement shortcuts. Leave a margin for font variation.
+func _compact_line(parts: Array) -> String:
+	var line: String = ""
+	for part: String in parts:
+		if part.is_empty():
+			continue
+		var candidate: String = part if line.is_empty() else line + " • " + part
+		if line.is_empty() or ThemeDB.fallback_font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x <= 590.0:
+			line = candidate
+	return line
+
+func _condition_hint() -> String:
+	var critical: String = _durability_suffix(true).trim_prefix(" • ")
+	return critical if not critical.is_empty() else _durability_suffix().trim_prefix(" • ")
+
+func _compact_vigor_hint() -> String:
+	return _vigor_suffix().trim_prefix(" • ")
+
+# Detailed output remains available to consumers with more presentation space.
+func prompt(detailed: bool = false) -> String:
 	_observe_replica()
 	if authority_action_invalidated:
 		return "Combate aguardando sincronização"
@@ -1256,7 +1284,11 @@ func prompt() -> String:
 		"struggle": return "Disputa • pressione [E] repetidamente (%d/5) • %.1fs" % [struggle_presses, action_remaining]
 	if reload_remaining > 0.0:
 		var reload_status: String = "Recarregando • %.1fs • vulnerável" % reload_remaining
-		return reload_status + " • " + _ammo_hint() + _durability_suffix() + _vigor_suffix() if _available() and world.session.has_weapon("firearm") else reload_status
+		if not _available() or not world.session.has_weapon("firearm"):
+			return reload_status
+		if detailed:
+			return reload_status + " • " + _ammo_hint() + _durability_suffix() + _vigor_suffix()
+		return _compact_line([reload_status, _ammo_hint(), _condition_hint(), _compact_vigor_hint()])
 	if dodge_remaining > 0.0:
 		if counter_remaining > 0.0 and _live_target(counter_target) and counter_target in world.enemies:
 			return "Esquiva perfeita • prepare o contra-ataque" if world.session.has_weapon("melee") else "Esquiva perfeita • sem arma corpo a corpo"
@@ -1275,7 +1307,10 @@ func prompt() -> String:
 		var label: String = "Golpe pesado" if swing_kind == "heavy" else ("Contra-ataque" if swing_kind == "counter" else "Golpe")
 		return label + " • preparando impacto"
 	if heavy_recovery:
-		return (feedback_text + " • " if feedback_remaining > 0.0 else "") + "Recuperando golpe pesado" + (_durability_suffix() if _available() else "")
+		var recovery: String = (feedback_text + " • " if feedback_remaining > 0.0 else "") + "Recuperando golpe pesado"
+		if not _available():
+			return recovery
+		return recovery + _durability_suffix() if detailed else _compact_line([recovery, _condition_hint(), _compact_vigor_hint()])
 	if is_instance_valid(world) and is_instance_valid(world.player) and world.authoritative:
 		var target = _target(1.45, true, true)
 		if is_instance_valid(target):
@@ -1289,18 +1324,28 @@ func prompt() -> String:
 					return prefix + action + " indisponível • sem arma corpo a corpo"
 				if melee_cooldown > 0.0 or swing_remaining > 0.0:
 					return prefix + action + " indisponível • recuperando golpe"
+				var context_hint: String
 				if world.session.stamina < world.session.effort_cost("execution"):
-					return prefix + action + " indisponível • sem vigor" + _effort_hint("execution") + _vigor_suffix()
-				# Space only finishes if the normal aim selection is also this target.
-				if downed:
-					return prefix + ("[Espaço/E] Finalizar infectado caído" if _target() == target else "[E] Finalizar infectado caído") + _effort_hint("execution") + _vigor_suffix()
-				return prefix + "[E] Executar furtivamente" + _effort_hint("execution") + _vigor_suffix()
+					context_hint = action + " indisponível • sem vigor"
+				elif downed:
+					# Space only finishes if the normal aim selection is also this target.
+					context_hint = "[Espaço/E] Finalizar infectado caído" if _target() == target else "[E] Finalizar infectado caído"
+				else:
+					context_hint = "[E] Executar furtivamente"
+				context_hint += _effort_hint("execution")
+				if detailed:
+					return prefix + context_hint + _vigor_suffix()
+				return _compact_line([context_hint, feedback_text if feedback_remaining > 0.0 else "", _compact_vigor_hint()])
 	if feedback_remaining > 0.0:
 		# Keep contact feedback first, but expose recovery while the next shot settles.
 		if _available():
-			if swing_remaining <= 0.0 and world.session.has_weapon("firearm"):
-				return feedback_text + " • " + _aim_hint() + " • " + _shot_hint() + _durability_suffix() + _vigor_suffix()
-			return feedback_text + _durability_suffix() + _vigor_suffix()
+			var firearm_ready_for_hint: bool = swing_remaining <= 0.0 and world.session.has_weapon("firearm")
+			if detailed:
+				if firearm_ready_for_hint:
+					return feedback_text + " • " + _aim_hint() + " • " + _shot_hint() + _durability_suffix() + _vigor_suffix()
+				return feedback_text + _durability_suffix() + _vigor_suffix()
+			var critical: String = _durability_suffix(true).trim_prefix(" • ")
+			return _compact_line([feedback_text, _shot_hint() if firearm_ready_for_hint else "", critical, _aim_hint() if firearm_ready_for_hint else "", _compact_vigor_hint(), _condition_hint() if critical.is_empty() else ""])
 		return feedback_text
 	var controls: String = "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"
 	if world.authoritative:
@@ -1311,12 +1356,13 @@ func prompt() -> String:
 			attack_hint = "Golpe • sem vigor"
 		var dodge_hint: String = "[Q] Esquiva" if world.session.stamina >= world.session.effort_cost("dodge") else "Esquiva • sem vigor"
 		if melee_cooldown > 0.0 or swing_remaining > 0.0:
-			attack_hint = "Golpe em recuperação"
+			if world.session.has_weapon("melee"):
+				attack_hint = "Golpe em recuperação"
 			dodge_hint = "Esquiva em recuperação"
 		var push_hint: String = "Empurrão" if world.session.stamina >= world.session.effort_cost("push") else "Empurrão • sem vigor"
 		if melee_cooldown > 0.0 or swing_remaining > 0.0:
 			push_hint = "Empurrão em recuperação"
-		else:
+		elif detailed:
 			push_hint += _effort_hint("push")
 			dodge_hint += _effort_hint("dodge")
 			if world.session.has_weapon("melee"):
@@ -1332,6 +1378,25 @@ func prompt() -> String:
 			reload_hint = "Carregador cheio"
 		elif int(world.session.inventory.get("ammo", 0)) <= 0:
 			reload_hint = "Sem munição de reserva"
+		if not detailed:
+			var has_firearm: bool = world.session.has_weapon("firearm")
+			var critical: String = _durability_suffix(true).trim_prefix(" • ")
+			# Keep actionable status ahead of optional precision/condition details.
+			var aim: String = _aim_hint() if has_firearm else ""
+			var unstable: bool = has_firearm and maxf(spread, _base_spread()) > 0.05
+			var attack_low: bool = attack_hint.contains("sem vigor")
+			var dodge_low: bool = dodge_hint.contains("sem vigor")
+			var low_hint: String = "Golpe/Esquiva • sem vigor" if attack_low and dodge_low else (attack_hint if attack_low else (dodge_hint if dodge_low else ""))
+			var reload_already_shown: bool = has_firearm and magazine <= 0 and int(world.session.inventory.get("ammo", 0)) > 0 and _shot_busy_reason().is_empty()
+			return _compact_line([
+				_compact_shot_hint() if has_firearm else "",
+				critical, low_hint, aim if unstable else "",
+				attack_hint if not attack_low else "",
+				dodge_hint if not dodge_low else "",
+				reload_hint if not reload_already_shown else "",
+				aim if not unstable else "", _compact_vigor_hint(), push_hint,
+				_condition_hint() if critical.is_empty() else ""
+			])
 		controls = attack_hint + " • " + dodge_hint + " • " + push_hint + " • " + reload_hint + _vigor_suffix()
 	if world.authoritative:
 		if world.session.has_weapon("firearm"):
