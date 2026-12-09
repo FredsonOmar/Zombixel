@@ -499,6 +499,10 @@ func _weapon_id(kind: String) -> String:
 func _same_weapon(kind: String, expected: String) -> bool:
 	return not expected.is_empty() and _weapon_id(kind) == expected
 
+func _melee_binding_invalid() -> bool:
+	# A resolved impact and a live struggle no longer depend on the weapon.
+	return (mode in ["charge", "finish", "stealth"] or swing_pending) and not _same_weapon("melee", melee_weapon_id)
+
 func _pay(action: String) -> bool:
 	var cost: float = world.session.effort_cost(action)
 	if world.session.stamina < cost:
@@ -851,7 +855,7 @@ func tick(delta: float) -> void:
 				else:
 					_feedback("Carregador cheio" if magazine >= 4 else "Sem munição de reserva")
 				reload_weapon_id = ""
-	if (mode in ["charge", "finish", "stealth"] or swing_pending) and not _same_weapon("melee", melee_weapon_id):
+	if _melee_binding_invalid():
 		interrupt()
 	if swing_remaining > 0.0:
 		swing_remaining = _timer_after(swing_remaining, delta)
@@ -1235,6 +1239,7 @@ func interrupt() -> void:
 	elif mode != "struggle":
 		var interrupted_execution: bool = mode in ["finish", "stealth"]
 		var target_unavailable: bool = interrupted_execution and not _execution_target_present()
+		var weapon_changed: bool = interrupted_execution and _melee_binding_invalid()
 		# Another survivor may have already killed the victim, or its scene
 		# may have retired. Do not invent a noisy struggle with an absent enemy.
 		if interrupted_execution and not target_unavailable:
@@ -1242,7 +1247,7 @@ func interrupt() -> void:
 		_end_execution()
 		charge_elapsed = 0.0
 		if interrupted_execution:
-			_feedback("Execução interrompida • alvo indisponível" if target_unavailable else "Execução interrompida")
+			_feedback("Execução interrompida • alvo indisponível" if target_unavailable else ("Execução interrompida • arma alterada" if weapon_changed else "Execução interrompida"))
 	swing_target = null
 	counter_remaining = 0.0
 	counter_target = null
@@ -1365,6 +1370,16 @@ func prompt(detailed: bool = false) -> String:
 		if detailed:
 			return blocked_hint + (" • " + pending_hint if not pending_hint.is_empty() else "") + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
 		return _compact_line([blocked_hint, pending_hint, outcome, _compact_vigor_hint()])
+	# Equipment can change between the HUD refresh and the next combat tick.
+	# Report the invalid binding without resolving or refunding the action here.
+	if world.authoritative:
+		var equipment_hint: String = ""
+		if reload_remaining > 0.0 and not _same_weapon("firearm", reload_weapon_id):
+			equipment_hint = "Recarga indisponível • arma alterada"
+		elif _melee_binding_invalid():
+			equipment_hint = ("Execução" if mode in ["finish", "stealth"] else "Golpe") + " indisponível • arma alterada"
+		if not equipment_hint.is_empty():
+			return equipment_hint + _vigor_suffix() if detailed else _compact_line([equipment_hint, _compact_vigor_hint()])
 	match mode:
 		"charge":
 			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if _heavy_ready() else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"

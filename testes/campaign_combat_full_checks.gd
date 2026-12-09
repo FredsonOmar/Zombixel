@@ -346,6 +346,7 @@ func _run() -> void:
 	await stunned_recovery_checks()
 	await provisions_authority_checks()
 	await blocked_panel_hint_checks()
+	await equipment_hint_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4432,6 +4433,94 @@ func blocked_panel_hint_checks() -> void:
 		victim.queue_free()
 		await frames(2)
 	game.player.network_input = {}
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func equipment_hint_checks() -> void:
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.controlled_locally = false
+	for scenario: String in ["charge", "light", "heavy", "finish", "stealth", "reload"]:
+		for removal: bool in [false, true]:
+			game.session = SessionFixture.new()
+			combat.reset()
+			combat.magazine = 1
+			game.player.network_input = {}
+			var victim = enemy(Vector3.RIGHT, "runner")
+			victim.aim_direction = Vector3.RIGHT
+			await frames(2)
+			match scenario:
+				"charge", "heavy":
+					game.session.skills.combat_heavy = true
+					combat.attack_pressed()
+					combat.tick(0.4)
+					if scenario == "heavy": combat.attack_released()
+				"light": combat.attack_pressed()
+				"finish":
+					victim.knock_down(2.0)
+					combat.contextual()
+				"stealth":
+					game.player.network_input = {"crouch": true}
+					combat.contextual()
+				"reload": combat.reload()
+			var kind: String = "firearm" if scenario == "reload" else "melee"
+			var other: String = "melee" if kind == "firearm" else "firearm"
+			game.session.weapons[other].id = "unrelated-replacement"
+			check(not combat.prompt().contains("arma alterada"), "unrelated equipment swap preserves valid action hint: " + scenario)
+			var old_mode: String = combat.mode
+			var old_swing: float = combat.swing_remaining
+			var old_reload: float = combat.reload_remaining
+			var old_stamina: float = game.session.stamina
+			var old_action: float = combat.action_remaining
+			var old_noise: float = game.last_noise_radius
+			if removal:
+				game.session.weapons[kind] = {}
+			else:
+				game.session.weapons[kind].id = "replacement"
+			var hint: String = combat.prompt()
+			var detailed: String = combat.prompt(true)
+			check(hint.contains("indisponível • arma alterada") and detailed.contains("indisponível • arma alterada") and not hint.contains("Solte [Espaço]") and not hint.contains("Recarregando") and not hint.contains("preparando impacto"), "invalid equipment binding hides stale progress: " + scenario + "/" + str(removal))
+			check(combat.mode == old_mode and combat.swing_remaining == old_swing and combat.reload_remaining == old_reload and combat.action_remaining == old_action and game.session.stamina == old_stamina and game.last_noise_radius == old_noise, "equipment HUD query never resolves pending action: " + scenario)
+			combat.tick(3.0)
+			check(combat.mode == "idle" and combat.swing_remaining == 0.0 and combat.reload_remaining == 0.0 and victim.health == victim.max_health and game.session.stamina == old_stamina and combat.magazine == 1 and game.session.inventory.ammo == 12, "invalid equipment cancels without damage, refund or ammo transfer: " + scenario)
+			check(combat.feedback_text.to_lower().contains("arma alterada") and not sound_is("execution_finish"), "equipment cancellation reports actual cause: " + scenario)
+			game.enemies.erase(victim)
+			victim.queue_free()
+			await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	var victim = enemy(Vector3.RIGHT, "runner")
+	victim.aim_direction = Vector3.RIGHT
+	game.player.network_input = {"crouch": true}
+	await frames(2)
+	combat.contextual()
+	combat.interrupt()
+	game.session.weapons.melee = {}
+	check(combat.mode == "struggle" and combat.prompt().contains("pressione [E]") and not combat.prompt().contains("arma alterada"), "live struggle remains weapon independent")
+	for _i in range(5): combat.contextual()
+	check(combat.mode == "idle" and victim.knockdown_time >= 2.5, "unequipped survivor can still escape struggle")
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	game.player.network_input = {}
+	victim = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	combat.attack_pressed()
+	combat.tick(0.18)
+	var outcome: String = combat.feedback_text
+	var health: int = victim.health
+	game.session.weapons.melee = {}
+	check(not combat.swing_pending and combat.swing_remaining > 0.0 and combat.prompt().contains(outcome) and not combat.prompt().contains("arma alterada"), "equipment removal after contact preserves confirmed outcome")
+	combat.tick(0.2)
+	check(victim.health == health and combat.swing_remaining == 0.0 and combat.feedback_text == outcome, "resolved swing finishes without repeat contact")
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
