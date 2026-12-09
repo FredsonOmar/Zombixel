@@ -45,6 +45,7 @@ func _run() -> void:
 	await _test_melee_commitment()
 	await _test_melee_targets()
 	await _test_shot_targets()
+	await _test_checkpoint_roundtrip()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -391,6 +392,66 @@ func _test_shot_targets() -> void:
 	duplicate.health = 0
 	world._remove_if_dead(duplicate)
 	check(not world.enemies.has(duplicate) and world.dead_infected.count(id) == 1 and world.session.xp == xp + 1, "duplicate enemy ID cannot award a second kill")
+	world.queue_free()
+	await process_frame
+
+func _test_checkpoint_roundtrip() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var target = world.enemies[0]
+	var target_id: String = str(target.get_meta("id"))
+	target.health = 0
+	world._remove_if_dead(target)
+	world.session.collect("r_food_0", "food")
+	world._add_new_find()
+	world.session.collect("find_0", "water")
+	world.magazine = 2
+	world.session.inventory.ammo = 1
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.interact_nearest()
+	var path := "res://output/validation/task23-roundtrip-v26.json"
+	if FileAccess.file_exists(path) or DirAccess.dir_exists_absolute(path) or FileAccess.file_exists(path + ".tmp") or DirAccess.dir_exists_absolute(path + ".tmp"):
+		check(false, "checkpoint test refuses existing fixtures")
+		world.queue_free()
+		return
+	var saved: bool = world.save_game(path) == OK
+	check(saved, "checkpoint saves magazine loot and kill state together")
+	if not saved:
+		world.queue_free()
+		return
+	var original := FileAccess.get_file_as_string(path)
+	var before: Dictionary = world.session.to_dict()
+	var dead: Array = world.dead_infected.duplicate()
+	world.magazine = 0
+	world.session.stash.ammo = 0
+	world.session.collected.clear()
+	check(world.load_game(path) == OK and world.magazine == 2 and world.session.to_dict() == before and world.dead_infected == dead, "checkpoint round trip restores exact ammo resource and kill state")
+	var resurrected := false
+	for enemy in world.enemies:
+		resurrected = resurrected or enemy.get_meta("id") == target_id
+	check(not resurrected and world.dead_infected.count(target_id) == 1, "eliminated actor remains absent after load")
+	var food_visible := true
+	var find_visible := false
+	for item in world.pickups:
+		if item.get_meta("id") == "r_food_0":
+			food_visible = item.visible
+		if item.get_meta("id") == "find_0":
+			find_visible = true
+	check(not food_visible and not find_visible, "collected static and generated resources remain depleted")
+	var stale = world.enemies[0]
+	stale.free()
+	var rejected: bool = world.save_game(path) == ERR_INVALID_DATA
+	check(rejected and FileAccess.get_file_as_string(path) == original and not FileAccess.file_exists(path + ".tmp"), "stale actor reference cannot corrupt committed checkpoint")
+	var stale_pickup = world.pickups[0]
+	stale_pickup.free()
+	check(world.load_game(path) == OK and world.session.to_dict() == before and world.enemies.size() + world.dead_infected.size() == 6 and world.pickups.size() == 16, "committed checkpoint repairs stale actor and pickup references after failed save")
+	DirAccess.remove_absolute(path)
 	world.queue_free()
 	await process_frame
 

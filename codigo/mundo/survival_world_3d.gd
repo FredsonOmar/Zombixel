@@ -870,6 +870,8 @@ func save_game(path: String) -> Error:
 		_sync_health_from_actor()
 	var living: Array = []
 	for enemy in enemies:
+		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion() or enemy.get_parent() != actors:
+			return ERR_INVALID_DATA
 		living.append({"id": enemy.get_meta("id"), "type": enemy.infected_type, "health": enemy.health,
 			"position": [enemy.position.x, enemy.position.y, enemy.position.z]})
 	var document := {"format": "santa-luz-survival", "version": 2, "session": session.to_dict(),
@@ -957,7 +959,10 @@ func load_game(path: String) -> Error:
 	generated_finds = int(state.generated_finds)
 	find_progress = float(state.find_progress)
 	for enemy in enemies:
-		actors.remove_child(enemy)
+		if not is_instance_valid(enemy):
+			continue
+		if enemy.get_parent() == actors:
+			actors.remove_child(enemy)
 		enemy.queue_free()
 	enemies.clear()
 	for record in state.living:
@@ -966,7 +971,10 @@ func load_game(path: String) -> Error:
 		enemy.set_meta("id", record.id)
 		enemy.health = int(record.health)
 	for item in pickups:
-		actors.remove_child(item)
+		if not is_instance_valid(item):
+			continue
+		if item.get_parent() == actors:
+			actors.remove_child(item)
 		item.queue_free()
 	pickups.clear()
 	_build_resources()
