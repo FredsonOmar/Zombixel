@@ -18,6 +18,8 @@ const NAV_LAZY_MIN_OBSTACLES := 32
 const NAV_VISIBILITY_CACHE_LIMIT := 65536
 const NAV_GOAL_CACHE_LIMIT := 8
 const NAV_SEARCHES_PER_FRAME := 4
+const NAV_MIN_SEARCHES_PER_FRAME := 2
+const NAV_WORK_BUDGET := 24000
 const NAV_BUDGET_MIN_ENEMIES := 8
 
 # Only this prototype changes pursuit; the shared enemy script stays untouched.
@@ -222,7 +224,7 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 			refresh = refresh or world.navigation_search_queue.has(get_instance_id())
 		if refresh:
 			if world._claim_navigation_search(self):
-				var next_point: Variant = world._next_detour_waypoint(global_position, goal)
+				var next_point: Variant = world._perform_navigation_search(global_position, goal)
 				has_waypoint = next_point is Vector2 and global_position.distance_to(next_point) > 0.05
 				if has_waypoint:
 					waypoint = next_point
@@ -251,6 +253,8 @@ var navigation_goal_visibility: Dictionary = {}
 var navigation_search_queue: Array[int] = []
 var navigation_search_frame := -1
 var navigation_searches_this_frame := 0
+var navigation_work_this_frame := 0
+var navigation_measuring_search := false
 var navigation_dirty := true
 var navigation_revision := 0
 var horde_slots: Dictionary = {}
@@ -501,7 +505,12 @@ func _navigation_candidates(from: Vector2, to: Vector2, margin: float = 0.0) -> 
 	return candidates
 
 func _local_navigation_clear(from: Vector2, to: Vector2) -> bool:
-	for rect in _navigation_candidates(from, to):
+	var candidates := _navigation_candidates(from, to)
+	if navigation_measuring_search:
+		# Charge the broad-phase candidate set conservatively, including
+		# candidates skipped by early termination of the exact check.
+		navigation_work_this_frame += 1 + candidates.size()
+	for rect in candidates:
 		if _swept_circle_hits_rect(from, to, rect):
 			return false
 	return true
@@ -531,6 +540,7 @@ func _claim_navigation_search(enemy: CharacterBody2D) -> bool:
 	if navigation_search_frame != frame:
 		navigation_search_frame = frame
 		navigation_searches_this_frame = 0
+		navigation_work_this_frame = 0
 		for i in range(navigation_search_queue.size() - 1, -1, -1):
 			var actor := instance_from_id(navigation_search_queue[i]) as CharacterBody2D if is_instance_id_valid(navigation_search_queue[i]) else null
 			if not is_instance_valid(actor) or actor.is_queued_for_deletion() or actor.get_parent() != self or not actor.is_physics_processing():
@@ -541,13 +551,24 @@ func _claim_navigation_search(enemy: CharacterBody2D) -> bool:
 	# Reserve the remaining slots for the oldest waiting requests, but
 	# allow those actors to arrive in any callback order within the frame.
 	# A strict head-only check can serialize the queue when priorities change.
-	var remaining := NAV_SEARCHES_PER_FRAME - navigation_searches_this_frame
+	var remaining := _navigation_search_limit() - navigation_searches_this_frame
 	var index := navigation_search_queue.find(id)
 	if index >= remaining:
 		return false
 	navigation_search_queue.remove_at(index)
 	navigation_searches_this_frame += 1
 	return true
+
+# Deterministic work proxy, not elapsed CPU time. Keep a minimum of two
+# admissions per busy frame so expensive searches cannot halt the queue.
+func _navigation_search_limit() -> int:
+	return NAV_MIN_SEARCHES_PER_FRAME if navigation_work_this_frame >= NAV_WORK_BUDGET else NAV_SEARCHES_PER_FRAME
+
+func _perform_navigation_search(from: Vector2, to: Vector2) -> Variant:
+	navigation_measuring_search = navigation_search_frame == Engine.get_physics_frames() and _use_lazy_navigation_graph() and enemies.size() >= NAV_BUDGET_MIN_ENEMIES
+	var result: Variant = _next_detour_waypoint(from, to)
+	navigation_measuring_search = false
+	return result
 
 func _cancel_navigation_search(enemy: CharacterBody2D) -> void:
 	if not navigation_search_queue.is_empty():
@@ -620,6 +641,10 @@ func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array
 	costs[count] = 0.0
 	estimates[count] = origin.distance_to(goal)
 	while true:
+		if navigation_measuring_search:
+			# The implicit graph scans vertices for the next candidate and
+			# for outgoing edges. Charge both scans, even with warm caches.
+			navigation_work_this_frame += 2 * (count + 1)
 		var current := -1
 		var lowest := INF
 		for id in range(count + 1):

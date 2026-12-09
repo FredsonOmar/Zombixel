@@ -17,6 +17,14 @@ class CompactRouteProbe extends "res://codigo/sistema/main.gd":
 	var searches_by_frame: Dictionary = {}
 	var searched_origins: Dictionary = {}
 	var force_unlimited_search := false
+	var force_fixed_budget := false
+	var work_by_frame: Dictionary = {}
+	func _navigation_search_limit() -> int:
+		return 4 if force_fixed_budget else super._navigation_search_limit()
+	func _perform_navigation_search(from: Vector2, to: Vector2) -> Variant:
+		var result: Variant = super._perform_navigation_search(from, to)
+		work_by_frame[Engine.get_physics_frames()] = navigation_work_this_frame
+		return result
 	var search_admissions: Dictionary = {}
 	var first_request_frame: Dictionary = {}
 	var max_request_wait := 0
@@ -104,6 +112,7 @@ func _run() -> void:
 	await _check_compact_2d_shared_goal(passed, failed)
 	await _check_compact_2d_search_budget(passed, failed)
 	await _check_compact_2d_sustained_budget(passed, failed)
+	await _check_compact_2d_adaptive_budget(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -1071,6 +1080,43 @@ func _check_compact_2d_sustained_budget(passed: Array[String], failed: Array[Str
 	_check(world.navigation_search_queue.is_empty(), "compact 2D sustained queue drains on perception exit", passed, failed)
 	world.queue_free()
 	await process_frame
+
+func _check_compact_2d_adaptive_budget(passed: Array[String], failed: Array[String]) -> void:
+	var work_peaks: Array[int] = []
+	var total_searches: Array[int] = []
+	for fixed: bool in [true, false]:
+		var world := CompactArenaProbe.new()
+		root.add_child(world)
+		world.set_process(false)
+		world.player.set_physics_process(false)
+		world.force_fixed_budget = fixed
+		world.player.position = Vector2(100, 0)
+		world._add_obstacle(Vector2(0, 0), Vector2(20, 360), Color.WHITE)
+		# Many vertices are visible across distant sectors, making the
+		# visibility work substantially heavier than the small-map fixture.
+		for y in range(10):
+			for x in range(10):
+				world._add_obstacle(Vector2(600 + x * 96, -600 + y * 96), Vector2(26, 38), Color.WHITE)
+		for i in range(16):
+			world._add_enemy(Vector2(-100 - (i / 8) * 32, -112 + (i % 8) * 32))
+		await physics_frame
+		for frame in range(16):
+			await physics_frame
+		var peak_work := 0
+		var min_searches := 4
+		for work in world.work_by_frame.values():
+			peak_work = maxi(peak_work, int(work))
+		for searches in world.searches_by_frame.values():
+			min_searches = mini(min_searches, int(searches))
+		work_peaks.append(peak_work)
+		total_searches.append(world.route_queries)
+		print("ADAPTIVE_BUDGET_METRICS fixed=", fixed, " peak_work=", peak_work, " searches=", world.route_queries, " frames=", world.searches_by_frame.size(), " min_searches=", min_searches, " wait=", world.max_request_wait)
+		_check(world.search_admissions.size() == 16 and world.navigation_search_queue.is_empty(), "compact 2D adaptive fixture completes all sixteen requests fixed=%s" % fixed, passed, failed)
+		if not fixed:
+			_check(world.max_request_wait <= 7 and world.searches_by_frame.size() >= 4, "compact 2D adaptive budget preserves bounded service", passed, failed)
+		world.queue_free()
+		await process_frame
+	_check(work_peaks[1] < work_peaks[0] and total_searches[0] == total_searches[1], "compact 2D adaptive budget reduces peak estimated work without dropping searches", passed, failed)
 
 func _check_checkpoint_interruption(passed: Array[String], failed: Array[String]) -> void:
 	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
