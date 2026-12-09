@@ -42,6 +42,7 @@ func _run() -> void:
 	await _test_world_reload()
 	await _test_world_interaction()
 	await _test_buffered_interaction()
+	await _test_buffered_combat()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -256,6 +257,52 @@ func _test_buffered_interaction() -> void:
 	Input.flush_buffered_events()
 	world._physics_process(0.016)
 	check(not second.visible and world.session.bag_count() == before + 2, "fresh buffered tap works after closing map")
+	world.queue_free()
+	await process_frame
+
+func _test_buffered_combat() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	var east = world.enemies[0]
+	var north = world.enemies[1]
+	east.position = Vector3(1, 0, 8)
+	north.position = Vector3(0, 0, 7)
+	world.player.aim_at(north.position)
+	await physics_frame
+	await physics_frame
+	var east_hp: int = east.health
+	var north_hp: int = north.health
+	var motion := InputEventMouseMotion.new()
+	motion.position = world.camera.unproject_position(east.position)
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.position = motion.position
+	click.pressed = true
+	var release := click.duplicate() as InputEventMouseButton
+	release.pressed = false
+	root.push_input(motion, true)
+	root.push_input(click, true)
+	root.push_input(release, true)
+	check(east.health == east_hp - 35 and north.health == north_hp, "same-frame pointer movement and click hits new aim rather than previous direction")
+	check(world.magazine == 3 and world.session.firearm_durability == 95, "short mouse click pays exactly one shot")
+	root.push_input(click, true)
+	root.push_input(release, true)
+	check(world.magazine == 3 and world.session.firearm_durability == 95, "second click during cooldown cannot repeat shot")
+	world.shot_cooldown = 0.0
+	world.toggle_map()
+	root.push_input(click, true)
+	root.push_input(release, true)
+	world.toggle_map()
+	world._physics_process(0.016)
+	check(world.magazine == 3, "mouse click blocked by map cannot leak into next physics frame")
 	world.queue_free()
 	await process_frame
 

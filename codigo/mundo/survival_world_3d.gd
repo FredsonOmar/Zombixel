@@ -471,12 +471,7 @@ func _physics_process(delta: float) -> void:
 	damage_overlay.color.a = damage_time * 0.8
 	if not player_action_locked():
 		if mouse_aiming:
-			var origin := camera.project_ray_origin(aim_screen)
-			var ray := camera.project_ray_normal(aim_screen)
-			var point = Plane(Vector3.UP, 0).intersects_ray(origin, ray)
-			if point != null:
-				player.aim_at(point)
-				aim_marker.position = point + Vector3(0, 0.025, 0)
+			_update_pointer_aim()
 		if interact_requested:
 			interact_nearest()
 	_update_hud()
@@ -523,6 +518,14 @@ func _update_hud() -> void:
 		_loot_prompt_remaining = 0.0
 		hint_label.text = melee.prompt()
 
+func _update_pointer_aim() -> void:
+	var origin := camera.project_ray_origin(aim_screen)
+	var ray := camera.project_ray_normal(aim_screen)
+	var point = Plane(Vector3.UP, 0).intersects_ray(origin, ray)
+	if point != null:
+		player.aim_at(point)
+		aim_marker.position = point + Vector3(0, 0.025, 0)
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("interact"):
 		if not player_action_locked():
@@ -532,7 +535,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		aim_screen = event.position
 		mouse_aiming = true
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		shoot()
+		if not player_action_locked():
+			aim_screen = event.position
+			mouse_aiming = true
+			_update_pointer_aim()
+			shoot()
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key: Key = event.keycode if event.keycode != 0 else event.physical_keycode
 		if key == KEY_M:
