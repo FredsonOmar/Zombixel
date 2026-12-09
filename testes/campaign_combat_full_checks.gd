@@ -359,6 +359,7 @@ func _run() -> void:
 	await spatial_audio_checks()
 	await resolved_session_presentation_checks()
 	await session_feedback_checks()
+	await authority_feedback_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -5157,6 +5158,62 @@ func reload_audio_transition_checks() -> void:
 				game.paused = false
 		combat.reset()
 		check(handling.stream == null and primary.stream == null and contact.stream == null, "reset clears all independent voices: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func authority_feedback_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["preview", "tick", "render", "interrupt", "input", "notice_only"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 4
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		game.player.stun_time = 0.0
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		if scenario == "notice_only":
+			combat.magazine = 2
+			game.session.inventory.ammo = 0
+			combat.reload()
+		else:
+			combat.shoot()
+		var old_text: String = combat.feedback_text
+		var old_remaining: float = combat.feedback_remaining
+		var ammo: int = combat.magazine
+		var reserve: int = game.session.inventory.ammo
+		var cooldown: float = combat.shot_cooldown
+		var stamina: float = game.session.stamina
+		var health: int = victim.health
+		check(not combat._has_pending_action() and not old_text.is_empty() and combat.prompt(true).contains(old_text), "authority feedback fixture resolves outcome: " + scenario)
+		game.authoritative = false
+		game.paused = scenario in ["preview", "notice_only"]
+		match scenario:
+			"tick":
+				combat.tick(0.01)
+			"render":
+				combat._process(0.01)
+			"interrupt":
+				combat.interrupt()
+			"input":
+				combat.shoot()
+		check(not combat.prompt().contains(old_text) and not combat.prompt(true).contains(old_text), "replica hides resolved local feedback: " + scenario)
+		if scenario in ["preview", "notice_only"]:
+			check(combat.feedback_text == old_text and combat.feedback_remaining == old_remaining, "replica HUD read preserves stored outcome: " + scenario)
+		check(combat.magazine == ammo and game.session.inventory.ammo == reserve and combat.shot_cooldown == cooldown and game.session.stamina == stamina and victim.health == health, "replica never mutates committed gameplay: " + scenario)
+		game.authoritative = true
+		check(not combat.prompt().contains(old_text) and not combat.prompt(true).contains(old_text), "authority regain never resurrects retired feedback: " + scenario)
+		combat.tick(0.0)
+		check(combat.feedback_text.is_empty() and combat.feedback_remaining == 0.0 and combat.shot_cooldown == cooldown, "reconciliation clears feedback without resetting cooldown: " + scenario)
+		game.paused = false
+		combat.magazine = 4
+		combat.reload()
+		check(not combat.feedback_text.is_empty() and combat.prompt(true).contains(combat.feedback_text), "fresh authority reports new valid feedback: " + scenario)
+		combat.reset()
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)

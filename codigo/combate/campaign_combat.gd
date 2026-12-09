@@ -39,6 +39,7 @@ var reload_weapon_id: String = ""
 var feedback_text: String = ""
 var feedback_remaining: float = 0.0
 var feedback_session_id: int = 0
+var feedback_authority_invalidated: bool = false
 var impact_fx: MeshInstance3D
 var impact_fx_remaining: float = 0.0
 var impact_fx_duration: float = 0.0
@@ -183,6 +184,8 @@ func _observe_replica() -> bool:
 	if world.authoritative:
 		return false
 	# Only record invalidation here; replicas must not mutate gameplay state.
+	if feedback_remaining > 0.0:
+		feedback_authority_invalidated = true
 	if _has_pending_action():
 		authority_action_invalidated = true
 	return true
@@ -360,6 +363,8 @@ func _replace_contact_presentation() -> void:
 	_clear_voice(contact_audio)
 
 func _clear_presentation() -> void:
+	if feedback_authority_invalidated:
+		_clear_feedback()
 	effect_session_id = 0
 	_release_melee_pose()
 	_release_firearm_pose()
@@ -371,7 +376,7 @@ func _process(delta: float) -> void:
 	if _observe_replica() or authority_action_invalidated or not _owner_present() or _pending_session_changed():
 		_clear_presentation()
 		return
-	if _feedback_session_changed():
+	if feedback_authority_invalidated or _feedback_session_changed():
 		_clear_feedback()
 	if _effect_session_changed():
 		# An idle recoil belongs to the retired session; do not release a
@@ -519,11 +524,13 @@ func reset(clear_actor: bool = true) -> void:
 		world.player.attack_time = 0.0
 
 func _clear_feedback() -> void:
+	feedback_authority_invalidated = false
 	feedback_session_id = 0
 	feedback_text = ""
 	feedback_remaining = 0.0
 
 func _feedback(message: String) -> void:
+	feedback_authority_invalidated = false
 	feedback_session_id = world.session.get_instance_id() if is_instance_valid(world) and is_instance_valid(world.session) else 0
 	feedback_text = message
 	feedback_remaining = 0.75
@@ -533,7 +540,7 @@ func _feedback_session_changed() -> bool:
 	return feedback_session_id != 0 and (not is_instance_valid(world) or not is_instance_valid(world.session) or world.session.get_instance_id() != feedback_session_id)
 
 func _feedback_visible() -> bool:
-	return feedback_remaining > 0.0 and not _feedback_session_changed()
+	return feedback_remaining > 0.0 and not feedback_authority_invalidated and not _feedback_session_changed()
 
 func _node_present(node) -> bool:
 	if not is_instance_valid(node) or not node.is_inside_tree():
@@ -874,7 +881,7 @@ func tick(delta: float) -> void:
 		_cancel_retired_actions()
 		_feedback("Ação interrompida • sessão alterada")
 		return
-	if _feedback_session_changed():
+	if feedback_authority_invalidated or _feedback_session_changed():
 		_clear_feedback()
 	if world.simulation_paused():
 		return
