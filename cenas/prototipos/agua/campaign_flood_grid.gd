@@ -91,6 +91,8 @@ var fast_soil_locals:=true
 var fast_rain_scan:=false
 var fast_quiescent_window:=true
 var fast_dry_faces:=true
+var fast_dry_cells:=true
+var dry_cell_steps:=0
 var dry_face_steps:=0
 var quiescent_steps:=0
 var rain_mask_key:=PackedByteArray()
@@ -647,6 +649,8 @@ func _step(sub: float, weather: bool) -> void:
 	if cached_foam:
 		_refresh_foam_shelter()
 		exposed_decay=exp(-sub/4.0)
+	var dry_cell_path:=fast_dry_cells and dry_faces and fast_cell_updates and fast_wet_updates and (not soil_active or local_soil)
+	if dry_cell_path: dry_cell_steps+=1
 	for i in range(water.size()):
 		# Quiescent cells cannot infiltrate, drain, or exchange tracers this substep.
 		# Keep residual soil moisture, wetness, and incoming flux on the full path.
@@ -654,6 +658,30 @@ func _step(sub: float, weather: bool) -> void:
 			if (not weather or not soil_weather or soil_water[i]==0.0) and (not track_flow or flow[i]==Vector2.ZERO):
 				if not sediment_enabled or (suspended[i]==0.0 and sediment_delta[i]==0.0 and foam_mass[i]==0.0 and foam_delta[i]==0.0):
 					continue
+		if dry_cell_path:
+			var dry_cap:=soil_capacity[i] if local_soil else 0.0
+			var dry_stored:=soil_water[i] if dry_cap>0.0 else 0.0
+			# An edited, overfull pore reservoir can make seep negative in
+			# the reference solver. Retain the full path for such cells.
+			if dry_cap<=0.0 or dry_stored<=dry_cap:
+				water[i]+=delta[i]
+				water[i]-=0.0
+				if dry_cap>0.0:
+					dry_stored-=minf(dry_stored,percolation)
+					dry_stored+=0.0
+					soil_water[i]=dry_stored
+				wetness[i]=maxf(wetness[i]*wet_decay,0.0)
+				if local_soil:
+					var dry_sat:=clampf(dry_stored/dry_cap,0.0,1.0) if dry_cap>0.0 else 0.0
+					wetness[i]=maxf(wetness[i],dry_sat*0.8)
+				if sediment_enabled:
+					suspended[i]=maxf(0.0,suspended[i]+sediment_delta[i])
+					foam_mass[i]=maxf(0.0,foam_mass[i]+foam_delta[i])
+					if solid[i]==0:
+						settled[i]+=suspended[i]
+						suspended[i]=0.0
+						foam_mass[i]=0.0
+				continue
 		water[i]+=delta[i]
 		if sediment_enabled:
 			suspended[i]=maxf(0.0,suspended[i]+sediment_delta[i])
