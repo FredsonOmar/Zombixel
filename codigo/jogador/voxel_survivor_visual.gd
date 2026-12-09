@@ -1065,11 +1065,17 @@ func _finish_safe_ankle(index: int,at: Vector3,bounds: Array[AABB],preferred: Ve
 			var shift := Vector3(side*outward,0,-back)
 			if shift.length()>0.34:
 				continue
-			var candidate := at+body.global_basis*shift
-			if _ground_probe(candidate+body.global_basis.z*SOLE_CENTER).is_empty():
+			# Overlap is nonnegative: distance alone is a lower bound.
+			# Preserve traversal order and strict tie-breaking, but skip
+			# candidates that cannot improve the supported incumbent.
+			var distance := shift.distance_to(preferred)
+			if distance>=best_cost:
 				continue
+			var candidate := at+body.global_basis*shift
 			var overlap := _finish_boot_overlap(index,candidate,bounds)
-			var cost := overlap*10.0+shift.distance_to(preferred)
+			var cost := overlap*10.0+distance
+			if cost>=best_cost or _ground_probe(candidate+body.global_basis.z*SOLE_CENTER).is_empty():
+				continue
 			if cost<best_cost:
 				best = candidate
 				best_cost = cost
