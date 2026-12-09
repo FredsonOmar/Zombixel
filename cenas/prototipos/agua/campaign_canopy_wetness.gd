@@ -3,6 +3,8 @@ extends RefCounted
 ## No mutation of shared materials and no extra persisted moisture state.
 var enabled:=true
 var organic:=true
+var fast_override_updates:=true
+var override_writes:=0
 var film=preload("res://cenas/prototipos/agua/campaign_canopy_film.gd").new()
 var entries: Dictionary={}
 
@@ -48,14 +50,15 @@ func update(grid: RefCounted) -> void:
 			var fill:=clampf(amount/maxf(capacity,0.000000001),0.0,1.0)
 			e.fill=fill
 			for part in e.parts:
-				var node=part.node
+				var node: MeshInstance3D=part.node
 				if not is_instance_valid(node): continue
 				var original: StandardMaterial3D=part.original
 				var wet: StandardMaterial3D=part.wet
 				# Never replace an override supplied by another subsystem.
-				if node.material_override!=original and node.material_override!=wet: continue
+				var current:=node.material_override
+				if current!=original and current!=wet: continue
 				if fill<=0.001:
-					if node.material_override==wet: node.material_override=original
+					if current==wet: node.material_override=original
 					continue
 				var strength:=fill*(0.78 if part.bark else 1.0)
 				# Native flat PBR materials only; textured assets retain their own maps.
@@ -66,7 +69,9 @@ func update(grid: RefCounted) -> void:
 						part.film_level=level
 						part.film_mode=true
 					wet.normal_scale=strength*(0.46 if part.bark else 0.35)
-					node.material_override=wet
+					if not fast_override_updates or current!=wet:
+						node.material_override=wet
+						override_writes+=1
 					continue
 				if part.film_mode:
 					wet.albedo_texture=original.albedo_texture
@@ -85,7 +90,9 @@ func update(grid: RefCounted) -> void:
 				wet.roughness=lerpf(original.roughness,minf(original.roughness,0.24 if part.bark else 0.32),strength)
 				# Godot's dielectric specular stays bounded; no metalness or emission.
 				wet.metallic_specular=lerpf(original.metallic_specular,maxf(original.metallic_specular,0.55),strength)
-				node.material_override=wet
+				if not fast_override_updates or current!=wet:
+					node.material_override=wet
+					override_writes+=1
 
 func release_chunk(key: Vector2i) -> void:
 	for e in entries.get(key,[]):
