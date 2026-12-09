@@ -41,6 +41,7 @@ func _run() -> void:
 	_test_dictionary_checkpoint(script)
 	await _test_world_reload()
 	await _test_world_interaction()
+	await _test_buffered_interaction()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -209,6 +210,52 @@ func _test_world_interaction() -> void:
 	check(not target.visible and world.session.bag_count() == world.session.capacity, "next short press collects once")
 	world._physics_process(0.016)
 	check(world.session.bag_count() == world.session.capacity, "consumed interaction cannot repeat next tick")
+	world.queue_free()
+	await process_frame
+
+func _test_buffered_interaction() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var item = world.pickups[0]
+	world.player.position = item.position + Vector3(0, 0, 0.5)
+	await physics_frame
+	var press := InputEventKey.new()
+	press.keycode = KEY_F
+	press.physical_keycode = KEY_F
+	press.pressed = true
+	var release := press.duplicate() as InputEventKey
+	release.pressed = false
+	var before: int = world.session.bag_count()
+	# Deliver both events before a physics step, independent of render cadence.
+	Input.parse_input_event(press)
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+	check(world._interact_requested and not Input.is_action_pressed("interact"), "buffered tap delivers a queued interaction even after release")
+	world._physics_process(0.016)
+	check(not item.visible and world.session.bag_count() == before + 1, "delivered buffered tap collects exactly once")
+	world._physics_process(0.016)
+	check(world.session.bag_count() == before + 1 and not world._interact_requested, "next physics step does not repeat buffered tap")
+	var second = world.pickups[1]
+	world.player.position = second.position + Vector3(0, 0, 0.5)
+	await physics_frame
+	world.toggle_map()
+	Input.parse_input_event(press)
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+	world.toggle_map()
+	world._physics_process(0.016)
+	check(second.visible and not world._interact_requested, "buffered tap delivered in map does not leak into gameplay")
+	Input.parse_input_event(press)
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+	world._physics_process(0.016)
+	check(not second.visible and world.session.bag_count() == before + 2, "fresh buffered tap works after closing map")
 	world.queue_free()
 	await process_frame
 
