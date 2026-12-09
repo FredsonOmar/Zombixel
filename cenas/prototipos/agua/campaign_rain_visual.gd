@@ -1,6 +1,6 @@
 extends RefCounted
 ## Visual-only GPU animated instances. No physics bodies or per-drop CPU updates.
-const SHADER := preload("res://cenas/prototipos/agua/campaign_rain_particles_v76.gdshader")
+const SHADER := preload("res://cenas/prototipos/agua/campaign_rain_particles_v109.gdshader")
 const MAX_SAMPLES := 1200
 const MAX_EAVES := 256
 const MAX_INSTANCES := MAX_SAMPLES*2+MAX_EAVES
