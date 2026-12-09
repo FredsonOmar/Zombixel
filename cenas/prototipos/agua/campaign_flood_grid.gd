@@ -85,6 +85,7 @@ var fast_wet_updates:=true
 var fast_face_terms:=true
 var fast_seam_filter:=false
 var fast_inline_infiltration:=true
+var fast_tracer_endpoints:=false
 var seam_key: Dictionary={}
 var seam_origins:=PackedByteArray()
 var fast_foam_shelter:=true
@@ -585,6 +586,15 @@ func _step(sub: float, weather: bool) -> void:
 	var natural_seep:=INFILTRATION*AREA*sub
 	var road_seep:=ROAD_INFILTRATION*AREA*sub
 	var cached_foam:=fast_foam_shelter and sediment_enabled
+	var low_deposit:=0.0
+	var high_deposit:=0.0
+	var sheltered_decay:=0.0
+	var endpoint_tracers:=fast_tracer_endpoints and sediment_enabled
+	if endpoint_tracers:
+		# Use the original expressions at the clamped smoothstep endpoints.
+		low_deposit=1.0-exp(-sub*lerpf(0.35,0.025,0.0))
+		high_deposit=1.0-exp(-sub*lerpf(0.35,0.025,1.0))
+		sheltered_decay=exp(-sub/lerpf(4.0,6.0,1.0))
 	var exposed_decay:=0.0
 	if cached_foam:
 		_refresh_foam_shelter()
@@ -650,14 +660,26 @@ func _step(sub: float, weather: bool) -> void:
 				settled[i]-=entrain
 				suspended[i]+=entrain
 				if not fast_wet_updates or suspended[i]!=0.0:
-					var deposit:=suspended[i]*(1.0-exp(-sub*lerpf(0.35,0.025,smoothstep(0.02,0.4,speed))))
+					var deposit_fraction: float
+					if endpoint_tracers and speed<=0.02:
+						deposit_fraction=low_deposit
+					elif endpoint_tracers and speed>=0.4:
+						deposit_fraction=high_deposit
+					else:
+						deposit_fraction=1.0-exp(-sub*lerpf(0.35,0.025,smoothstep(0.02,0.4,speed)))
+					var deposit:=suspended[i]*deposit_fraction
 					suspended[i]-=deposit
 					settled[i]+=deposit
 				var production:=smoothstep(0.12,0.7,speed)*smoothstep(0.015,0.12,depth)
 				if not fast_cell_updates or foam_mass[i]>0.0 or production>0.0:
 					var decay: float
 					if cached_foam:
-						decay=exp(-sub/lerpf(4.0,6.0,1.0-smoothstep(0.06,0.35,speed))) if foam_sheltered[i]!=0 else exposed_decay
+						if foam_sheltered[i]==0 or (endpoint_tracers and speed>=0.35):
+							decay=exposed_decay
+						elif endpoint_tracers and speed<=0.06:
+							decay=sheltered_decay
+						else:
+							decay=exp(-sub/lerpf(4.0,6.0,1.0-smoothstep(0.06,0.35,speed)))
 					else:
 						decay=exp(-sub/foam_lifetime(i,speed))
 					foam_mass[i]=minf(water[i],foam_mass[i]*decay+water[i]*production*sub*0.6)
