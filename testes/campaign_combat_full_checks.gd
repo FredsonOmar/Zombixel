@@ -352,6 +352,7 @@ func _run() -> void:
 	await recovery_hint_checks()
 	await action_countdown_checks()
 	await charge_counter_countdown_checks()
+	await simultaneous_hint_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4894,6 +4895,76 @@ func charge_counter_countdown_checks() -> void:
 	game.enemies.erase(attacker)
 	attacker.queue_free()
 	await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func simultaneous_hint_checks() -> void:
+	var combat = game.combat
+	game.session = SessionFixture.new()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.network_input = {}
+	combat.reset()
+	combat.magazine = 2
+	var victim = enemy(Vector3.RIGHT, "runner")
+	victim.knock_down(3.0)
+	await frames(2)
+	game.session.weapons.melee.durability = 14.0
+	game.session.weapons.firearm.durability = 13.0
+	combat._feedback("Disparo • Acerto")
+	var hint: String = combat.prompt()
+	var detail: String = combat.prompt(true)
+	check(hint.begins_with("[Espaço/E] Finalizar") and hint.contains("Tiro pronto") and detail.contains("Munição 2/4"), "contextual shortcut retains independent firearm readiness")
+	check(hint.contains("Armas críticas: corpo a corpo e fogo") and prompt_width(hint) <= 590.0, "contextual HUD prioritizes both critical weapons within width")
+	check(detail.contains("Disparo • Acerto") and detail.contains("Tiro pronto") and detail.contains("Corpo a corpo 14.0%") and detail.contains("Fogo 13.0%") and detail.contains("Vigor "), "detailed context preserves outcome and resources")
+	combat.magazine = 0
+	hint = combat.prompt()
+	check(hint.contains("[R] Recarregar") and combat.prompt(true).contains("Munição 0/4") and hint.contains("Finalizar") and prompt_width(hint) <= 590.0, "empty firearm remains actionable beside execution")
+	combat.magazine = 2
+	combat.shot_cooldown = 0.2
+	check(combat.prompt().contains("Próximo tiro 0.2s") and not combat.prompt().contains("Tiro pronto"), "context does not misrepresent firearm cooldown")
+	combat.shot_cooldown = 0.0
+	game.session.stamina = 0.0
+	hint = combat.prompt()
+	check(hint.contains("Finalização indisponível • sem vigor") and hint.contains("Tiro pronto") and not hint.contains("[Espaço/E]"), "insufficient execution vigor leaves firearm option visible")
+	game.session.stamina = 100.0
+	var melee: Dictionary = game.session.weapons.melee.duplicate(true)
+	var firearm: Dictionary = game.session.weapons.firearm.duplicate(true)
+	game.session.weapons.melee = {}
+	hint = combat.prompt()
+	check(hint.contains("sem arma corpo a corpo") and hint.contains("Tiro pronto") and hint.contains("Fogo 13.0%") and not hint.contains("Corpo a corpo 14.0%"), "missing melee does not hide firearm or show stale durability")
+	game.session.weapons.melee = melee
+	game.session.weapons.firearm = {}
+	check(not combat.prompt().contains("Munição") and not combat.prompt(true).contains("Fogo 13.0%") and combat.prompt().contains("Finalizar"), "missing firearm removes its context information")
+	game.session.weapons.firearm = firearm
+	game.session.weapons.melee.durability = 100.0
+	game.session.weapons.firearm.durability = 100.0
+	hint = combat.prompt()
+	check(hint.contains("Munição 2/4") and hint.contains("Disparo • Acerto") and not hint.contains("crítica") and prompt_width(hint) <= 590.0, "uncritical context keeps ammo and outcome in available space")
+	game.session.weapons.melee.durability = 14.0
+	game.session.weapons.firearm.durability = 13.0
+	combat.melee_cooldown = 0.2
+	hint = combat.prompt()
+	check(hint.contains("recuperando golpe") and hint.contains("Recuperação corpo a corpo 0.2s") and hint.contains("Tiro pronto") and prompt_width(hint) <= 590.0, "context recovery and independent shot readiness coexist")
+	check(combat.prompt(true).contains("Corpo a corpo 14.0%") and combat.prompt(true).contains("Disparo • Acerto"), "blocked context detailed mode retains critical condition and outcome")
+	check(combat.magazine == 2 and combat.melee_cooldown == 0.2 and game.session.stamina == 100.0 and victim.active and combat.mode == "idle", "simultaneous previews do not commit actions")
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
+	combat.reset()
+	game.session.skills.combat_heavy = true
+	combat.attack_pressed()
+	combat.tick(0.4)
+	combat.attack_released()
+	combat.tick(0.18)
+	hint = combat.prompt()
+	detail = combat.prompt(true)
+	check(hint.contains("Recuperando golpe pesado") and hint.contains("Tiro bloqueado") and hint.contains("Armas críticas: corpo a corpo e fogo") and prompt_width(hint) <= 590.0, "heavy recovery keeps firearm lock and critical warning visible")
+	check(detail.contains("Tiro bloqueado durante golpe") and detail.contains("Munição 2/4") and detail.contains("Vigor ") and detail.contains("recuperação de vigor bloqueada"), "heavy recovery detailed mode includes actual ammo and vigor")
+	combat.tick(combat.melee_cooldown)
+	check(combat.prompt(true).contains("Tiro pronto") and not combat.prompt(true).contains("Recuperando golpe pesado"), "recovery expiry restores independent firearm readiness")
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4

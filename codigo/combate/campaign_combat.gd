@@ -1366,6 +1366,28 @@ func _melee_recovery_hint() -> String:
 	var label: String = "Recuperando golpe pesado" if heavy_recovery else "Recuperação corpo a corpo"
 	return "%s %.1fs" % [label, _display_seconds(remaining)]
 
+# Contextual opportunities must not hide independent firearm readiness or
+# critical equipment warnings. Keep each optional item separate for the HUD.
+func _context_prompt(status: String, detailed: bool, recovery: String = "") -> String:
+	var outcome: String = feedback_text if feedback_remaining > 0.0 else ""
+	var has_firearm: bool = world.session.has_weapon("firearm")
+	if detailed:
+		var line: String = (outcome + " • " if not outcome.is_empty() else "") + status
+		if not recovery.is_empty():
+			line += " • " + recovery
+		if has_firearm:
+			line += " • " + _shot_hint()
+		return line + _durability_suffix() + _vigor_suffix()
+	var critical: String = _compact_critical_hint()
+	var shot_status: String = _compact_shot_hint().trim_suffix(" • " + _ammo_hint()) if has_firearm else ""
+	return _compact_line([status, recovery, outcome, shot_status, critical, _ammo_hint() if has_firearm else "", _compact_vigor_hint()])
+
+func _compact_critical_hint() -> String:
+	var critical: String = _durability_suffix(true).trim_prefix(" • ")
+	# The compact line names both endangered weapons; detailed mode keeps
+	# their exact percentages. This leaves space for the action and outcome.
+	return "Armas críticas: corpo a corpo e fogo" if critical.contains(" | ") else critical
+
 # Detailed output remains available to consumers with more presentation space.
 # Read-only preview: the next authoritative tick/input owns resolution.
 func _pending_target_hint() -> String:
@@ -1491,25 +1513,25 @@ func prompt(detailed: bool = false) -> String:
 		var recovery: String = (feedback_text + " • " if feedback_remaining > 0.0 else "") + _melee_recovery_hint()
 		if not _available():
 			return recovery
-		return recovery + _durability_suffix() if detailed else _compact_line([recovery, _condition_hint(), _compact_vigor_hint()])
+		var firearm_hint: String = _shot_hint() if world.session.has_weapon("firearm") else ""
+		if detailed:
+			return recovery + (" • " + firearm_hint if not firearm_hint.is_empty() else "") + _durability_suffix() + _vigor_suffix()
+		var critical: String = _compact_critical_hint()
+		# The preceding recovery already explains why the shot is blocked.
+		var shot_status: String = "Tiro bloqueado" if not firearm_hint.is_empty() else ""
+		return _compact_line([recovery, shot_status, critical, _ammo_hint() if not firearm_hint.is_empty() else "", _compact_vigor_hint(), _condition_hint() if critical.is_empty() else ""])
 	if is_instance_valid(world) and is_instance_valid(world.player) and world.authoritative:
 		var target = _target(1.45, true, true)
 		if is_instance_valid(target):
 			var downed: bool = target.knockdown_time > 0.0
 			if downed or _can_stealth(target):
-				var prefix: String = feedback_text + " • " if feedback_remaining > 0.0 else ""
 				var action: String = "Finalização" if downed else "Execução furtiva"
 				if not _available():
-					return prefix + action + " indisponível • controles bloqueados"
+					return action + " indisponível • controles bloqueados"
 				if not world.session.has_weapon("melee"):
-					return prefix + action + " indisponível • sem arma corpo a corpo"
+					return _context_prompt(action + " indisponível • sem arma corpo a corpo", detailed)
 				if melee_cooldown > 0.0 or swing_remaining > 0.0:
-					var blocked_context: String = action + " indisponível • recuperando golpe"
-					var recovery_hint: String = _melee_recovery_hint()
-					var firearm_hint: String = _shot_hint() if world.session.has_weapon("firearm") else ""
-					if detailed:
-						return prefix + blocked_context + " • " + recovery_hint + (" • " + firearm_hint if not firearm_hint.is_empty() else "") + _vigor_suffix()
-					return _compact_line([prefix + blocked_context, recovery_hint, firearm_hint, _compact_vigor_hint()])
+					return _context_prompt(action + " indisponível • recuperando golpe", detailed, _melee_recovery_hint())
 				var context_hint: String
 				if world.session.stamina < world.session.effort_cost("execution"):
 					context_hint = action + " indisponível • sem vigor"
@@ -1519,9 +1541,7 @@ func prompt(detailed: bool = false) -> String:
 				else:
 					context_hint = "[E] Executar furtivamente"
 				context_hint += _effort_hint("execution")
-				if detailed:
-					return prefix + context_hint + _vigor_suffix()
-				return _compact_line([context_hint, feedback_text if feedback_remaining > 0.0 else "", _compact_vigor_hint()])
+				return _context_prompt(context_hint, detailed)
 	if feedback_remaining > 0.0:
 		# Keep contact feedback first, but expose recovery while the next shot settles.
 		if _available():
