@@ -41,6 +41,7 @@ var impact_fx: MeshInstance3D
 var impact_fx_remaining: float = 0.0
 var impact_fx_duration: float = 0.0
 var impact_fx_size: float = 0.0
+var impact_fx_follows_owner: bool = false
 var shot_trail: MeshInstance3D
 var shot_trail_remaining: float = 0.0
 const TIMER_EPSILON: float = 0.0000001
@@ -207,7 +208,7 @@ func _cancel_retired_actions() -> void:
 	spread = aim
 
 ## One reusable, cosmetic burst per combat owner. No physics or global hit-stop.
-func _show_impact(point: Vector3, color: Color, size_value: float, duration: float) -> void:
+func _show_impact(point: Vector3, color: Color, size_value: float, duration: float, follows_owner: bool = false) -> void:
 	if not _owner_present() or not world.authoritative or not world.player.active:
 		return
 	if not is_instance_valid(impact_fx):
@@ -239,6 +240,7 @@ func _show_impact(point: Vector3, color: Color, size_value: float, duration: flo
 	impact_fx_duration = duration
 	impact_fx_remaining = duration
 	impact_fx_size = size_value
+	impact_fx_follows_owner = follows_owner
 	impact_fx.show()
 	set_process(true)
 
@@ -247,6 +249,7 @@ func _refresh_presentation_processing() -> void:
 	set_process(impact_fx_remaining > 0.0 or shot_trail_remaining > 0.0 or _firearm_pose_pending() or is_instance_valid(firearm_pose_sprite) or melee_pose_requested or melee_pose_owned or audio_pending)
 
 func _hide_impact() -> void:
+	impact_fx_follows_owner = false
 	impact_fx_remaining = 0.0
 	if is_instance_valid(impact_fx):
 		impact_fx.hide()
@@ -369,6 +372,8 @@ func _process(delta: float) -> void:
 	if impact_fx_remaining <= 0.0 or not is_instance_valid(impact_fx):
 		_hide_impact()
 	else:
+		if impact_fx_follows_owner and world.player.active:
+			impact_fx.global_position = world.player.global_position + Vector3.UP * 0.5
 		var progress: float = 1.0 - impact_fx_remaining / impact_fx_duration
 		impact_fx.scale = Vector3.ONE * impact_fx_size * (1.0 + 0.35 * progress)
 		var color: Color = impact_fx.material_override.albedo_color
@@ -1203,7 +1208,7 @@ func _confirm_dodge(perfect: bool) -> void:
 	_replace_contact_presentation()
 	var point: Vector3 = world.player.global_position + Vector3.UP * 0.5
 	_play_sound(SFX_PERFECT if perfect else SFX_DODGE, point)
-	_show_impact(point, Color(0.4, 0.95, 1.0) if perfect else Color(0.85, 0.9, 1.0), 0.44 if perfect else 0.26, 0.22 if perfect else 0.14)
+	_show_impact(point, Color(0.4, 0.95, 1.0) if perfect else Color(0.85, 0.9, 1.0), 0.44 if perfect else 0.26, 0.22 if perfect else 0.14, true)
 
 func push() -> void:
 	if not _available() or mode != "idle" or melee_cooldown > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0:

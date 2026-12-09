@@ -5147,6 +5147,8 @@ func spatial_audio_checks() -> void:
 		var expected: String = {"reload": "firearm_shot", "miss": "melee_miss", "dodge": "dodge_evade", "perfect": "dodge_perfect", "melee": "melee_light", "push": "push_contact"}[scenario]
 		check(sound_is(expected), "spatial test starts actual cue: " + scenario)
 		var original: Vector3 = voice.global_position
+		var burst = combat.impact_fx
+		var burst_origin: Vector3 = burst.global_position if is_instance_valid(burst) else Vector3.ZERO
 		var contact_origin: Vector3 = combat.contact_audio.global_position if is_instance_valid(combat.contact_audio) else Vector3.ZERO
 		var noise: float = game.last_noise_radius
 		var stamina: float = game.session.stamina
@@ -5160,6 +5162,16 @@ func spatial_audio_checks() -> void:
 		var expected_position: Vector3 = player.global_position + Vector3.UP * offset if follows else original
 		check(sound_is(expected) and voice.global_position.is_equal_approx(expected_position), "movement preserves correct spatial source: " + scenario)
 		check(game.last_noise_radius == noise and game.session.stamina == stamina and combat.magazine == ammo and combat.reload_remaining == remaining, "spatial presentation does not change gameplay: " + scenario)
+		if scenario != "miss":
+			var follows_burst: bool = scenario in ["dodge", "perfect"]
+			var expected_burst: Vector3 = player.global_position + Vector3.UP * 0.5 if follows_burst else burst_origin
+			check(is_instance_valid(burst) and burst.visible and burst.global_position.is_equal_approx(expected_burst), "visual burst follows its own source: " + scenario)
+			game.paused = true
+			player.position += Vector3.LEFT
+			combat._process(0.01)
+			expected_burst = player.global_position + Vector3.UP * 0.5 if follows_burst else burst_origin
+			check(burst.visible and burst.global_position.is_equal_approx(expected_burst), "paused burst preserves spatial source: " + scenario)
+			game.paused = false
 		if scenario == "reload":
 			var handling = combat.handling_audio
 			check(sound_is("reload_open", "ReloadHandlingAudio") and handling.global_position.is_equal_approx(player.global_position + Vector3.UP * 0.4), "opening follows survivor while shot stays fixed")
