@@ -13,6 +13,10 @@ var sync_field_us:=0
 var sync_total_us:=0
 var bulk_fields:=true
 var fast_flow_pack:=true
+var fast_static_pack:=true
+var static_pack_bed:=PackedByteArray()
+var static_pack_solid:=PackedByteArray()
+var static_pack_template:=PackedFloat32Array()
 var fast_empty_aux_fields:=true
 var zero_aux_source:=PackedByteArray()
 var tracer_is_zero:=false
@@ -347,6 +351,9 @@ func setup(model: RefCounted) -> void:
 	process_priority=100
 	dormant.clear()
 	dormant_bytes=0
+	static_pack_bed.clear()
+	static_pack_solid.clear()
+	static_pack_template.clear()
 	tracer_is_zero=false
 	soil_is_zero=false
 	zero_aux_source.resize(model.water.size()*8)
@@ -605,16 +612,38 @@ func pack_fields() -> float:
 	var area: float=grid.AREA
 	var n:=water.size()
 	var state:=PackedFloat32Array()
-	state.resize(n*4)
+	if fast_static_pack:
+		# The byte keys also detect direct edits to terrain/obstacle arrays.
+		var bed_key:=bed.to_byte_array()
+		var solid_key:=solid.duplicate()
+		if static_pack_bed!=bed_key or static_pack_solid!=solid_key or static_pack_template.size()!=n*4:
+			static_pack_bed=bed_key
+			static_pack_solid=solid_key
+			static_pack_template.resize(n*4)
+			for i in n:
+				static_pack_template[i*4+2]=bed[i]
+				static_pack_template[i*4+3]=float(solid[i])
+		state=static_pack_template.duplicate()
+	else:
+		state.resize(n*4)
 	var highest:=0.0
-	for i in n:
-		var k:=i*4
-		var depth:=water[i]/area
-		state[k]=depth
-		state[k+1]=wetness[i]
-		state[k+2]=bed[i]
-		state[k+3]=float(solid[i])
-		highest=maxf(highest,bed[i]+depth)
+	if fast_static_pack:
+		for i in n:
+			var k:=i*4
+			var depth:=water[i]/area
+			state[k]=depth
+			state[k+1]=wetness[i]
+			highest=maxf(highest,bed[i]+depth)
+	else:
+		for i in n:
+			var k:=i*4
+			var depth:=water[i]/area
+			state[k]=depth
+			state[k+1]=wetness[i]
+			state[k+2]=bed[i]
+			state[k+3]=float(solid[i])
+			highest=maxf(highest,bed[i]+depth)
+
 	field.set_data(dims.x,dims.y,false,Image.FORMAT_RGBAF,state.to_byte_array())
 	texture.update(field)
 	if flow_texture!=null and (grid.contact_enabled or grid.sediment_enabled):
