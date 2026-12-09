@@ -2552,7 +2552,9 @@ func shelter_contingency_withdrawal_status(identities: Array, building_id: Strin
 		result.departure_reason = "assistance_required"
 	elif rally.reason != "clear":
 		result.departure_reason = rally.reason
-	elif not rally.blocked_members.is_empty():
+	# The rally's blocked_members also includes failures to reenter the
+	# refuge. A withdrawal needs actual member readiness, not reentry.
+	elif rally.members.values().any(func(member: Dictionary) -> bool: return not member.ready):
 		result.departure_reason = "member_blocked"
 	else:
 		result.departure_ready = true
@@ -3277,6 +3279,87 @@ func shelter_contingency_resume_collection_status(identities: Array, building_id
 		var replacement: Dictionary = shelter_contingency_interleaved_collection_optimization(identities, building_id, container_ids, horizon_minutes, buffer_minutes)
 		result.replacement = replacement
 		result.can_replace = replacement.valid and replacement.can_plan
+	return result
+
+## Compare withdrawal destinations against actual stock first. For an
+## underfunded, locally ready destination, separately forecast preparation
+## at the CURRENT refuge, charging its caller-supplied duration once.
+## Projected loot is never substituted into the actual departure report.
+## Each destination owns an independent alternative, not a combined load.
+func shelter_contingency_prepared_withdrawal_status(identities: Array, building_id: String, candidate_index: int, destinations: Array, container_ids: Array, preparation_minutes: float, arrival_minutes: float = 0.0, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "withdrawal": {}, "destinations": [], "recommended_id": "", "can_depart_now": false, "can_prepare": false, "preparation_minutes": preparation_minutes, "requires_fresh_departure_check": true, "journey_assessed": false}
+	if _contingency_emergency_building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	# Bound the number of independent optimizer runs.
+	if destinations.is_empty() or destinations.size() > 4 or container_ids.is_empty() or container_ids.size() > 4:
+		return result
+	if not _number(preparation_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(arrival_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON):
+		result.reason = "invalid_duration"
+		return result
+	var seen: Dictionary = {}
+	for id: Variant in container_ids:
+		if not id is String or seen.has(id) or not layout.containers.has(id) or layout.containers[id].building != building_id:
+			return result
+		seen[id] = true
+	for option: Variant in destinations:
+		if not _keys(option, ["id", "travel_minutes"]):
+			return result
+		if not _number(option.travel_minutes, 1.0, PROVISION_MAX_HORIZON) or float(option.travel_minutes) + preparation_minutes + arrival_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+			result.reason = "invalid_duration"
+			return result
+	var withdrawal: Dictionary = shelter_contingency_withdrawal_status(identities, building_id, candidate_index, destinations, arrival_minutes, buffer_minutes)
+	result.withdrawal = withdrawal
+	if not withdrawal.valid:
+		result.reason = withdrawal.reason
+		return result
+	result.valid = true
+	result.can_depart_now = withdrawal.can_depart
+	var source_clear: bool = withdrawal.rally.reason == "clear" and withdrawal.rally.unlisted_occupants.is_empty()
+	for site: Dictionary in withdrawal.destinations:
+		var budget: Dictionary = site.provisions
+		var row := {"id": site.id, "current": site, "preparation": {}, "projected_shortfall": budget.shortfall.duplicate(), "projected_covered": false, "conditional_ready": false, "can_depart_now": withdrawal.departure_ready and site.recommended, "rank": 2, "reason": site.reason, "total_minutes": float(site.travel_minutes) + arrival_minutes + buffer_minutes}
+		if site.recommended:
+			row.projected_covered = true
+			row.rank = 0
+			row.reason = "carried_ready"
+		elif not budget.valid:
+			row.reason = budget.reason
+		elif site.destination_ready and source_clear:
+			var horizon: float = float(site.travel_minutes) + arrival_minutes + preparation_minutes
+			var forecast: Dictionary = shelter_contingency_interleaved_collection_optimization(identities, building_id, container_ids, horizon, buffer_minutes)
+			row.preparation = forecast
+			row.total_minutes = horizon + buffer_minutes
+			if forecast.valid:
+				row.projected_shortfall = forecast.projected_shortfall.duplicate()
+				row.projected_covered = forecast.covered
+				row.conditional_ready = forecast.covered and forecast.can_plan
+			if row.conditional_ready:
+				row.rank = 1
+				row.reason = "preparation_required"
+			else:
+				row.reason = "supplies_required" if forecast.valid else forecast.reason
+		elif site.destination_ready:
+			row.reason = "source_regrouping_unconfirmed"
+		result.destinations.append(row)
+	result.destinations.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.rank != b.rank:
+			return a.rank < b.rank
+		if a.total_minutes != b.total_minutes:
+			return a.total_minutes < b.total_minutes
+		if a.current.distance != b.current.distance:
+			return a.current.distance < b.current.distance
+		return a.id < b.id)
+	var best: Dictionary = result.destinations[0]
+	if best.rank == 0:
+		result.recommended_id = best.id
+		result.reason = withdrawal.reason
+	elif best.rank == 1:
+		result.recommended_id = best.id
+		result.can_prepare = true
+		result.reason = "preparation_required"
+	else:
+		result.reason = "no_ready_destination"
 	return result
 
 ## Compare complete interleaved prefixes. A lower shortage wins; ties

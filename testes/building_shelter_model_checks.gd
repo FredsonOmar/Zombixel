@@ -3484,6 +3484,28 @@ func _test_contingency_interleaved_collection(c) -> void:
 	var optimizer_before: Dictionary = c.to_dict()
 	var optimized: Dictionary = c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30)
 	check(c.to_dict() == optimizer_before and c.shelter_contingency_interleaved_collection_optimization(["scout", "b", "a"], aid, [second, first], 120, 30) == optimized, "interleaved optimizer deterministic and read-only")
+	var withdrawal_options: Array = [{"id": pid, "travel_minutes": 60.0}]
+	var rally: Dictionary = c.shelter_contingency_rally_status(roster, aid)
+	check(rally.selected_index >= 0, "prepared withdrawal fixture finds local regrouping point")
+	var rally_index: int = maxi(0, rally.selected_index)
+	var prepared: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
+	check(prepared.valid and prepared.can_prepare and not prepared.can_depart_now and prepared.recommended_id == pid and prepared.reason == "preparation_required", "prepared withdrawal distinguishes conditional preparation from actual departure")
+	check(prepared.destinations[0].current.provisions.total_minutes == 120.0 and prepared.destinations[0].total_minutes == 150.0 and prepared.destinations[0].preparation.baseline.total_minutes == 150.0, "prepared withdrawal includes preparation travel arrival and buffer exactly once")
+	check(prepared.destinations[0].current.provisions.shortfall == {"food": 1, "water": 2} and prepared.destinations[0].projected_shortfall == {"food": 0, "water": 0} and prepared.destinations[0].preparation == optimized, "prepared withdrawal evaluates recovery using the real collection optimizer")
+	check(not prepared.withdrawal.can_depart and prepared.withdrawal.recommended_id.is_empty() and prepared.requires_fresh_departure_check and not prepared.journey_assessed, "prepared withdrawal never substitutes hypothetical inventory into live departure clearance")
+	check(c.to_dict() == optimizer_before and c.shelter_contingency_prepared_withdrawal_status(["scout", "b", "a"], aid, rally_index, withdrawal_options, [second, first], 30, 30, 30) == prepared, "prepared withdrawal deterministic and read-only")
+	var too_long: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 330, 30, 30)
+	check(too_long.valid and not too_long.can_prepare and too_long.recommended_id.is_empty() and not too_long.destinations[0].projected_covered, "prepared withdrawal rejects preparation exceeding available autonomy")
+	threats.inside = true
+	var infected_preparation: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
+	check(infected_preparation.valid and not infected_preparation.can_prepare and not infected_preparation.can_depart_now, "prepared withdrawal never recommends collecting inside infected source")
+	threats.inside = false
+	c.building_threat = func(site: String) -> bool: return site == pid
+	var infected_destination: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
+	check(infected_destination.valid and not infected_destination.can_prepare and infected_destination.destinations[0].preparation.is_empty() and infected_destination.destinations[0].reason == "security_infected", "prepared withdrawal avoids preparation for blocked destination")
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
+	check(not c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, [first, first], 30, 30, 30).valid and not c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, NAN, 30, 30).valid and not c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 10080, 30, 30).valid, "prepared withdrawal rejects invalid candidates and combined horizon")
+	check(not c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, [withdrawal_options[0], withdrawal_options[0]], boxes, 30, 30, 30).valid, "prepared withdrawal rejects duplicate destinations")
 	var next_transfer: Dictionary = plan.actions[0]
 	var next_loot: Dictionary = plan.actions[1]
 	var ready: Dictionary = c.shelter_contingency_resume_collection_status(roster, aid, next_transfer, boxes, 120, 30)
@@ -3599,6 +3621,19 @@ func _test_contingency_interleaved_collection(c) -> void:
 	check(enough.covered and not enough.can_plan and enough.evaluated == 1 and enough.steps.is_empty() and enough.reason == "already_covered", "interleaved optimizer stops when reserves are satisfied")
 	var complete: Dictionary = c.shelter_contingency_resume_collection_status(roster, aid, null, boxes, 120, 30)
 	check(complete.valid and complete.reason == "already_covered" and not complete.can_continue and not complete.can_replace and complete.replacement.is_empty(), "collection execution stops when actual needs are covered")
+	var supplied: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
+	check(supplied.valid and not supplied.can_prepare and not supplied.can_depart_now and supplied.destinations[0].reason == "carried_ready" and supplied.destinations[0].preparation.is_empty() and supplied.destinations[0].total_minutes == 120.0, "prepared withdrawal recognizes collected supplies but still requires regrouping")
+	if rally.selected_index >= 0:
+		for who: String in roster:
+			c.set_position(who, rally.point)
+		var departure: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
+		check(departure.can_depart_now and departure.withdrawal.can_depart and not departure.can_prepare and departure.recommended_id == pid, "prepared withdrawal becomes actually ready only after execution and regrouping")
+		check(not departure.withdrawal.rally.can_return and departure.withdrawal.rally.return_reason == "refuge_not_ready" and not departure.withdrawal.rally.blocked_members.is_empty() and departure.withdrawal.departure_ready, "prepared withdrawal distinguishes missing source inspection from actual departure readiness")
+		threats.inside = true
+		check(c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30).can_depart_now, "prepared withdrawal does not require returning to infected source once ready")
+		threats.inside = false
+		for who: String in roster:
+			c.set_position(who, point)
 	var depleted: Dictionary = c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30)
 	check(depleted.covered and not depleted.can_plan and depleted.actions.size() == 2 and depleted.actions[0].taken.is_empty() and depleted.actions[1].taken.is_empty(), "interleaved collection never reuses depleted stock")
 	check(c.shelter.stash.food == 10 and c.shelter.stash.water == 10 and c.shelter.position == p, "interleaved collection preserves depot and anchor")
