@@ -368,3 +368,61 @@ Marcador `TASK024_WATER_CONTRACT_CHECKS=18 FAILURES=0`, exit 0, stderr vazio. Di
 | WSC-06 | Verificar que água experimental continua opt-in/solo, sem autoridade duplicada em coop. |
 
 Próxima rodada: conciliar 004/022 (runner gráfico) ou investigar falha compartilhada de folhas residenciais; encaminhar estas fichas aos responsáveis na integração. Nenhuma branch de água, streaming ou campanha foi editada. Os conflitos permanecem abertos para implementação e validação real.
+
+
+## Conciliação dos contratos gráficos e do runner (TASK-024, rodada 22)
+
+Base `5d41b19`, em 09/12/2026. Revisões fixadas: personagem `92d532f`, regressão `0f6f769` e pipeline 3D `ab2a854`. A simulação `git merge-tree --write-tree 92d532f 0f6f769` retornou 1, árvore diagnóstica `abe9c3c3e3096b015fbe1d46102f98aa4feb3433`, conflito em .regression/run.py; .regression/test_runner.py combinado automaticamente. Nenhuma ref produtiva alterada.
+
+### Resolução candidata 004/022
+
+A 004 inclui `voxel_crowd_batch_checks`, que verifica transformações, fase VAT, capacidade, buffer MultiMesh e limites por leitura de dados do renderer. O runner da 022 só classifica prototype_checks como gráfico; a execução paralela é explicitamente restrita a suites Godot headless com nomes únicos. Não substituir o runner novo pelo bloco antigo da 004, nem remover essa barreira de paralelismo.
+
+Em cópia isolada de 0f6f769 foram transplantadas somente duas alterações da 004:
+
+```python
+# descobrir_testes: manter os demais campos
+"grafico": caminho.stem in ("prototype_checks", "voxel_crowd_batch_checks")
+# criação de comando na execução sequencial
+if suite["nome"] == "voxel_crowd_batch_checks":
+    comando += ["--rendering-method", "forward_plus", "--resolution", "640x360"]
+elif not suite["grafico"]:
+    comando.append("--headless")
+```
+
+Manter importação headless, áudio Dummy, fixed-fps, argumentos após --, logs por tentativa, classificação dos resultados, isolamento e limites de recursos. Manter worker paralelo headless e a rejeição de seleção gráfica em jobs > 1, inclusive adaptativo, em vez de executar essa suite silenciosamente sem GPU. Planejar rodada integral sequencial ou lotes explícitos com escopos identificados; relatórios seletivos não equivalem a relatório integral.
+
+### Evidência focal
+
+O test_runner.py da árvore diagnóstica preserva o teste original da 004 e os testes da 022. Em projeto temporário com o candidato, oito testes selecionados do arquivo combinado passaram:
+
+| Teste | Resultado |
+|---|---|
+| test_multimesh_usa_renderizador_real | OK |
+| test_importacao_fria_tem_orcamento_explicito | OK |
+| test_paralelo_isola_copias_perfis_e_preserva_falha | OK |
+| test_diagnostico_repeticoes_preserva_falha_original_e_nao_duplica_contagens | OK |
+| test_adaptativo_limites_de_ram_cpu_disco_e_dados_ausentes | OK |
+| test_adaptativo_reavalia_lotes_e_bloqueia_restante_sem_ocultar_resultados | OK |
+| test_erro_godot_nao_passa_com_codigo_zero | OK |
+| test_json_nao_pode_ocultar_falha_emitida | OK |
+
+Três testes adicionais da TASK-024 verificaram classificação, rejeição do paralelismo gráfico antes de spawn e comandos das duas tentativas (Forward+ 640x360, sem headless, logs distintos, falha original preservada, suite comum headless, prototype gráfico e cart --loaded). Na primeira execução de 11 testes, o teste adicional de retry falhou porque a fixture não emitia marcadores PASS/FAIL e newline junto do RESULT. Corrigida a fixture para o protocolo real, não o validador: os três adicionais passaram em 2,234 s. Assim há 11 testes distintos aprovados nas execuções concluídas, não uma execução integral verde. As chamadas de engine nos testes focais foram simuladas.
+
+**Bloqueios observados:** tentativa da suíte Python inteira atingiu timeout de 65 s durante fixture Godot paralela; a tentativa mais ampla sem três testes real_godot atingiu timeout de 30 s em log de subprocesso. Não contabilizar resultados incompletos como aprovados. Windows reteve temporariamente arquivos de log abertos durante a limpeza; inspeção posterior não encontrou processos Python/Godot associados aos dois prefixos temporários, e os dois diretórios foram removidos. Não houve encerramento de processos de outras frentes. A execução real do runner e a leitura MultiMesh no GPU continuam pendentes. Não reduzir timeouts ou reservas para forçar resultado verde.
+
+### Dependência transversal 021/004/022
+
+A função `suite_command` de ferramentas/check_physical_scope.py na 021 usa o indicador grafico para omitir --headless, mas não acrescenta Forward+ e resolução 640x360 para o teste MultiMesh. Logo a classificação do runner é necessária, mas insuficiente para manter o mesmo contrato em execução focal.
+
+Extraída a função exata por AST para prova de comando, sem executar engine. A versão atual omite --headless e também os argumentos explícitos do renderer. Uma extensão candidata que prioriza `suite.get("nome") == "voxel_crowd_batch_checks"` e acrescenta os mesmos argumentos passou em três verificações: comando MultiMesh, cart headless com --loaded, e override gráfico para cart. Propor uma política central de construção de comandos compartilhada por 021/022, com compatibilidade com fixtures antigas sem nome e sem forçar GPU no worker paralelo. Esses três checks são de argumentos, não de renderização.
+
+| ID | Validação restante |
+|---|---|
+| RGC-01 | Aplicar a resolução acordada em 004/022 e repetir testes unitários integrais, sem timeout. |
+| RGC-02 | Executar voxel_crowd_batch_checks real em Forward+ 640x360, comprovar leitura MultiMesh e conclusão com marcadores/contagens válidos. |
+| RGC-03 | Testar CLI jobs>1 e adaptativo; separar explicitamente suites gráficas, preservar cobertura e logs de falha/bloqueio. |
+| RGC-04 | Alinhar execução focal 021 com runner 022 e conferir paridade dos argumentos e renderizador real. |
+| RGC-05 | Usar executável Godot confirmado por variável de ambiente/argumento e comparar relatório com revisão e recursos registrados. |
+
+Próximo ciclo: conciliar 004/008 (visual voxel e ataque autoritativo dos infectados), ou investigar a falha residencial compartilhada. A rodada é documentação e prova focal de comandos; nenhum patch foi aplicado em 004, 021 ou 022.

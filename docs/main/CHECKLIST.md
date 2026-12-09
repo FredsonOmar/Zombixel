@@ -729,3 +729,15 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] INT-07/08: regressão integrada e decisão do usuário.
 
 [Conciliação e ensaio focal da rodada 21](README.md#conciliação-de-água-streaming-e-checkpoints-task-024-rodada-21).
+
+
+### Resultado da conciliação gráfica/runner (rodada 22)
+
+- [x] INT-04: reproduzir conflito 004/022 e delimitar resolução que preserva o runner recente.
+- [x] INT-05: oito testes combinados e três adicionais aprovados em execuções focais; corrigida fixture de marcadores, não os critérios.
+- [x] INT-04: lacuna de argumentos da execução focal 021 identificada; três checks de comando da extensão proposta aprovados.
+- [x] INT-02: dois temporários removidos após timeouts e liberação de logs, sem tocar em processos/branches alheios.
+- [ ] RGC-01–05: implementar acordo e executar suíte completa, leitura GPU e paridade de execução.
+- [ ] INT-07/08: regressão integrada e aceite humano.
+
+[Conciliação do runner na rodada 22](README.md#conciliação-dos-contratos-gráficos-e-do-runner-task-024-rodada-22).
