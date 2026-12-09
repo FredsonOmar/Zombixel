@@ -2073,14 +2073,18 @@ func _early_rise_chest_clearance() -> void:
 	var arms: Array[AABB] = actor.voxel_rise_arm_bounds()
 	var arm_cost := _early_rise_chest_cost(arms)
 	var best := base
-	var up: Vector3 = waist.global_basis.inverse()*Vector3.UP
-	for amount in [0.3*0.5,0.3]:
-		var candidate: Vector3 = base+Vector3(up.z,0,-up.x)*amount
-		torso.rotation=candidate
-		var score: float = _early_rise_chest_cost(boots)+amount*0.01+maxf(0.0,_early_rise_chest_cost(arms)-arm_cost)*0.25
-		if score<cost and _lowest_mesh_y()>=global_position.y-0.006:
-			best=candidate
-			cost=score
+	# Search two local tilt axes; keep yaw unchanged. Only the initial
+	# obstructed recovery samples reach this bounded 25-candidate search.
+	for pitch in [-0.30,-0.15,0.0,0.15,0.30]:
+		for roll in [-0.30,-0.15,0.0,0.15,0.30]:
+			var change := Vector3(pitch,0.0,roll)
+			if change.length()>0.45:
+				continue
+			torso.rotation=base+change
+			var score: float = _early_rise_chest_cost(boots)+change.length()*0.01+maxf(0.0,_early_rise_chest_cost(arms)-arm_cost)*0.25
+			if score<cost and _lowest_mesh_y()>=global_position.y-0.006:
+				best=torso.rotation
+				cost=score
 	torso.rotation=best
 
 func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle",clock: float=-1.0,detail_update: bool=true,detail_ambient: bool=true) -> void:
