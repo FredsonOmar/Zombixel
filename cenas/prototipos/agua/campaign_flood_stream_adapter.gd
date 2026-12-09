@@ -14,6 +14,8 @@ var sync_total_us:=0
 var bulk_fields:=true
 var fast_flow_pack:=true
 var fast_static_pack:=true
+var fast_fused_pack:=true
+var fused_pack_calls:=0
 var static_pack_bed:=PackedByteArray()
 var static_pack_solid:=PackedByteArray()
 var static_pack_template:=PackedFloat32Array()
@@ -674,7 +676,40 @@ func pack_fields() -> float:
 	else:
 		state.resize(n*4)
 	var highest:=0.0
-	if fast_static_pack:
+	var fused:=false
+	# Keep the empty-field fast paths and independent tracer profiling intact.
+	if fast_fused_pack and n>=1024 and fast_static_pack and not profile_tracer_pack and tracer_texture!=null and soil_texture!=null and grid.sediment_enabled and grid.soil_weather:
+		var suspended: PackedFloat64Array=grid.suspended
+		var stored: PackedFloat64Array=grid.soil_water
+		if suspended.to_byte_array()!=zero_aux_source and stored.to_byte_array()!=zero_aux_source:
+			var foam: PackedFloat64Array=grid.foam_mass
+			var settled: PackedFloat64Array=grid.settled
+			var capacity: PackedFloat64Array=grid.soil_capacity
+			var tracers:=PackedFloat32Array()
+			tracers.resize(n*4)
+			var soil:=PackedFloat32Array()
+			soil.resize(n)
+			for i in n:
+				var k:=i*4
+				var volume:=water[i]
+				var depth:=volume/area
+				var denom:=maxf(volume,0.000001)
+				state[k]=depth
+				state[k+1]=wetness[i]
+				highest=maxf(highest,bed[i]+depth)
+				tracers[k]=suspended[i]/denom
+				tracers[k+1]=clampf(foam[i]/denom,0.0,1.0)
+				tracers[k+2]=settled[i]/area
+				soil[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
+			if upload_packed_field(tracer_image,tracer_texture,dims,Image.FORMAT_RGBAF,tracers.to_byte_array()): tracer_uploads+=1
+			if upload_packed_field(soil_image,soil_texture,dims,Image.FORMAT_RF,soil.to_byte_array()): soil_uploads+=1
+			tracer_is_zero=false
+			soil_is_zero=false
+			fused=true
+			fused_pack_calls+=1
+	if fused:
+		pass
+	elif fast_static_pack:
 		for i in n:
 			var k:=i*4
 			var depth:=water[i]/area
@@ -706,7 +741,7 @@ func pack_fields() -> float:
 			bytes=values.to_byte_array()
 		upload_packed_field(flow_image,flow_texture,dims,Image.FORMAT_RGF,bytes)
 
-	if tracer_texture!=null and grid.sediment_enabled:
+	if not fused and tracer_texture!=null and grid.sediment_enabled:
 		var tracer_start:=Time.get_ticks_usec() if profile_tracer_pack else 0
 		var suspended: PackedFloat64Array=grid.suspended
 		var foam: PackedFloat64Array=grid.foam_mass
@@ -739,7 +774,7 @@ func pack_fields() -> float:
 			if upload_packed_field(tracer_image,tracer_texture,dims,Image.FORMAT_RGBAF,values.to_byte_array()): tracer_uploads+=1
 			tracer_is_zero=false
 		if profile_tracer_pack: tracer_pack_us=Time.get_ticks_usec()-tracer_start
-	if soil_texture!=null and grid.soil_weather:
+	if not fused and soil_texture!=null and grid.soil_weather:
 		var stored: PackedFloat64Array=grid.soil_water
 		var capacity: PackedFloat64Array=grid.soil_capacity
 		var empty:=fast_empty_aux_fields and stored.to_byte_array()==zero_aux_source
