@@ -151,7 +151,7 @@ func regenerate_stamina(delta: float) -> void:
 	stamina = minf(stamina_limit(), stamina + delta * (7.0 if moving else 14.0))
 
 func begin_melee_swing() -> bool:
-	if player_action_locked() or dodge_remaining > 0 or player.stun_time > 0 or not can_melee():
+	if player_action_locked() or dodge_remaining > 0 or player.stun_time > 0 or player.attack_pending or player.attack_time > 0 or not can_melee():
 		return false
 	if stamina < 12.0:
 		_show_notice("Sem vigor para golpear. Caminhe ou pare para recuperar.")
@@ -244,7 +244,7 @@ func begin_reload() -> void:
 	_show_notice("RECARREGANDO — você continua vulnerável")
 
 func shoot() -> void:
-	if player_action_locked() or reload_remaining > 0 or shot_cooldown > 0 or player.stun_time > 0 or dodge_remaining > 0:
+	if player_action_locked() or reload_remaining > 0 or shot_cooldown > 0 or player.stun_time > 0 or dodge_remaining > 0 or player.attack_pending:
 		return
 	if session.firearm_durability <= 0:
 		_show_notice("Pistola quebrada. Repare na oficina do abrigo.")
@@ -620,7 +620,7 @@ func permanent_end() -> void:
 	_show_notice("A infecção encerrou esta partida; descanso e retorno não podem revivê-la.")
 
 func request_dodge() -> void:
-	if player_action_locked() or stamina < 25 or dodge_remaining > 0:
+	if player_action_locked() or stamina < 25 or dodge_remaining > 0 or player.stun_time > 0:
 		return
 	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	dodge_direction = player.world_to_walk(movement) if movement.length() > 0 else player.aim_direction

@@ -80,6 +80,44 @@ func _test_world_reload() -> void:
 		"partial reload transfers only available rounds")
 	world._physics_process(0.1)
 	check(world.magazine == 3 and world.session.inventory.ammo == 0, "completed reload cannot transfer twice")
+	# A rejected action must leave ammunition, wear and stamina untouched.
+	for state in ["windup", "recovery"]:
+		world.player.attack_pending = state == "windup"
+		world.player.attack_time = 0.3 if state == "recovery" else 0.0
+		world.shot_cooldown = 0.0
+		world.magazine = 3
+		world.session.firearm_durability = 100.0
+		world.stamina = 100.0
+		world.shoot()
+		if state == "windup":
+			check(world.magazine == 3 and world.session.firearm_durability == 100.0
+				and world.shot_cooldown == 0.0, "shot cannot overlap pending melee impact")
+		else:
+			check(world.magazine == 2 and world.session.firearm_durability == 95.0
+				and world.shot_cooldown > 0.0, "shot remains available after melee impact")
+		check(not world.begin_melee_swing() and world.stamina == 100.0,
+			"duplicate melee cannot spend stamina during " + state)
+	world.player.attack_pending = false
+	world.player.attack_time = 0.0
+	world.player.stun_time = 0.2
+	world.stamina = 100.0
+	world.request_dodge()
+	check(world.dodge_remaining == 0.0 and world.stamina == 100.0, "stun rejects dodge without spending stamina")
+	world.player.stun_time = 0.0
+	world.dodge_remaining = 0.0
+	world.stamina = 100.0
+	world.player.attack_pending = true
+	world.player.attack_time = 0.3
+	world.request_dodge()
+	check(world.dodge_remaining > 0.0 and world.stamina == 75.0 and not world.player.attack_pending
+		and world.player.attack_time == 0.0, "valid dodge deliberately cancels pending melee")
+	world.dodge_remaining = 0.0
+	world.shot_cooldown = 0.0
+	world.magazine = 3
+	world.session.firearm_durability = 100.0
+	world.shoot()
+	check(world.magazine == 2 and world.session.firearm_durability == 95.0,
+		"normal shot resumes after actions clear")
 	world.queue_free()
 	await process_frame
 
