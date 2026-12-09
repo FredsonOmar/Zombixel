@@ -26,6 +26,9 @@ var profile_refresh_phases:=false
 var skip_equal_field_uploads:=false
 var refresh_pack_us:=0
 var refresh_rain_us:=0
+var refresh_rain_sync_us:=0
+var refresh_rain_detail_us:=0
+var fast_detail_selection:=true
 var refresh_canopy_us:=0
 var refresh_tail_us:=0
 var packed_upload_us:=0
@@ -126,12 +129,30 @@ func choose_rain_detail() -> Rect2i:
 	var stride: int=grid.size.x+1
 	var prefix:=PackedInt32Array()
 	prefix.resize(stride*(grid.size.y+1))
-	for z in grid.size.y:
-		var row_sum:=0
-		for x in grid.size.x:
-			var i: int=z*grid.size.x+x
-			if grid.solid[i]==0 and grid.rain_exposed[i]!=0 and grid.water[i]>0.035*grid.AREA: row_sum+=1
-			prefix[(z+1)*stride+x+1]=prefix[z*stride+x+1]+row_sum
+	if fast_detail_selection:
+		var solid: PackedByteArray=grid.solid
+		var exposed: PackedByteArray=grid.rain_exposed
+		var water: PackedFloat64Array=grid.water
+		var width: int=grid.size.x
+		var height: int=grid.size.y
+		var threshold: float=0.035*grid.AREA
+		for z in height:
+			var row_sum:=0
+			var row:=z*width
+			var prev:=z*stride+1
+			var next:=prev+stride
+			for x in width:
+				var i:=row+x
+				if solid[i]==0 and exposed[i]!=0 and water[i]>threshold: row_sum+=1
+				prefix[next+x]=prefix[prev+x]+row_sum
+		if prefix[-1]==0: return best
+	else:
+		for z in grid.size.y:
+			var row_sum:=0
+			for x in grid.size.x:
+				var i: int=z*grid.size.x+x
+				if grid.solid[i]==0 and grid.rain_exposed[i]!=0 and grid.water[i]>0.035*grid.AREA: row_sum+=1
+				prefix[(z+1)*stride+x+1]=prefix[z*stride+x+1]+row_sum
 	for z in zs:
 		for x in xs:
 			var score: int=prefix[(z+span.y)*stride+x+span.x]-prefix[z*stride+x+span.x]-prefix[(z+span.y)*stride+x]+prefix[z*stride+x]
@@ -569,6 +590,8 @@ func refresh_field() -> void:
 	if profile_water: field_calls+=1
 	var phase_start:=Time.get_ticks_usec() if profile_refresh_phases else 0
 	if profile_refresh_phases:
+		refresh_rain_sync_us=0
+		refresh_rain_detail_us=0
 		packed_upload_us=0
 		packed_upload_calls=0
 		packed_upload_skips=0
@@ -608,7 +631,9 @@ func refresh_field() -> void:
 	if profile_refresh_phases: phase_start=Time.get_ticks_usec()
 	if rain_material!=null:
 		_sync_rain()
+		if profile_refresh_phases: refresh_rain_sync_us=Time.get_ticks_usec()-phase_start
 		update_rain_detail()
+		if profile_refresh_phases: refresh_rain_detail_us=Time.get_ticks_usec()-phase_start-refresh_rain_sync_us
 	if profile_refresh_phases:
 		refresh_rain_us=Time.get_ticks_usec()-phase_start
 		phase_start=Time.get_ticks_usec()
