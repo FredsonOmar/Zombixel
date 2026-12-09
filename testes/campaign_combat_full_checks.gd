@@ -342,6 +342,7 @@ func _run() -> void:
 	await struggle_rescue_checks()
 	await stealth_fall_checks()
 	await incapacitated_owner_checks()
+	await stunned_recovery_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4218,6 +4219,80 @@ func incapacitated_owner_checks() -> void:
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)
+	game.player.network_input = {}
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func stunned_recovery_checks() -> void:
+	var combat = game.combat
+	game.session = SessionFixture.new()
+	game.player.active = true
+	game.player.health = 100
+	game.player.stun_time = 0.0
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.velocity = Vector3.ZERO
+	game.player.sprinting = false
+	game.player.controlled_locally = false
+	game.player.network_input = {}
+	combat.reset()
+	combat.magazine = 2
+	game.session.stamina = 50.0
+	game.player.take_damage(5)
+	check(game.session.health == 95.0 and game.player.stun_time > 0.0 and combat.effort_remaining == 0.0, "idle damage sets actor stun without inventing combat effort")
+	check(combat.provisions_blocked(), "idle stun blocks provisions and vigor regeneration")
+	for detailed: bool in [false, true]:
+		var hint: String = combat.prompt(detailed)
+		check(hint.contains("Atordoado") and hint.contains("recuperação de vigor bloqueada") and not hint.contains("Tiro pronto") and not hint.contains("[Q]"), "stun HUD exposes recovery block without ready actions: " + str(detailed))
+	combat.attack_pressed()
+	combat.shoot()
+	combat.reload()
+	combat.dodge()
+	combat.push()
+	check(combat.magazine == 2 and combat.reload_remaining == 0.0 and combat.mode == "idle" and combat.swing_remaining == 0.0 and combat.dodge_remaining == 0.0 and game.session.stamina == 50.0, "idle stun rejects all paid combat actions")
+	var actor_stun: float = game.player.stun_time
+	combat.tick(1.0)
+	check(game.player.stun_time == actor_stun and combat.provisions_blocked(), "combat tick does not advance actor-owned stun clock")
+	game.player.stun_time = 0.0
+	check(not combat.provisions_blocked() and combat.prompt().contains("Tiro pronto"), "stun expiry immediately restores idle readiness")
+	combat.reload()
+	game.player.take_damage(5)
+	check(combat.prompt().contains("Atordoado") and combat.prompt().contains("Recarga cancelada") and combat.provisions_blocked(), "stun HUD retains reload cancellation outcome")
+	game.player.stun_time = 0.0
+	check(combat.provisions_blocked(), "stun expiry cannot bypass outstanding reload recovery")
+	combat.tick(0.6)
+	check(not combat.provisions_blocked() and combat.magazine == 2 and game.session.inventory.ammo == 12, "reload effort expires without transferring ammunition")
+	combat.reset()
+	combat.effort_remaining = 0.1
+	game.player.stun_time = 0.3
+	game.paused = true
+	combat.tick(1.0)
+	check(is_equal_approx(combat.effort_remaining, 0.1) and game.player.stun_time == 0.3 and combat.provisions_blocked(), "pause preserves independent effort and stun timers")
+	game.paused = false
+	combat.tick(0.1)
+	check(combat.effort_remaining == 0.0 and combat.provisions_blocked(), "effort expiry cannot bypass longer stun")
+	game.player.stun_time = 0.0
+	check(not combat.provisions_blocked(), "both recovery gates release after expiry")
+	var victim = enemy(Vector3.RIGHT)
+	victim.aim_direction = Vector3.RIGHT
+	game.player.network_input = {"crouch": true}
+	await frames(2)
+	combat.contextual()
+	combat.interrupt()
+	combat.contextual()
+	game.player.take_damage(5)
+	check(combat.mode == "struggle" and combat.struggle_presses == 1 and combat.prompt().contains("atordoado (1/5)") and not combat.prompt().contains("pressione [E]"), "stunned struggle shows progress without unavailable input shortcut")
+	combat.contextual()
+	combat.tick(0.2)
+	check(combat.struggle_presses == 1 and is_equal_approx(combat.action_remaining, 2.8) and combat.provisions_blocked(), "stun blocks struggle input but does not freeze deadline")
+	game.player.stun_time = 0.0
+	check(combat.prompt().contains("pressione [E]") and combat.provisions_blocked(), "struggle shortcut returns after stun without enabling vigor recovery")
+	for _i in range(4): combat.contextual()
+	check(combat.mode == "idle" and combat.prompt().contains("Disputa vencida") and combat.provisions_blocked(), "resumed struggle completes normally with effort recovery")
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
 	game.player.network_input = {}
 	game.session = SessionFixture.new()
 	combat.reset()

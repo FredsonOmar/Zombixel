@@ -515,7 +515,9 @@ func _extend_effort_recovery(duration: float = 0.6) -> void:
 	effort_remaining = maxf(effort_remaining, duration)
 
 func provisions_blocked() -> bool:
-	return not _owner_present() or not world.player.active or mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
+	# The actor owns the stun clock. Recovery and food/water remain blocked
+	# until it clears, independently of any previously committed effort timer.
+	return not _owner_present() or not world.player.active or world.player.stun_time > 0.0 or mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
 
 # A counter opportunity belongs to the dodge, not to a later committed action.
 func _discard_counter() -> void:
@@ -1339,6 +1341,14 @@ func prompt(detailed: bool = false) -> String:
 		return "Combate aguardando sincronização da sessão"
 	if not world.player.active:
 		return "Combate indisponível • sobrevivente incapacitado"
+	if world.authoritative and world.player.stun_time > 0.0:
+		var stun_hint: String = "Atordoado • ações bloqueadas"
+		if mode == "struggle":
+			stun_hint = "Disputa • atordoado (%d/5) • %.1fs" % [struggle_presses, action_remaining]
+		var outcome: String = feedback_text if feedback_remaining > 0.0 else ""
+		if detailed:
+			return stun_hint + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
+		return _compact_line([stun_hint, outcome, _compact_vigor_hint()])
 	match mode:
 		"charge":
 			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if _heavy_ready() else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
