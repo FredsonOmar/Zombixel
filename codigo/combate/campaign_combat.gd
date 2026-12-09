@@ -18,6 +18,8 @@ var effort_remaining: float = 0.0
 var charge_elapsed: float = 0.0
 var charge_light_refund: float = 0.0
 var melee_pose_owned: bool = false
+var melee_pose_requested: bool = false
+var melee_pose_sprite: AnimatedSprite3D
 var counter_target: CharacterBody3D
 var swing_target: CharacterBody3D
 var dodge_elapsed: float = 0.0
@@ -146,7 +148,7 @@ func _show_impact(point: Vector3, color: Color, size_value: float, duration: flo
 
 func _refresh_presentation_processing() -> void:
 	var audio_pending: bool = _voice_has_stream(combat_audio) or _voice_has_stream(contact_audio) or _voice_has_stream(handling_audio)
-	set_process(impact_fx_remaining > 0.0 or shot_trail_remaining > 0.0 or _firearm_pose_pending() or is_instance_valid(firearm_pose_sprite) or melee_pose_owned or audio_pending)
+	set_process(impact_fx_remaining > 0.0 or shot_trail_remaining > 0.0 or _firearm_pose_pending() or is_instance_valid(firearm_pose_sprite) or melee_pose_requested or melee_pose_owned or audio_pending)
 
 func _hide_impact() -> void:
 	impact_fx_remaining = 0.0
@@ -254,7 +256,7 @@ func _process(delta: float) -> void:
 		# Actor physics can change the directional clip after the combat tick.
 		# Reassert the authoritative frame before rendering, without advancing time.
 		if not world.simulation_paused():
-			if melee_pose_owned:
+			if melee_pose_requested:
 				_sync_melee_pose()
 			if _firearm_pose_pending() or is_instance_valid(firearm_pose_sprite):
 				_sync_firearm_pose()
@@ -286,28 +288,44 @@ func _contact_point(target: CharacterBody3D) -> Vector3:
 ## The existing six-frame atlas has anticipation at frame 1 and contact at 2–3.
 ## Drive only melee poses from the authoritative action clock, not sprite playback.
 func _set_melee_pose(frame_index: int) -> void:
-	if is_instance_valid(firearm_pose_sprite):
+	if _firearm_pose_pending() or is_instance_valid(firearm_pose_sprite):
 		_release_firearm_pose()
 	var actor = world.player
-	if not actor.active or actor.stun_time > 0.0 or not is_instance_valid(actor.sprite):
+	if not actor.active or actor.stun_time > 0.0:
 		_release_melee_pose()
 		return
+	melee_pose_requested = true
+	var sprite = actor.sprite
+	if not is_instance_valid(sprite) or sprite.is_queued_for_deletion() or not sprite.is_inside_tree() or sprite.sprite_frames == null:
+		_detach_melee_pose()
+		_refresh_presentation_processing()
+		return
+	if melee_pose_sprite != sprite:
+		_detach_melee_pose()
 	actor.animate_actor("attack", actor.facing)
-	if actor.sprite.is_playing():
-		actor.sprite.pause()
-	if actor.sprite.frame != frame_index or actor.sprite.frame_progress != 0.0:
-		actor.sprite.set_frame_and_progress(frame_index, 0.0)
+	if not str(sprite.animation).begins_with("attack_") or sprite.sprite_frames.get_frame_count(sprite.animation) <= frame_index:
+		_detach_melee_pose()
+		_refresh_presentation_processing()
+		return
+	if sprite.is_playing():
+		sprite.pause()
+	if sprite.frame != frame_index or sprite.frame_progress != 0.0:
+		sprite.set_frame_and_progress(frame_index, 0.0)
+	melee_pose_sprite = sprite
 	melee_pose_owned = true
 	_refresh_presentation_processing()
 
-func _release_melee_pose() -> void:
-	if not melee_pose_owned:
-		return
+func _detach_melee_pose() -> void:
+	if is_instance_valid(melee_pose_sprite) and str(melee_pose_sprite.animation).begins_with("attack_"):
+		melee_pose_sprite.play()
+	melee_pose_sprite = null
 	melee_pose_owned = false
-	if is_instance_valid(world) and is_instance_valid(world.player) and is_instance_valid(world.player.sprite):
-		var sprite: AnimatedSprite3D = world.player.sprite
-		if str(sprite.animation).begins_with("attack_"):
-			sprite.play()
+
+func _release_melee_pose() -> void:
+	if not melee_pose_requested and not melee_pose_owned:
+		return
+	melee_pose_requested = false
+	_detach_melee_pose()
 	_refresh_presentation_processing()
 
 func _sync_melee_pose() -> void:

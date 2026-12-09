@@ -321,6 +321,7 @@ func _run() -> void:
 	await counter_commitment_checks()
 	await directional_pose_checks()
 	await firearm_sprite_lifecycle_checks()
+	await melee_sprite_lifecycle_checks()
 	await queued_target_checks()
 	queued_owner_checks()
 	await done()
@@ -2822,6 +2823,70 @@ func firearm_sprite_lifecycle_checks() -> void:
 	game.player.sprite = sprite
 	game.combat._process(0.016)
 	check(sprite.position.is_equal_approx(origin) and not is_instance_valid(game.combat.firearm_pose_sprite), "completed reload cannot reacquire stale pose")
+	game.combat.reset()
+
+func melee_sprite_lifecycle_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	game.combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	var victim = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	var sprite: AnimatedSprite3D = game.player.sprite
+	game.combat.attack_pressed()
+	game.combat.tick(0.10)
+	var remaining: float = game.combat.swing_remaining
+	var replacement: AnimatedSprite3D = sprite.duplicate() as AnimatedSprite3D
+	game.player.add_child(replacement)
+	game.player.sprite = replacement
+	game.combat._process(0.016)
+	check(sprite.is_playing() and replacement.frame == 1 and not replacement.is_playing(), "replacement releases original melee sprite and holds current phase")
+	check(game.combat.swing_remaining == remaining and victim.health == victim.max_health, "sprite handoff does not advance combat or deal damage")
+	game.player.sprite = null
+	game.combat._process(0.016)
+	check(replacement.is_playing() and not game.combat.melee_pose_owned and game.combat.is_processing(), "missing melee sprite releases previous pose but keeps presentation pending")
+	game.combat.tick(0.09)
+	check(victim.health == victim.max_health - 25 and not game.combat.swing_pending, "contact resolves once even without a sprite")
+	game.player.sprite = sprite
+	game.combat._process(0.016)
+	check(sprite.frame == 2 and not sprite.is_playing() and game.combat.melee_pose_owned, "returning melee sprite adopts resolved contact frame")
+	game.combat.tick(0.10)
+	game.player.sprite = replacement
+	game.combat._process(0.016)
+	check(sprite.is_playing() and replacement.frame == 4 and not replacement.is_playing() and victim.health == victim.max_health - 25, "follow-through transfers without repeating contact")
+	replacement.queue_free()
+	game.combat._process(0.016)
+	check(replacement.is_playing() and not game.combat.melee_pose_owned, "queued melee sprite is released before deletion")
+	game.player.sprite = null
+	await frames(2)
+	game.combat.tick(0.10)
+	game.player.sprite = sprite
+	game.combat._process(0.016)
+	check(sprite.is_playing() and not game.combat.melee_pose_owned and game.combat.swing_remaining == 0.0, "finished swing cannot reacquire a stale pose")
+	game.combat.reset()
+	game.session.skills.combat_heavy = true
+	game.session.stamina = 100.0
+	game.player.sprite = null
+	game.combat.attack_pressed()
+	game.combat.tick(0.45)
+	check(game.combat.mode == "charge" and game.combat.is_processing() and not game.combat.melee_pose_owned, "charge begun without sprite keeps visual request alive")
+	game.player.sprite = sprite
+	game.combat._process(0.016)
+	check(sprite.frame == 1 and not sprite.is_playing() and is_equal_approx(game.combat.charge_elapsed, 0.45), "returning sprite restores charged pose without restarting charge")
+	game.paused = true
+	game.player.sprite = null
+	game.authoritative = false
+	game.combat._process(0.016)
+	check(sprite.is_playing() and not game.combat.melee_pose_owned and not game.combat.is_processing(), "authority loss releases actual held sprite even if actor reference changes during pause")
+	check(game.combat.mode == "charge" and is_equal_approx(game.combat.charge_elapsed, 0.45), "visual authority cleanup leaves committed gameplay state untouched")
+	game.authoritative = true
+	game.paused = false
+	game.player.sprite = sprite
 	game.combat.reset()
 
 func queued_target_checks() -> void:
