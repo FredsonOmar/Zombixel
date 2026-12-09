@@ -2,6 +2,7 @@ extends Node
 ## One combat owner per survivor/context. World ticks this node explicitly.
 var world: Node3D
 var observed_owner: CharacterBody3D
+var owner_context_invalidated: bool = false
 var authority_action_invalidated: bool = false
 var inactive_action_invalidated: bool = false
 var action_session_id: int = 0
@@ -112,7 +113,7 @@ func _reconcile_effect_context() -> void:
 ## Separate reusable voices keep the shot, contact and reload handling from cutting each other off.
 ## Cosmetic sound is independent of the AI's authoritative noise radius.
 func _play_cue(voice: AudioStreamPlayer3D, node_name: String, stream: AudioStream, point: Vector3, volume: float) -> AudioStreamPlayer3D:
-	if not _owner_present() or not world.authoritative or not world.player.active:
+	if not _owner_context_ready() or not world.authoritative or not world.player.active:
 		return voice
 	_sync_effect_session()
 	if not is_instance_valid(voice):
@@ -199,14 +200,14 @@ func _has_pending_action() -> bool:
 func _pending_session_changed() -> bool:
 	# A read may observe a temporary handoff after the action has resolved.
 	# Latch presentation invalidation independently of pending gameplay.
-	if _owner_present():
+	if _owner_context_ready():
 		if _effect_session_changed():
 			effect_context_invalidated = true
 		if _feedback_session_changed():
 			feedback_context_invalidated = true
 	if session_action_invalidated:
 		return true
-	if action_session_id == 0 or not _has_pending_action() or not _owner_present():
+	if action_session_id == 0 or not _has_pending_action() or not _owner_context_ready():
 		return false
 	var current = world.session
 	session_action_invalidated = not is_instance_valid(current) or current.get_instance_id() != action_session_id
@@ -215,7 +216,7 @@ func _pending_session_changed() -> bool:
 # Observe incapacitation without advancing an action from a HUD/render read.
 # A later revival cannot resurrect an action seen on an inactive owner.
 func _observe_inactive_owner() -> bool:
-	if _owner_present() and not world.player.active:
+	if _owner_context_ready() and not world.player.active:
 		if _has_pending_action():
 			inactive_action_invalidated = true
 		if feedback_remaining > 0.0:
@@ -274,7 +275,7 @@ func _cancel_retired_actions() -> void:
 
 ## One reusable, cosmetic burst per combat owner. No physics or global hit-stop.
 func _show_impact(point: Vector3, color: Color, size_value: float, duration: float, follows_owner: bool = false) -> void:
-	if not _owner_present() or not world.authoritative or not world.player.active:
+	if not _owner_context_ready() or not world.authoritative or not world.player.active:
 		return
 	_sync_effect_session()
 	if not is_instance_valid(impact_fx):
@@ -323,7 +324,7 @@ func _hide_impact() -> void:
 
 ## A cosmetic trace of the resolved ray, never a second projectile or collision query.
 func _show_shot_trail(origin: Vector3, endpoint: Vector3) -> void:
-	if not _owner_present() or not world.authoritative or not world.player.active:
+	if not _owner_context_ready() or not world.authoritative or not world.player.active:
 		return
 	_sync_effect_session()
 	var length_value: float = origin.distance_to(endpoint)
@@ -431,7 +432,7 @@ func _clear_inactive_owner_presentation() -> void:
 	_retire_inactive_effects()
 
 func _process(delta: float) -> void:
-	if _observe_replica() or authority_action_invalidated or not _owner_present() or _pending_session_changed():
+	if _observe_replica() or authority_action_invalidated or not _owner_context_ready() or _pending_session_changed():
 		_clear_presentation()
 		return
 	if feedback_context_invalidated or _feedback_session_changed():
@@ -538,6 +539,7 @@ func _sync_swing_pose() -> void:
 		_set_melee_pose(clampi(2 + int((0.20 - swing_remaining) / 0.05), 2, 5))
 
 func reset(clear_actor: bool = true) -> void:
+	owner_context_invalidated = false
 	authority_action_invalidated = false
 	inactive_action_invalidated = false
 	action_session_id = 0
@@ -612,10 +614,18 @@ func _node_present(node) -> bool:
 	return true
 
 func _owner_present() -> bool:
-	return _node_present(self) and _node_present(world) and _node_present(world.player) and world.player == observed_owner
+	var present: bool = _node_present(self) and _node_present(world) and _node_present(world.player) and world.player == observed_owner
+	# A mismatch observed by input or rendering must remain retired even
+	# when the original actor returns before the next authoritative tick.
+	if not present and (_has_pending_action() or feedback_remaining > 0.0 or is_processing()):
+		owner_context_invalidated = true
+	return present
+
+func _owner_context_ready() -> bool:
+	return _owner_present() and not owner_context_invalidated
 
 func _available() -> bool:
-	return not _observe_replica() and not authority_action_invalidated and not _observe_inactive_owner() and _owner_present() and not _pending_session_changed() and world.player.active and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
+	return not _observe_replica() and not authority_action_invalidated and not _observe_inactive_owner() and _owner_context_ready() and not _pending_session_changed() and world.player.active and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
 
 ## Pending actions belong to the equipped instance, not merely its weapon class.
 func _weapon_id(kind: String) -> String:
@@ -648,7 +658,7 @@ func _extend_effort_recovery(duration: float = 0.6) -> void:
 func provisions_blocked() -> bool:
 	# Provisions and regeneration are authoritative simulation operations.
 	# Unlike combat inputs, ordinary inventory panels must permit provisions.
-	if _observe_replica() or authority_action_invalidated or _observe_inactive_owner() or not _owner_present() or _pending_session_changed() or world.simulation_paused():
+	if _observe_replica() or authority_action_invalidated or _observe_inactive_owner() or not _owner_context_ready() or _pending_session_changed() or world.simulation_paused():
 		return true
 	# The actor owns the stun clock, independently of committed effort.
 	return not world.player.active or world.player.stun_time > 0.0 or mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
@@ -686,7 +696,7 @@ func attack_pressed() -> void:
 		_start_swing("normal")
 
 func attack_released() -> void:
-	if _observe_replica() or authority_action_invalidated or _observe_inactive_owner() or _pending_session_changed() or mode != "charge":
+	if _observe_replica() or authority_action_invalidated or _observe_inactive_owner() or not _owner_context_ready() or _pending_session_changed() or mode != "charge":
 		return
 	if _available() and _same_weapon("melee", melee_weapon_id):
 		mode = "idle"
@@ -929,7 +939,7 @@ func tick(delta: float) -> void:
 	if is_inside_tree() and not is_queued_for_deletion():
 		_sync_owner_binding()
 	# Retirement is not a combat interruption: never resolve a kill, struggle or reload.
-	if not _owner_present():
+	if not _owner_context_ready():
 		_cancel_retired_actions()
 		return
 	if invalidated:
@@ -1362,7 +1372,7 @@ func interrupt() -> void:
 	if _observe_replica() or authority_action_invalidated:
 		_clear_presentation()
 		return
-	if not _owner_present() or _pending_session_changed():
+	if not _owner_context_ready() or _pending_session_changed():
 		_cancel_retired_actions()
 		return
 	# An incapacitated survivor cannot resolve a struggle, even if an ally
@@ -1561,6 +1571,8 @@ func prompt(detailed: bool = false) -> String:
 		return "Combate aguardando sincronização"
 	if not _owner_present():
 		return "Combate indisponível • personagem removido"
+	if owner_context_invalidated:
+		return "Combate aguardando sincronização do personagem"
 	if _pending_session_changed():
 		return "Combate aguardando sincronização da sessão"
 	if not world.player.active:

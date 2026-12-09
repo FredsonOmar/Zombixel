@@ -326,6 +326,7 @@ func _run() -> void:
 	await combat_exit_checks()
 	await combat_reentry_checks()
 	await owner_binding_checks()
+	await temporary_owner_binding_checks()
 	await authority_handoff_checks()
 	await session_handoff_checks()
 	await temporary_session_handoff_checks()
@@ -3067,6 +3068,86 @@ func combat_reentry_checks() -> void:
 	check(combat.reload_remaining == remaining and not is_instance_valid(combat.firearm_pose_sprite) and not sound_is("reload_open", "ReloadHandlingAudio"), "replica exit clears presentation without mutating authoritative action state")
 	game.authoritative = true
 	combat.reset()
+
+func temporary_owner_binding_checks() -> void:
+	var combat = game.combat
+	var original = game.player
+	var replacement = load("res://codigo/jogador/campaign_actor.gd").new()
+	replacement.position = Vector3(5, 0, 0)
+	original.get_parent().add_child(replacement)
+	replacement.set_physics_process(false)
+	for scenario: String in ["reload", "charge", "swing", "dodge", "shot", "notice"]:
+		game.session = SessionFixture.new()
+		game.player = original
+		original.active = true
+		original.stun_time = 0.0
+		original.position = Vector3.ZERO
+		original.aim_direction = Vector3.RIGHT
+		combat.reset()
+		combat.magazine = 2
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		match scenario:
+			"reload":
+				combat.reload()
+			"charge":
+				game.session.skills.combat_heavy = true
+				combat.attack_pressed()
+			"swing":
+				combat.attack_pressed()
+			"dodge":
+				game.session.skills.combat_counter = true
+				combat.dodge()
+				combat.receive_attack(victim, 12)
+			"shot":
+				combat.shoot()
+			"notice":
+				game.session.inventory.ammo = 0
+				combat.reload()
+		var pending: bool = scenario in ["reload", "charge", "swing", "dodge"]
+		check(combat._has_pending_action() == pending and (pending or not combat.feedback_text.is_empty()), "temporary owner fixture retains local state: " + scenario)
+		var stamina: float = game.session.stamina
+		var reserve: int = game.session.inventory.ammo
+		var ammo: int = combat.magazine
+		var health: int = victim.health
+		var recovery: float = combat.melee_cooldown
+		var shot_recovery: float = combat.shot_cooldown
+		var old_mode: String = combat.mode
+		var old_reload: float = combat.reload_remaining
+		var old_swing: float = combat.swing_remaining
+		var old_dodge: float = combat.dodge_remaining
+		var old_feedback: String = combat.feedback_text
+		game.player = replacement
+		match scenario:
+			"reload", "charge", "notice":
+				check(combat.prompt().contains("personagem removido"), "temporary owner HUD detects mismatch: " + scenario)
+			"swing", "shot":
+				combat._process(0.01)
+			_:
+				check(not combat.receive_attack(victim, 12), "temporary owner input rejects stale immunity")
+		check(combat.mode == old_mode and combat.reload_remaining == old_reload and combat.swing_remaining == old_swing and combat.dodge_remaining == old_dodge, "temporary owner observation never advances gameplay: " + scenario)
+		game.player = original
+		check(not combat._available() and combat.provisions_blocked() and combat.prompt().contains("sincroniza"), "restored owner awaits synchronization: " + scenario)
+		combat.attack_released()
+		check(not combat.receive_attack(victim, 12) and combat.mode == old_mode, "restored owner cannot settle retired action: " + scenario)
+		game.paused = true
+		replacement.attack_pending = true
+		replacement.attack_time = 0.37
+		combat.tick(3.5)
+		check(not combat._has_pending_action() and combat.feedback_text.is_empty() and not burst_visible() and not combat._voice_has_stream(combat.combat_audio) and not combat._voice_has_stream(combat.handling_audio) and not is_instance_valid(combat.firearm_pose_sprite), "restored owner retires all old state during pause: " + scenario)
+		check(combat.magazine == ammo and game.session.inventory.ammo == reserve and game.session.stamina == stamina and victim.health == health and combat.melee_cooldown == recovery and combat.shot_cooldown == shot_recovery, "owner retirement preserves committed resources and recovery: " + scenario)
+		check(replacement.attack_pending and is_equal_approx(replacement.attack_time, 0.37) and combat.observed_owner == original, "temporary retirement preserves unrelated replacement state: " + scenario)
+		game.paused = false
+		check(combat._available(), "restored owner can start fresh action: " + scenario)
+		combat.reset()
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	replacement.queue_free()
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+	await frames(2)
 
 func owner_binding_checks() -> void:
 	for old in game.get_node("Actors").get_children():
