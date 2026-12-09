@@ -647,3 +647,51 @@ P0 bloqueia aceitação da integração; P1 bloqueia a frente/combinação indic
 | B25-12 | P0 final | integração + usuário | Composição isolada de SHA acordados, regressão fria integral, inspeção gráfica/coop e aceite explícito; não fechar tasks automaticamente. |
 
 Próxima rodada: prova focal do caso urbano comparando base e 008 ou preparação de um pacote de integração reproduzível para a correção de hashes (somente documentação/ensaio isolado nesta frente). Reavaliar fila quando os agentes publicarem novas revisões. Nenhuma alteração em main ou nas outras branches; 24 frentes continuam abertas.
+
+
+## Diagnóstico do dano urbano e contrato de ataque (TASK-024, rodada 26)
+
+Bloqueio B25-10. Base `5d41b19`, TASK-008 `80e78b2`, 09/12/2026. Fetch confirmou as duas refs; worktree 024 inicialmente limpo. O relatório 008 citado na rodada 25 registra falha de `urban_runtime_test` em "enemy contact applies damage". O teste original permanece idêntico nas duas revisões.
+
+### Causa reproduzida
+
+Em `codigo/inimigos/urban_infected.gd` da base, distância inferior a 18 e cooldown zero emitem imediatamente struck(10, global_position). A TASK-008 acrescenta verificação de linha de visão, alcance de 18, windup de 0,28 s, recuperação de 0,22 s e cancelamento de preparação ao receber dano. O impacto só ocorre ao zerar windup e se o alvo continuar visível e dentro do alcance. O teste original reposiciona o infectado a 12 unidades, zera cooldown, aguarda três frames e exige health == 90. Com física de 60 Hz, três frames correspondem a 0,05 s, insuficientes para o contrato novo. A presença de um inimigo próximo não implica dano imediato.
+
+### Comparação isolada com a cena real
+
+Extração de blobs das revisões fixadas, dependências de urban_street.tscn, scripts, atlas, JSON de animação, recursos urbanos, mixagem e sidecars disponíveis. Projeto temporário conserva entradas do project.godot, altera apenas cena principal para urban_street e renderer para Compatibility; Godot 4.7.2 headless, Dummy, --fixed-fps 60, perfil APPDATA/LOCALAPPDATA próprio. Nenhuma cena de campanha principal ou rede.
+
+Na primeira coleta de 74/75 arquivos, a dependência dinâmica assets/ui/field_font.ttf não foi incluída e o HUD emitiu erros de recurso ausente. Apesar dos marcadores, as três execuções não são aprovadas. Repetição em novas cópias com 76/77 arquivos, incluindo a fonte e seu sidecar, importou sem erros. Os resultados válidos são:
+
+| Revisão e teste | PASS / total | Exit | Erros |
+|---|---:|---:|---|
+| 5d41b19, teste original | 14/14 | 0 | Nenhum |
+| 80e78b2, teste original | 13/14 | 1 | Apenas ERROR: FAIL enemy contact applies damage |
+| 80e78b2, teste adaptado em cópia | 18/18 | 0 | Nenhum |
+
+A última execução mediu windup_remaining de 0,24666666666667 s após três frames, equivalente a 15 ticks arredondados para cima. A asserção de dano permanece health == 90. Mantidos os outros 13 critérios originais (movimento, colisão, coleta, HUD, ataque do jogador, perseguição, conclusão, restart e derrota). O teste adaptado substitui apenas a antiga espera/asserção:
+
+```gdscript
+await frames(3)
+check(game.player.health == 100 and remaining.windup_remaining > 0.0 and str(remaining.sprite.animation).begins_with("attack_"), "contact telegraphs without early damage")
+var remaining_ticks := ceili(remaining.windup_remaining * 60.0)
+await frames(maxi(0, remaining_ticks - 1))
+check(game.player.health == 100, "no damage before windup expires")
+await frames(3)
+check(game.player.health == 90, "enemy contact applies damage after windup")
+check(remaining.strike_time > 0.0, "recovery starts after impact")
+await frames(10)
+check(game.player.health == 90, "no repeated damage in recovery")
+```
+
+Isso acrescenta quatro critérios sem remover a exigência de dano. A proposta depende da semântica de sinal physics_frame e física fixa a 60 Hz; para runner com outras frequências, derivar ticks da configuração e testar a janela delimitada. A última asserção de health também pode ser influenciada pela imunidade do sobrevivente: para provar ausência de emissão duplicada, contar diretamente o sinal struck em teste adicional. O teste original da 008 não foi alterado na branch. Todos os quatro projetos temporários foram removidos.
+
+### Condições de saída de B25-10
+
+- [x] Reproduzir a baseline e a falha histórica com dependências completas.
+- [x] Provar a hipótese de contrato temporal em cena urbana real, sem modificar lógica de gameplay.
+- [ ] Acordar com 008 a atualização do teste no escopo transversal; incorporar 18 critérios, não simplesmente aumentar a espera e remover o teste de preparação.
+- [ ] Acrescentar fixture de impacto com sinal contado, alvo fora do alcance, parede introduzida durante windup, cancelamento por dano e alvo removido; checar retomada/recovery e imunidade independentemente.
+- [ ] Reexecutar regressão original da 008 após incorporar correção LF da rodada 25, sem ignorar os outros bloqueios.
+
+Classificação: incompatibilidade entre teste antigo e alteração deliberada de tempo de ataque, comprovada para o cenário reproduzido; não significa que todas as regras de ataque ou a frente 008 estejam aprovadas. B25-10 passa de investigação para correção de teste acordada e validação adicional. Próxima rodada: investigar B25-09, desvio de aliado diante de infectado, separando baseline commitada de mudanças locais da main. Não houve alteração na main, em 008 ou nos cartões.

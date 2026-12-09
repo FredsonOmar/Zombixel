@@ -779,3 +779,14 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] B25-02–12: resolver bloqueios, validar composição integral e obter aceite do usuário.
 
 [Reauditoria e fila da rodada 25](README.md#reauditoria-e-fila-de-integração-task-024-rodada-25).
+
+
+### Resultado do diagnóstico urbano (rodada 26)
+
+- [x] B25-10: reproduzir original 14/14 na base e 13/14 na 008, única falha de contato, sem erros de recurso após repetir com fonte do HUD.
+- [x] B25-10: testar contrato de windup e recuperação na cena urbana real, 18/18 com teste candidato; sem alteração da lógica produtiva.
+- [x] INT-02: quatro cópias temporárias removidas; não contabilizar primeiras execuções com dependência ausente.
+- [ ] B25-10: incorporar teste acordado, verificar sinais de impacto/cancelamento/oclusão e rerun da regressão da 008.
+- [ ] B25-09: reproduzir falha de desvio de aliado com proveniência estável.
+
+[Diagnóstico de dano urbano na rodada 26](README.md#diagnóstico-do-dano-urbano-e-contrato-de-ataque-task-024-rodada-26).
