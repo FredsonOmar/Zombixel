@@ -80,6 +80,8 @@ var stock_bag_quantities: Dictionary = {}
 var stock_stored_quantities: Dictionary = {}
 var withdraw_buttons: Dictionary = {}
 var deposit_preview: Dictionary = {"accepted": {}, "excess": {}}
+var deposit_receipt: Dictionary = {}
+var _receipt_session
 var select_all_button: Button
 var clear_selection_button: Button
 var review_scroll: ScrollContainer
@@ -1135,6 +1137,7 @@ func prepare_transfer() -> void:
 	if world == null or world.session == null or not _built:
 		return
 	if not _transfer_prepared:
+		deposit_receipt.clear()
 		_sync_quantities = true
 		for kind in quantity_inputs:
 			quantity_inputs[kind].max_value = int(world.session.inventory.get(kind, 0))
@@ -1356,6 +1359,7 @@ func _build_stock() -> void:
 		spin.add_theme_font_size_override("font_size", 11)
 		spin.value_changed.connect(func(_value):
 			if not _sync_quantities:
+				deposit_receipt.clear()
 				_refresh_stock())
 		quantity_inputs[kind] = spin
 		withdraw_buttons[kind] = _button(row, Vector2(225, 5), Vector2(47, 25), "Ret. 1", _invoke.bind("withdraw", [kind]))
@@ -1381,6 +1385,7 @@ func _build_stock() -> void:
 func _set_deposit_selection(select_all: bool) -> void:
 	if not _built or active_tab != "stock" or not modal.visible or world == null:
 		return
+	deposit_receipt.clear()
 	_sync_quantities = true
 	for kind in quantity_inputs:
 		var spin: SpinBox = quantity_inputs[kind]
@@ -1452,14 +1457,106 @@ func selected_quantities() -> Dictionary:
 			selection[kind] = int(quantity_inputs[kind].value)
 	return selection
 
+## The current root callback returns void. Only synchronous local authority can
+## be reconciled safely; remote snapshots are not acknowledgements of a request.
 func _confirm_deposit() -> void:
-	# Never rely on a prior preview as a reservation: root validates current authority.
-	_invoke("confirm_deposit", [selected_quantities()])
+	if not _built or active_tab != "stock" or not modal.visible or confirm_button.disabled or world == null or world.session == null:
+		return
+	var selection := selected_quantities()
+	if selection.is_empty():
+		return
+	if not world.has_method("confirm_deposit"):
+		_invoke("confirm_deposit", [selection])
+		return
+	var s = world.session
+	var before_inventory: Dictionary = s.inventory.duplicate(true)
+	var before_stash: Dictionary = s.stash.duplicate(true)
+	var local: bool = world.authoritative
+	var connected: bool = world.network != null and world.network.active
+	deposit_receipt.clear()
+	world.callv("confirm_deposit", [selection])
+	_receipt_session = world.session
+	if local and world.authoritative and world.session == s:
+		var deposited: Dictionary = {}
+		var remaining: Dictionary = {}
+		var unavailable: Dictionary = {}
+		var consistent := true
+		for kind in quantity_inputs:
+			var wanted := int(selection.get(kind, 0))
+			var moved := int(before_inventory.get(kind, 0)) - int(s.inventory.get(kind, 0))
+			var stored := int(s.stash.get(kind, 0)) - int(before_stash.get(kind, 0))
+			if moved < 0 or moved > wanted or moved != stored:
+				consistent = false
+				break
+			if moved > 0:
+				deposited[kind] = moved
+			var left := mini(wanted - moved, int(s.inventory.get(kind, 0)))
+			if left > 0:
+				remaining[kind] = left
+			if wanted - moved - left > 0:
+				unavailable[kind] = wanted - moved - left
+		if consistent:
+			deposit_receipt = {"status": "observed", "deposited": deposited, "remaining": remaining, "unavailable": unavailable}
+		else:
+			deposit_receipt = {"status": "unknown"}
+	else:
+		deposit_receipt = {"status": "pending" if connected and not local else "unknown"}
+	# Consume the legacy generic root notice before replacing it with truthful feedback.
+	_refresh_notice()
+	_show_notice(_deposit_receipt_summary())
+	refresh()
+	if active_tab == "stock" and modal.visible:
+		review_scroll.scroll_vertical = 0
+		review_scroll.grab_focus()
+
+func _receipt_count(items: Dictionary) -> int:
+	var total := 0
+	for count in items.values():
+		total += int(count)
+	return total
+
+func _deposit_receipt_summary() -> String:
+	match deposit_receipt.get("status", ""):
+		"observed":
+			var moved := _receipt_count(deposit_receipt.deposited)
+			var left := _receipt_count(deposit_receipt.remaining)
+			var missing := _receipt_count(deposit_receipt.unavailable)
+			return "Último: %d depositados / %d na mochila" % [moved, left] + (" / %d indispon." % missing if missing > 0 else "")
+		"pending":
+			return "Pedido sem confirmação do anfitrião."
+		"unknown":
+			return "Resultado do depósito não verificado."
+	return ""
+
+func _deposit_receipt_lines() -> Array[String]:
+	var lines: Array[String] = []
+	if deposit_receipt.is_empty():
+		return lines
+	lines.append("RESULTADO DO ÚLTIMO PEDIDO")
+	if deposit_receipt.status == "observed":
+		for group in ["deposited", "remaining", "unavailable"]:
+			var items: Dictionary = deposit_receipt[group]
+			if items.is_empty():
+				continue
+			lines.append({"deposited": "Depositado:", "remaining": "Da seleção, ficou na mochila:", "unavailable": "Não disponível:"}[group])
+			for kind in items:
+				lines.append("%s ×%d" % [ITEM_NAMES.get(kind, kind), items[kind]])
+		if deposit_receipt.deposited.is_empty():
+			lines.append("Nenhuma unidade depositada.")
+	else:
+		lines.append(_deposit_receipt_summary())
+		lines.append("Confira os saldos atuais; não há recibo individual da rede.")
+	lines.append("")
+	lines.append("NOVA REVISÃO (PREVISÃO)")
+	return lines
 
 func _refresh_stock() -> void:
 	if world == null or not _built:
 		return
 	var s = world.session
+	if _receipt_session != s:
+		deposit_receipt.clear()
+		_receipt_session = s
 	var access_reason := ""
 	if s.permadead:
 		access_reason = "Personagem morto."
@@ -1488,7 +1585,8 @@ func _refresh_stock() -> void:
 	_action_feedback(clear_selection_button, "Limpar todas as quantidades selecionadas (não transfere)", "Nenhum recurso selecionado." if selection.is_empty() else "")
 	deposit_preview = s.preview_deposit(selection)
 	_show_capacity(stock_title, "DEPÓSITO", s.stash_count(), s.stash_capacity())
-	var lines: Array[String] = ["ENTRA NO DEPÓSITO"]
+	var lines: Array[String] = _deposit_receipt_lines()
+	lines.append("ENTRA NO DEPÓSITO")
 	var total := 0
 	for kind in deposit_preview.accepted:
 		var count: int = deposit_preview.accepted[kind]
@@ -1536,6 +1634,9 @@ func _refresh_stock() -> void:
 	var focused := get_viewport().gui_get_focus_owner()
 	if active_tab == "stock" and (focused == select_all_button or focused == clear_selection_button) and not Navigation.can_focus(focused):
 		review_scroll.grab_focus()
+	if active_tab == "stock" and deposit_receipt.is_empty():
+		footer.text = "Revisão não reserva slots • excesso não é descartado." if access_reason.is_empty() else access_reason
+		footer.tooltip_text = ""
 	_refresh_action_help()
 
 func _ensure_maps() -> void:
@@ -1721,6 +1822,9 @@ func refresh() -> void:
 		footer.text = "Revisão não reserva slots • excesso não é descartado."
 		if not s.shelter_built or not s.in_shelter:
 			footer.text = "Construa e entre no abrigo para transferir."
+		if not deposit_receipt.is_empty():
+			footer.text = _deposit_receipt_summary()
+			footer.tooltip_text = "\n".join(_deposit_receipt_lines())
 	elif active_tab == "craft":
 		_refresh_craft()
 		footer.text = "DEV · criação grátis • respeita os slots da mochila." if _is_developer_mode() else "Mundo ativo • parado e vulnerável • materiais gastos ao fabricar."

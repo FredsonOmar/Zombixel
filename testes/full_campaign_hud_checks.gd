@@ -32,9 +32,12 @@ class FixtureWorld extends Node:
 	var map_model
 	func local_record() -> Dictionary:
 		return {"map": map_model, "status": "active", "sleeping": false}
+	var deposit_reject := false
 	func confirm_deposit(selection: Dictionary) -> void:
 		calls.append(["deposit", selection.duplicate()])
-		session.confirm_deposit(selection)
+		if authoritative and not deposit_reject:
+			session.confirm_deposit(selection)
+		notice_text = "Transferência confirmada; excedentes permanecem na mochila."
 	func expand_storage() -> void:
 		calls.append(["expand"])
 		session.expand_storage()
@@ -127,6 +130,7 @@ func run() -> void:
 	await _test_review_navigation(hud, world)
 	await _test_quantity_controller(hud, world)
 	await _test_batch_selection(hud, world)
+	await _test_deposit_receipt(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -1083,6 +1087,82 @@ func _test_batch_selection(hud, world) -> void:
 	s.stash = stash
 	s.shelter_built = built
 	s.in_shelter = inside
+	hud.close_panels()
+	hud._transfer_prepared = false
+	hud.refresh()
+
+func _test_deposit_receipt(hud, world) -> void:
+	var s = world.session
+	var inventory: Dictionary = s.inventory.duplicate(true)
+	var stash: Dictionary = s.stash.duplicate(true)
+	var built: bool = s.shelter_built
+	var inside: bool = s.in_shelter
+	var calls: Array = world.calls.duplicate(true)
+	var old_notice: String = world.notice_text
+	s.shelter_built = true
+	s.in_shelter = true
+	s.stash.ammo = s.stash_capacity() - 2
+	hud.show_tab("stock")
+	await process_frame
+	for spin in hud.quantity_inputs.values():
+		spin.value = 0
+	hud.quantity_inputs.food.value = 2
+	hud.quantity_inputs.water.value = 2
+	check(hud.deposit_receipt.is_empty() and hud.deposit_preview.accepted == {"food": 2}, "preview does not create a transaction receipt")
+	# Simulate capacity changing at the root between review and execution.
+	s.stash.ammo += 1
+	await click_control(hud.confirm_button)
+	check(hud.deposit_receipt.status == "observed" and hud.deposit_receipt.deposited == {"food": 1} and hud.deposit_receipt.remaining == {"food": 1, "water": 2}, "receipt reports actual authority mutation rather than stale preview")
+	check(hud.footer.text.contains("1 depositados / 3 na mochila") and hud.review_label.text.contains("RESULTADO DO") and hud.review_label.text.contains("NOVA REVIS"), "receipt is visibly distinct from the next preview")
+	check(root.gui_get_focus_owner() == hud.review_scroll and world.calls.size() == calls.size() + 1, "confirmation returns focus to read-only receipt")
+	await _capture_resource_state("deposit-receipt-partial")
+	await tap_controller(JOY_BUTTON_A)
+	hud.refresh()
+	check(world.calls.size() == calls.size() + 1 and hud.deposit_receipt.deposited == {"food": 1}, "reading and refresh do not repeat transfer or alter receipt")
+	check(hud.notice_label.text.contains("1 depositados") and not hud.notice_label.text.contains("Transferência confirmada"), "legacy generic notice is replaced by verified result")
+	hud.quantity_inputs.water.value = 1
+	check(hud.deposit_receipt.is_empty() and not hud.footer.text.contains("Último"), "editing a new draft clears previous receipt")
+	s.stash.ammo = 0
+	hud.refresh()
+	world.deposit_reject = true
+	await click_control(hud.confirm_button)
+	check(hud.deposit_receipt.status == "observed" and hud.deposit_receipt.deposited.is_empty() and hud.review_label.text.contains("Nenhuma unidade depositada"), "authority rejection reports zero deposited instead of false success")
+	world.deposit_reject = false
+	world.authoritative = false
+	world.network = FixtureNetwork.new()
+	hud.refresh()
+	var remote_inventory: Dictionary = s.inventory.duplicate(true)
+	var remote_stash: Dictionary = s.stash.duplicate(true)
+	await click_control(hud.confirm_button)
+	check(hud.deposit_receipt == {"status": "pending"} and hud.footer.text.contains("sem confirma") and not hud.notice_label.text.contains("Transferência confirmada"), "remote request never claims success without acknowledgement")
+	check(s.inventory == remote_inventory and s.stash == remote_stash, "remote request does not mutate local resources")
+	await _capture_resource_state("deposit-receipt-remote")
+	# An unrelated snapshot delta is not a transaction acknowledgement.
+	s.inventory.water -= 1
+	s.stash.water += 1
+	hud.refresh()
+	check(hud.deposit_receipt == {"status": "pending"}, "snapshot balance changes cannot fabricate a remote receipt")
+	world.network.active = false
+	await click_control(hud.confirm_button)
+	check(hud.deposit_receipt == {"status": "unknown"} and not hud.notice_label.text.contains("Transferência confirmada"), "disconnected request cannot claim host acknowledgement")
+	world.network = null
+	world.authoritative = true
+	s.inventory = inventory.duplicate(true)
+	s.stash = stash.duplicate(true)
+	hud.refresh()
+	for spin in hud.quantity_inputs.values():
+		spin.value = 0
+	hud.quantity_inputs.food.value = 1
+	await click_control(hud.confirm_button)
+	check(hud.deposit_receipt.status == "observed" and hud.deposit_receipt.deposited == {"food": 1} and hud.deposit_receipt.remaining.is_empty(), "fully accepted local request reports exact deposited units")
+	await _capture_resource_state("deposit-receipt-complete")
+	s.inventory = inventory
+	s.stash = stash
+	s.shelter_built = built
+	s.in_shelter = inside
+	world.calls = calls
+	world.notice_text = old_notice
+	hud.deposit_receipt.clear()
 	hud.close_panels()
 	hud._transfer_prepared = false
 	hud.refresh()
