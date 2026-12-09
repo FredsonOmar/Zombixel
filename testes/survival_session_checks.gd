@@ -44,6 +44,7 @@ func _run() -> void:
 	await _test_buffered_interaction()
 	await _test_buffered_combat()
 	await _test_camera_aim()
+	await _test_enemy_impact_guards()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -341,6 +342,55 @@ func _test_camera_aim() -> void:
 	check(north.health == hp_north - 25 and east.health == hp_east, "melee impact uses latest pointer even before next world tick")
 	world.queue_free()
 	await process_frame
+
+func _test_enemy_impact_guards() -> void:
+	for scene in ["survival_prototype", "isometric_3d"]:
+		var world = load("res://cenas/prototipos/%s.tscn" % scene).instantiate()
+		root.add_child(world)
+		world.set_physics_process(false)
+		world.player.set_physics_process(false)
+		var survival: bool = scene == "survival_prototype"
+		if survival:
+			world.special_rng.seed = 42
+			world.start_outing()
+		for enemy in world.enemies:
+			enemy.set_physics_process(false)
+			enemy.position = Vector3(12, 0, 10)
+		world.player.position = Vector3(0, 0, 8)
+		var enemy = world.enemies[0]
+		enemy.position = Vector3(0.8, 0, 8)
+		await physics_frame
+		await physics_frame
+		var hp: int = world.player.health
+		var enemy_hp: int = enemy.health
+		if survival:
+			world.player.immunity = 0.0
+			enemy.stun_time = 0.2
+			world.enemy_attack(enemy)
+			check(world.player.health == hp, "stunned infected cannot resolve stale impact")
+			enemy.stun_time = 0.0
+			world.player.health = hp
+			world.session.health = hp
+			world.player.immunity = 0.0
+		enemy.health = 0
+		world.enemy_attack(enemy)
+		check(world.player.health == hp, scene + " zero-health infected cannot deliver impact")
+		enemy.health = enemy_hp
+		world.player.health = hp
+		if survival:
+			world.session.health = hp
+			world.player.immunity = 0.0
+		world.enemy_attack(enemy)
+		check(world.player.health == hp - (12 if survival else 10), scene + " valid nearby enemy retains expected damage")
+		world.player.health = hp
+		if survival:
+			world.session.health = hp
+			world.player.immunity = 0.0
+		enemy.queue_free()
+		world.enemy_attack(enemy)
+		check(world.player.health == hp, scene + " queued removal cannot deliver stale impact")
+		world.queue_free()
+		await process_frame
 
 func _test_isometric_interaction() -> void:
 	var world = load("res://cenas/prototipos/isometric_3d.tscn").instantiate()

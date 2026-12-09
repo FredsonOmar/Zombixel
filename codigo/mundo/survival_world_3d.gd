@@ -226,7 +226,7 @@ func _remove_if_dead(enemy: CharacterBody3D) -> void:
 		_show_notice("Infectado eliminado")
 
 func enemy_attack(enemy: CharacterBody3D) -> void:
-	if not controls_blocked() and is_instance_valid(enemy) and enemy in enemies and enemy.active and enemy.knockdown_time <= 0.0:
+	if not controls_blocked() and is_instance_valid(player) and player.active and _enemy_can_impact(enemy) and enemy.knockdown_time <= 0.0 and enemy.stun_time <= 0.0:
 		# Contextual struggle attacks can resolve slightly farther away than normal melee.
 		if enemy.global_position.distance_to(player.global_position) > 1.65:
 			return

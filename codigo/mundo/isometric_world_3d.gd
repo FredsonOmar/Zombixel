@@ -440,10 +440,13 @@ func _clear_combat_line(origin: Vector3, destination: Vector3) -> bool:
 	ray.hit_from_inside = true
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
+func _enemy_can_impact(enemy: CharacterBody3D) -> bool:
+	return is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and enemy in enemies and enemy.get_parent() == actors and enemy.active and enemy.health > 0
+
 func enemy_attack(enemy: CharacterBody3D) -> void:
 	if finished or not is_instance_valid(player) or not player.active:
 		return
-	if not is_instance_valid(enemy) or enemy not in enemies or not enemy.active:
+	if not _enemy_can_impact(enemy):
 		return
 	if enemy.global_position.distance_to(player.global_position) > 1.15 or not _clear_combat_line(enemy.global_position, player.global_position):
 		return
