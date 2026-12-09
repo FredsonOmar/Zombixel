@@ -2086,6 +2086,23 @@ func _early_rise_chest_clearance() -> void:
 				best=torso.rotation
 				cost=score
 	torso.rotation=best
+	# Reserve a second joint for the first obstructed recovery sample only.
+	# The chest solution is retained when the lumbar search cannot improve
+	# the conservative overlap/arm cost without lowering a mesh into ground.
+	if collapse_progress>0.93 and _early_rise_chest_cost(boots)>0.02:
+		var waist_base := waist.rotation
+		var waist_best := waist_base
+		var waist_cost := _early_rise_chest_cost(boots)
+		var current_arms := _early_rise_chest_cost(arms)
+		for pitch in [-0.45,-0.225,0.0,0.225,0.45]:
+			for roll in [-0.45,-0.225,0.0,0.225,0.45]:
+				var change := Vector3(pitch,0.0,roll)
+				waist.rotation=waist_base+change
+				var score: float = _early_rise_chest_cost(boots)+change.length()*0.01+maxf(0.0,_early_rise_chest_cost(arms)-current_arms)*0.25
+				if score<waist_cost and _lowest_mesh_y()>=global_position.y-0.006:
+					waist_best=waist.rotation
+					waist_cost=score
+		waist.rotation=waist_best
 
 func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle",clock: float=-1.0,detail_update: bool=true,detail_ambient: bool=true) -> void:
 	var attacking := state == "attack" and not downed
