@@ -324,6 +324,7 @@ func _run() -> void:
 	await melee_sprite_lifecycle_checks()
 	await combat_exit_checks()
 	await combat_reentry_checks()
+	await owner_binding_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3014,6 +3015,84 @@ func combat_reentry_checks() -> void:
 	check(combat.reload_remaining == remaining and not is_instance_valid(combat.firearm_pose_sprite) and not sound_is("reload_open", "ReloadHandlingAudio"), "replica exit clears presentation without mutating authoritative action state")
 	game.authoritative = true
 	combat.reset()
+
+func owner_binding_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	combat.reset()
+	var original = game.player
+	var actors: Node = original.get_parent()
+	original.position = Vector3.ZERO
+	original.aim_at(Vector3.RIGHT)
+	var replacement = load("res://codigo/jogador/campaign_actor.gd").new()
+	replacement.position = Vector3(5, 0, 0)
+	actors.add_child(replacement)
+	replacement.set_physics_process(false)
+	replacement.aim_at(Vector3.RIGHT)
+	var victim = enemy(Vector3(6, 0, 0), "runner")
+	await frames(2)
+	combat.magazine = 1
+	combat.reload()
+	combat.tick(2.1)
+	game.player = replacement
+	check(not combat._available() and combat.provisions_blocked(), "unbound replacement cannot act before authoritative synchronization")
+	game.paused = true
+	combat._process(0.01)
+	check(not is_instance_valid(combat.firearm_pose_sprite) and not sound_is("reload_open", "ReloadHandlingAudio"), "replacement mismatch releases old presentation even during pause")
+	combat.tick(0.2)
+	check(combat.reload_remaining == 0.0 and combat.magazine == 1 and game.session.inventory.ammo == 12 and combat.observed_owner == replacement, "authoritative tick rebinds owner and cancels old reload during pause")
+	game.paused = false
+	combat.reload()
+	var remaining: float = combat.reload_remaining
+	actors.remove_child(original)
+	actors.add_child(original)
+	original.set_physics_process(false)
+	check(remaining > 0.0 and combat.reload_remaining == remaining, "old owner exit cannot cancel replacement action")
+	actors.remove_child(replacement)
+	actors.add_child(replacement)
+	replacement.set_physics_process(false)
+	check(combat.reload_remaining == 0.0 and combat.magazine == 1 and game.session.inventory.ammo == 12, "replacement exit is observed and cancels its own reload")
+	combat.reset()
+	game.player = original
+	combat.tick(0.0)
+	game.session.skills.combat_heavy = true
+	combat.attack_pressed()
+	combat.tick(0.45)
+	combat.attack_released()
+	var recovery: float = combat.melee_cooldown
+	var stamina: float = game.session.stamina
+	var wear: float = game.session.weapon_durability("melee")
+	replacement.attack_time = 0.37
+	replacement.attack_pending = true
+	game.player = replacement
+	combat.tick(0.2)
+	check(not original.attack_pending and original.attack_time == 0.0 and original.sprite.is_playing(), "handoff releases old actor attack state and pose")
+	check(replacement.attack_pending and is_equal_approx(replacement.attack_time, 0.37), "handoff does not clear replacement actor's unrelated attack state")
+	check(victim.health == victim.max_health and game.session.weapon_durability("melee") == wear and game.session.stamina == stamina and not combat.swing_pending, "committed swing cannot transfer to replacement or refund effort")
+	check(combat.heavy_recovery and is_equal_approx(combat.melee_cooldown, recovery - 0.2), "handoff retains committed heavy recovery")
+	combat.reset()
+	combat.magazine = 1
+	combat.reload()
+	remaining = combat.reload_remaining
+	game.authoritative = false
+	game.player = original
+	combat.tick(0.2)
+	combat._process(0.01)
+	check(combat.reload_remaining == remaining and combat.observed_owner == replacement and not is_instance_valid(combat.firearm_pose_sprite), "replica mismatch clears presentation without rebinding gameplay")
+	game.authoritative = true
+	combat.tick(0.2)
+	check(combat.observed_owner == original and combat.reload_remaining == 0.0 and combat.magazine == 1, "authoritative synchronization cancels replica-era stale reload")
+	combat.reset()
+	combat.magazine = 4
+	replacement.queue_free()
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
 
 func queued_group_checks() -> void:
 	for old in game.get_node("Actors").get_children():

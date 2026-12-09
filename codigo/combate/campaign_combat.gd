@@ -108,30 +108,46 @@ func _stop_sound() -> void:
 	_clear_voice(contact_audio)
 	_clear_voice(handling_audio)
 
-func _enter_tree() -> void:
+func _bind_owner() -> void:
 	if is_instance_valid(world) and is_instance_valid(world.player):
 		observed_owner = world.player
 		observed_owner.tree_exiting.connect(_owner_exiting)
+
+func _unbind_owner() -> void:
+	if is_instance_valid(observed_owner) and observed_owner.tree_exiting.is_connected(_owner_exiting):
+		observed_owner.tree_exiting.disconnect(_owner_exiting)
+	observed_owner = null
+
+func _sync_owner_binding() -> void:
+	if is_instance_valid(world.player) and world.player == observed_owner:
+		return
+	if not is_instance_valid(world.player) and not is_instance_valid(observed_owner):
+		return
+	# Retire the old actor's actions before accepting input for its replacement.
+	_cancel_retired_actions()
+	_unbind_owner()
+	_bind_owner()
+
+func _enter_tree() -> void:
+	_bind_owner()
 
 func _ready() -> void:
 	set_process(false)
 
 func _owner_exiting() -> void:
-	if is_instance_valid(world) and world.player == observed_owner and world.authoritative:
+	if is_instance_valid(world) and world.authoritative:
 		_cancel_retired_actions()
 	else:
 		_clear_presentation()
 
 func _exit_tree() -> void:
-	if is_instance_valid(observed_owner) and observed_owner.tree_exiting.is_connected(_owner_exiting):
-		observed_owner.tree_exiting.disconnect(_owner_exiting)
-	observed_owner = null
 	# No subsequent tick is guaranteed, and a reattached node must not
 	# complete actions committed before its removal.
 	if is_instance_valid(world) and world.authoritative:
 		_cancel_retired_actions()
 	else:
 		_clear_presentation()
+	_unbind_owner()
 
 func _cancel_retired_actions() -> void:
 	# Keep committed recovery and aim penalties; removal is not a refund.
@@ -142,7 +158,10 @@ func _cancel_retired_actions() -> void:
 	var aim := spread
 	if mode != "idle" or reload_remaining > 0.0:
 		effort = maxf(effort, 0.6)
-	reset()
+	reset(false)
+	if is_instance_valid(observed_owner):
+		observed_owner.attack_pending = false
+		observed_owner.attack_time = 0.0
 	melee_cooldown = recovery
 	heavy_recovery = heavy
 	shot_cooldown = shot
@@ -382,7 +401,7 @@ func _sync_swing_pose() -> void:
 	else:
 		_set_melee_pose(clampi(2 + int((0.20 - swing_remaining) / 0.05), 2, 5))
 
-func reset() -> void:
+func reset(clear_actor: bool = true) -> void:
 	_release_firearm_pose()
 	_release_melee_pose()
 	mode = "idle"
@@ -413,7 +432,7 @@ func reset() -> void:
 	_hide_impact()
 	_hide_shot_trail()
 	_stop_sound()
-	if is_instance_valid(world) and is_instance_valid(world.player):
+	if clear_actor and is_instance_valid(world) and is_instance_valid(world.player):
 		world.player.attack_pending = false
 		world.player.attack_time = 0.0
 
@@ -437,7 +456,7 @@ func _node_present(node) -> bool:
 	return true
 
 func _owner_present() -> bool:
-	return _node_present(self) and _node_present(world) and _node_present(world.player)
+	return _node_present(self) and _node_present(world) and _node_present(world.player) and world.player == observed_owner
 
 func _available() -> bool:
 	return _owner_present() and world.player.active and world.authoritative and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
@@ -696,6 +715,8 @@ func _heavy_ready() -> bool:
 func tick(delta: float) -> void:
 	if not is_instance_valid(world) or not world.authoritative:
 		return
+	if is_inside_tree() and not is_queued_for_deletion():
+		_sync_owner_binding()
 	# Retirement is not a combat interruption: never resolve a kill, struggle or reload.
 	if not _owner_present():
 		_cancel_retired_actions()
