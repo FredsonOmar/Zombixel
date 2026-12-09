@@ -93,6 +93,8 @@ var fast_quiescent_window:=true
 var fast_dry_faces:=true
 var fast_dry_cells:=true
 var fast_wetness_only:=true
+var fast_single_wetness_write:=true
+var single_wetness_steps:=0
 var wetness_only_steps:=0
 var dry_cell_steps:=0
 var dry_face_steps:=0
@@ -658,10 +660,18 @@ func _step(sub: float, weather: bool) -> void:
 		var n:=water.size()
 		if (not soil_active or soil_water.count(0.0)==n) and (not sediment_enabled or (suspended.count(0.0)==n and foam_mass.count(0.0)==n)):
 			wetness_only_steps+=1
-			for i in n:
-				if wetness[i]!=0.0:
-					wetness[i]=maxf(wetness[i]*wet_decay,0.0)
-					if local_soil: wetness[i]=maxf(wetness[i],0.0)
+			if fast_single_wetness_write:
+				# The first clamp is already nonnegative after float32 rounding.
+				# Retain the zero guard, including untouched signed zero cells.
+				for i in n:
+					var value:=wetness[i]
+					if value!=0.0: wetness[i]=maxf(value*wet_decay,0.0)
+				single_wetness_steps+=1
+			else:
+				for i in n:
+					if wetness[i]!=0.0:
+						wetness[i]=maxf(wetness[i]*wet_decay,0.0)
+						if local_soil: wetness[i]=maxf(wetness[i],0.0)
 			if profile_step_phases: phase_cells_us=Time.get_ticks_usec()-phase_start
 			return
 	if dry_cell_path: dry_cell_steps+=1
