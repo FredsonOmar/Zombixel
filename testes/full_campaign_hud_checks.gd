@@ -135,6 +135,7 @@ func run() -> void:
 	await _test_batch_selection(hud, world)
 	await _test_deposit_receipt(hud, world)
 	await _test_withdraw_quantities(hud, world)
+	await _test_resource_filters(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -996,7 +997,8 @@ func _test_quantity_controller(hud, world) -> void:
 	await tap_controller(JOY_BUTTON_DPAD_UP)
 	check(root.gui_get_focus_owner() == field, "up returns to previous resource")
 	await tap_controller(JOY_BUTTON_DPAD_UP)
-	check(root.gui_get_focus_owner() == hud.nav_buttons.stock, "up from first quantity returns to tab")
+	check(root.gui_get_focus_owner() == hud.resource_filter_buttons.stock, "up from first quantity returns to category filter")
+	await tap_controller(JOY_BUTTON_DPAD_UP)
 	await tap_controller(JOY_BUTTON_DPAD_DOWN)
 	await tap_controller(JOY_BUTTON_DPAD_LEFT)
 	await tap_controller(JOY_BUTTON_A)
@@ -1248,6 +1250,82 @@ func _test_withdraw_quantities(hud, world) -> void:
 	s.shelter_built = built
 	s.in_shelter = inside
 	world.calls = calls
+	hud.close_panels()
+	hud._transfer_prepared = false
+	hud.refresh()
+
+func _test_resource_filters(hud, world) -> void:
+	var s = world.session
+	var inventory: Dictionary = s.inventory.duplicate(true)
+	var stash: Dictionary = s.stash.duplicate(true)
+	var calls: Array = world.calls.duplicate(true)
+	var built: bool = s.shelter_built
+	var inside: bool = s.in_shelter
+	s.shelter_built = true
+	s.in_shelter = true
+	s.inventory.food = 2
+	s.inventory.paper = 1
+	s.stash.food = 2
+	hud.show_tab("inventory")
+	var button: Button = hud.resource_filter_buttons.inventory
+	check(hud._visible_resource_kinds("inventory").size() == hud.inventory_rows.size(), "inventory starts with all resource rows")
+	var seen: Array = []
+	for i in range(5):
+		hud._cycle_resource_filter("inventory", 1)
+		for kind in hud._visible_resource_kinds("inventory"): seen.append(kind)
+	check(seen.size() == hud.inventory_rows.size() and seen.all(func(kind): return seen.count(kind) == 1), "every current item belongs to exactly one non-all category")
+	hud._cycle_resource_filter("inventory", 1)
+	check(hud.resource_filters.inventory == "all", "category cycling wraps to all")
+	check(button.get_global_rect().end.y <= hud.resource_filter_scrolls.inventory.get_global_rect().position.y, "inventory filter and scrolling rows do not overlap")
+	await click_control(button)
+	check(hud.resource_filters.inventory == "vitals" and hud.inventory_rows.food.visible and not hud.inventory_rows.paper.visible, "click filters inventory to consumables")
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(hud.resource_filters.inventory == "combat" and hud._visible_resource_kinds("inventory") == ["ammo"], "controller right cycles to combat")
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	check(hud.resource_filters.inventory == "vitals", "controller left cycles back")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == hud.consume_buttons.food, "filter down focuses visible usable item")
+	hud._cycle_resource_filter("inventory", 1)
+	check(root.gui_get_focus_owner() == button and not hud.inventory_rows.food.visible, "filter hiding focused row recovers to safe filter")
+	await _capture_resource_state("inventory-category-combat")
+	hud.show_tab("stock")
+	check(hud.resource_filters.stock == "all", "stock category is independent from inventory")
+	hud._set_deposit_selection(false)
+	hud.quantity_inputs.food.value = 2
+	hud.quantity_inputs.paper.value = 1
+	var draft: Dictionary = hud.selected_quantities()
+	var preview: Dictionary = hud.deposit_preview.duplicate(true)
+	var stock_button: Button = hud.resource_filter_buttons.stock
+	await click_control(stock_button)
+	check(hud.stock_rows.food.visible and not hud.stock_rows.paper.visible and hud.selected_quantities() == draft and hud.deposit_preview == preview, "stock filter preserves full deposit draft and preview")
+	check(hud.review_label.text.contains("Fora do filtro: 1 un."), "review explicitly includes selected hidden items")
+	await _capture_resource_state("stock-category-hidden-draft")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == hud.quantity_inputs.food.get_line_edit(), "stock filter down focuses first visible quantity")
+	for i in range(4): await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == hud.review_scroll, "controller skips hidden rows and reaches review")
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	check(root.gui_get_focus_owner() == hud.quantity_inputs.food.get_line_edit(), "review left returns to visible quantity")
+	await click_control(hud.select_all_button)
+	check(hud.selected_quantities().has("paper"), "select all still includes hidden resources")
+	await click_control(hud.clear_selection_button)
+	check(hud.selected_quantities().is_empty(), "clear selection clears hidden resources too")
+	await click_control(hud.withdraw_buttons.food)
+	var wanted: float = hud.withdraw_quantity.value
+	hud._cycle_resource_filter("stock", 1)
+	check(hud.withdraw_kind == "food" and hud.withdraw_quantity.value == wanted and not hud.stock_rows.food.visible, "filter does not silently cancel withdrawal draft")
+	await click_control(hud.clear_selection_button)
+	check(hud.withdraw_kind.is_empty() and root.gui_get_focus_owner() == hud.review_scroll, "cancel hidden withdrawal returns to safe review")
+	hud.show_tab("inventory")
+	check(hud.resource_filters.inventory == "combat", "inventory remembers its category across tabs")
+	check(world.calls == calls and s.inventory.food == 2 and s.stash.food == 2, "filtering and navigation never transfer resources")
+	while hud.resource_filters.inventory != "all": hud._cycle_resource_filter("inventory", 1)
+	hud.show_tab("stock")
+	while hud.resource_filters.stock != "all": hud._cycle_resource_filter("stock", 1)
+	s.inventory = inventory
+	s.stash = stash
+	s.shelter_built = built
+	s.in_shelter = inside
 	hud.close_panels()
 	hud._transfer_prepared = false
 	hud.refresh()

@@ -74,6 +74,11 @@ var shelter_abandon_label: Label
 var _shelter_abandon_confirmation: Dictionary = {}
 
 var _built := false
+var inventory_rows: Dictionary = {}
+var stock_rows: Dictionary = {}
+var resource_filters := {"inventory": "all", "stock": "all"}
+var resource_filter_buttons: Dictionary = {}
+var resource_filter_scrolls: Dictionary = {}
 var quantity_inputs: Dictionary = {}
 var stock_counts: Dictionary = {}
 var stock_bag_quantities: Dictionary = {}
@@ -168,7 +173,7 @@ func _input(event: InputEvent) -> void:
 			JOY_BUTTON_DPAD_UP: _focus_deposit_shortcut()
 			JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_A: review_scroll.grab_focus()
 		return
-	var kinds := quantity_inputs.keys()
+	var kinds := _visible_resource_kinds("stock")
 	for index in kinds.size():
 		var spin: SpinBox = quantity_inputs[kinds[index]]
 		if focused != spin.get_line_edit():
@@ -187,7 +192,7 @@ func _input(event: InputEvent) -> void:
 				spin.value = 0
 			JOY_BUTTON_DPAD_UP:
 				if index == 0:
-					nav_buttons.stock.grab_focus()
+					resource_filter_buttons.stock.grab_focus()
 				else:
 					quantity_inputs[kinds[index - 1]].get_line_edit().grab_focus()
 			JOY_BUTTON_DPAD_DOWN:
@@ -462,12 +467,14 @@ func _refresh_action_help() -> void:
 	action_help_button.disabled = blocked.is_empty()
 	action_help_button.text = "Motivos %d/%d ›" % [blocked.find(_blocked_action) + 1, blocked.size()] if not blocked.is_empty() else "Sem bloqueios"
 	var focused := get_viewport().gui_get_focus_owner()
-	if active_tab == "stock" and not withdraw_kind.is_empty() and focused == withdraw_quantity.get_line_edit():
+	if resource_filter_buttons.get(active_tab) == focused and is_instance_valid(focused):
+		action_help_label.text = "Categoria: esquerda/direita ou A.\nBaixo: itens visíveis. Filtro não transfere recursos."
+	elif active_tab == "stock" and not withdraw_kind.is_empty() and focused == withdraw_quantity.get_line_edit():
 		action_help_label.text = "Retirada: esquerda/direita ajustam; X zera.\nCima: atalhos. A/baixo: revisar."
 	elif active_tab == "stock" and focused is LineEdit and quantity_inputs.values().any(func(spin): return spin.get_line_edit() == focused):
 		action_help_label.text = "Controle: esquerda/direita ajustam; X zera.\nCima/baixo: itens. A: revisar."
 	elif active_tab == "stock" and focused == review_scroll:
-		action_help_label.text = "Ler detalhes: cima/baixo rolam.\nEsq.: itens. Dir.: sair. No topo, cima: seleção rápida."
+		action_help_label.text = "Ler detalhes: cima/baixo rolam.\nEsq.: itens visíveis. Dir.: sair. No topo, cima: atalhos."
 	elif focused is Button and actions.has(focused) and not focused.disabled:
 		action_help_label.text = String(focused.get_meta("action_description"))
 	elif active_tab == "stock" and focused == nav_buttons.stock:
@@ -625,12 +632,98 @@ func _show_capacity(label: Label, title: String, used: int, limit: int) -> void:
 	label.text = "%s %d/%d slots • %s" % [title, used, limit, detail]
 	label.add_theme_color_override("font_color", GOLD if free == 0 and limit > 0 else INK if limit > 0 else MUTED)
 
+## Filters change presentation only; drafts and the authoritative inventory stay intact.
+func _build_resource_filter(page_key: String, list: VBoxContainer) -> void:
+	var scroll := list.get_parent() as ScrollContainer
+	resource_filter_scrolls[page_key] = scroll
+	var button := _button(pages[page_key], Vector2(0, 23), Vector2(290, 22), "", _cycle_resource_filter.bind(page_key, 1))
+	resource_filter_buttons[page_key] = button
+	button.gui_input.connect(_resource_filter_input.bind(page_key))
+	_update_resource_filter(page_key)
+
+func _resource_category(kind: String) -> String:
+	for category in Copy.RESOURCE_CATEGORIES:
+		if kind in Copy.RESOURCE_CATEGORIES[category]:
+			return category
+	return "other"
+
+func _resource_rows(page_key: String) -> Dictionary:
+	return inventory_rows if page_key == "inventory" else stock_rows
+
+func _visible_resource_kinds(page_key: String) -> Array:
+	var result: Array = []
+	var category: String = resource_filters[page_key]
+	for kind in _resource_rows(page_key):
+		if category == "all" or _resource_category(kind) == category:
+			result.append(kind)
+	return result
+
+func _update_resource_filter(page_key: String) -> void:
+	var rows := _resource_rows(page_key)
+	var visible_kinds := _visible_resource_kinds(page_key)
+	var button: Button = resource_filter_buttons[page_key]
+	var focused := get_viewport().gui_get_focus_owner()
+	for kind in rows:
+		var row: Control = rows[kind]
+		if not visible_kinds.has(kind) and is_instance_valid(focused) and row.is_ancestor_of(focused):
+			button.grab_focus()
+		row.visible = visible_kinds.has(kind)
+	button.text = "Categoria: %s (%d/%d)  ›" % [Copy.RESOURCE_CATEGORY_NAMES[resource_filters[page_key]], visible_kinds.size(), rows.size()]
+	button.tooltip_text = "Clique/A: próxima categoria. Esquerda/direita: escolher. O filtro não altera itens nem seleções."
+
+func _cycle_resource_filter(page_key: String, direction: int) -> void:
+	if not _built or active_tab != page_key or not modal.visible:
+		return
+	var categories: Array = ["all"]
+	for category in Copy.RESOURCE_CATEGORY_NAMES:
+		if category != "all" and _resource_rows(page_key).keys().any(func(kind): return _resource_category(kind) == category):
+			categories.append(category)
+	resource_filters[page_key] = categories[posmod(categories.find(resource_filters[page_key]) + direction, categories.size())]
+	_update_resource_filter(page_key)
+	resource_filter_scrolls[page_key].scroll_vertical = 0
+	if page_key == "stock":
+		_refresh_stock()
+	else:
+		_refresh_action_help()
+
+func _focus_first_resource(page_key: String) -> void:
+	for kind in _visible_resource_kinds(page_key):
+		var target: Control
+		if page_key == "stock":
+			target = quantity_inputs[kind].get_line_edit() if withdraw_kind.is_empty() else withdraw_buttons[kind]
+		else:
+			target = consume_buttons.get(kind)
+			if not Navigation.can_focus(target):
+				target = transfer_buttons[kind]
+		if Navigation.can_focus(target):
+			target.grab_focus()
+			return
+	if page_key == "stock":
+		review_scroll.grab_focus()
+
+func _resource_filter_input(event: InputEvent, page_key: String) -> void:
+	var button: Button = resource_filter_buttons[page_key]
+	if active_tab != page_key or not button.has_focus():
+		return
+	if event.is_action_pressed("ui_left"):
+		_cycle_resource_filter(page_key, -1)
+	elif event.is_action_pressed("ui_right"):
+		_cycle_resource_filter(page_key, 1)
+	elif event.is_action_pressed("ui_down"):
+		_focus_first_resource(page_key)
+	elif event.is_action_pressed("ui_up"):
+		nav_buttons[page_key].grab_focus()
+	else:
+		return
+	button.accept_event()
+
 func _build_inventory() -> void:
 	var page: Control = pages.inventory
 	inventory_capacity_label = _label(page, Vector2.ZERO, Vector2(282, 18), "", 11)
-	var items := _scroll(page, Vector2(0, 23), Vector2(290, 121))
+	var items := _scroll(page, Vector2(0, 48), Vector2(290, 96))
 	for kind in ITEM_NAMES:
 		var row := _row(items, 34.0)
+		inventory_rows[kind] = row
 		var inset: float = 0
 		if kind in ["paper", "pencil", "pen", "map"]:
 			item_icons[kind] = _item_icon(row, Vector2(0, 1), Vector2(24, 24), "res://assets/cartography/" + str(kind) + ".svg")
@@ -641,6 +734,7 @@ func _build_inventory() -> void:
 		if kind in ["food", "water", "medicine", "cure"]:
 			consume_buttons[kind] = _button(row, Vector2(154, 5), Vector2(48, 25), "Usar", _invoke.bind("consume", [kind]))
 		transfer_buttons[kind] = _button(row, Vector2(207, 5), Vector2(64, 25), "Passar 1", _invoke.bind("transfer_nearest", [kind]))
+	_build_resource_filter("inventory", items)
 	_label(page, Vector2(306, 0), Vector2(274, 18), "ARMAS EQUIPADAS • fora dos slots", 10)
 	weapon_labels.melee = _label(page, Vector2(306, 23), Vector2(274, 48))
 	weapon_labels.firearm = _label(page, Vector2(306, 75), Vector2(274, 48))
@@ -1124,6 +1218,7 @@ func show_tab(tab: String) -> void:
 	for key in nav_buttons:
 		_select_button(nav_buttons[key], key == tab)
 	nav_buttons.stock.focus_neighbor_bottom = nav_buttons.stock.get_path_to(review_scroll) if tab == "stock" else NodePath()
+	nav_buttons.inventory.focus_neighbor_bottom = nav_buttons.inventory.get_path_to(resource_filter_buttons.inventory) if tab == "inventory" else NodePath()
 	panels_changed.emit(tab)
 	refresh()
 	if modal.visible:
@@ -1361,9 +1456,10 @@ func _build_stock() -> void:
 	clear_selection_button = _button(page, Vector2(444, 0), Vector2(132, 22), "Limpar seleção", _set_deposit_selection.bind(false))
 	for button in [select_all_button, clear_selection_button]:
 		button.gui_input.connect(_deposit_shortcut_input.bind(button))
-	var list := _scroll(page, Vector2(0, 25), Vector2(290, 119))
+	var list := _scroll(page, Vector2(0, 48), Vector2(290, 96))
 	for kind in ITEM_NAMES:
 		var row := _row(list, 34.0)
+		stock_rows[kind] = row
 		stock_counts[kind] = _label(row, Vector2(0, 0), Vector2(142, 17), ITEM_NAMES[kind], 11)
 		stock_counts[kind].size = Vector2(142, 17)
 		stock_bag_quantities[kind] = _quantity_label(row, Vector2(0, 17), 72)
@@ -1385,6 +1481,7 @@ func _build_stock() -> void:
 				_refresh_stock())
 		quantity_inputs[kind] = spin
 		withdraw_buttons[kind] = _button(row, Vector2(225, 5), Vector2(47, 25), "Ret.", _open_withdraw.bind(kind))
+	_build_resource_filter("stock", list)
 	review_selected = _quantity_label(page, Vector2(306, 25), 91)
 	review_accepted = _quantity_label(page, Vector2(399, 25), 77)
 	review_excess = _quantity_label(page, Vector2(478, 25), 84)
@@ -1485,7 +1582,7 @@ func _review_input(event: InputEvent) -> void:
 		if not withdraw_kind.is_empty():
 			withdraw_quantity.get_line_edit().grab_focus()
 		else:
-			quantity_inputs.values().front().get_line_edit().grab_focus()
+			_focus_first_resource("stock")
 		review_scroll.accept_event()
 	elif event.is_action_pressed("ui_right"):
 		if Navigation.can_focus(confirm_button):
@@ -1756,11 +1853,17 @@ func _refresh_stock() -> void:
 			can_select_more = true
 			break
 	if withdraw_kind.is_empty():
-		_action_feedback(select_all_button, "Selecionar todos os recursos da mochila para revisão (não transfere)", "Todos os recursos disponíveis já estão selecionados." if not can_select_more else "")
-		_action_feedback(clear_selection_button, "Limpar todas as quantidades selecionadas (não transfere)", "Nenhum recurso selecionado." if selection.is_empty() else "")
+		_action_feedback(select_all_button, "Selecionar todos os recursos, inclusive fora do filtro (não transfere)", "Todos os recursos disponíveis já estão selecionados." if not can_select_more else "")
+		_action_feedback(clear_selection_button, "Limpar toda a seleção, inclusive fora do filtro (não transfere)", "Nenhum recurso selecionado." if selection.is_empty() else "")
 	deposit_preview = s.preview_deposit(selection)
 	_show_capacity(stock_title, "DEPÓSITO", s.stash_count(), s.stash_capacity())
 	var lines: Array[String] = _deposit_receipt_lines()
+	var hidden_selected := 0
+	for kind in selection:
+		if not stock_rows[kind].visible:
+			hidden_selected += int(selection[kind])
+	if hidden_selected > 0:
+		lines.append("Fora do filtro: %d un. incluídas." % hidden_selected)
 	lines.append("ENTRA NO DEPÓSITO")
 	var total := 0
 	for kind in deposit_preview.accepted:

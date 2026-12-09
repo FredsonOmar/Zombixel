@@ -2,6 +2,15 @@ extends RefCounted
 ## Labels and instructions for the campaign interface.
 
 const ITEM_NAMES := {"food": "Comida", "water": "Água", "medicine": "Kit médico", "scrap": "Sucata", "ammo": "Munição", "cure": "Tratamento", "manual_combat": "Manual • combate", "manual_stealth": "Manual • furtividade", "manual_survival": "Manual • sobrevivência", "manual_workshop": "Manual • oficina", "radio": "Rádio portátil", "paper": "Papel", "pencil": "Lápis", "pen": "Caneta", "map": "Mapa", "bed": "Cama"}
+# Presentation categories only, independent of gameplay rules.
+const RESOURCE_CATEGORIES := {
+	"vitals": ["food", "water", "medicine", "cure"],
+	"combat": ["ammo"],
+	"materials": ["scrap", "radio", "bed"],
+	"maps": ["paper", "pencil", "pen", "map"],
+	"manuals": ["manual_combat", "manual_stealth", "manual_survival", "manual_workshop"]
+}
+const RESOURCE_CATEGORY_NAMES := {"all": "Todos", "vitals": "Consumíveis", "combat": "Combate", "materials": "Materiais e utilidades", "maps": "Cartografia", "manuals": "Manuais", "other": "Outros"}
 const TABS := {"inventory": "Mochila [I]", "stock": "Depósito", "craft": "Criação", "workshop": "Oficina", "network": "Equipe", "skills": "Habilidades [K]"}
 const TREES := {"combat": "Combate", "stealth": "Furtividade", "survival": "Sobrevivência", "workshop": "Oficina"}
 
