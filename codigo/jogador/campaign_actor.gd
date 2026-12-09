@@ -245,6 +245,20 @@ func voxel_finish_upper_clearance() -> Vector3:
 		weight *= smoothstep(0.0,0.22,target.voxel_visual.collapse_progress)
 	return away.normalized()*weight
 
+func voxel_finish_arm_clearance_mix() -> float:
+	# Close head-first recovery needs a tucked elbow rather than the
+	# extended retreat used for other recovery directions.
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target) or not is_instance_valid(target.voxel_visual):
+		return 0.0
+	var away: Vector3 = target.global_position-global_position
+	away.y = 0.0
+	var distance := away.length()
+	if distance<0.001:
+		return 0.0
+	var toward: float = -target.voxel_visual.impact_direction.dot(away.normalized())
+	return smoothstep(0.3,0.8,toward)*(1.0-smoothstep(0.55,0.75,distance))
+
 func voxel_finish_support_prebrace() -> bool:
 	# When the head fell away, the legs sweep toward us during recovery.
 	var target = finish_support_target.get_ref() if finish_support_target != null else null
