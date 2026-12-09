@@ -80,6 +80,7 @@ var stock_bag_quantities: Dictionary = {}
 var stock_stored_quantities: Dictionary = {}
 var withdraw_buttons: Dictionary = {}
 var deposit_preview: Dictionary = {"accepted": {}, "excess": {}}
+var review_scroll: ScrollContainer
 var review_label: Label
 var review_selected: Label
 var review_accepted: Label
@@ -405,8 +406,12 @@ func _refresh_action_help() -> void:
 	action_help_button.disabled = blocked.is_empty()
 	action_help_button.text = "Motivos %d/%d ›" % [blocked.find(_blocked_action) + 1, blocked.size()] if not blocked.is_empty() else "Sem bloqueios"
 	var focused := get_viewport().gui_get_focus_owner()
-	if focused is Button and actions.has(focused) and not focused.disabled:
+	if active_tab == "stock" and focused == review_scroll:
+		action_help_label.text = "Ler detalhes: cima/baixo rolam.\nEsquerda: itens. Direita: sair da revisão."
+	elif focused is Button and actions.has(focused) and not focused.disabled:
 		action_help_label.text = String(focused.get_meta("action_description"))
+	elif active_tab == "stock" and focused == nav_buttons.stock:
+		action_help_label.text = "Baixo: ler detalhes da revisão. Tab: outros controles."
 	elif _blocked_action != null:
 		action_help_label.text = String(_blocked_action.get_meta("action_description")) + "\nIndisponível: " + String(_blocked_action.get_meta("action_reason")).replace("\n", " • ")
 	else:
@@ -1056,6 +1061,7 @@ func show_tab(tab: String) -> void:
 		pages[key].visible = key == tab
 	for key in nav_buttons:
 		_select_button(nav_buttons[key], key == tab)
+	nav_buttons.stock.focus_neighbor_bottom = nav_buttons.stock.get_path_to(review_scroll) if tab == "stock" else NodePath()
 	panels_changed.emit(tab)
 	refresh()
 	if modal.visible:
@@ -1311,12 +1317,47 @@ func _build_stock() -> void:
 	review_excess = _quantity_label(page, Vector2(478, 25), 84)
 	review_capacity = _quantity_label(page, Vector2(306, 41), 256)
 	var review_list := _scroll(page, Vector2(306, 59), Vector2(256, 85))
+	review_scroll = review_list.get_parent() as ScrollContainer
+	review_scroll.focus_mode = Control.FOCUS_ALL
+	review_scroll.draw_focus_border = true
+	review_scroll.add_theme_stylebox_override("focus", _focus_style())
+	review_scroll.tooltip_text = "Ler detalhes: cima/baixo rolam; esquerda volta aos itens; direita sai da revisão."
+	review_scroll.gui_input.connect(_review_input)
 	review_label = _label(review_list, Vector2.ZERO, Vector2(250, 100), "", 11)
 	review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	review_label.custom_minimum_size = Vector2(250, 0)
 	confirm_button = _button(modal, Vector2(402, 209), Vector2(190, 24), "Confirmar depósito", _confirm_deposit)
 	_action_role(confirm_button, "primary")
 	confirm_button.visible = false
+
+## Read-only review navigation: arrows scroll, horizontal directions leave the review.
+func _review_input(event: InputEvent) -> void:
+	if active_tab != "stock" or not review_scroll.has_focus():
+		return
+	var step := 0
+	if event.is_action_pressed("ui_down", true):
+		step = 24
+	elif event.is_action_pressed("ui_up", true):
+		step = -24
+	elif event.is_action_pressed("ui_page_down", true):
+		step = int(review_scroll.size.y)
+	elif event.is_action_pressed("ui_page_up", true):
+		step = -int(review_scroll.size.y)
+	if step != 0:
+		review_scroll.scroll_vertical += step
+		review_scroll.accept_event()
+	elif event.is_action_pressed("ui_left"):
+		quantity_inputs.values().front().get_line_edit().grab_focus()
+		review_scroll.accept_event()
+	elif event.is_action_pressed("ui_right"):
+		if Navigation.can_focus(confirm_button):
+			confirm_button.grab_focus()
+		else:
+			nav_buttons.stock.grab_focus()
+		review_scroll.accept_event()
+	elif event.is_action_pressed("ui_accept"):
+		# Reading must never confirm a transfer, even when the confirm button is enabled.
+		review_scroll.accept_event()
 
 func selected_quantities() -> Dictionary:
 	var selection: Dictionary = {}

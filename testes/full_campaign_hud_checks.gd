@@ -124,6 +124,7 @@ func run() -> void:
 	await _test_action_hierarchy(hud, world)
 	await _test_resource_readability(hud, world)
 	await _test_deposit_summary(hud, world)
+	await _test_review_navigation(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -343,6 +344,11 @@ func tap_controller(button: JoyButton) -> void:
 		await process_frame
 
 func _test_controller_navigation(hud, world) -> void:
+	# Let the initial window resize and restored world HUD finish layout before the first click.
+	await process_frame
+	await process_frame
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
 	await click_control(hud.inventory_open_button)
 	check(hud.active_tab == "inventory", "mouse opens the backpack directly from the compact HUD")
 	hud.close_panels()
@@ -871,5 +877,75 @@ func _test_deposit_summary(hud, world) -> void:
 	s.shelter_built = built
 	s.in_shelter = inside
 	hud.close_panels()
+	hud._transfer_prepared = false
+	hud.refresh()
+
+func _tap_review_key(code: Key) -> void:
+	for pressed: bool in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = code
+		event.pressed = pressed
+		root.push_input(event, true)
+		await process_frame
+
+func _test_review_navigation(hud, world) -> void:
+	var s = world.session
+	var inventory: Dictionary = s.inventory.duplicate(true)
+	var stash: Dictionary = s.stash.duplicate(true)
+	var built: bool = s.shelter_built
+	var inside: bool = s.in_shelter
+	var calls: Array = world.calls.duplicate(true)
+	s.shelter_built = true
+	s.in_shelter = true
+	s.stash.ammo = s.stash_capacity() - 1
+	hud.show_tab("stock")
+	await process_frame
+	await process_frame
+	var review: ScrollContainer = hud.review_scroll
+	var selection: Dictionary = hud.selected_quantities()
+	var preview: Dictionary = hud.deposit_preview.duplicate(true)
+	check(root.gui_get_focus_owner() == hud.nav_buttons.stock and hud.action_help_label.text.contains("Baixo"), "stock tab advertises a direct read-only review shortcut")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == review and review.draw_focus_border and hud.action_help_label.text.contains("cima/baixo"), "controller enters review with focus border and contextual instructions")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(review.scroll_vertical > 0 and root.gui_get_focus_owner() == review, "controller down scrolls review instead of moving focus")
+	var scrolled: int = review.scroll_vertical
+	hud.refresh()
+	await process_frame
+	check(review.scroll_vertical == scrolled and root.gui_get_focus_owner() == review, "live refresh preserves review scroll and focus")
+	await _capture_resource_state("deposit-review-focus")
+	await _tap_review_key(KEY_UP)
+	check(review.scroll_vertical < scrolled and root.gui_get_focus_owner() == review, "keyboard up scrolls the focused review")
+	await _tap_review_key(KEY_PAGEDOWN)
+	check(review.scroll_vertical > 0, "keyboard page down advances through review details")
+	await _tap_review_key(KEY_PAGEUP)
+	check(review.scroll_vertical == 0, "keyboard page up returns to start of review")
+	await tap_controller(JOY_BUTTON_A)
+	await _tap_review_key(KEY_ENTER)
+	check(world.calls == calls and hud.selected_quantities() == selection and hud.deposit_preview == preview and s.inventory == inventory, "confirm keys on review never transfer items or change selection")
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	check(root.gui_get_focus_owner() == hud.quantity_inputs.values().front().get_line_edit(), "controller left exits review to editable quantities")
+	hud.nav_buttons.stock.grab_focus()
+	await _tap_review_key(KEY_DOWN)
+	check(root.gui_get_focus_owner() == review, "keyboard can enter review directly from stock tab")
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(root.gui_get_focus_owner() == hud.confirm_button and world.calls == calls, "right focuses valid confirmation without executing it")
+	hud.nav_buttons.stock.grab_focus()
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	s.stash.ammo = s.stash_capacity()
+	hud.refresh()
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(root.gui_get_focus_owner() == hud.nav_buttons.stock and hud.confirm_button.disabled, "right exits safely to tab when confirmation becomes unavailable")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	await tap_controller(JOY_BUTTON_RIGHT_SHOULDER)
+	check(hud.active_tab == "craft" and root.gui_get_focus_owner() == hud.nav_buttons.craft, "shoulder navigation still exits focused review")
+	hud.show_tab("stock")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	await tap_controller(JOY_BUTTON_B)
+	check(hud.active_tab.is_empty() and root.gui_get_focus_owner() == null and world.calls == calls, "back closes focused review and releases focus without commands")
+	s.inventory = inventory
+	s.stash = stash
+	s.shelter_built = built
+	s.in_shelter = inside
 	hud._transfer_prepared = false
 	hud.refresh()
