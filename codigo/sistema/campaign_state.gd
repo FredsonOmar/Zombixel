@@ -3082,6 +3082,106 @@ func shelter_contingency_collection_redistribution_status(identities: Array, bui
 	result.reason = "ready" if result.covered else "supplies_required" if result.can_plan else "no_local_improvement"
 	return result
 
+## Compare whole plans AFTER local sharing, not just the collector's
+## individual shortage. Stable candidate order breaks exact ties.
+func _team_collection_missing(plan: Dictionary) -> int:
+	return int(plan.projected_shortfall.food) + int(plan.projected_shortfall.water)
+
+func _better_team_collection(a: Dictionary, b: Dictionary) -> bool:
+	var missing: int = _team_collection_missing(a)
+	var previous: int = _team_collection_missing(b)
+	if missing != previous:
+		return missing < previous
+	var actions: int = a.collection.get("steps", []).size() + a.redistribution.steps.size()
+	var previous_actions: int = b.collection.get("steps", []).size() + b.redistribution.steps.size()
+	if actions != previous_actions:
+		return actions < previous_actions
+	return a.projected_margin_minutes > b.projected_margin_minutes and not is_equal_approx(a.projected_margin_minutes, b.projected_margin_minutes)
+
+## Bounded greedy extension. Only add actions that strictly reduce the
+## remaining collective shortage. Every trial uses the same authoritative
+## capacity, personal loot and local transfer preview as an explicit plan.
+func _extend_team_collection(identities: Array, building_id: String, candidates: Array, selected: Array, plan: Dictionary, horizon: float, buffer: float, stats: Dictionary) -> Dictionary:
+	var current: Dictionary = plan
+	var steps: Array = selected.duplicate(true)
+	while not current.covered and steps.size() < candidates.size():
+		var best: Dictionary = {}
+		var chosen: Dictionary = {}
+		for candidate: Dictionary in candidates:
+			if steps.has(candidate):
+				continue
+			var trial_steps: Array = steps.duplicate()
+			trial_steps.append(candidate)
+			var trial: Dictionary = shelter_contingency_collection_redistribution_status(identities, building_id, trial_steps, horizon, buffer)
+			stats.evaluated += 1
+			if not trial.valid or trial.redistribution.is_empty() or _team_collection_missing(trial) >= _team_collection_missing(current):
+				continue
+			if best.is_empty() or _better_team_collection(trial, best):
+				best = trial
+				chosen = candidate
+		if best.is_empty():
+			break
+		steps.append(chosen)
+		current = best
+	return {"steps": steps, "plan": current}
+
+## Compare transfer-only, a collective greedy sequence and a seed from
+## the exhaustive personal optimizer (which can find non-greedy orders).
+## At most four containers per owner, 32 distinct interactions. This is a
+## bounded heuristic, not a global optimum over interleaved transfers.
+func shelter_contingency_team_collection_optimization(identities: Array, building_id: String, container_ids: Array, horizon_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "baseline": {}, "steps": [], "plan": {}, "rejected": {}, "projected_shortfall": {}, "projected_margin_minutes": 0.0, "covered": false, "can_plan": false, "evaluated": 0, "globally_optimal": false}
+	var building: Dictionary = _contingency_emergency_building(building_id)
+	if building.is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if container_ids.is_empty() or container_ids.size() > 4:
+		return result
+	var seen: Dictionary = {}
+	for id: Variant in container_ids:
+		if not id is String or seen.has(id) or not layout.containers.has(id) or layout.containers[id].building != building_id:
+			return result
+		seen[id] = true
+	var base: Dictionary = shelter_contingency_collection_redistribution_status(identities, building_id, [], horizon_minutes, buffer_minutes)
+	result.baseline = base.baseline
+	if not base.valid:
+		result.reason = base.reason
+		return result
+	result.valid = true
+	var stats := {"evaluated": 1}
+	var best := {"steps": [], "plan": base}
+	var candidates: Array = []
+	var ids: Array = container_ids.duplicate()
+	ids.sort()
+	for who: String in base.baseline.members:
+		var rejected: Dictionary = {}
+		for id: String in ids:
+			var reason: String = _resupply_access_reason(who, building, id, base.baseline.security)
+			if reason == "ready":
+				candidates.append({"identity": who, "container_id": id})
+			else:
+				rejected[id] = reason
+		result.rejected[who] = rejected
+	if not base.covered and not candidates.is_empty():
+		best = _extend_team_collection(identities, building_id, candidates, [], base, horizon_minutes, buffer_minutes, stats)
+		var personal: Dictionary = shelter_contingency_collection_optimization(identities, building_id, ids, horizon_minutes, buffer_minutes)
+		if personal.can_collect_now and not personal.steps.is_empty():
+			var seed: Dictionary = shelter_contingency_collection_redistribution_status(identities, building_id, personal.steps, horizon_minutes, buffer_minutes)
+			stats.evaluated += 1
+			if seed.valid and not seed.redistribution.is_empty() and _team_collection_missing(seed) < _team_collection_missing(base):
+				var extended: Dictionary = _extend_team_collection(identities, building_id, candidates, personal.steps, seed, horizon_minutes, buffer_minutes, stats)
+				if _better_team_collection(extended.plan, best.plan):
+					best = extended
+	result.steps = best.steps
+	result.plan = best.plan
+	result.projected_shortfall = best.plan.projected_shortfall
+	result.projected_margin_minutes = best.plan.projected_margin_minutes
+	result.covered = best.plan.covered
+	result.can_plan = best.plan.can_plan
+	result.evaluated = stats.evaluated
+	result.reason = "already_covered" if base.baseline.covered else best.plan.reason
+	return result
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:

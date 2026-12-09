@@ -108,6 +108,7 @@ func _run_travel_checks(c) -> void:
 	_test_contingency_collection(c)
 	_test_contingency_collection_optimization(c)
 	_test_contingency_collection_redistribution(c)
+	_test_contingency_team_collection_optimization(c)
 
 func _run_persistence_checks(c) -> void:
 	if c.to_dict().version != 6:
@@ -3189,6 +3190,8 @@ func _test_contingency_collection_optimization(c) -> void:
 	check(best.members.a.selected == [second, first] and best.members.b.selected == [second] and best.members.a.free_after == 0 and best.members.b.free_after == 0, "collection optimizer prioritizes individual deficiencies and capacity")
 	check(best.projected_shortfall == {"food": 0, "water": 0} and best.collection.steps[1].taken == {"food": 1}, "collection optimizer forecasts actual accepted items not all stock")
 	check(c.to_dict() == before and c.shelter_contingency_collection_optimization(["a", "b"], aid, [second, first], 120, 30) == best, "collection optimizer is deterministic and read-only")
+	var team: Dictionary = c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(team.covered and team.steps == expected and not team.globally_optimal, "team collection optimizer preserves non-greedy personal order")
 	check(not c.shelter_contingency_collection_optimization(["a"], aid, [first, first], 120, 30).valid and not c.shelter_contingency_collection_optimization(["a"], aid, [], 120, 30).valid and not c.shelter_contingency_collection_optimization(["a"], aid, boxes, NAN, 30).valid, "collection optimizer rejects invalid selections and duration")
 	c.set_position("b", p)
 	var remote: Dictionary = c.shelter_contingency_collection_optimization(["a", "b"], aid, boxes, 120, 30)
@@ -3308,6 +3311,97 @@ func _test_contingency_collection_redistribution(c) -> void:
 	restored.threat_at = func(_pos: Vector3) -> bool: return false
 	restored.building_threat = func(_id: String) -> bool: return false
 	check(restored.shelter_contingency_collection_redistribution_status(["a", "b"], aid, [], 120, 30) == c.shelter_contingency_collection_redistribution_status(["a", "b"], aid, [], 120, 30), "collection redistribution reconstructs without persistent plans")
+
+func _test_contingency_team_collection_optimization(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var pid: String = primary.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var box_id := ""
+	for id: String in c.layout.containers:
+		var box: Dictionary = c.layout.containers[id]
+		if box.building != pid and not str(box.building).is_empty() and box.kind == "pantry" and int(box.contents.get("food", 0)) > 0 and int(box.contents.get("water", 0)) > 0:
+			box_id = id
+			break
+	check(not box_id.is_empty(), "team collection optimizer fixture finds pantry")
+	if box_id.is_empty():
+		return
+	var aid: String = c.layout.containers[box_id].building
+	var point: Vector3 = c.layout.containers[box_id].position
+	var threats := {"local": false, "inside": false}
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_pos: Vector3) -> bool: return threats.local
+	var boxes: Array = [box_id]
+	check(not c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30).valid, "team collection optimizer requires primary context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", pid)
+	for who: String in ["a", "b"]:
+		c.set_position(who, point)
+		c.players[who].session.hunger = 20.0
+		c.players[who].session.thirst = 20.0
+	check(not c.loot("b", box_id).taken.is_empty() and c.container_for("b", box_id).open, "team collection optimizer fixture depletes receiver's personal stock")
+	_empty(b.session)
+	a.session.inventory.food = 1
+	a.session.inventory.water = 1
+	c.shelter.stash.food = 10
+	c.shelter.stash.water = 10
+	var personal: Dictionary = c.shelter_contingency_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(not personal.can_collect_now and not personal.covered, "team collection optimizer counterexample cannot be solved by personal-only optimization")
+	var before: Dictionary = c.to_dict()
+	var best: Dictionary = c.shelter_contingency_team_collection_optimization(["b", "a"], aid, boxes, 120, 30)
+	check(best.valid and best.can_plan and best.covered and best.steps == [{"identity": "a", "container_id": box_id}], "team collection optimizer selects already supplied collector to help ally")
+	check(best.plan.redistribution.steps.size() == 2 and best.projected_shortfall == {"food": 0, "water": 0} and best.evaluated >= 2 and not best.globally_optimal, "team collection optimizer scores combined forecast and discloses bounded search")
+	check(c.to_dict() == before and c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30) == best, "team collection optimizer is deterministic and read-only")
+	check(not c.shelter_contingency_team_collection_optimization(["a"], aid, [box_id, box_id], 120, 30).valid and not c.shelter_contingency_team_collection_optimization(["a"], aid, [], 120, 30).valid and not c.shelter_contingency_team_collection_optimization(["a"], aid, boxes, NAN, 30).valid, "team collection optimizer rejects invalid inputs")
+	b.session.inventory.scrap = b.session.capacity - 1
+	var tight: Dictionary = c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(tight.can_plan and not tight.covered and tight.projected_shortfall.food + tight.projected_shortfall.water == 1 and tight.plan.redistribution.members.b.free == 0, "team collection optimizer minimizes shortage under receiver capacity limit")
+	b.session.inventory.scrap += 1
+	var full: Dictionary = c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(not full.can_plan and full.steps.is_empty() and full.reason == "no_local_improvement", "team collection optimizer omits futile collection when receiver is full")
+	_empty(b.session)
+	c.set_position("b", p)
+	var remote: Dictionary = c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(not remote.can_plan and remote.rejected.b[box_id] == "out_of_reach" and remote.projected_shortfall == {"food": 1, "water": 1}, "team collection optimizer never assumes remote sharing")
+	c.set_position("b", point)
+	threats.local = true
+	var danger: Dictionary = c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(not danger.can_plan and danger.rejected.a[box_id] == "local_threat" and danger.steps.is_empty(), "team collection optimizer rejects threatened collectors")
+	threats.local = false
+	threats.inside = true
+	check(not c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30).can_plan, "team collection optimizer rejects infected refuge")
+	threats.inside = false
+	a.session.inventory.food = 2
+	a.session.inventory.water = 2
+	var sharing: Dictionary = c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(sharing.covered and sharing.can_plan and sharing.steps.is_empty() and sharing.evaluated == 1 and sharing.plan.redistribution.steps.size() == 2, "team collection optimizer prefers transfer-only when sufficient")
+	a.session.inventory.food = 1
+	a.session.inventory.water = 1
+	for step: Dictionary in best.plan.collection.steps:
+		check(c.loot(step.identity, step.container_id).taken == step.taken, "team collection optimizer actual collection matches forecast")
+	for step: Dictionary in best.plan.redistribution.steps:
+		check(c.transfer(step.sender, step.receiver, step.kind, step.count) == step.count, "team collection optimizer actual transfer matches forecast " + step.kind)
+	var actual: Dictionary = c.shelter_contingency_provision_status(["a", "b"], aid, 0, 120, 0, 30)
+	check(actual.covered and actual.shortfall == best.projected_shortfall and is_equal_approx(actual.max_stay_minutes - 120.0, best.projected_margin_minutes), "team collection optimizer matches final actual autonomy")
+	var enough: Dictionary = c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30)
+	check(enough.covered and not enough.can_plan and enough.steps.is_empty() and enough.reason == "already_covered", "team collection optimizer stops once team reserve is satisfied")
+	c.set_connected("b", false)
+	check(not c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30).valid, "team collection optimizer rejects unavailable roster")
+	c.set_connected("b", true)
+	check(c.shelter.stash.food == 10 and c.shelter.stash.water == 10 and c.shelter.position == p, "team collection optimizer preserves depot and anchor")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30).can_plan, "team collection optimizer checkpoint preserves consumed stock")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30) == c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30), "team collection optimizer reconstructs without persistent plan")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
