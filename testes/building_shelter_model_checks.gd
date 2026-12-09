@@ -21,6 +21,14 @@ func _run() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
 	# Explicit shards for machines with a short external execution limit.
 	# With no shard argument, the original complete suite still runs.
+	if args.has("--shelter-travel-only"):
+		_run_travel_checks(c)
+		_finish()
+		return
+	if args.has("--shelter-late-core-only"):
+		_run_late_checks(c, false, false)
+		_finish()
+		return
 	if args.has("--shelter-persistence-only"):
 		_run_persistence_checks(c)
 		_finish()
@@ -72,7 +80,7 @@ func _run() -> void:
 			_run_late_checks(c)
 	_finish()
 
-func _run_late_checks(c, include_persistence: bool = true) -> void:
+func _run_late_checks(c, include_persistence: bool = true, include_travel: bool = true) -> void:
 	_test_egress(c)
 	_test_team_egress(c)
 	_test_rally(c)
@@ -87,10 +95,15 @@ func _run_late_checks(c, include_persistence: bool = true) -> void:
 	_test_contingency_watch_reserves(c)
 	_test_contingency_emergency(c)
 	_test_contingency_rally(c)
-	_test_contingency_withdrawal(c)
-	_test_contingency_itinerary(c)
+	if include_travel:
+		_run_travel_checks(c)
 	if include_persistence:
 		_run_persistence_checks(c)
+
+func _run_travel_checks(c) -> void:
+	_test_contingency_withdrawal(c)
+	_test_contingency_itinerary(c)
+	_test_contingency_replan(c)
 
 func _run_persistence_checks(c) -> void:
 	if c.to_dict().version != 6:
@@ -2857,6 +2870,88 @@ func _test_contingency_itinerary(c) -> void:
 	restored.threat_at = func(_pos: Vector3) -> bool: return false
 	restored.building_threat = func(_site: String) -> bool: return false
 	check(restored.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30) == c.shelter_contingency_itinerary_status(["a", "b"], sid, index, stops, 30), "refuge itinerary reconstructs without persistent state")
+
+func _test_contingency_replan(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var source: Dictionary = c.layout.buildings[1]
+	var alternate: Dictionary = c.layout.buildings[2]
+	var pid: String = primary.id
+	var sid: String = source.id
+	var aid: String = alternate.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var q: Vector3 = c.layout.room_position(source, source.rooms[0])
+	var threats := {"alternate": false, "primary": false}
+	c.building_threat = func(site: String) -> bool: return (site == aid and threats.alternate) or (site == pid and threats.primary)
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_pos: Vector3) -> bool: return false
+	var options: Array = [{"id": "short", "stops": [{"id": aid, "travel_minutes": 90.0, "rest_minutes": 150.0}]}, {"id": "long", "stops": [{"id": pid, "travel_minutes": 330.0, "rest_minutes": 0.0}]}]
+	check(not c.shelter_contingency_replan_status(["a"], sid, 0, options).valid, "refuge replan requires primary context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", pid)
+	for who: String in ["a", "b"]:
+		_inspect(c, who, alternate)
+		_inspect(c, who, source)
+		c.set_position(who, q)
+		var session = c.players[who].session
+		session.hunger = 20.0
+		session.thirst = 20.0
+		session.inventory.food = 2
+		session.inventory.water = 1
+	c.shelter.stash.water = 10
+	var rally: Dictionary = c.shelter_contingency_rally_status(["a", "b"], sid)
+	check(rally.selected_index >= 0, "refuge replan fixture finds actual departure rally")
+	if rally.selected_index < 0:
+		return
+	var index: int = rally.selected_index
+	var point: Vector3 = rally.point
+	var preview: Dictionary = c.shelter_contingency_replan_status(["a", "b"], sid, index, options, 0, 30)
+	check(preview.valid and preview.recommended_option == "short" and not preview.can_plan_departure and preview.reason == "team_not_gathered", "refuge replan previews alternatives without authorizing premature departure")
+	c.set_position("a", point)
+	c.set_position("b", point)
+	var before: Dictionary = c.to_dict()
+	var initial: Dictionary = c.shelter_contingency_replan_status(["b", "a"], sid, index, options, 0, 30)
+	check(initial.can_plan_departure and initial.recommended_option == "short" and initial.alternatives[1].eligible and not initial.journey_assessed, "refuge replan prefers shorter complete feasible suffix")
+	check(is_equal_approx(initial.alternatives[0].additional_delay_margin, 105.0) and is_equal_approx(initial.alternatives[1].additional_delay_margin, 15.0), "refuge replan reports individual limiting delay reserve")
+	check(c.to_dict() == before and c.shelter_contingency_replan_status(["a", "b"], sid, index, [options[1], options[0]], 0, 30) == initial, "refuge replan deterministic and read-only")
+	threats.alternate = true
+	var fallback: Dictionary = c.shelter_contingency_replan_status(["a", "b"], sid, index, options, 0, 30)
+	check(fallback.recommended_option == "long" and fallback.can_plan_departure and fallback.alternatives[1].plan.stages[0].reason == "security_infected", "refuge replan replaces compromised destination with feasible fallback")
+	threats.alternate = false
+	check(a.session.consume("water") and b.session.consume("water"), "refuge replan fixture consumes carried supplies")
+	var at: float = c.elapsed_minutes
+	c.tick(40.0)
+	check(is_equal_approx(c.elapsed_minutes - at, 60.0) and a.session.inventory.water == 0 and is_equal_approx(a.session.thirst, 53.6), "refuge replan fixture advances actual delay and needs")
+	var delayed: Dictionary = c.shelter_contingency_replan_status(["a", "b"], sid, index, options, 0, 30)
+	check(delayed.can_plan_departure and delayed.recommended_option == "short" and not delayed.alternatives[1].eligible and delayed.alternatives[1].plan.stages[0].reason == "arrival_shortfall", "refuge replan recomputes from actual remaining needs after elapsed delay")
+	check(is_equal_approx(delayed.alternatives[0].additional_delay_margin, 45.0) and delayed.alternatives[0].plan.stages[0].finish_budget.carried.water == 0 and delayed.alternatives[0].budget_minutes == 270.0, "refuge replan never charges elapsed time twice or restores consumed inventory")
+	var pending: Dictionary = c.shelter_contingency_replan_status(["a", "b"], sid, index, options, 30, 30)
+	check(pending.can_plan_departure and pending.alternatives[0].remaining_minutes == 270.0 and pending.alternatives[0].budget_minutes == 300.0 and is_equal_approx(pending.alternatives[0].additional_delay_margin, 15.0), "refuge replan adds only future delay to preserved contingency reserve")
+	var exhausted: Dictionary = c.shelter_contingency_replan_status(["a", "b"], sid, index, options, 60, 30)
+	check(not exhausted.can_plan_departure and exhausted.recommended_option.is_empty() and exhausted.reason == "no_ready_alternative", "refuge replan rejects all alternatives when delay exhausts autonomy")
+	threats.alternate = true
+	check(c.shelter_contingency_replan_status(["a", "b"], sid, index, options, 0, 30).recommended_option.is_empty(), "refuge replan cannot recommend safe but underfunded fallback")
+	threats.alternate = false
+	var malformed: Array = [{"id": "bad", "stops": [null]}, options[0]]
+	var isolated: Dictionary = c.shelter_contingency_replan_status(["a", "b"], sid, index, malformed, 0, 30)
+	check(isolated.valid and isolated.recommended_option == "short" and not isolated.alternatives[1].plan.valid, "refuge replan isolates malformed individual suffix")
+	check(not c.shelter_contingency_replan_status(["a"], sid, index, [options[0], options[0]]).valid and not c.shelter_contingency_replan_status(["a"], sid, index, [null]).valid and not c.shelter_contingency_replan_status(["a"], sid, index, options, NAN, 30).valid, "refuge replan rejects duplicate malformed and nonfinite options")
+	c.set_connected("b", false)
+	check(not c.shelter_contingency_replan_status(["a", "b"], sid, index, options, 0, 30).can_plan_departure, "refuge replan blocks unavailable member")
+	c.set_connected("b", true)
+	check(c.shelter.stash.water == 10 and c.shelter.position == p, "refuge replan preserves depot and primary anchor")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.shelter_contingency_replan_status(["a", "b"], sid, index, options, 0, 30).can_plan_departure, "refuge replan reload requires fresh evidence")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(_site: String) -> bool: return false
+	check(restored.shelter_contingency_replan_status(["a", "b"], sid, index, options, 0, 30) == c.shelter_contingency_replan_status(["a", "b"], sid, index, options, 0, 30), "refuge replan reconstructs from actual checkpoint")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

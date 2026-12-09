@@ -2684,6 +2684,53 @@ func shelter_contingency_itinerary_status(identities: Array, building_id: String
 	result.reason = "stage_blocked" if not result.all_stages_ready else "ready_to_plan_departure" if result.can_plan_departure else survey.departure_reason
 	return result
 
+## Replan from the CURRENT refuge and actual carried inventory/needs.
+## Already elapsed time is reflected in the live session, never charged
+## again. Only a still-pending delay is added to the remaining budget.
+## Options are complete alternative suffixes, not interchangeable legs.
+func shelter_contingency_replan_status(identities: Array, building_id: String, candidate_index: int, alternatives: Array, pending_delay_minutes: float = 0.0, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_alternatives", "source_id": building_id, "pending_delay_minutes": 0.0, "buffer_minutes": 0.0, "alternatives": [], "recommended_option": "", "can_plan_departure": false, "journey_assessed": false}
+	if _contingency_emergency_building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if alternatives.is_empty() or alternatives.size() > 4:
+		return result
+	if not _number(pending_delay_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON) or pending_delay_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+		result.reason = "invalid_duration"
+		return result
+	var seen: Dictionary = {}
+	for option: Variant in alternatives:
+		if not _keys(option, ["id", "stops"]) or not option.id is String or option.id.is_empty() or seen.has(option.id) or not option.stops is Array:
+			return result
+		seen[option.id] = true
+	result.valid = true
+	result.pending_delay_minutes = pending_delay_minutes
+	result.buffer_minutes = buffer_minutes
+	for option: Dictionary in alternatives:
+		var plan: Dictionary = shelter_contingency_itinerary_status(identities, building_id, candidate_index, option.stops, pending_delay_minutes + buffer_minutes)
+		var final_budget: Dictionary = {}
+		if plan.valid and not plan.stages.is_empty():
+			final_budget = plan.stages[-1].finish_budget
+		var extra_delay: float = 0.0
+		if final_budget.get("valid", false) and final_budget.covered:
+			extra_delay = final_budget.max_stay_minutes
+		result.alternatives.append({"id": option.id, "plan": plan, "remaining_minutes": plan.total_minutes + pending_delay_minutes, "budget_minutes": plan.total_minutes + pending_delay_minutes + buffer_minutes, "additional_delay_margin": extra_delay, "eligible": plan.valid and plan.all_stages_ready, "reason": plan.reason})
+	result.alternatives.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.eligible != b.eligible:
+			return a.eligible
+		if a.remaining_minutes != b.remaining_minutes:
+			return a.remaining_minutes < b.remaining_minutes
+		if a.additional_delay_margin != b.additional_delay_margin:
+			return a.additional_delay_margin > b.additional_delay_margin
+		return a.id < b.id)
+	var best: Dictionary = result.alternatives[0]
+	result.reason = "no_ready_alternative"
+	if best.eligible:
+		result.recommended_option = best.id
+		result.can_plan_departure = best.plan.can_plan_departure
+		result.reason = "ready_to_plan_departure" if result.can_plan_departure else best.plan.reason
+	return result
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:
