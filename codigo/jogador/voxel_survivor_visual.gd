@@ -68,6 +68,7 @@ var anchored: Array[bool] = [false,false]
 var stance_released: Array[bool] = [false,false]
 var contact_valid: Array[bool] = [false,false]
 var contact_targets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
+var finish_edge_blocked := false
 var finish_foot_offsets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
 const FINISH_FOOT_RETURN_SPEED := 2.4
 const JACKET := Color("#466873")
@@ -817,6 +818,7 @@ func _update_secondary_motion(sample: Vector3,yaw: float,state: String,phase: fl
 	pack_offset_velocity = result[1]
 
 func reset_terrain_contact() -> void:
+	finish_edge_blocked = false
 	if is_instance_valid(body):
 		body.position.x = 0.0
 		body.position.z = 0.0
@@ -879,6 +881,7 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	# Small root retreat only when the existing workspace cannot clear the fallen target.
 	var root_target := Vector3(body.position.x,0,body.position.z)
 	if not survivor_lock or moving or finish_bounds.is_empty():
+		finish_edge_blocked = false
 		root_target = Vector3.ZERO
 	elif state in ["idle","crouch_idle","attack","hurt"] and not finish_rising:
 		for i in range(2):
@@ -899,6 +902,7 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 			var next_ankle := feet[i].global_position+world_step
 			var forward := body.global_basis.z
 			if _ground_probe(next_ankle+forward*SOLE_CENTER).is_empty() or _ground_probe(next_ankle+forward*(SOLE_CENTER-0.08)).is_empty():
+				finish_edge_blocked = true
 				next_root = current_root
 				break
 	body.position.x = next_root.x
@@ -1100,7 +1104,7 @@ func _finish_bounded_recovery(index: int,at: Vector3,previous: Vector3,desired: 
 		for fraction in [0.5,1.0]:
 			candidates.append(previous+Vector3(cos(TAU*angle/32.0),0,sin(TAU*angle/32.0))*step*fraction)
 	for candidate in candidates:
-		if candidate.length()>0.34 or candidate.x*side< -0.001 or candidate.z>0.001:
+		if candidate.length()>0.34 or candidate.x*side< -0.001 or candidate.z>(maxf(previous.z,desired.z)+0.001 if finish_edge_blocked else 0.001):
 			continue
 		var point := at+basis*candidate
 		var score := _finish_boot_overlap(index,point,bounds)+0.001*candidate.distance_to(desired)
@@ -1190,6 +1194,22 @@ func _finish_safe_ankle(index: int,at: Vector3,bounds: Array[AABB],preferred: Ve
 			if cost<best_cost:
 				best = candidate
 				best_cost = cost
+	# If the regular search cannot clear the silhouette, consider lateral
+	# and forward staggered supports within the original reach envelope.
+	if finish_edge_blocked and _finish_boot_overlap(index,best,bounds)>0.008:
+		for forward in [0.0,0.04,0.08,0.12,0.16,0.20,0.24,0.28,0.32]:
+			for outward in [0.0,0.04,0.08,0.12,0.16,0.20,0.24,0.28,0.32]:
+				var shift := Vector3(side*outward,0,forward)
+				if shift.length()>0.34:
+					continue
+				var candidate := at+body.global_basis*shift
+				var cost := _finish_boot_overlap(index,candidate,bounds)*10.0+shift.distance_to(preferred)
+				if cost>=best_cost:
+					continue
+				if _ground_probe(candidate+body.global_basis.z*SOLE_CENTER).is_empty() or _ground_probe(candidate+body.global_basis.z*(SOLE_CENTER-0.08)).is_empty():
+					continue
+				best=candidate
+				best_cost=cost
 	return best
 
 func _survivor_sole_clearance(at: Vector3,ankle_world: Basis) -> float:
