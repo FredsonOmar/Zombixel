@@ -964,21 +964,21 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 				var desired := body_basis.inverse()*(safe_at-at)
 				if finish_prebrace:
 					var brace := Vector3(-0.24 if i==0 else 0.24,0,-0.08)
-					if _finish_boot_overlap(i,at+body_basis*brace,finish_bounds)<=0.0 and not _ground_probe(at+body_basis*brace+sole_forward).is_empty():
+					if _finish_boot_overlap(i,at+body_basis*brace,finish_bounds,true)<=0.0 and not _ground_probe(at+body_basis*brace+sole_forward).is_empty():
 						desired = brace
 				# The rising silhouette is moving through the previous support
 				# area. Keep a safe stationary stance until it has cleared.
-				if finish_rising and not finish_prebrace and not moving and _finish_boot_overlap(i,at+body_basis*shift,finish_bounds)<=0.0:
+				if finish_rising and not finish_prebrace and not moving and _finish_boot_overlap(i,at+body_basis*shift,finish_bounds,true)<=0.0:
 					desired = shift
 				if not future_bounds.is_empty():
 					desired = _finish_predict_ankle(i,at,desired,finish_bounds,future_bounds)
 				var next := shift.move_toward(desired,return_speed*maxf(delta,0.0))
 				# Safety wins over smoothing if the previous stance already intersects.
-				if _finish_boot_overlap(i,at+body_basis*next,finish_bounds)>0.0:
+				if _finish_boot_overlap(i,at+body_basis*next,finish_bounds,true)>0.0:
 					# A new gait sample can prefer a different escape direction.
 					# Keep the previous safe offset rather than jumping across the target.
 					if (moving or finish_rising) and shift.length_squared()>0.000001:
-						if _finish_boot_overlap(i,at+body_basis*shift,finish_bounds)<=0.0:
+						if _finish_boot_overlap(i,at+body_basis*shift,finish_bounds,true)<=0.0:
 							next = shift
 						else:
 							next = body_basis.inverse()*(_finish_safe_ankle(i,at,finish_bounds,shift,finish_rising and not moving)-at)
@@ -1138,18 +1138,21 @@ func _finish_predict_ankle(index: int,at: Vector3,shift: Vector3,bounds: Array[A
 			var candidate := Vector3(side*outward,0,-back)
 			if candidate.length()>0.34:
 				continue
+			var distance := candidate.distance_to(shift)
+			if distance>=best_cost:
+				continue
 			var point := at+basis*candidate
 			if _finish_reach_height(index,point)<reach_height-0.01:
 				continue
-			if _finish_boot_overlap(index,point,bounds)>0.0 or _ground_probe(point+basis.z*SOLE_CENTER).is_empty():
+			if _finish_boot_overlap(index,point,bounds,true)>0.0:
 				continue
-			var cost := _finish_boot_overlap(index,point,future)*6.0+candidate.distance_to(shift)
-			if cost<best_cost:
+			var cost := _finish_boot_overlap(index,point,future)*6.0+distance
+			if cost<best_cost and not _ground_probe(point+basis.z*SOLE_CENTER).is_empty():
 				best = candidate
 				best_cost = cost
 	return best
 
-func _finish_boot_overlap(index: int,at: Vector3,bounds: Array[AABB]) -> float:
+func _finish_boot_overlap(index: int,at: Vector3,bounds: Array[AABB],positive_only: bool=false) -> float:
 	var boot: MeshInstance3D = feet[index].get_node("Boot")
 	var box := Transform3D(body.global_basis,at)*boot.get_aabb()
 	# Inclined soles and height correction make the flat boot estimate less
@@ -1163,6 +1166,9 @@ func _finish_boot_overlap(index: int,at: Vector3,bounds: Array[AABB]) -> float:
 	for other in bounds:
 		var hit := box.intersection(other.grow(margin))
 		if hit.has_volume():
+			if positive_only:
+				# Boolean callers do not need the maximum penetration depth.
+				return minf(hit.size.x,minf(hit.size.y,hit.size.z))
 			overlap = maxf(overlap,minf(hit.size.x,minf(hit.size.y,hit.size.z)))
 	return overlap
 
@@ -1207,8 +1213,11 @@ func _finish_safe_ankle(index: int,at: Vector3,bounds: Array[AABB],preferred: Ve
 				var shift := Vector3(side*outward,0,forward)
 				if shift.length()>0.34:
 					continue
+				var distance := shift.distance_to(preferred)
+				if distance>=best_cost:
+					continue
 				var candidate := at+body.global_basis*shift
-				var cost := _finish_boot_overlap(index,candidate,bounds)*10.0+shift.distance_to(preferred)
+				var cost := _finish_boot_overlap(index,candidate,bounds)*10.0+distance
 				if cost>=best_cost:
 					continue
 				if _ground_probe(candidate+body.global_basis.z*SOLE_CENTER).is_empty() or _ground_probe(candidate+body.global_basis.z*(SOLE_CENTER-0.08)).is_empty():

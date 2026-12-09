@@ -2046,12 +2046,13 @@ func _ambient_pose(clock: float) -> Vector3:
 	return Vector3(breathing,twitch,burst)
 
 func _early_rise_chest_cost(boots: Array[AABB]) -> float:
+	# Comparison envelopes already include the fixed clearance margin.
 	var score := 0.0
 	for part: MeshInstance3D in enemy_meshes:
 		if not is_instance_valid(part) or not part.is_visible_in_tree(): continue
 		var box := part.global_transform*part.get_aabb()
 		for boot in boots:
-			var hit := box.intersection(boot.grow(0.004))
+			var hit := box.intersection(boot)
 			if hit.has_volume(): score=maxf(score,minf(hit.size.x,minf(hit.size.y,hit.size.z)))
 	return score
 
@@ -2066,11 +2067,15 @@ func _early_rise_chest_clearance() -> void:
 	var boots: Array[AABB] = actor.voxel_rise_boot_bounds()
 	if boots.is_empty():
 		return
+	for i in range(boots.size()):
+		boots[i]=boots[i].grow(0.004)
 	var base := torso.rotation
 	var cost := _early_rise_chest_cost(boots)
 	if cost<0.008:
 		return
 	var arms: Array[AABB] = actor.voxel_rise_arm_bounds()
+	for i in range(arms.size()):
+		arms[i]=arms[i].grow(0.004)
 	var arm_cost := _early_rise_chest_cost(arms)
 	var best := base
 	# Search two local tilt axes; keep yaw unchanged. Only the initial
@@ -2110,7 +2115,7 @@ func _early_rise_chest_clearance() -> void:
 					waist_best=waist.rotation
 					waist_cost=score
 		waist.rotation=waist_best
-		# Transfer a small portion of a large lumbar correction to the chest.
+		# Transfer up to one fifth of a large lumbar correction to the chest.
 		# Retain the accepted two-joint pose if no conservative alternative exists.
 		var original_waist := waist_best-waist_base
 		if original_waist.length()>0.50:
@@ -2120,9 +2125,9 @@ func _early_rise_chest_clearance() -> void:
 			var original_cost := original_waist.length()+(chest_best-base).length()
 			var chosen_waist := waist_best
 			var chosen_chest := chest_best
-			waist.rotation=waist_base+original_waist*0.85
+			waist.rotation=waist_base+original_waist*0.80
 			for transfer in [0.75,1.0,1.25,1.5]:
-				torso.rotation=chest_best+original_waist*0.15*transfer
+				torso.rotation=chest_best+original_waist*0.20*transfer
 				if (torso.rotation-base).length()>0.50 or (waist.rotation-waist_base).length()+(torso.rotation-base).length()>=original_cost:
 					continue
 				if _early_rise_chest_cost(boots)<=best_depth+0.001 and _early_rise_chest_cost(arms)<=best_arm+0.002 and _lowest_mesh_y()>=global_position.y-0.006:
