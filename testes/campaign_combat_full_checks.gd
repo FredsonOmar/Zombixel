@@ -326,6 +326,7 @@ func _run() -> void:
 	await combat_reentry_checks()
 	await owner_binding_checks()
 	await authority_handoff_checks()
+	await session_handoff_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3185,6 +3186,88 @@ func authority_handoff_checks() -> void:
 	combat.magazine = 4
 	victim.queue_free()
 	game.enemies.clear()
+	await frames(2)
+
+func session_handoff_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	var original = SessionFixture.new()
+	game.session = original
+	var combat = game.combat
+	combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	var victim = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	combat.magazine = 1
+	combat.reload()
+	combat.tick(2.1)
+	var replacement = SessionFixture.new()
+	game.session = replacement
+	check(not combat._available() and combat.prompt().contains("sincronização"), "replacement session blocks pending reload despite identical weapon id")
+	game.paused = true
+	combat._process(0.01)
+	check(not sound_is("reload_open", "ReloadHandlingAudio") and not is_instance_valid(combat.firearm_pose_sprite), "session replacement releases reload presentation during pause")
+	combat.tick(0.2)
+	check(combat.reload_remaining == 0.0 and combat.magazine == 1 and original.inventory.ammo == 12 and replacement.inventory.ammo == 12, "session handoff cancels reload without spending either reserve")
+	game.paused = false
+	combat.reload()
+	combat.tick(3.0)
+	check(combat.magazine == 4 and replacement.inventory.ammo == 9 and original.inventory.ammo == 12, "fresh reload spends only replacement reserve")
+	combat.reset()
+	replacement.skills.combat_heavy = true
+	combat.attack_pressed()
+	combat.tick(0.15)
+	var paid_stamina: float = replacement.stamina
+	game.session = original
+	original.stamina = 60.0
+	combat.attack_released()
+	check(original.stamina == 60.0 and replacement.stamina == paid_stamina and not combat.swing_pending, "quick release cannot refund heavy reservation into replacement session")
+	combat.tick(0.2)
+	check(combat.mode == "idle" and combat.effort_remaining >= 0.6 and original.stamina == 60.0, "session handoff retires charge and preserves effort recovery")
+	combat.reset()
+	original.skills.combat_heavy = true
+	original.stamina = 100.0
+	combat.attack_pressed()
+	combat.tick(0.45)
+	combat.attack_released()
+	var recovery: float = combat.melee_cooldown
+	game.session = replacement
+	combat.tick(0.2)
+	check(victim.health == victim.max_health and original.weapon_durability("melee") == 100.0 and replacement.weapon_durability("melee") == 100.0, "session handoff cannot apply stale heavy impact or weapon wear")
+	check(combat.heavy_recovery and combat.melee_cooldown == recovery and not combat.swing_pending, "session handoff retains committed heavy recovery")
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
+	victim = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	combat.reset()
+	replacement.stamina = 100.0
+	replacement.skills.combat_counter = true
+	combat.dodge()
+	combat.receive_attack(victim, 12)
+	check(combat.counter_target == victim, "session fixture earns counter")
+	game.session = original
+	check(not combat.receive_attack(victim, 12), "replacement session cannot inherit dodge immunity")
+	combat.tick(0.01)
+	check(combat.counter_target == null and combat.counter_remaining == 0.0 and combat.dodge_remaining == 0.0, "session handoff discards old counter and dodge")
+	combat.reset()
+	original.stamina = 100.0
+	victim.knockdown_time = 3.5
+	combat.contextual()
+	check(combat.mode == "finish", "session fixture begins execution")
+	game.session = replacement
+	game.last_noise_radius = 0.0
+	var wear: float = replacement.weapon_durability("melee")
+	combat.tick(2.0)
+	check(victim.active and combat.mode == "idle" and replacement.weapon_durability("melee") == wear and game.last_noise_radius == 0.0, "session handoff cancels execution without kill wear or noise")
+	combat.reset()
+	combat.magazine = 4
+	game.enemies.clear()
+	victim.queue_free()
 	await frames(2)
 
 func queued_group_checks() -> void:
