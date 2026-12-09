@@ -16,6 +16,7 @@ const NAV_INDEX_MIN_OBSTACLES := 16
 const NAV_MAX_CELL_VISITS := 1024
 const NAV_LAZY_MIN_OBSTACLES := 32
 const NAV_VISIBILITY_CACHE_LIMIT := 65536
+const NAV_GOAL_CACHE_LIMIT := 8
 
 # Only this prototype changes pursuit; the shared enemy script stays untouched.
 class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
@@ -231,6 +232,7 @@ var navigation_cells: Dictionary = {}
 var navigation_large_obstacles: Array[int] = []
 var navigation_graph := AStar2D.new()
 var navigation_visibility: Dictionary = {}
+var navigation_goal_visibility: Dictionary = {}
 var navigation_dirty := true
 var navigation_revision := 0
 var horde_slots: Dictionary = {}
@@ -507,6 +509,7 @@ func _use_lazy_navigation_graph() -> bool:
 func _rebuild_navigation_graph() -> void:
 	navigation_graph.clear()
 	navigation_visibility.clear()
+	navigation_goal_visibility.clear()
 	for rect in navigation_obstacles:
 		var corners := rect.grow(CORNER_MARGIN)
 		for point in [corners.position, Vector2(corners.end.x, corners.position.y), corners.end, Vector2(corners.position.x, corners.end.y)]:
@@ -530,6 +533,18 @@ func _cached_corner_visibility(a: int, b: int, points: PackedVector2Array) -> bo
 	if navigation_visibility.size() < NAV_VISIBILITY_CACHE_LIMIT:
 		navigation_visibility[key] = clear
 	return clear
+
+# Shared only for exact destination coordinates and permanent vertices.
+# Each actor still validates its own origin and computes its own route.
+func _corner_goal_clear(id: int, point: Vector2, goal: Vector2) -> bool:
+	if not navigation_goal_visibility.has(goal):
+		if navigation_goal_visibility.size() >= NAV_GOAL_CACHE_LIMIT:
+			navigation_goal_visibility.erase(navigation_goal_visibility.keys()[0])
+		navigation_goal_visibility[goal] = {}
+	var visibility: Dictionary = navigation_goal_visibility[goal]
+	if not visibility.has(id):
+		visibility[id] = _local_navigation_clear(point, goal)
+	return visibility[id]
 
 # A* on the implicit complete visibility graph. Euclidean distance is a
 # consistent heuristic, so a popped vertex with a clear edge to the goal
@@ -563,7 +578,7 @@ func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array
 				lowest = estimates[id]
 		if current < 0:
 			return PackedVector2Array()
-		if _local_navigation_clear(points[current], goal):
+		if current != count and _corner_goal_clear(current, points[current], goal):
 			var route := PackedVector2Array([goal])
 			var cursor := current
 			while cursor >= 0:
@@ -626,7 +641,7 @@ func _navigation_path_local(origin: Vector2, goal: Vector2) -> PackedVector2Arra
 		var point := navigation_graph.get_point_position(id)
 		if _local_navigation_clear(origin, point):
 			navigation_graph.connect_points(start_id, id)
-		if _local_navigation_clear(goal, point):
+		if _corner_goal_clear(id, point, goal):
 			navigation_graph.connect_points(goal_id, id)
 	var route := navigation_graph.get_point_path(start_id, goal_id)
 	navigation_graph.remove_point(start_id)

@@ -12,6 +12,15 @@ class CompactRouteProbe extends "res://codigo/sistema/main.gd":
 	var slab_queries := 0
 	var visibility_queries := 0
 	var force_eager_graph := false
+	var force_uncached_goal := false
+	var goal_geometry_queries := 0
+	func _corner_goal_clear(id: int, point: Vector2, goal: Vector2) -> bool:
+		if force_uncached_goal:
+			goal_geometry_queries += 1
+			return _local_navigation_clear(point, goal)
+		if not navigation_goal_visibility.has(goal) or not navigation_goal_visibility[goal].has(id):
+			goal_geometry_queries += 1
+		return super._corner_goal_clear(id, point, goal)
 	func _use_lazy_navigation_graph() -> bool:
 		return not force_eager_graph and super._use_lazy_navigation_graph()
 	func _local_navigation_clear(from: Vector2, to: Vector2) -> bool:
@@ -68,6 +77,7 @@ func _run() -> void:
 	await _check_compact_2d_moving_clearance(passed, failed)
 	await _check_compact_2d_spatial_index(passed, failed)
 	await _check_compact_2d_lazy_graph(passed, failed)
+	await _check_compact_2d_shared_goal(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -853,6 +863,62 @@ func _check_compact_2d_lazy_graph(passed: Array[String], failed: Array[String]) 
 	world._add_obstacle(Vector2(938, 0), Vector2(12, 88), Color.WHITE)
 	var inaccessible := world._navigation_path_local(Vector2(900, 0), Vector2(800, 0))
 	_check(inaccessible.is_empty(), "compact 2D lazy graph correctly rejects inaccessible enclosed origin", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_shared_goal(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	for y in range(-3, 3):
+		for x in range(-3, 3):
+			world._add_obstacle(Vector2(x * 96, y * 96), Vector2(26, 38), Color.WHITE)
+	await physics_frame
+	var goal := Vector2(48, 0)
+	var starts: Array[Vector2] = []
+	for i in range(12):
+		starts.append(Vector2(-48, -16.5 + i * 3.0))
+	for eager: bool in [true, false]:
+		world.force_eager_graph = eager
+		world._rebuild_navigation_graph()
+		world.force_uncached_goal = true
+		var before := world.goal_geometry_queries
+		var expected: Array[PackedVector2Array] = []
+		for origin in starts:
+			expected.append(world._navigation_path_local(origin, goal))
+		var uncached := world.goal_geometry_queries - before
+		world.force_uncached_goal = false
+		before = world.goal_geometry_queries
+		var matches := true
+		for i in range(starts.size()):
+			var actual := world._navigation_path_local(starts[i], goal)
+			matches = matches and actual.size() > 2 and actual == expected[i] and actual[0] == starts[i]
+			for j in range(1, actual.size()):
+				matches = matches and world._local_navigation_clear(actual[j - 1], actual[j])
+		var shared := world.goal_geometry_queries - before
+		var mode := "eager" if eager else "lazy"
+		print("SHARED_GOAL_METRICS mode=", mode, " actors=12 uncached=", uncached, " shared=", shared)
+		_check(matches, "compact 2D %s shared destination preserves twelve independent routes" % mode, passed, failed)
+		_check(shared * 2 < uncached and shared > 0, "compact 2D %s shared destination reduces repeated geometry checks" % mode, passed, failed)
+	# A shifted destination gets a separate entry, even for subpixel changes.
+	var shifted := goal + Vector2(0, 0.125)
+	world._navigation_path_local(starts[0], shifted)
+	_check(world.navigation_goal_visibility.has(goal) and world.navigation_goal_visibility.has(shifted), "compact 2D destination cache distinguishes exact subpixel coordinates", passed, failed)
+	# Bound memory under continuously moving destinations.
+	for i in range(20):
+		world._navigation_path_local(starts[0], goal + Vector2(0, float(i + 1)))
+	_check(world.navigation_goal_visibility.size() == 8 and not world.navigation_goal_visibility.has(goal), "compact 2D moving destinations evict old goal cache entries", passed, failed)
+	# Force a cached edge to become blocked while retaining a usable graph.
+	var path := world._navigation_path_local(starts[0], goal)
+	var last_corner := path[-2]
+	var midpoint := last_corner.lerp(goal, 0.5)
+	world._add_obstacle(midpoint, Vector2(4, 4), Color.WHITE)
+	var changed := world._navigation_path_local(starts[0], goal)
+	var valid := not changed.is_empty() and changed != path
+	for i in range(1, changed.size()):
+		valid = valid and world._local_navigation_clear(changed[i - 1], changed[i])
+	_check(valid and not world.navigation_dirty and not world.navigation_goal_visibility.has(shifted), "compact 2D geometry revision invalidates shared destination visibility", passed, failed)
 	world.queue_free()
 	await process_frame
 
