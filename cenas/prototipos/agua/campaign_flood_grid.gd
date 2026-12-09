@@ -81,6 +81,11 @@ var bank_cells := 0
 var profile_weather:=false
 var fast_solver:=true
 var fast_cell_updates:=true
+var fast_wet_updates:=true
+var profile_step_phases:=false
+var phase_rain_us:=0
+var phase_faces_us:=0
+var phase_cells_us:=0
 var last_weather_us:=0
 
 func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
@@ -451,6 +456,7 @@ func surface_bed(i: int) -> float:
 	return (natural_bed[i] if natural_weather else weather_bed[i]) if weather_surface else bed[i]
 
 func _step(sub: float, weather: bool) -> void:
+	var phase_start:=Time.get_ticks_usec() if profile_step_phases else 0
 	var floor_heights := (natural_bed if natural_weather else weather_bed) if weather_surface else bed
 	var track_flow:=contact_enabled or sediment_enabled
 	var wet_decay:=exp(-sub/150.0)
@@ -490,6 +496,10 @@ func _step(sub: float, weather: bool) -> void:
 	if sediment_enabled:
 		sediment_delta.fill(0.0)
 		foam_delta.fill(0.0)
+	if profile_step_phases:
+		phase_rain_us=Time.get_ticks_usec()-phase_start
+		phase_start=Time.get_ticks_usec()
+	var has_seams:=not seam_faces.is_empty()
 	for face in faces:
 		var a := face.x
 		var b := face.y
@@ -504,7 +514,7 @@ func _step(sub: float, weather: bool) -> void:
 		var amount := minf(water[donor]*0.25,0.65*pow(water[donor]/AREA,1.5)*sqrt(absf(h)/DX)*DX*sub)
 		delta[donor]-=amount
 		delta[receiver]+=amount
-		if sediment_enabled:
+		if sediment_enabled and (not fast_wet_updates or suspended[donor]!=0.0 or foam_mass[donor]!=0.0):
 			var fraction:=amount/water[donor]
 			var kg:=suspended[donor]*fraction
 			var bubbles:=foam_mass[donor]*fraction
@@ -523,8 +533,15 @@ func _step(sub: float, weather: bool) -> void:
 			var transport:=direction*amount/sub
 			flow[donor]+=transport
 			flow[receiver]+=transport
-		if seam_faces.has(face):
+		if (not fast_wet_updates or has_seams) and seam_faces.has(face):
 			seam_transfer+=amount
+	if profile_step_phases:
+		phase_faces_us=Time.get_ticks_usec()-phase_start
+		phase_start=Time.get_ticks_usec()
+	var soil_active:=weather and soil_weather
+	var percolation:=SOIL_PERCOLATION_M_S*AREA*sub
+	var natural_seep:=INFILTRATION*AREA*sub
+	var road_seep:=ROAD_INFILTRATION*AREA*sub
 	for i in range(water.size()):
 		# Quiescent cells cannot infiltrate, drain, or exchange tracers this substep.
 		# Keep residual soil moisture, wetness, and incoming flux on the full path.
@@ -536,14 +553,15 @@ func _step(sub: float, weather: bool) -> void:
 		if sediment_enabled:
 			suspended[i]=maxf(0.0,suspended[i]+sediment_delta[i])
 			foam_mass[i]=maxf(0.0,foam_mass[i]+foam_delta[i])
-		var rate := ROAD_INFILTRATION if weather and paved[i]!=0 else INFILTRATION
-		var seep := minf(water[i],rate*AREA*sub)
+		var road_cell:=weather and paved[i]!=0
+		var seep := minf(water[i],(road_seep if road_cell else natural_seep) if fast_wet_updates else (ROAD_INFILTRATION if road_cell else INFILTRATION)*AREA*sub)
 		if weather and soil_weather and soil_capacity[i]>0.0:
 			# Percolation frees finite pore space; surface infiltration slows as pores fill.
-			soil_water[i]-=minf(soil_water[i],SOIL_PERCOLATION_M_S*AREA*sub)
-			seep=minf(water[i],minf(soil_capacity[i]-soil_water[i],INFILTRATION*AREA*sub*lerpf(1.0,0.12,saturation(i))))
+			soil_water[i]-=minf(soil_water[i],percolation)
+			var sat:=clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if fast_wet_updates else saturation(i)
+			seep=minf(water[i],minf(soil_capacity[i]-soil_water[i],natural_seep*lerpf(1.0,0.12,sat)))
 			soil_water[i]+=seep
-		if not fast_solver or (sediment_enabled and seep>0.0): _remove_tracers(i,seep,false)
+		if not fast_solver or (sediment_enabled and seep>0.0 and (not fast_wet_updates or suspended[i]!=0.0 or foam_mass[i]!=0.0)): _remove_tracers(i,seep,false)
 		water[i]-=seep
 		infiltrated+=seep
 		if weather and drains.has(i):
@@ -558,8 +576,9 @@ func _step(sub: float, weather: bool) -> void:
 			drained_total+=outlet
 			distributed_out+=outlet
 		wetness[i]=maxf(wetness[i]*wet_decay,smoothstep(0.001,0.018,water[i]/AREA))
-		if weather and soil_weather:
-			wetness[i]=maxf(wetness[i],saturation(i)*0.8)
+		if soil_active:
+			var sat:= (clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if soil_capacity[i]>0.0 else 0.0) if fast_wet_updates else saturation(i)
+			wetness[i]=maxf(wetness[i],sat*0.8)
 		if track_flow and (not fast_cell_updates or flow[i]!=Vector2.ZERO):
 			flow[i]=(flow[i]/maxf(water[i],0.001)*DX*0.5).limit_length(2.0)
 		if sediment_enabled and solid[i]==0:
@@ -574,12 +593,14 @@ func _step(sub: float, weather: bool) -> void:
 				var entrain:=minf(settled[i],maxf(0.0,0.7*water[i]-suspended[i])*smoothstep(0.08,0.6,speed)*entrain_rate)
 				settled[i]-=entrain
 				suspended[i]+=entrain
-				var deposit:=suspended[i]*(1.0-exp(-sub*lerpf(0.35,0.025,smoothstep(0.02,0.4,speed))))
-				suspended[i]-=deposit
-				settled[i]+=deposit
+				if not fast_wet_updates or suspended[i]!=0.0:
+					var deposit:=suspended[i]*(1.0-exp(-sub*lerpf(0.35,0.025,smoothstep(0.02,0.4,speed))))
+					suspended[i]-=deposit
+					settled[i]+=deposit
 				var production:=smoothstep(0.12,0.7,speed)*smoothstep(0.015,0.12,depth)
 				if not fast_cell_updates or foam_mass[i]>0.0 or production>0.0:
 					foam_mass[i]=minf(water[i],foam_mass[i]*exp(-sub/foam_lifetime(i,speed))+water[i]*production*sub*0.6)
+	if profile_step_phases: phase_cells_us=Time.get_ticks_usec()-phase_start
 
 func sample_contact(foot: Vector3) -> Dictionary:
 	if not foot.is_finite():
