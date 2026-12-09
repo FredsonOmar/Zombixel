@@ -95,6 +95,13 @@ var fast_dry_cells:=true
 var fast_wetness_only:=true
 var fast_single_wetness_write:=true
 var fast_sparse_faces:=false
+var fast_block_faces:=false
+var block_face_steps:=0
+var block_face_candidates:=0
+var block_face_builds:=0
+var block_face_fallbacks:=0
+var block_face_key: Array[Vector2i]=[]
+var block_face_bounds: Array[Vector2i]=[]
 var sparse_face_steps:=0
 var sparse_face_candidates:=0
 var sparse_face_key: Array[Vector2i]=[]
@@ -539,6 +546,45 @@ func _sparse_faces() -> Array[Vector2i]:
 	sparse_face_candidates+=selected.size()
 	return selected
 
+# A block is safe to omit only if its entire endpoint interval is zero.
+# Keep the real topology and order, including edited or duplicate edges.
+func _block_faces() -> Array[Vector2i]:
+	const BLOCK:=64
+	var n:=water.size()
+	if block_face_key!=faces:
+		block_face_key=faces.duplicate()
+		block_face_bounds.clear()
+		for first in range(0,faces.size(),BLOCK):
+			var lo:=n
+			var hi:=-1
+			for j in range(first,mini(first+BLOCK,faces.size())):
+				var face:=faces[j]
+				lo=mini(lo,mini(face.x,face.y))
+				hi=maxi(hi,maxi(face.x,face.y))
+			block_face_bounds.append(Vector2i(lo,hi+1))
+		block_face_builds+=1
+	var active_blocks:=PackedInt32Array()
+	var covered:=0
+	for block in block_face_bounds.size():
+		var bounds:=block_face_bounds[block]
+		var span:=bounds.y-bounds.x
+		if water.slice(bounds.x,bounds.y).count(0.0)==span: continue
+		var first:=block*BLOCK
+		covered+=mini(BLOCK,faces.size()-first)
+		# Widely scattered water can activate most intervals despite a
+		# low cell density. Avoid materializing a nearly complete face list.
+		if covered*2>faces.size():
+			block_face_fallbacks+=1
+			return faces
+		active_blocks.append(block)
+	var selected: Array[Vector2i]=[]
+	for block in active_blocks:
+		var first:=block*BLOCK
+		selected.append_array(faces.slice(first,mini(first+BLOCK,faces.size())))
+	block_face_steps+=1
+	block_face_candidates+=selected.size()
+	return selected
+
 func _step(sub: float, weather: bool) -> void:
 	var phase_start:=Time.get_ticks_usec() if profile_step_phases else 0
 	var floor_heights := (natural_bed if natural_weather else weather_bed) if weather_surface else bed
@@ -632,7 +678,9 @@ func _step(sub: float, weather: bool) -> void:
 		dry_face_steps+=1
 	else:
 		var active_faces: Array[Vector2i]=faces
-		if fast_sparse_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
+		if fast_block_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
+			active_faces=_block_faces()
+		elif fast_sparse_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
 			active_faces=_sparse_faces()
 		for face in active_faces:
 			var a := face.x
