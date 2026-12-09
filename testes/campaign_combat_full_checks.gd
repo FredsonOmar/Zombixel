@@ -358,6 +358,7 @@ func _run() -> void:
 	await resisted_push_audio_checks()
 	await spatial_audio_checks()
 	await resolved_session_presentation_checks()
+	await session_feedback_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -5156,6 +5157,59 @@ func reload_audio_transition_checks() -> void:
 				game.paused = false
 		combat.reset()
 		check(handling.stream == null and primary.stream == null and contact.stream == null, "reset clears all independent voices: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func session_feedback_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["shot", "reload", "paused", "stunned", "context", "feedback_only"]:
+		var original = SessionFixture.new()
+		game.session = original
+		combat.reset()
+		combat.magazine = 4
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		game.player.stun_time = 0.0
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		match scenario:
+			"reload":
+				combat.magazine = 2
+				combat.reload()
+				combat.tick(combat.reload_remaining)
+			"feedback_only":
+				combat.magazine = 2
+				original.inventory.ammo = 0
+				combat.reload()
+			_:
+				combat.shoot()
+		var old_text: String = combat.feedback_text
+		var old_remaining: float = combat.feedback_remaining
+		check(not old_text.is_empty() and old_remaining > 0.0 and combat.prompt(true).contains(old_text), "session feedback fixture exposes outcome: " + scenario)
+		if scenario == "context":
+			victim.knock_down(3.5)
+		game.paused = scenario == "paused"
+		game.player.stun_time = 0.5 if scenario == "stunned" else 0.0
+		var replacement = SessionFixture.new()
+		game.session = replacement
+		check(not combat.prompt().contains(old_text) and not combat.prompt(true).contains(old_text), "HUD hides retired session outcome immediately: " + scenario)
+		check(combat.feedback_text == old_text and combat.feedback_remaining == old_remaining, "session HUD preview remains read only: " + scenario)
+		var ammo: int = combat.magazine
+		combat.tick(0.01)
+		check(combat.feedback_text.is_empty() and combat.feedback_remaining == 0.0 and combat.magazine == ammo and replacement.inventory.ammo == 12, "tick clears retired feedback even before pause gate: " + scenario)
+		game.paused = false
+		game.player.stun_time = 0.0
+		combat.magazine = 4
+		combat.reload()
+		var new_text: String = combat.feedback_text
+		check(not new_text.is_empty() and combat.prompt(true).contains(new_text), "new session produces current feedback: " + scenario)
+		combat._process(0.01)
+		check(combat.feedback_text == new_text and combat.prompt(true).contains(new_text), "old effect cleanup preserves new feedback: " + scenario)
+		combat.reset()
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)

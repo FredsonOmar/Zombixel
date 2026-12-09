@@ -38,6 +38,7 @@ var committed_melee_wear_scale: float = 1.0
 var reload_weapon_id: String = ""
 var feedback_text: String = ""
 var feedback_remaining: float = 0.0
+var feedback_session_id: int = 0
 var impact_fx: MeshInstance3D
 var impact_fx_remaining: float = 0.0
 var impact_fx_duration: float = 0.0
@@ -370,6 +371,8 @@ func _process(delta: float) -> void:
 	if _observe_replica() or authority_action_invalidated or not _owner_present() or _pending_session_changed():
 		_clear_presentation()
 		return
+	if _feedback_session_changed():
+		_clear_feedback()
 	if _effect_session_changed():
 		# An idle recoil belongs to the retired session; do not release a
 		# new pending action's pose when clearing only its predecessor's cues.
@@ -516,12 +519,21 @@ func reset(clear_actor: bool = true) -> void:
 		world.player.attack_time = 0.0
 
 func _clear_feedback() -> void:
+	feedback_session_id = 0
 	feedback_text = ""
 	feedback_remaining = 0.0
 
 func _feedback(message: String) -> void:
+	feedback_session_id = world.session.get_instance_id() if is_instance_valid(world) and is_instance_valid(world.session) else 0
 	feedback_text = message
 	feedback_remaining = 0.75
+
+# HUD reads must not retire or mutate gameplay state.
+func _feedback_session_changed() -> bool:
+	return feedback_session_id != 0 and (not is_instance_valid(world) or not is_instance_valid(world.session) or world.session.get_instance_id() != feedback_session_id)
+
+func _feedback_visible() -> bool:
+	return feedback_remaining > 0.0 and not _feedback_session_changed()
 
 func _node_present(node) -> bool:
 	if not is_instance_valid(node) or not node.is_inside_tree():
@@ -862,6 +874,8 @@ func tick(delta: float) -> void:
 		_cancel_retired_actions()
 		_feedback("Ação interrompida • sessão alterada")
 		return
+	if _feedback_session_changed():
+		_clear_feedback()
 	if world.simulation_paused():
 		return
 	feedback_remaining = _timer_after(feedback_remaining, delta)
@@ -1431,7 +1445,7 @@ func _melee_recovery_hint() -> String:
 # Contextual opportunities must not hide independent firearm readiness or
 # critical equipment warnings. Keep each optional item separate for the HUD.
 func _context_prompt(status: String, detailed: bool, recovery: String = "") -> String:
-	var outcome: String = feedback_text if feedback_remaining > 0.0 else ""
+	var outcome: String = feedback_text if _feedback_visible() else ""
 	var has_firearm: bool = world.session.has_weapon("firearm")
 	if detailed:
 		var line: String = (outcome + " • " if not outcome.is_empty() else "") + status
@@ -1486,7 +1500,7 @@ func prompt(detailed: bool = false) -> String:
 			stun_hint = "Disputa • atordoado (%d/5) • %.1fs" % [struggle_presses, _display_seconds(action_remaining)]
 		if world.simulation_paused():
 			stun_hint = "Combate pausado • " + stun_hint
-		var outcome: String = feedback_text if feedback_remaining > 0.0 else ""
+		var outcome: String = feedback_text if _feedback_visible() else ""
 		if detailed:
 			return stun_hint + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
 		return _compact_line([stun_hint, outcome, _compact_vigor_hint()])
@@ -1511,7 +1525,7 @@ func prompt(detailed: bool = false) -> String:
 				pending_hint = _charge_hint()
 			elif counter_remaining > 0.0 and _counter_target_present(counter_target):
 				pending_hint = "Contra-ataque • " + _counter_window_hint()
-		var outcome: String = feedback_text if feedback_remaining > 0.0 else ""
+		var outcome: String = feedback_text if _feedback_visible() else ""
 		if detailed:
 			return blocked_hint + (" • " + pending_hint if not pending_hint.is_empty() else "") + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
 		return _compact_line([blocked_hint, pending_hint, outcome, _compact_vigor_hint()])
@@ -1552,7 +1566,7 @@ func prompt(detailed: bool = false) -> String:
 			if not _can_counter(counter_target):
 				return "Esquiva perfeita • aproxime-se e mire no atacante" + window
 			return "Esquiva perfeita • prepare o contra-ataque" + window
-		return feedback_text if feedback_remaining > 0.0 else "Esquivando"
+		return feedback_text if _feedback_visible() else "Esquivando"
 	if counter_remaining > 0.0 and _counter_target_present(counter_target):
 		var window: String = " • " + _counter_window_hint()
 		if not world.session.has_weapon("melee"):
@@ -1572,7 +1586,7 @@ func prompt(detailed: bool = false) -> String:
 		var label: String = "Golpe pesado" if swing_kind == "heavy" else ("Contra-ataque" if swing_kind == "counter" else "Golpe")
 		return label + " • preparando impacto"
 	if heavy_recovery:
-		var recovery: String = (feedback_text + " • " if feedback_remaining > 0.0 else "") + _melee_recovery_hint()
+		var recovery: String = (feedback_text + " • " if _feedback_visible() else "") + _melee_recovery_hint()
 		if not _available():
 			return recovery
 		var firearm_hint: String = _shot_hint() if world.session.has_weapon("firearm") else ""
@@ -1604,7 +1618,7 @@ func prompt(detailed: bool = false) -> String:
 					context_hint = "[E] Executar furtivamente"
 				context_hint += _effort_hint("execution")
 				return _context_prompt(context_hint, detailed)
-	if feedback_remaining > 0.0:
+	if _feedback_visible():
 		# Keep contact feedback first, but expose recovery while the next shot settles.
 		if _available():
 			var has_firearm: bool = world.session.has_weapon("firearm")
