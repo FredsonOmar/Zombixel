@@ -47,6 +47,8 @@ var help_label: Label
 var warning_label: Label
 var weapon_labels: Dictionary = {}
 var inventory_counts: Dictionary = {}
+var inventory_quantities: Dictionary = {}
+var inventory_capacity_label: Label
 var consume_buttons: Dictionary = {}
 var transfer_buttons: Dictionary = {}
 var status_fields: Dictionary = {}
@@ -74,6 +76,8 @@ var _shelter_abandon_confirmation: Dictionary = {}
 var _built := false
 var quantity_inputs: Dictionary = {}
 var stock_counts: Dictionary = {}
+var stock_bag_quantities: Dictionary = {}
+var stock_stored_quantities: Dictionary = {}
 var withdraw_buttons: Dictionary = {}
 var deposit_preview: Dictionary = {"accepted": {}, "excess": {}}
 var review_label: Label
@@ -532,21 +536,43 @@ func _row(list: VBoxContainer, height: float = 27.0) -> Control:
 	list.add_child(row)
 	return row
 
+## Counts are separate from item names so long names never hide availability.
+func _quantity_label(parent: Node, at: Vector2, width: float) -> Label:
+	var label := _label(parent, at, Vector2(width, 15), "", 10)
+	label.size = Vector2(width, 15)
+	return label
+
+func _show_quantity(label: Label, prefix: String, count: int) -> void:
+	label.text = prefix + str(count)
+	label.add_theme_color_override("font_color", INK if count > 0 else MUTED)
+
+func _show_capacity(label: Label, title: String, used: int, limit: int) -> void:
+	var free := maxi(0, limit - used)
+	var detail := "%d livres" % free
+	if limit <= 0:
+		detail = "indisponível"
+	elif free == 0:
+		detail = "cheio"
+	label.text = "%s %d/%d slots • %s" % [title, used, limit, detail]
+	label.add_theme_color_override("font_color", GOLD if free == 0 and limit > 0 else INK if limit > 0 else MUTED)
+
 func _build_inventory() -> void:
 	var page: Control = pages.inventory
-	_label(page, Vector2.ZERO, Vector2(282, 18), "RECURSOS  /  equipadas não ocupam slots", 10)
+	inventory_capacity_label = _label(page, Vector2.ZERO, Vector2(282, 18), "", 11)
 	var items := _scroll(page, Vector2(0, 23), Vector2(290, 121))
 	for kind in ITEM_NAMES:
-		var row := _row(items)
+		var row := _row(items, 34.0)
 		var inset: float = 0
 		if kind in ["paper", "pencil", "pen", "map"]:
 			item_icons[kind] = _item_icon(row, Vector2(0, 1), Vector2(24, 24), "res://assets/cartography/" + str(kind) + ".svg")
 			inset = 28
-		inventory_counts[kind] = _label(row, Vector2(inset, 3), Vector2(150 - inset, 21))
+		inventory_counts[kind] = _label(row, Vector2(inset, 0), Vector2(150 - inset, 17), ITEM_NAMES[kind], 11)
+		inventory_counts[kind].size = Vector2(150 - inset, 17)
+		inventory_quantities[kind] = _quantity_label(row, Vector2(inset, 17), 150 - inset)
 		if kind in ["food", "water", "medicine", "cure"]:
-			consume_buttons[kind] = _button(row, Vector2(154, 0), Vector2(48, 25), "Usar", _invoke.bind("consume", [kind]))
-		transfer_buttons[kind] = _button(row, Vector2(207, 0), Vector2(64, 25), "Passar 1", _invoke.bind("transfer_nearest", [kind]))
-	_label(page, Vector2(306, 0), Vector2(274, 18), "ARMAS EQUIPADAS", 10)
+			consume_buttons[kind] = _button(row, Vector2(154, 5), Vector2(48, 25), "Usar", _invoke.bind("consume", [kind]))
+		transfer_buttons[kind] = _button(row, Vector2(207, 5), Vector2(64, 25), "Passar 1", _invoke.bind("transfer_nearest", [kind]))
+	_label(page, Vector2(306, 0), Vector2(274, 18), "ARMAS EQUIPADAS • fora dos slots", 10)
 	weapon_labels.melee = _label(page, Vector2(306, 23), Vector2(274, 48))
 	weapon_labels.firearm = _label(page, Vector2(306, 75), Vector2(274, 48))
 	_label(page, Vector2(306, 126), Vector2(274, 18), "Passar: aliado próximo • 1 unidade por ação", 10)
@@ -1257,11 +1283,14 @@ func _build_stock() -> void:
 	stock_title = _label(page, Vector2.ZERO, Vector2(580, 20), "", 11)
 	var list := _scroll(page, Vector2(0, 25), Vector2(290, 119))
 	for kind in ITEM_NAMES:
-		var row := _row(list)
-		stock_counts[kind] = _label(row, Vector2(0, 3), Vector2(150, 21), "", 10)
+		var row := _row(list, 34.0)
+		stock_counts[kind] = _label(row, Vector2(0, 0), Vector2(142, 17), ITEM_NAMES[kind], 11)
+		stock_counts[kind].size = Vector2(142, 17)
+		stock_bag_quantities[kind] = _quantity_label(row, Vector2(0, 17), 72)
+		stock_stored_quantities[kind] = _quantity_label(row, Vector2(74, 17), 68)
 		var spin := SpinBox.new()
 		row.add_child(spin)
-		spin.position = Vector2(145, 0)
+		spin.position = Vector2(145, 5)
 		spin.get_line_edit().add_theme_font_size_override("font_size", 11)
 		spin.size = Vector2(76, 25)
 		spin.step = 1
@@ -1272,7 +1301,7 @@ func _build_stock() -> void:
 			if not _sync_quantities:
 				_refresh_stock())
 		quantity_inputs[kind] = spin
-		withdraw_buttons[kind] = _button(row, Vector2(225, 0), Vector2(47, 25), "Ret. 1", _invoke.bind("withdraw", [kind]))
+		withdraw_buttons[kind] = _button(row, Vector2(225, 5), Vector2(47, 25), "Ret. 1", _invoke.bind("withdraw", [kind]))
 	var review_list := _scroll(page, Vector2(306, 25), Vector2(274, 119))
 	review_label = _label(review_list, Vector2.ZERO, Vector2(250, 100), "", 11)
 	review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1304,8 +1333,8 @@ func _refresh_stock() -> void:
 	_sync_quantities = true
 	for kind in quantity_inputs:
 		quantity_inputs[kind].max_value = int(s.inventory.get(kind, 0))
-		stock_counts[kind].text = "%s  %d → %d" % [ITEM_NAMES[kind], s.inventory.get(kind, 0), s.stash.get(kind, 0)]
-		stock_counts[kind].tooltip_text = stock_counts[kind].text
+		_show_quantity(stock_bag_quantities[kind], "Mochila ", int(s.inventory.get(kind, 0)))
+		_show_quantity(stock_stored_quantities[kind], "Dep. ", int(s.stash.get(kind, 0)))
 		var reason := access_reason
 		if reason.is_empty():
 			if s.bag_count() >= s.capacity:
@@ -1315,7 +1344,8 @@ func _refresh_stock() -> void:
 		_action_feedback(withdraw_buttons[kind], "Retirar 1 " + String(ITEM_NAMES[kind]) + " do depósito", reason)
 	_sync_quantities = false
 	deposit_preview = s.preview_deposit(selected_quantities())
-	stock_title.text = "DEPÓSITO %d/%d slots  /  mochila → guardado  /  escolha quantidades" % [s.stash_count(), s.stash_capacity()]
+	_show_capacity(stock_title, "DEPÓSITO", s.stash_count(), s.stash_capacity())
+	stock_title.text += "  /  escolha quantidades para depositar"
 	var lines: Array[String] = ["ENTRA NO DEPÓSITO"]
 	var total := 0
 	for kind in deposit_preview.accepted:
@@ -1498,8 +1528,12 @@ func refresh() -> void:
 	if s.infection_stage() in ["severe", "terminal"]:
 		warning_label.text += (" · " if not warning_label.text.is_empty() else "") + ("INFECÇÃO FATAL" if s.infection_stage() == "terminal" else "INFECÇÃO GRAVE")
 	_refresh_critical_state()
+	_show_capacity(inventory_capacity_label, "MOCHILA", s.bag_count(), s.capacity)
 	for kind in inventory_counts:
-		inventory_counts[kind].text = "%s  ×%d" % [ITEM_NAMES[kind], s.inventory.get(kind, 0)]
+		var count := int(s.inventory.get(kind, 0))
+		_show_quantity(inventory_quantities[kind], "×", count)
+		if count == 0:
+			inventory_quantities[kind].text += " • vazio"
 		var reason := ""
 		if s.permadead:
 			reason = "Personagem morto."

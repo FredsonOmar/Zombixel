@@ -122,6 +122,7 @@ func run() -> void:
 	await _test_focus_recovery(hud, world)
 	await _test_visual_states(hud, world)
 	await _test_action_hierarchy(hud, world)
+	await _test_resource_readability(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -747,3 +748,71 @@ func _capture_action_role(name: String) -> void:
 	var directory := ProjectSettings.globalize_path("res://output/validation/task006-v40")
 	DirAccess.make_dir_recursive_absolute(directory)
 	check(root.get_texture().get_image().save_png(directory.path_join(name + ".png")) == OK, "action role capture: " + name)
+
+func _test_resource_readability(hud, world) -> void:
+	var s = world.session
+	var inventory: Dictionary = s.inventory.duplicate(true)
+	var stash: Dictionary = s.stash.duplicate(true)
+	var built: bool = s.shelter_built
+	var inside: bool = s.in_shelter
+	var calls: Array = world.calls.duplicate(true)
+	hud.show_tab("inventory")
+	await process_frame
+	check(hud.inventory_capacity_label.text.contains("%d/%d" % [s.bag_count(), s.capacity]) and hud.inventory_capacity_label.text.contains("%d livres" % (s.capacity - s.bag_count())), "inventory header displays exact occupied and free slots")
+	check(hud.inventory_quantities.food.text == "×2" and hud.inventory_quantities.scrap.text == "×0 • vazio" and hud.inventory_quantities.food.get_theme_color("font_color") != hud.inventory_quantities.scrap.get_theme_color("font_color"), "carried and empty resources are explicitly distinguished")
+	var fits := true
+	for kind in hud.inventory_counts:
+		var name_label: Label = hud.inventory_counts[kind]
+		var count_label: Label = hud.inventory_quantities[kind]
+		fits = fits and _label_fits(name_label) and _label_fits(count_label) and not name_label.get_rect().intersects(count_label.get_rect()) and not count_label.get_rect().intersects(hud.transfer_buttons[kind].get_rect())
+	check(fits, "every inventory name and quantity fits without covering action buttons")
+	await _capture_resource_state("inventory-available")
+	s.inventory.scrap = s.capacity - s.bag_count()
+	hud.refresh()
+	check(hud.inventory_capacity_label.text.contains("cheio") and hud.inventory_quantities.scrap.text == "×%d" % s.inventory.scrap, "live inventory refresh reports full capacity and new count")
+	await _capture_resource_state("inventory-full")
+	s.inventory = inventory.duplicate(true)
+	hud.show_tab("stock")
+	await process_frame
+	check(hud.stock_title.text.contains("0/0") and hud.stock_title.text.contains("indisponível") and not hud.stock_title.text.contains("cheio"), "unbuilt storage is unavailable rather than falsely full")
+	s.shelter_built = true
+	s.in_shelter = true
+	s.stash.food = 3
+	hud.refresh()
+	check(hud.stock_bag_quantities.food.text == "Mochila 2" and hud.stock_stored_quantities.food.text == "Dep. 3" and hud.stock_title.text.contains("%d livres" % (s.stash_capacity() - s.stash_count())), "stock distinguishes carried and stored units and exact remaining slots")
+	fits = true
+	for kind in hud.stock_counts:
+		var name_label: Label = hud.stock_counts[kind]
+		var bag: Label = hud.stock_bag_quantities[kind]
+		var stored: Label = hud.stock_stored_quantities[kind]
+		fits = fits and _label_fits(name_label) and _label_fits(bag) and _label_fits(stored) and not name_label.get_rect().intersects(bag.get_rect()) and not bag.get_rect().intersects(stored.get_rect()) and not stored.get_rect().intersects(hud.quantity_inputs[kind].get_rect())
+	check(fits, "every stock name and count fits separately from quantity selection")
+	hud.quantity_inputs.food.value = 1
+	var preview: Dictionary = hud.deposit_preview.duplicate(true)
+	hud.refresh()
+	check(hud.quantity_inputs.food.value == 1 and hud.deposit_preview == preview and s.stash.food == 3 and world.calls == calls, "readability refresh preserves selected quantities and read-only preview")
+	await _capture_resource_state("stock-available")
+	s.stash.ammo = s.stash_capacity() - s.stash_count()
+	hud.refresh()
+	check(hud.stock_title.text.contains("cheio") and hud.confirm_button.disabled and hud.deposit_preview.excess.has("food"), "full stock remains explicit while overflow stays in preview")
+	await _capture_resource_state("stock-full")
+	s.inventory = inventory
+	s.stash = stash
+	s.shelter_built = built
+	s.in_shelter = inside
+	hud.close_panels()
+	hud._transfer_prepared = false
+	hud.refresh()
+	check(world.calls == calls, "resource presentation never invokes a gameplay command")
+
+func _label_fits(label: Label) -> bool:
+	return label.get_theme_font("font").get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size("font_size")).x <= label.size.x
+
+func _capture_resource_state(name: String) -> void:
+	if not OS.get_cmdline_user_args().has("--capture-matrix") or DisplayServer.get_name() == "headless":
+		return
+	await process_frame
+	RenderingServer.force_draw()
+	var directory := ProjectSettings.globalize_path("res://output/validation/task006-v41")
+	DirAccess.make_dir_recursive_absolute(directory)
+	check(root.get_texture().get_image().save_png(directory.path_join(name + ".png")) == OK, "resource state capture: " + name)
