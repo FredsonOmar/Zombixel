@@ -1,0 +1,147 @@
+extends SceneTree
+const WORLD:=preload("res://codigo/mundo/world_layout.gd")
+class TestStream extends "res://codigo/sistema/streamed_environment.gd":
+	func _prefetch_landmarks(_centers: Dictionary) -> void: pass
+	func _landmarks(_chunk: Node3D,_key: Vector2i) -> void: pass
+	func _shrubs(_chunk: Node3D,_key: Vector2i) -> void: pass
+var checks:=0
+var failures:=0
+func _initialize() -> void: call_deferred("run")
+func check(ok: bool,label: String) -> void:
+	checks+=1
+	if not ok: failures+=1
+	print("PASS " if ok else "FAIL ",label)
+func median(samples: Array) -> float:
+	samples.sort()
+	return (float(samples[samples.size()/2-1])+float(samples[samples.size()/2]))*0.5
+func snapshot(a: Node3D) -> Array:
+	var bounds: Array=[]
+	for key in a.chunks: bounds.append(a.chunks[key].get_node("FloodSurface").custom_aabb)
+	return [a.field.get_data(),a.flow_image.get_data(),a.tracer_image.get_data(),a.soil_image.get_data(),bounds,a.rain_instance_count(),a.residual_drip_instance_count()]
+func run() -> void:
+	var layout=WORLD.new()
+	layout.generate(812)
+	for fixture in [[Vector2(-1432,-948),Vector2i(96,48)],[Vector2(-2891,-1990),Vector2i(128,128)],[Vector2(-1424,-944),Vector2i(1,32)]]:
+		var at: Vector2=fixture[0]
+		var dims: Vector2i=fixture[1]
+		var label:=str(dims)
+		var center:=at+Vector2(dims)*0.25
+		var focus:=Vector3(center.x,layout.height_at(center),center.y)
+		var stream:=TestStream.new()
+		stream.layout=layout
+		root.add_child(stream)
+		stream.refresh(focus)
+		check(stream.enable_local_flood(at,dims),"resident window "+label)
+		var g=stream.flood_grid
+		var a=stream.flood_renderer
+		a.set_process(false)
+		g.contact_enabled=true
+		g.enable_soil_weather()
+		g.enable_canopy_weather()
+		g.enable_sediments()
+		g.advance_weather(0.1)
+		a.refresh_field()
+		var dry: Dictionary=g.export_state()
+		var dry_flow: PackedVector2Array=g.flow.duplicate()
+		var cell: int=g.solid.find(0)
+		var cam:=Camera3D.new()
+		root.add_child(cam)
+		cam.position=focus+Vector3(12,18,20)
+		cam.look_at(focus)
+		cam.projection=Camera3D.PROJECTION_ORTHOGONAL
+		cam.size=24.0
+		cam.current=true
+		var env:=Environment.new()
+		env.background_mode=Environment.BG_COLOR
+		env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+		env.ambient_light_energy=0.8
+		cam.environment=env
+		root.use_taa=false
+		a.profile_water=true
+		a.profile_refresh_phases=true
+		var graphics:=DisplayServer.get_name()!="headless"
+		var soil_state: Dictionary={}
+		# Create residual pore water using real infiltration, then drain all
+		# surface water through the existing checkpoint mechanism.
+		g.set_rainfall(180.0)
+		for j in 16: g.advance_weather(0.1)
+		g.set_rainfall(0.0)
+		var residual: Dictionary=g.export_state()
+		# Synthetic surface-free starting state: preserve the water budget.
+		var drained:=0.0
+		for i in residual.water.size():
+			drained+=residual.water[i]
+			residual.water[i]=0.0
+		for i in residual.canopy_water.size():
+			drained+=residual.canopy_water[i]
+			residual.canopy_water[i]=0.0
+		residual.drained_total+=drained
+		check(g.restore_state(residual),"surface-free residual checkpoint "+label)
+		g.flow=dry_flow.duplicate()
+		check(g.soil_water.count(0.0)<g.water.size(),"nonzero residual soil "+label)
+		soil_state=g.export_state()
+		for i in g.soil_water.size():
+			if g.soil_water[i]>0.0:
+				cell=i
+				break
+		for phase in ["sparse_percolating","percolating","wet"]:
+			if phase=="sparse" or phase=="clustered" or phase=="sparse_percolating":
+				var sparse: Dictionary=soil_state.duplicate(true)
+				for i in sparse.soil_water.size():
+					if (i%31!=0 if phase!="clustered" else i>=sparse.soil_water.size()/8) and i!=cell:
+						sparse.soil_water[i]=0.0
+				# Preserve accounting: soil water is already included in infiltration.
+				check(g.restore_state(sparse),"restore sparse soil "+label)
+			if phase=="frozen" or phase=="percolating": check(g.restore_state(soil_state),"restore soil "+label+" "+phase)
+			if phase=="wet":
+				g.set_rainfall(500.0)
+				for i in g.water.size():
+					if g.solid[i]==0:
+						g.inject(i,0.015+0.008*(i%7))
+						if i%3==0: g.add_sediment(i,0.004)
+				g.advance_weather(0.1)
+			var initial: Dictionary=g.export_state()
+			var initial_flow: PackedVector2Array=g.flow.duplicate()
+			var cycles: Array=[[],[]]
+			var packs: Array=[[],[]]
+			var uploads: Array=[0,0]
+			var skips: Array=[0,0]
+			var reference: Array=[]
+			var exact:=true
+			var changed:=false
+			var balanced:=true
+			var surface_free:=true
+			for mode in [0,1,1,0]:
+				check(g.restore_state(initial),"restore "+label+" "+phase)
+				g.flow=initial_flow.duplicate()
+				g.fast_dry_faces=mode==1
+				a.refresh_field()
+				var before: int=g.dry_face_steps
+				var sent: int=a.soil_uploads
+				for j in 16:
+					var start:=Time.get_ticks_usec()
+					if phase=="percolating" or phase=="sparse_percolating" or phase=="wet": g.advance_weather(0.1)
+					a.refresh_field()
+					cycles[mode].append(float(Time.get_ticks_usec()-start)/1000.0)
+					packs[mode].append(a.refresh_pack_us/1000.0)
+					var current:=snapshot(a)+[g.export_state(),g.flow.to_byte_array()]
+					if reference.size()<=j: reference.append(current)
+					else: exact=exact and current==reference[j]
+					changed=changed or g.soil_water!=initial.soil_water
+					balanced=balanced and absf(g.diagnostics().error_m3)<0.000001 and absf(g.sediment_budget().error_kg)<0.00000001
+					surface_free=surface_free and g.water.count(0.0)==g.water.size()
+					if graphics: await RenderingServer.frame_post_draw
+				uploads[mode]+=a.soil_uploads-sent
+				skips[mode]+=g.dry_face_steps-before
+			check(exact,"paired fields/state exact "+label+" "+phase)
+			check(uploads[0]==uploads[1],"soil publications preserved "+label+" "+phase)
+			if phase!="wet": check(skips==[0,32],"dry faces exercised "+label+" "+phase)
+			else: check(skips==[0,0],"wet path retained "+label)
+			if phase=="percolating" or phase=="sparse_percolating": check(changed and surface_free,"surface-free percolation "+label)
+			check(balanced,"water and sediment conserved "+label+" "+phase)
+			print("BENCH ",label," ",phase," cycle=",median(cycles[0]),"/",median(cycles[1])," pack=",median(packs[0]),"/",median(packs[1])," soil uploads=",uploads," dry face steps=",skips)
+		stream.disable_local_flood()
+		stream.free()
+		cam.free()
+	print("V141 DRY FACES RESIDENT RESULT checks=",checks," failures=",failures)
+	quit(0 if failures==0 else 1)
