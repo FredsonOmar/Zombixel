@@ -51,6 +51,7 @@ func _run() -> void:
 	await _test_modal_combat()
 	await _test_contextual_combat()
 	await _test_loot_selection()
+	await _test_find_generation()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -702,6 +703,43 @@ func _test_loot_selection() -> void:
 	check(world.nearest_loot() == second, "queued deletion cannot mask fresh pickup")
 	world.interact_nearest()
 	check(not second.visible and world.session.collected.has(str(second.get_meta("id"))), "interaction collects fresh visible resource rather than stale candidate")
+	world.queue_free()
+	await process_frame
+
+func _test_find_generation() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var static_count: int = world.pickups.size()
+	world.session.resting = true
+	world.find_progress = 120.0
+	world._physics_process(480.0)
+	check(world.generated_finds == 2 and is_equal_approx(world.find_progress, 120.0), "large resting tick crosses two find intervals without excess backlog")
+	# Fill remaining slots even on the old implementation, isolating the cap test.
+	for i in range(3):
+		world._add_new_find()
+	check(world.pickups.size() == static_count + 3, "three outstanding finds occupy their original slots")
+	for i in range(static_count, world.pickups.size()):
+		world.pickups[i].hide()
+	world._add_new_find()
+	check(world.generated_finds == 3, "hidden outstanding finds still reserve generation capacity")
+	world.pickups[static_count].free()
+	world._add_new_find()
+	check(world.generated_finds == 3, "freed outstanding find cannot bypass historical generation cap")
+	world.session.collected["find_1"] = true
+	world._add_new_find()
+	check(world.generated_finds == 3, "missing uncollected slot prevents overlapping deterministic generation")
+	world.session.collected.erase("find_1")
+	world.session.collected["find_0"] = true
+	world._add_new_find()
+	check(world.generated_finds == 4 and world.pickups.back().get_meta("id") == "find_3", "collected historical ID frees exactly one generation slot")
+	world.find_progress = 359.0
+	world._physics_process(1000.0)
+	check(world.generated_finds == 4 and is_equal_approx(world.find_progress, 59.0), "saturated find generation discards elapsed intervals while retaining phase")
+	check(world._valid_find_history({"generated_finds": world.generated_finds}, world.session.collected), "long tick preserves checkpoint find history invariant")
 	world.queue_free()
 	await process_frame
 

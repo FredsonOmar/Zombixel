@@ -380,7 +380,7 @@ func nearest_loot() -> Node3D:
 	var nearest: Node3D
 	var best := 1.25
 	for item in pickups:
-		if not _loot_available(item):
+		if not is_instance_valid(item) or not _loot_available(item):
 			continue
 		var dist := Vector2(player.global_position.x-item.global_position.x, player.global_position.z-item.global_position.z).length()
 		if dist < best:

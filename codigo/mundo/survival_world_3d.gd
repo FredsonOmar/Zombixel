@@ -460,11 +460,8 @@ func _physics_process(delta: float) -> void:
 				session.award_xp("explore", new_cells * 2)
 			if exploration.discovered.size() > discovered_before:
 				session.award_xp("discovery", (exploration.discovered.size() - discovered_before) * 8)
-		if not is_home() or session.resting:
-			find_progress += delta * 1.5
-			if find_progress >= 360:
-				find_progress -= 360
-				_add_new_find()
+		if not finished and (not is_home() or session.resting):
+			_advance_find_progress(delta)
 		if not session.is_night() and session.minutes_until_dark() <= 60 and not warned_dusk:
 			warned_dusk = true
 			_show_notice("Vai escurecer em menos de uma hora. À noite eles percebem você mais longe.")
@@ -827,24 +824,38 @@ func _build_district_signs() -> void:
 		add_child(label)
 		_district_signs.append(label)
 
-func _add_new_find() -> void:
+func _advance_find_progress(delta: float) -> void:
+	if not is_finite(delta) or delta <= 0.0:
+		return
+	var total := find_progress + delta * 1.5
+	if not is_finite(total):
+		return
+	find_progress = fposmod(total, 360.0)
+	# At most three finds can appear in one tick; blocked intervals do not accumulate.
+	for i in range(int(minf(floorf(total / 360.0), 3.0))):
+		if not _add_new_find():
+			break
+
+func _add_new_find() -> bool:
 	if generated_finds >= 4096:
-		return
-	var available := 0
-	for item in pickups:
-		if item.visible and str(item.get_meta("id")).begins_with("find_"):
-			available += 1
-	if available >= 3:
-		return
-	# Keep the original ID-to-position mapping for existing checkpoints. Wait for
-	# the slot to clear rather than overlapping markers or relocating saved finds.
+		return false
+	# The saved history owns outstanding IDs, even if their visual nodes are hidden or lost.
 	var at := _find_position(generated_finds)
+	var outstanding := 0
+	for index in range(generated_finds):
+		if session.collected.has("find_%d" % index):
+			continue
+		outstanding += 1
+		if outstanding >= 3 or _find_position(index).distance_to(at) < 0.6:
+			return false
+	# Keep deterministic checkpoint positions and prevent overlapping visible resources.
 	for item in pickups:
-		if is_instance_valid(item) and item.visible and item.position.distance_to(at) < 0.6:
-			return
+		if is_instance_valid(item) and _loot_available(item) and item.position.distance_to(at) < 0.6:
+			return false
 	_spawn_find(generated_finds)
 	generated_finds += 1
 	_show_notice("Pequenos achados surgiram na região. Os locais saqueados continuam vazios.")
+	return true
 
 func _find_position(index: int) -> Vector3:
 	var positions := [Vector3(-10, 0, 8), Vector3(1, 0, 7), Vector3(13, 0, 11)]
