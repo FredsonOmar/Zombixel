@@ -32,11 +32,33 @@ func _run() -> void:
 		"return home deposits expedition loot")
 	check(not session.collect("first-food", "food"), "deposited pickup remains collected")
 	_test_survival(script)
+	_test_tick_thresholds(script)
 	_test_crafting(script)
 	_test_inventory_guards(script)
 	_test_persistence(script)
 	_test_dictionary_checkpoint(script)
 	_finish()
+
+func _test_tick_thresholds(script) -> void:
+	for scenario in [{"hunger": 50.5, "thirst": 100.0, "expected": 41.25},
+		{"hunger": 100.0, "thirst": 50.8, "expected": 41.25},
+		{"hunger": 100.0, "thirst": 0.8, "expected": 36.0},
+		{"hunger": 0.5, "thirst": 1.28, "expected": 36.0},
+		{"hunger": 0.0, "thirst": 0.0, "expected": 32.0}]:
+		var coarse = script.new()
+		var fine = script.new()
+		for model in [coarse, fine]:
+			model.begin_outing()
+			model.hunger = scenario.hunger
+			model.thirst = scenario.thirst
+			model.health = 40.0
+		coarse.tick(10.0)
+		for step in range(10):
+			fine.tick(1.0)
+		check(is_equal_approx(coarse.health, scenario.expected) and is_equal_approx(fine.health, scenario.expected),
+			"threshold health independent of tick size at needs %s/%s" % [scenario.hunger, scenario.thirst])
+		check(is_equal_approx(coarse.hunger, fine.hunger) and is_equal_approx(coarse.thirst, fine.thirst)
+			and is_equal_approx(coarse.minute, fine.minute), "threshold tick preserves needs and clock at %s/%s" % [scenario.hunger, scenario.thirst])
 
 func _test_inventory_guards(script) -> void:
 	for model in [script, load("res://codigo/sistema/campaign_session.gd")]:

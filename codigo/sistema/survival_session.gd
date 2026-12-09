@@ -80,14 +80,18 @@ func tick(delta: float) -> void:
 	if not in_shelter or resting:
 		minute = fposmod(minute + delta * 1.5, 1440.0)
 	if not in_shelter:
+		# Integrate each health rate only over the time its condition holds.
+		var healing_seconds := clampf(minf((hunger - 50.0) / 0.10, (thirst - 50.0) / 0.16), 0.0, delta)
+		var starvation_seconds := delta - clampf(minf(hunger / 0.10, thirst / 0.16), 0.0, delta)
 		hunger = maxf(0.0, hunger - delta * 0.10)
 		thirst = maxf(0.0, thirst - delta * 0.16)
-		if hunger > 50.0 and thirst > 50.0:
-			health = minf(100.0, health + delta * 0.25)
-	elif resting:
-		health = minf(100.0, health + delta * 2.0)
-	if hunger <= 0.0 or thirst <= 0.0:
-		health = maxf(0.0, health - delta * 0.8)
+		health = minf(100.0, health + healing_seconds * 0.25)
+		health = maxf(0.0, health - starvation_seconds * 0.8)
+	else:
+		if resting:
+			health = minf(100.0, health + delta * 2.0)
+		if hunger <= 0.0 or thirst <= 0.0:
+			health = maxf(0.0, health - delta * 0.8)
 
 func is_night() -> bool:
 	return minute >= 1080.0 or minute < 360.0
