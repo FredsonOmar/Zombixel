@@ -1054,7 +1054,19 @@ func _valid_find_history(state: Dictionary, collected: Dictionary) -> bool:
 		if index < 0 or index >= count or suffix != str(index):
 			return false
 		taken += 1
-	return count - taken <= 3
+	if count - taken > 3:
+		return false
+	# The spawn rule also applies on restore: pending IDs must not overlap.
+	var occupied: Array[Vector3] = []
+	for index in range(count):
+		if collected.has("find_%d" % index):
+			continue
+		var at := _find_position(index)
+		for other in occupied:
+			if other.distance_to(at) < 0.6:
+				return false
+		occupied.append(at)
+	return true
 
 func _valid_world_checkpoint(state: Dictionary) -> bool:
 	if state.size() != 7 or typeof(state.get("special_spawned")) != TYPE_BOOL:

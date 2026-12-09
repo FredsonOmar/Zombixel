@@ -52,6 +52,7 @@ func _run() -> void:
 	await _test_contextual_combat()
 	await _test_loot_selection()
 	await _test_find_generation()
+	await _test_find_history_limit()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -740,6 +741,56 @@ func _test_find_generation() -> void:
 	world._physics_process(1000.0)
 	check(world.generated_finds == 4 and is_equal_approx(world.find_progress, 59.0), "saturated find generation discards elapsed intervals while retaining phase")
 	check(world._valid_find_history({"generated_finds": world.generated_finds}, world.session.collected), "long tick preserves checkpoint find history invariant")
+	world.queue_free()
+	await process_frame
+
+func _test_find_history_limit() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var static_count: int = world.pickups.size()
+	# Construct a near-limit history without waiting through hundreds of game days.
+	for index in range(4093):
+		world.session.collected["find_%d" % index] = true
+	world.generated_finds = 4093
+	var generated := true
+	for index in range(4093, 4096):
+		generated = world._add_new_find() and generated
+	check(generated and world.generated_finds == 4096 and world.pickups.size() == static_count + 3, "near-limit history permits final three distinct finds")
+	check(not world._add_new_find() and world.generated_finds == 4096, "generation stops exactly at checkpoint limit")
+	var path := "res://output/validation/task23-find-limit-v33.json"
+	if FileAccess.file_exists(path) or DirAccess.dir_exists_absolute(path) or FileAccess.file_exists(path + ".tmp") or DirAccess.dir_exists_absolute(path + ".tmp"):
+		check(false, "find limit test refuses existing fixtures")
+		world.queue_free()
+		return
+	var saved: bool = world.save_game(path) == OK
+	check(saved, "full-length find history saves without truncation")
+	if not saved:
+		world.queue_free()
+		return
+	var original := FileAccess.get_file_as_string(path)
+	check(world.load_game(path) == OK and world.generated_finds == 4096 and world.session.collected.size() == 4093 and world.pickups.size() == static_count + 3, "full-length checkpoint restores only uncollected nodes")
+	var positions_ok := true
+	for item in world.pickups:
+		var id: String = str(item.get_meta("id"))
+		if id.begins_with("find_"):
+			positions_ok = positions_ok and item.position == world._find_position(int(id.trim_prefix("find_")))
+	check(positions_ok, "long history retains deterministic positions")
+	var document: Dictionary = JSON.parse_string(original)
+	# All three missing IDs use the same physical slot modulo nine.
+	for index in [4093, 4094, 4095]:
+		document.session.base.state.collected["find_%d" % index] = true
+	for index in [0, 9, 18]:
+		document.session.base.state.collected.erase("find_%d" % index)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(document))
+	file.close()
+	var before: Dictionary = world.session.to_dict()
+	check(world.load_game(path) == ERR_INVALID_DATA and world.session.to_dict() == before and world.pickups.size() == static_count + 3, "overlapping outstanding find history is rejected atomically")
+	DirAccess.remove_absolute(path)
 	world.queue_free()
 	await process_frame
 
