@@ -29,6 +29,8 @@ var fast_dry_deposit_reuse:=true
 var fast_residual_soil_reuse:=false
 var fast_sparse_soil_pack:=true
 var fast_surface_free_pack:=true
+var fast_sparse_wetness_pack:=false
+var sparse_wetness_packs:=0
 var surface_free_packs:=0
 var static_pack_highest:=0.0
 var sparse_soil_packs:=0
@@ -792,7 +794,17 @@ func pack_fields() -> float:
 		pass
 	elif fast_surface_free_pack and surface_free:
 		# Depth is canonical +0; preserve the float64 terrain maximum.
-		for i in n: state[i*4+1]=wetness[i]
+		if fast_sparse_wetness_pack and n>=1024 and wetness.count(0.0)*4>=n*3:
+			var wet_bytes:=wetness.to_byte_array()
+			var zero_block:=PackedByteArray()
+			zero_block.resize(32*4)
+			for first in range(0,n,32):
+				var end:=mini(first+32,n)
+				if end-first==32 and wet_bytes.slice(first*4,end*4)==zero_block: continue
+				for i in range(first,end): state[i*4+1]=wetness[i]
+			sparse_wetness_packs+=1
+		else:
+			for i in n: state[i*4+1]=wetness[i]
 		highest=static_pack_highest
 		surface_free_packs+=1
 	elif fast_static_pack:
