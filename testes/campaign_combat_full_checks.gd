@@ -348,6 +348,7 @@ func _run() -> void:
 	await blocked_panel_hint_checks()
 	await equipment_hint_checks()
 	await pending_target_hint_checks()
+	await dodge_notice_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4576,7 +4577,7 @@ func pending_target_hint_checks() -> void:
 			if change == "downed":
 				expected = "Finalizando" if scenario == "finish" else "alvo já derrubado"
 			elif change == "distant" and scenario.begins_with("counter"):
-				expected = "aproxime-se e mire" if scenario == "counter_swing" else "prepare o contra-ataque"
+				expected = "aproxime-se e mire"
 			var hint: String = combat.prompt()
 			check(hint.contains(expected) and combat.prompt(true).contains(expected), "pending target hint reflects current eligibility: " + scenario + "/" + change)
 			check(combat.mode == old_mode and combat.action_remaining == old_action and combat.swing_remaining == old_swing and combat.counter_remaining == old_counter and combat.struggle_presses == old_presses and game.session.stamina == old_stamina and game.last_noise_radius == old_noise, "target preview is read only: " + scenario + "/" + change)
@@ -4611,6 +4612,78 @@ func pending_target_hint_checks() -> void:
 	await frames(2)
 	game.session = SessionFixture.new()
 	game.player.network_input = {}
+	combat.reset()
+	combat.magazine = 4
+
+func dodge_notice_checks() -> void:
+	var combat = game.combat
+	game.session = SessionFixture.new()
+	game.session.skills.combat_counter = true
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.velocity = Vector3.ZERO
+	game.player.stun_time = 0.0
+	combat.reset()
+	var attacker = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	game.session.stamina = game.session.effort_cost("dodge")
+	game.notice = ""
+	combat.dodge()
+	check(game.notice.is_empty() and combat.prompt().contains("Esquivando"), "dodge alone does not announce successful avoidance")
+	combat.receive_attack(attacker, 12)
+	var remaining: float = combat.counter_remaining
+	check(game.notice == "Esquiva perfeita • ataque evitado" and not game.notice.contains("[Espaço]"), "persistent notice confirms event without prematurely advertising shortcut")
+	check(combat.prompt().contains("sem vigor") and not combat.prompt().contains("prepare o contra-ataque"), "perfect dodge preparation requires enough vigor")
+	combat.attack_pressed()
+	check(not combat.swing_pending and combat.counter_remaining == remaining and game.session.stamina == 0.0, "rejected attack during dodge preserves earned opportunity")
+	game.session.stamina = 100.0
+	game.player.aim_direction = Vector3.LEFT
+	check(combat.prompt().contains("mire no atacante") and not combat.prompt().contains("prepare o contra-ataque"), "dodge preparation reports facing restriction")
+	game.player.aim_direction = Vector3.RIGHT
+	check(combat.prompt().contains("prepare o contra-ataque"), "correct aim and sufficient vigor restore preparation hint")
+	var weapon: Dictionary = game.session.weapons.melee.duplicate(true)
+	game.session.weapons.melee = {}
+	check(combat.prompt().contains("sem arma corpo a corpo") and game.notice == "Esquiva perfeita • ataque evitado", "equipment changes affect live hint but not historical notice")
+	game.session.weapons.melee = weapon
+	combat.tick(0.28)
+	check(not combat.prompt().contains("[Espaço] Contra-atacar"), "dodge end still respects melee recovery")
+	combat.tick(0.02)
+	check(combat.prompt().contains("[Espaço] Contra-atacar"), "counter shortcut appears only after recovery")
+	var stamina: float = game.session.stamina
+	var health: int = attacker.health
+	var durability: float = game.session.weapon_durability("melee")
+	var noise: float = game.last_noise_radius
+	var effect: float = combat.impact_fx_remaining
+	combat.tick(combat.counter_remaining)
+	check(combat.counter_remaining == 0.0 and combat.counter_target == null and combat.prompt().contains("janela de contra-ataque encerrada"), "expired window reports closure without stale shortcut")
+	check(game.session.stamina == stamina and attacker.health == health and game.session.weapon_durability("melee") == durability and game.last_noise_radius == noise and combat.impact_fx_remaining == effect, "expiry feedback adds no gameplay cost or impact replay")
+	combat.tick(0.75)
+	check(not combat.prompt().contains("janela de contra-ataque encerrada"), "expiry feedback has bounded lifetime")
+	combat.reset()
+	combat.dodge()
+	combat.receive_attack(attacker, 12)
+	game.enemies.erase(attacker)
+	combat.tick(0.01)
+	check(combat.dodge_remaining > 0.0 and combat.counter_remaining == 0.0 and combat.prompt().contains("janela de contra-ataque encerrada"), "lost attacker preserves confirmed dodge outcome during remaining movement")
+	var second = enemy(Vector3.RIGHT * 1.2, "runner")
+	combat.receive_attack(second, 12)
+	check(combat.counter_target == null and combat.prompt().contains("janela de contra-ataque encerrada"), "second attacker cannot reopen closed window")
+	combat.reset()
+	game.session.stamina = 100.0
+	combat.dodge()
+	combat.receive_attack(second, 12)
+	combat.tick(0.31)
+	game.session.stamina = 0.0
+	combat.attack_pressed()
+	var outcome: String = combat.feedback_text
+	check(not outcome.is_empty(), "rejected counter reports insufficient effort")
+	combat.tick(combat.counter_remaining)
+	check(combat.feedback_text == outcome, "window expiry does not overwrite newer action failure")
+	game.enemies.erase(second)
+	second.queue_free()
+	attacker.queue_free()
+	await frames(2)
+	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
 

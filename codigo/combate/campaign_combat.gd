@@ -815,10 +815,12 @@ func tick(delta: float) -> void:
 	melee_cooldown = _timer_after(melee_cooldown, delta)
 	if melee_cooldown <= 0.0:
 		heavy_recovery = false
+	var had_counter: bool = counter_remaining > 0.0
 	counter_remaining = _timer_after(counter_remaining, delta)
 	if counter_remaining <= 0.0 or not _counter_target_present(counter_target):
-		counter_remaining = 0.0
-		counter_target = null
+		if had_counter and feedback_remaining <= 0.0:
+			_feedback("Esquiva perfeita • janela de contra-ataque encerrada")
+		_discard_counter()
 	# Preserve the rapid-motion floor for the portion of this tick spent dodging.
 	var dodge_delta: float = minf(dodge_remaining, delta)
 	var dodge_floor: float = _base_spread() if dodge_delta > 0.0 else 0.0
@@ -1136,7 +1138,7 @@ func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
 		return false
 	if dodge_remaining <= 0.0:
 		return false
-	if dodge_elapsed <= 0.14 + TIMER_EPSILON and dodge_counter_window > 0.0 and _live_target(enemy) and enemy in world.enemies:
+	if dodge_elapsed <= 0.14 + TIMER_EPSILON and dodge_counter_window > 0.0 and _counter_target_present(enemy):
 		# Even if the first attacker disappears, this dodge cannot grant another window.
 		if counter_remaining <= 0.0 and not dodge_counter_granted:
 			dodge_counter_granted = true
@@ -1144,7 +1146,9 @@ func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
 			counter_target = enemy
 			_clear_feedback()
 			_confirm_dodge(true)
-			world._show_notice("Esquiva perfeita • [Espaço] Contra-atacar" if world.session.has_weapon("melee") else "Esquiva perfeita • sem arma corpo a corpo")
+			# Notices outlive the counter window. Confirm the event, not a
+			# shortcut that is still locked by dodge recovery.
+			world._show_notice("Esquiva perfeita • ataque evitado")
 	elif not dodge_feedback_shown:
 		_confirm_dodge(false)
 		_feedback("Esquiva • Ataque evitado")
@@ -1419,10 +1423,16 @@ func prompt(detailed: bool = false) -> String:
 			return reload_status + " • " + _ammo_hint() + _durability_suffix() + _vigor_suffix()
 		return _compact_line([reload_status, _ammo_hint(), _condition_hint(), _compact_vigor_hint()])
 	if dodge_remaining > 0.0:
-		if counter_remaining > 0.0 and _live_target(counter_target) and counter_target in world.enemies:
-			return "Esquiva perfeita • prepare o contra-ataque" if world.session.has_weapon("melee") else "Esquiva perfeita • sem arma corpo a corpo"
+		if counter_remaining > 0.0 and _counter_target_present(counter_target):
+			if not world.session.has_weapon("melee"):
+				return "Esquiva perfeita • sem arma corpo a corpo"
+			if world.session.stamina < world.session.effort_cost("attack"):
+				return "Esquiva perfeita • contra-ataque sem vigor" + _effort_hint("attack")
+			if not _can_counter(counter_target):
+				return "Esquiva perfeita • aproxime-se e mire no atacante"
+			return "Esquiva perfeita • prepare o contra-ataque"
 		return feedback_text if feedback_remaining > 0.0 else "Esquivando"
-	if counter_remaining > 0.0 and _live_target(counter_target) and counter_target in world.enemies:
+	if counter_remaining > 0.0 and _counter_target_present(counter_target):
 		if not world.session.has_weapon("melee"):
 			return "Contra-ataque indisponível • sem arma corpo a corpo"
 		if not _available():
