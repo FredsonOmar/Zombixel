@@ -24,6 +24,13 @@ var fast_deposit_pack:=false
 var profile_tracer_pack:=false
 var profile_refresh_phases:=false
 var skip_equal_field_uploads:=false
+var fast_dry_field_reuse:=true
+var dry_state_valid:=false
+var dry_flow_valid:=false
+var dry_state_highest:=0.0
+var dry_state_skips:=0
+var dry_flow_skips:=0
+var zero_wet_source:=PackedByteArray()
 var refresh_pack_us:=0
 var refresh_rain_us:=0
 var refresh_rain_sync_us:=0
@@ -401,6 +408,10 @@ func setup(model: RefCounted) -> void:
 	soil_is_zero=false
 	zero_aux_source.resize(model.water.size()*8)
 	zero_aux_source.fill(0)
+	zero_wet_source.resize(model.water.size()*4)
+	zero_wet_source.fill(0)
+	dry_state_valid=false
+	dry_flow_valid=false
 	super.setup(model)
 	position = Vector3(grid.origin.x, 0.0, grid.origin.y)
 	water_mat.shader = OPTICS
@@ -411,6 +422,7 @@ func setup(model: RefCounted) -> void:
 	water_mat.set_shader_parameter("world_origin",grid.origin)
 	flow_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RGF)
 	flow_texture=ImageTexture.create_from_image(flow_image)
+	dry_flow_valid=false
 	water_mat.set_shader_parameter("flow_field",flow_texture)
 	tracer_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RGBAF)
 	tracer_texture=ImageTexture.create_from_image(tracer_image)
@@ -605,6 +617,8 @@ func refresh_field() -> void:
 	var highest := 0.0
 	if bulk_fields: highest=pack_fields()
 	else:
+		dry_state_valid=false
+		dry_flow_valid=false
 		tracer_is_zero=false
 		soil_is_zero=false
 		super.refresh_field()
@@ -692,24 +706,28 @@ func pack_fields() -> float:
 	var area: float=grid.AREA
 	var n:=water.size()
 	var state:=PackedFloat32Array()
+	var canonical_dry:=fast_dry_field_reuse and fast_static_pack and water.to_byte_array()==zero_aux_source and wetness.to_byte_array()==zero_wet_source
+	var reuse_dry:=false
 	if fast_static_pack:
 		# The byte keys also detect direct edits to terrain/obstacle arrays.
 		var bed_key:=bed.to_byte_array()
 		var solid_key:=solid.duplicate()
 		if static_pack_bed!=bed_key or static_pack_solid!=solid_key or static_pack_template.size()!=n*4:
+			dry_state_valid=false
 			static_pack_bed=bed_key
 			static_pack_solid=solid_key
 			static_pack_template.resize(n*4)
 			for i in n:
 				static_pack_template[i*4+2]=bed[i]
 				static_pack_template[i*4+3]=float(solid[i])
-		state=static_pack_template.duplicate()
+		reuse_dry=canonical_dry and dry_state_valid
+		if not reuse_dry: state=static_pack_template.duplicate()
 	else:
 		state.resize(n*4)
 	var highest:=0.0
 	var fused:=false
 	# Keep the empty-field fast paths and independent tracer profiling intact.
-	if fast_fused_pack and n>=1024 and fast_static_pack and not profile_tracer_pack and tracer_texture!=null and soil_texture!=null and grid.sediment_enabled and grid.soil_weather:
+	if not reuse_dry and fast_fused_pack and n>=1024 and fast_static_pack and not profile_tracer_pack and tracer_texture!=null and soil_texture!=null and grid.sediment_enabled and grid.soil_weather:
 		var suspended: PackedFloat64Array=grid.suspended
 		var stored: PackedFloat64Array=grid.soil_water
 		if suspended.to_byte_array()!=zero_aux_source and stored.to_byte_array()!=zero_aux_source:
@@ -738,7 +756,10 @@ func pack_fields() -> float:
 			soil_is_zero=false
 			fused=true
 			fused_pack_calls+=1
-	if fused:
+	if reuse_dry:
+		highest=dry_state_highest
+		dry_state_skips+=1
+	elif fused:
 		pass
 	elif fast_static_pack:
 		for i in n:
@@ -757,7 +778,10 @@ func pack_fields() -> float:
 			state[k+3]=float(solid[i])
 			highest=maxf(highest,bed[i]+depth)
 
-	upload_packed_field(field,texture,dims,Image.FORMAT_RGBAF,state.to_byte_array())
+	if not reuse_dry:
+		upload_packed_field(field,texture,dims,Image.FORMAT_RGBAF,state.to_byte_array())
+	dry_state_valid=canonical_dry
+	if canonical_dry: dry_state_highest=highest
 	if flow_texture!=null and (grid.contact_enabled or grid.sediment_enabled):
 		var flow: PackedVector2Array=grid.flow
 		var bytes:=flow.to_byte_array() if fast_flow_pack else PackedByteArray()
@@ -770,7 +794,12 @@ func pack_fields() -> float:
 				values[i*2]=flow[i].x
 				values[i*2+1]=flow[i].y
 			bytes=values.to_byte_array()
-		upload_packed_field(flow_image,flow_texture,dims,Image.FORMAT_RGF,bytes)
+		var zero_flow:=fast_dry_field_reuse and bytes==zero_aux_source
+		if zero_flow and dry_flow_valid:
+			dry_flow_skips+=1
+		else:
+			upload_packed_field(flow_image,flow_texture,dims,Image.FORMAT_RGF,bytes)
+		dry_flow_valid=zero_flow
 
 	if not fused and tracer_texture!=null and grid.sediment_enabled:
 		var tracer_start:=Time.get_ticks_usec() if profile_tracer_pack else 0
