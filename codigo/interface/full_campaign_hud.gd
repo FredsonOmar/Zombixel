@@ -233,6 +233,13 @@ func _style(color: Color, border: Color = Color("465e50")) -> StyleBoxFlat:
 	style.set_corner_radius_all(3)
 	return style
 
+func _focus_style() -> StyleBoxFlat:
+	# A ring, not a fill: keyboard/controller focus must not obscure selection.
+	var style := _style(Color.TRANSPARENT, GOLD)
+	style.draw_center = false
+	style.set_border_width_all(2)
+	return style
+
 func _panel(parent: Node, at: Vector2, dimensions: Vector2) -> Panel:
 	var panel := Panel.new()
 	parent.add_child(panel)
@@ -266,9 +273,27 @@ func _button(parent: Node, at: Vector2, dimensions: Vector2, text: String, actio
 	button.add_theme_stylebox_override("normal", _style(Color("283e32")))
 	button.add_theme_stylebox_override("hover", _style(Color("3b5744"), GOLD))
 	button.add_theme_stylebox_override("pressed", _style(Color("10281d"), GOLD))
-	button.add_theme_stylebox_override("focus", _style(Color("283e32"), GOLD))
+	button.add_theme_stylebox_override("focus", _focus_style())
+	button.add_theme_stylebox_override("disabled", _style(Color("192720")))
+	button.add_theme_color_override("font_disabled_color", MUTED)
+	for state in ["font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(state, INK)
 	button.pressed.connect(action)
 	return button
+
+func _select_button(button: Button, selected: bool) -> void:
+	# Keep a thicker bottom edge even when focus moves to another control.
+	var normal := _style(Color("344b39"), GOLD) if selected else _style(Color("283e32"))
+	var hover := _style(Color("3b5744"), GOLD)
+	var pressed := _style(Color("10281d"), GOLD)
+	for style in [normal, hover, pressed]:
+		style.border_width_bottom = 3 if selected else 1
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	var text_color: Color = GOLD if selected else INK
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(state, text_color)
 
 ## Keep the explanation and the displayed permission in sync, without changing root authority.
 func _action_feedback(button: Button, description: String, reason: String = "") -> void:
@@ -534,6 +559,7 @@ func _build_map_settings() -> void:
 	minimap_orientation.position = Vector2(12, 75)
 	minimap_orientation.size = Vector2(300, 30)
 	minimap_orientation.add_theme_font_size_override("font_size", 12)
+	minimap_orientation.add_theme_stylebox_override("focus", _focus_style())
 	minimap_orientation.add_item("Girar com o personagem")
 	minimap_orientation.add_item("Norte para cima")
 	_action_feedback(minimap_orientation, "Orientação do minimapa: girar com o personagem ou manter o norte para cima. O mapa-múndi não muda.")
@@ -958,7 +984,7 @@ func show_tab(tab: String) -> void:
 	for key in pages:
 		pages[key].visible = key == tab
 	for key in nav_buttons:
-		nav_buttons[key].modulate = GOLD if key == tab else Color.WHITE
+		_select_button(nav_buttons[key], key == tab)
 	panels_changed.emit(tab)
 	refresh()
 	if modal.visible:
@@ -1036,7 +1062,7 @@ func show_skill_tree(tree: String) -> void:
 	active_skill_tree = tree
 	for id in skill_lists:
 		skill_lists[id].get_parent().visible = id == tree
-		skill_tree_buttons[id].modulate = GOLD if id == tree else Color.WHITE
+		_select_button(skill_tree_buttons[id], id == tree)
 	if _built:
 		_refresh_skills()
 		_refresh_action_help()
@@ -1090,6 +1116,7 @@ func _line_input(parent: Node, at: Vector2, dimensions: Vector2, hint: String) -
 	field.placeholder_text = hint
 	field.add_theme_font_size_override("font_size", 11)
 	field.add_theme_color_override("font_color", INK)
+	field.add_theme_stylebox_override("focus", _focus_style())
 	return field
 
 func _build_network() -> void:

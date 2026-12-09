@@ -120,6 +120,7 @@ func run() -> void:
 	check(not hud.modal.visible and changes.back() == "", "closing panels restores unobscured view and notifies root")
 	await _test_controller_navigation(hud, world)
 	await _test_focus_recovery(hud, world)
+	await _test_visual_states(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -634,3 +635,36 @@ func capture_panels(hud) -> void:
 			check(false, "graphical capture failed: " + path)
 		print("CAPTURE ", path)
 
+
+func _test_visual_states(hud, world) -> void:
+	var calls: Array = world.calls.duplicate(true)
+	hud.show_tab("inventory")
+	var selected: Button = hud.nav_buttons.inventory
+	var other: Button = hud.nav_buttons.stock
+	var ring := selected.get_theme_stylebox("focus") as StyleBoxFlat
+	check(ring != null and not ring.draw_center and ring.border_width_top == 2, "focus is a two-pixel outline, not an opaque fill")
+	check(selected.get_theme_stylebox("normal").get("border_width_bottom") == 3 and other.get_theme_stylebox("normal").get("border_width_bottom") == 1, "selected tab has a persistent shape cue distinct from inactive tabs")
+	check(selected.get_theme_stylebox("hover").get("border_width_bottom") == 3 and selected.get_theme_stylebox("pressed").get("border_width_bottom") == 3, "selection cue survives hover and press")
+	other.grab_focus()
+	await process_frame
+	check(root.gui_get_focus_owner() == other and hud.active_tab == "inventory" and selected.get_theme_stylebox("normal").get("border_width_bottom") == 3, "moving focus does not erase active page selection")
+	hud.show_tab("stock")
+	check(other.get_theme_stylebox("normal").get("border_width_bottom") == 3 and selected.get_theme_stylebox("normal").get("border_width_bottom") == 1, "changing page moves the selection cue exactly once")
+	var disabled_style := hud.confirm_button.get_theme_stylebox("disabled") as StyleBoxFlat
+	var disabled_text: Color = hud.confirm_button.get_theme_color("font_disabled_color")
+	check(disabled_style != null and _contrast(disabled_text, disabled_style.bg_color) >= 4.5, "disabled action text retains at least 4.5:1 contrast")
+	hud.show_tab("network")
+	var field_ring := hud.address_input.get_theme_stylebox("focus") as StyleBoxFlat
+	check(field_ring != null and not field_ring.draw_center and field_ring.border_width_top == 2, "network field shares the non-obscuring focus outline")
+	hud.show_tab("settings")
+	var option_ring := hud.minimap_orientation.get_theme_stylebox("focus") as StyleBoxFlat
+	check(option_ring != null and not option_ring.draw_center and option_ring.border_width_top == 2, "settings option shares the focus outline")
+	hud.close_panels()
+	check(world.calls == calls and root.gui_get_focus_owner() == null, "visual state changes never execute actions or retain world focus")
+
+func _contrast(a: Color, b: Color) -> float:
+	var linear_a := a.srgb_to_linear()
+	var linear_b := b.srgb_to_linear()
+	var l1 := linear_a.r * 0.2126 + linear_a.g * 0.7152 + linear_a.b * 0.0722
+	var l2 := linear_b.r * 0.2126 + linear_b.g * 0.7152 + linear_b.b * 0.0722
+	return (maxf(l1, l2) + 0.05) / (minf(l1, l2) + 0.05)
