@@ -184,18 +184,24 @@ func run() -> void:
 		rain.set_shader_parameter("wind_m_s",Vector2.ZERO)
 		rain.set_shader_parameter("diagnostic",6)
 		rain.set_shader_parameter("rain_mm_h",180.0)
-		var counts:=Vector2.ZERO
+		var counts: Vector2
+		# Isolate the rain layer: water displacement and grass can occlude tiny ground rings.
+		var rain_nodes:=stream.find_children("RainVisual","MultiMeshInstance3D",true,false)
+		var old_layers: Array[int]=[]
+		var old_mask:=cam.cull_mask
+		for node in rain_nodes:
+			old_layers.append(node.layers)
+			node.layers=1<<19
+		cam.cull_mask=1<<19
+		check(not rain_nodes.is_empty(),"native rain layer isolated for impact measurement")
 		var drips:=0
-		for t in [3.0,3.35,3.7,4.05]:
-			rain.set_shader_parameter("clock",t)
-			rain.set_shader_parameter("rain_shelter",false)
-			await frames()
-			var old:=root.get_texture().get_image()
-			rain.set_shader_parameter("rain_shelter",true)
-			await frames()
-			var current:=root.get_texture().get_image()
-			counts+=Vector2(covered_pixels(old,cam,grid,shelter),covered_pixels(current,cam,grid,shelter))
+		counts=await measure_impacts(rain,cam,grid,shelter,180.0)
 		check(counts.x>100 and counts.y<counts.x*0.8,"canopy reduces ground impacts")
+		var extreme:=await measure_impacts(rain,cam,grid,shelter,500.0)
+		check(extreme==counts,"extreme storm preserves covered impact pixel counts")
+		rain.set_shader_parameter("rain_mm_h",180.0)
+		cam.cull_mask=old_mask
+		for i in rain_nodes.size(): rain_nodes[i].layers=old_layers[i]
 		var canopy_center:=Vector3.ZERO
 		var n:=0
 		for y in shelter.get_height():
@@ -246,6 +252,21 @@ func run() -> void:
 	owner.free()
 	print("V76 SHELTER RESULT checks=",checks," failures=",failures)
 	quit(0 if failures==0 else 1)
+func measure_impacts(rain: ShaderMaterial,cam: Camera3D,grid: RefCounted,shelter: Image,rate: float) -> Vector2:
+	rain.set_shader_parameter("rain_mm_h",rate)
+	var counts:=Vector2.ZERO
+	for sample in 16:
+		var t:=3.0+float(sample)*0.137
+		rain.set_shader_parameter("clock",t)
+		rain.set_shader_parameter("rain_shelter",false)
+		await frames()
+		var old:=root.get_texture().get_image()
+		rain.set_shader_parameter("rain_shelter",true)
+		await frames()
+		var current:=root.get_texture().get_image()
+		counts+=Vector2(covered_pixels(old,cam,grid,shelter),covered_pixels(current,cam,grid,shelter))
+	print("IMPACT MASK ",rate," mm/h old/new ",counts)
+	return counts
 func frames() -> void:
 	for i in 8: await RenderingServer.frame_post_draw
 
