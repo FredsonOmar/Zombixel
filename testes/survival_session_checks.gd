@@ -45,6 +45,7 @@ func _run() -> void:
 	await _test_buffered_combat()
 	await _test_camera_aim()
 	await _test_enemy_impact_guards()
+	await _test_dodge_damage()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -391,6 +392,51 @@ func _test_enemy_impact_guards() -> void:
 		check(world.player.health == hp, scene + " queued removal cannot deliver stale impact")
 		world.queue_free()
 		await process_frame
+
+func _test_dodge_damage() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	world._follow_camera(0.016)
+	var enemy = world.enemies[0]
+	enemy.position = Vector3(0.8, 0, 8)
+	await physics_frame
+	await physics_frame
+	world.player.aim_at(Vector3(-1, 0, 8))
+	world.mouse_aiming = true
+	world.aim_screen = world.camera.unproject_position(Vector3(1, 0, 8))
+	world.stamina = 100.0
+	world.request_dodge()
+	check(world.dodge_direction.dot(Vector3.RIGHT) > 0.98 and world.stamina == 75.0, "dodge without movement uses latest pointer direction")
+	var hp: int = world.player.health
+	world.player.immunity = 0.3
+	world.enemy_attack(enemy)
+	check(world.player.health == hp and world.dodge_remaining > 0.0 and world.stamina == 75.0, "immune hit does not interrupt dodge or spend additional stamina")
+	world.player.immunity = 0.0
+	world.player.velocity = Vector3.RIGHT * 9.5
+	world.enemy_attack(enemy)
+	check(world.player.health == hp - 12 and world.player.stun_time > 0.0, "dodge remains vulnerable when hit within reach")
+	check(world.dodge_remaining == 0.0 and world.dodge_direction == Vector3.ZERO and world.player.velocity == Vector3.ZERO and world.stamina == 75.0, "actual hit cancels dodge motion without refunding stamina")
+	var wounded: int = world.player.health
+	var immunity: float = world.player.immunity
+	var damage: float = world.damage_time
+	world.enemy_attack(enemy)
+	check(world.player.health == wounded and world.player.immunity == immunity and world.damage_time == damage, "consecutive immune impact does not refresh hit timers")
+	world.request_dodge()
+	check(world.dodge_remaining == 0.0 and world.stamina == 75.0, "stun prevents another dodge immediately after impact")
+	world.player.stun_time = 0.0
+	world.player.immunity = 0.0
+	world.request_dodge()
+	check(world.dodge_remaining > 0.0 and world.stamina == 50.0, "fresh dodge resumes after hit stun expires")
+	world.queue_free()
+	await process_frame
 
 func _test_isometric_interaction() -> void:
 	var world = load("res://cenas/prototipos/isometric_3d.tscn").instantiate()

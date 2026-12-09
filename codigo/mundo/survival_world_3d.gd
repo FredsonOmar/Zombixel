@@ -244,6 +244,10 @@ func enemy_attack(enemy: CharacterBody3D) -> void:
 
 func damage_flash() -> void:
 	_melee_impact_armed = false
+	if dodge_remaining > 0.0:
+		dodge_remaining = 0.0
+		dodge_direction = Vector3.ZERO
+		player.velocity = Vector3.ZERO
 	damage_time = 0.3
 	damage_overlay.color.a = damage_time * 0.8
 	session.health = player.health
@@ -699,6 +703,8 @@ func request_dodge() -> void:
 	if player_action_locked() or stamina < 25 or dodge_remaining > 0 or player.stun_time > 0:
 		return
 	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+	if movement.is_zero_approx() and mouse_aiming:
+		_update_pointer_aim()
 	dodge_direction = player.world_to_walk(movement) if movement.length() > 0 else player.aim_direction
 	stamina -= 25
 	dodge_remaining = 0.18
