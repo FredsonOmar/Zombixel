@@ -358,8 +358,11 @@ func player_died() -> void:
 	_show_notice("Itens carregados perdidos. XP, habilidades e infecção preservados.")
 
 func recover_at_home() -> void:
-	if session.permadead or not is_home():
+	if not finished or session.permadead or not is_home():
 		return
+	_restore_shelter_actor()
+
+func _restore_shelter_actor() -> void:
 	_clear_player_actions()
 	finished = false
 	ending_panel.visible = false
@@ -526,56 +529,57 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		shoot()
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_M:
+		var key: Key = event.keycode if event.keycode != 0 else event.physical_keycode
+		if key == KEY_M:
 			toggle_map()
 			return
-		if event.keycode == KEY_K:
+		if key == KEY_K:
 			toggle_skills()
 			return
-		if event.keycode == KEY_ESCAPE and skills_open:
+		if key == KEY_ESCAPE and skills_open:
 			toggle_skills()
 			return
-		if event.keycode == KEY_ESCAPE and map_open:
+		if key == KEY_ESCAPE and map_open:
 			toggle_map()
 			return
-		if (event.keycode == KEY_N or (event.keycode == 0 and event.physical_keycode == KEY_N)) and finished and session.permadead:
+		if key == KEY_N and finished and session.permadead:
 			_request_new_run()
 			return
-		if simulation_paused() and event.keycode != KEY_ESCAPE:
+		if simulation_paused() and key != KEY_ESCAPE:
 			return
 		if map_open:
 			return
-		if event.keycode == KEY_R:
+		if key == KEY_R:
 			begin_reload()
-		elif event.keycode == KEY_ENTER:
+		elif key == KEY_ENTER:
 			if finished:
 				recover_at_home()
 			elif is_home():
 				start_outing()
-		elif event.keycode == KEY_ESCAPE:
+		elif key == KEY_ESCAPE:
 			if not finished:
 				paused = not paused
 				_interact_requested = false
 				_update_hud()
-		elif event.keycode == KEY_1:
+		elif key == KEY_1:
 			consume("food")
-		elif event.keycode == KEY_2:
+		elif key == KEY_2:
 			consume("water")
-		elif event.keycode == KEY_3:
+		elif key == KEY_3:
 			consume("medicine")
-		elif event.keycode == KEY_4:
+		elif key == KEY_4:
 			consume("cure")
-		elif event.keycode == KEY_T:
+		elif key == KEY_T:
 			toggle_rest()
-		elif event.keycode == KEY_F5:
+		elif key == KEY_F5:
 			manual_save()
-		elif event.keycode == KEY_F9:
+		elif key == KEY_F9:
 			manual_load()
-		elif event.keycode == KEY_F8:
+		elif key == KEY_F8:
 			manual_load(true)
-		elif event.keycode == KEY_Q:
+		elif key == KEY_Q:
 			request_dodge()
-		elif event.keycode == KEY_E:
+		elif key == KEY_E:
 			if not controls_blocked():
 				melee.press()
 				if melee.mode != "idle":
@@ -1000,7 +1004,7 @@ func load_game(path: String) -> Error:
 	if session.permadead:
 		permanent_end()
 	else:
-		recover_at_home()
+		_restore_shelter_actor()
 	_update_hud()
 	return OK
 

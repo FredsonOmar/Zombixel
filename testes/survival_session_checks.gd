@@ -47,6 +47,7 @@ func _run() -> void:
 	await _test_shot_targets()
 	await _test_checkpoint_roundtrip()
 	await _test_terminal_restart()
+	await _test_recovery_input()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -497,6 +498,44 @@ func _test_terminal_restart() -> void:
 	if is_instance_valid(fresh):
 		current_scene = null
 		fresh.queue_free()
+	await process_frame
+
+func _test_recovery_input() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.player.immunity = 0.0
+	world.player.take_damage(1000)
+	check(world.finished and not world.session.permadead, "ordinary defeat fixture is recoverable")
+	var enter := InputEventKey.new()
+	enter.physical_keycode = KEY_ENTER
+	enter.pressed = true
+	world._unhandled_input(enter)
+	check(not world.finished and world.is_home() and world.player.active and world.player.health == 30, "physical Enter restores ordinary defeat at shelter")
+	var echo := enter.duplicate() as InputEventKey
+	echo.echo = true
+	world._unhandled_input(echo)
+	check(world.is_home(), "held Enter does not immediately depart after rescue")
+	world.player.position += Vector3(0.1, 0, 0)
+	var before: Vector3 = world.player.position
+	world.player.immunity = 0.3
+	world.recover_at_home()
+	check(world.player.position == before and world.player.immunity == 0.3, "duplicate recovery cannot reset living shelter actor")
+	world._unhandled_input(enter)
+	check(not world.is_home() and world.player.active and not world.finished, "next physical Enter starts expedition")
+	var food := InputEventKey.new()
+	food.physical_keycode = KEY_1
+	food.pressed = true
+	world.session.inventory.food = 1
+	world.session.hunger = 20.0
+	world._unhandled_input(food)
+	check(world.session.inventory.food == 0 and world.session.hunger > 50.0, "physical provision key works after recovery")
+	world.queue_free()
 	await process_frame
 
 func _test_tick_thresholds(script) -> void:
