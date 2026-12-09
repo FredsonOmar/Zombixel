@@ -47,6 +47,7 @@ func _run() -> void:
 	await _test_enemy_impact_guards()
 	await _test_dodge_damage()
 	await _test_special_damage()
+	await _test_consumable_feedback()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -491,6 +492,37 @@ func _test_special_damage() -> void:
 	check(world.finished and world.is_home() and not world.session.permadead and world.session.infection == 0.0 and world.special_rng.state == state, "fatal uninfected bite resolves ordinary death without posthumous infection roll")
 	world.recover_at_home()
 	check(world.player.active and world.player.health == 30 and world.session.health == 30.0, "ordinary special-hit death restores the established rescue health")
+	world.queue_free()
+	await process_frame
+
+func _test_consumable_feedback() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.session.stash.cure = 2
+	world.session.stash.medicine = 2
+	world.session.health = 99.5
+	world.player.health = 99
+	world.consume("medicine")
+	check(world.session.health == 100.0 and world.player.health == 100 and world.session.stash.medicine == 1, "medicine heals fractional deficit from shelter stock")
+	world.consume("medicine")
+	check(world.session.stash.medicine == 1, "full health preserves remaining medicine")
+	world.consume("cure")
+	check(world.session.stash.cure == 2 and world.hint_label.text.contains("preservada"), "healthy survivor receives accurate unnecessary cure feedback")
+	world.session.infection = 2.5
+	world.consume("cure")
+	check(world.session.infection == 0.0 and world.session.stash.cure == 1 and world.session.immunity_minutes == 4320.0 and world.hint_label.text.contains("3 dias"), "successful cure explicitly reports duration of protection")
+	world.session.infection = 10.0
+	world.session.immunity_minutes = 0.0
+	world.session.health = 0.0
+	world.player.health = 0
+	world.player.active = false
+	world.consume("medicine")
+	world.consume("cure")
+	check(world.session.health == 0.0 and world.session.infection == 10.0 and world.session.stash.medicine == 1 and world.session.stash.cure == 1, "inactive zero-health actor cannot consume resources before defeat resolves")
 	world.queue_free()
 	await process_frame
 

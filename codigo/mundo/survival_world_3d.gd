@@ -881,19 +881,26 @@ func _spawn_find(index: int) -> void:
 	_add_resource("find_%d" % index, kinds[index % 3], _find_position(index))
 
 func consume(kind: String) -> void:
-	if finished or simulation_paused() or map_open:
+	if finished or simulation_paused() or map_open or not is_instance_valid(player) or not player.active or player.health <= 0 or session.permadead:
 		return
 	if kind in ["food", "water"] and not is_home() and provisions_blocked():
 		_show_notice("Comida/água: só caminhando ou parado, fora do combate.")
 		return
 	_sync_health_from_actor()
+	if kind == "cure" and session.infection <= 0.0:
+		_show_notice("Sem infecção ativa. Cura preservada.")
+		_update_hud()
+		return
 	if (kind == "food" and session.hunger >= 100.0) or (kind == "water" and session.thirst >= 100.0) or (kind == "medicine" and session.health >= 100.0):
 		_show_notice("Necessidade já satisfeita. Recurso preservado.")
 		_update_hud()
 		return
 	if session.consume(kind):
 		player.health = _display_health()
-		_show_notice("Consumido manualmente. Saúde e necessidades atualizadas.")
+		if kind == "cure":
+			_show_notice("Infecção curada. Proteção por 3 dias.")
+		else:
+			_show_notice("Consumido manualmente. Saúde e necessidades atualizadas.")
 	else:
 		_show_notice("Sem esse item no " + ("depósito." if is_home() else "inventário."))
 	_update_hud()
