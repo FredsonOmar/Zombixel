@@ -248,6 +248,8 @@ var navigation_obstacles: Array[Rect2] = []
 var navigation_cells: Dictionary = {}
 var navigation_large_obstacles: Array[int] = []
 var navigation_graph := AStar2D.new()
+var navigation_points := PackedVector2Array()
+var navigation_workspace: NavigationWorkspace
 var navigation_visibility: Dictionary = {}
 var navigation_goal_visibility: Dictionary = {}
 var navigation_search_queue: Array[int] = []
@@ -579,6 +581,7 @@ func _use_lazy_navigation_graph() -> bool:
 
 func _rebuild_navigation_graph() -> void:
 	navigation_graph.clear()
+	navigation_points.clear()
 	navigation_visibility.clear()
 	navigation_goal_visibility.clear()
 	for rect in navigation_obstacles:
@@ -586,6 +589,7 @@ func _rebuild_navigation_graph() -> void:
 		for point in [corners.position, Vector2(corners.end.x, corners.position.y), corners.end, Vector2(corners.position.x, corners.end.y)]:
 			if _local_navigation_clear(point, point):
 				navigation_graph.add_point(navigation_graph.get_point_count(), point)
+				navigation_points.append(point)
 	# Dense maps retain the same corner set, but evaluate visibility only
 	# when A* needs an edge. Small maps keep the original eager graph.
 	if not _use_lazy_navigation_graph():
@@ -624,12 +628,21 @@ class NavigationFrontier:
 	var positions := PackedInt32Array()
 	var priorities := PackedFloat64Array()
 	var comparisons := 0
+	var length := 0
+	var capacity := 0
 
 	func _init(count: int) -> void:
-		positions.resize(count)
+		reset(count)
+
+	func reset(count: int) -> void:
+		if count > capacity:
+			capacity = count
+			ids.resize(capacity)
+			positions.resize(capacity)
+			priorities.resize(capacity)
+		length = 0
+		comparisons = 0
 		positions.fill(-1)
-		priorities.resize(count)
-		priorities.fill(INF)
 
 	func _less(a: int, b: int) -> bool:
 		comparisons += 1
@@ -646,8 +659,9 @@ class NavigationFrontier:
 		priorities[id] = priority
 		var index := positions[id]
 		if index < 0:
-			index = ids.size()
-			ids.append(id)
+			index = length
+			ids[index] = id
+			length += 1
 			positions[id] = index
 		while index > 0:
 			var parent := (index - 1) >> 1
@@ -657,24 +671,24 @@ class NavigationFrontier:
 			index = parent
 
 	func pop_min() -> int:
-		if ids.is_empty():
+		if length == 0:
 			return -1
 		var result := ids[0]
 		positions[result] = -1
-		var last := ids[ids.size() - 1]
-		ids.resize(ids.size() - 1)
-		if ids.is_empty():
+		length -= 1
+		var last := ids[length]
+		if length == 0:
 			return result
 		ids[0] = last
 		positions[last] = 0
 		var index := 0
 		while true:
 			var left := index * 2 + 1
-			if left >= ids.size():
+			if left >= length:
 				break
 			var best := left
 			var right := left + 1
-			if right < ids.size() and _less(ids[right], ids[left]):
+			if right < length and _less(ids[right], ids[left]):
 				best = right
 			if not _less(ids[best], ids[index]):
 				break
@@ -682,26 +696,39 @@ class NavigationFrontier:
 			index = best
 		return result
 
+# One scratch workspace per world; searches execute synchronously on the
+# physics thread. Capacity grows only when the graph needs more vertices.
+class NavigationWorkspace:
+	var costs := PackedFloat64Array()
+	var parents := PackedInt32Array()
+	var closed := PackedByteArray()
+	var frontier := NavigationFrontier.new(0)
+	var capacity := 0
+	var growths := 0
+
+	func reset(count: int) -> void:
+		if count > capacity:
+			capacity = count
+			growths += 1
+			costs.resize(capacity)
+			parents.resize(capacity)
+			closed.resize(capacity)
+		costs.fill(INF)
+		parents.fill(-1)
+		closed.fill(0)
+		frontier.reset(count)
+
 # A* on the implicit complete visibility graph. Euclidean distance is a
 # consistent heuristic, so a popped vertex with a clear edge to the goal
 # completes an optimal graph path. No speculative edge can become a route.
 func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array:
-	var points := PackedVector2Array()
-	var count := navigation_graph.get_point_count()
-	for id in range(count):
-		points.append(navigation_graph.get_point_position(id))
-	points.append(origin)
-	var costs := PackedFloat64Array()
-	costs.resize(count + 1)
-	costs.fill(INF)
-	var frontier := NavigationFrontier.new(count + 1)
-	var parents := PackedInt32Array()
-	parents.resize(count + 1)
-	parents.fill(-1)
-	var closed := PackedByteArray()
-	closed.resize(count + 1)
-	closed.fill(0)
-	costs[count] = 0.0
+	var count := navigation_points.size()
+	if navigation_workspace == null:
+		navigation_workspace = NavigationWorkspace.new()
+	var workspace := navigation_workspace
+	workspace.reset(count + 1)
+	var frontier := workspace.frontier
+	workspace.costs[count] = 0.0
 	frontier.decrease(count, origin.distance_to(goal))
 	while true:
 		var before := frontier.comparisons
@@ -710,31 +737,33 @@ func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array
 			navigation_work_this_frame += 1 + frontier.comparisons - before
 		if current < 0:
 			return PackedVector2Array()
-		if current != count and _corner_goal_clear(current, points[current], goal):
+		var current_point := origin if current == count else navigation_points[current]
+		if current != count and _corner_goal_clear(current, current_point, goal):
 			var route := PackedVector2Array([goal])
 			var cursor := current
 			while cursor >= 0:
-				route.append(points[cursor])
-				cursor = parents[cursor]
+				route.append(origin if cursor == count else navigation_points[cursor])
+				cursor = workspace.parents[cursor]
 			route.reverse()
 			return route
-		closed[current] = 1
+		workspace.closed[current] = 1
 		var before_relax := frontier.comparisons
 		if navigation_measuring_search:
 			# The implicit visibility graph still considers every outgoing
 			# candidate. Include this work independently of heap selection.
 			navigation_work_this_frame += count
 		for id in range(count):
-			if closed[id] != 0:
+			if workspace.closed[id] != 0:
 				continue
-			var tentative := costs[current] + points[current].distance_to(points[id])
-			if tentative >= costs[id]:
+			var point := navigation_points[id]
+			var tentative := workspace.costs[current] + current_point.distance_to(point)
+			if tentative >= workspace.costs[id]:
 				continue
-			var visible := _local_navigation_clear(points[current], points[id]) if current == count else _cached_corner_visibility(current, id, points)
+			var visible := _local_navigation_clear(origin, point) if current == count else _cached_corner_visibility(current, id, navigation_points)
 			if visible:
-				costs[id] = tentative
-				frontier.decrease(id, tentative + points[id].distance_to(goal))
-				parents[id] = current
+				workspace.costs[id] = tentative
+				frontier.decrease(id, tentative + point.distance_to(goal))
+				workspace.parents[id] = current
 		if navigation_measuring_search:
 			navigation_work_this_frame += frontier.comparisons - before_relax
 	return PackedVector2Array()

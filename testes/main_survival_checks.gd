@@ -114,6 +114,7 @@ func _run() -> void:
 	await _check_compact_2d_sustained_budget(passed, failed)
 	await _check_compact_2d_adaptive_budget(passed, failed)
 	await _check_compact_2d_navigation_frontier(passed, failed)
+	await _check_compact_2d_navigation_workspace(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -1133,7 +1134,7 @@ func _check_compact_2d_navigation_frontier(passed: Array[String], failed: Array[
 		var id := rng.randi_range(0, count - 1)
 		priorities[id] -= float(rng.randi_range(0, 5))
 		frontier.decrease(id, priorities[id])
-	_check(frontier.ids.size() == count, "compact 2D priority frontier decreases keys without duplicate entries", passed, failed)
+	_check(frontier.length == count, "compact 2D priority frontier decreases keys without duplicate entries", passed, failed)
 	var exact := true
 	var linear_checks := 0
 	for i in range(count):
@@ -1154,6 +1155,58 @@ func _check_compact_2d_navigation_frontier(passed: Array[String], failed: Array[
 	frontier.decrease(3, 2.0)
 	frontier.decrease(9, 1.0)
 	_check(frontier.pop_min() == 9 and frontier.pop_min() == 3 and frontier.pop_min() == -1, "compact 2D frontier can reuse removed vertex indices", passed, failed)
+
+func _check_compact_2d_navigation_workspace(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	for y in range(-3, 3):
+		for x in range(-3, 3):
+			world._add_obstacle(Vector2(x * 96, y * 96), Vector2(26, 38), Color.WHITE)
+	# One enclosed point exercises exhausted searches between successful ones.
+	world._add_obstacle(Vector2(900, 38), Vector2(88, 12), Color.WHITE)
+	world._add_obstacle(Vector2(900, -38), Vector2(88, 12), Color.WHITE)
+	world._add_obstacle(Vector2(862, 0), Vector2(12, 88), Color.WHITE)
+	world._add_obstacle(Vector2(938, 0), Vector2(12, 88), Color.WHITE)
+	var origins := [Vector2(-48, 0), Vector2(900, 0), Vector2(0, -48), Vector2(48, 48)]
+	var goals := [Vector2(48, 0), Vector2(800, 0), Vector2(0, 48), Vector2(-144, -48)]
+	var references: Array[PackedVector2Array] = []
+	world.force_eager_graph = true
+	for i in range(origins.size()):
+		references.append(world._navigation_path_local(origins[i], goals[i]))
+	world.force_eager_graph = false
+	world.navigation_dirty = true
+	var initial := world._navigation_path_local(origins[0], goals[0])
+	var workspace = world.navigation_workspace
+	var first_capacity: int = workspace.capacity
+	var first_growths: int = workspace.growths
+	var matches := not initial.is_empty() and references[1].is_empty()
+	for i in range(64):
+		var index := i % origins.size()
+		var route := world._navigation_path_local(origins[index], goals[index])
+		var reference := references[index]
+		matches = matches and route.is_empty() == reference.is_empty()
+		matches = matches and absf(_compact_path_length(route) - _compact_path_length(reference)) < 0.02
+		for j in range(1, route.size()):
+			matches = matches and world._local_navigation_clear(route[j - 1], route[j])
+	_check(matches, "compact 2D reused search buffers preserve reachable and unreachable routes across 64 searches", passed, failed)
+	_check(world.navigation_workspace == workspace and workspace.growths == first_growths and workspace.capacity == first_capacity, "compact 2D unchanged graph reuses one workspace without buffer growth", passed, failed)
+	_check(initial == world._navigation_path_local(origins[0], goals[0]), "compact 2D subsequent searches do not mutate previously returned paths", passed, failed)
+	var frontier = workspace.frontier
+	_check(frontier.capacity == first_capacity and frontier.ids.size() == first_capacity, "compact 2D heap backing array stays allocated across searches", passed, failed)
+	# Grow and then shrink the valid corner set with new geometry.
+	for i in range(8):
+		world._add_obstacle(Vector2(1300 + i * 96, 500), Vector2(20, 20), Color.WHITE)
+	var grown := world._navigation_path_local(origins[0], goals[0])
+	var larger: int = workspace.capacity
+	_check(grown == initial and larger > first_capacity and workspace.growths == first_growths + 1, "compact 2D new vertices grow existing workspace exactly once", passed, failed)
+	world._add_obstacle(Vector2(1636, 500), Vector2(800, 70), Color.WHITE)
+	var shrunk := world._navigation_path_local(origins[0], goals[0])
+	_check(shrunk == initial and world.navigation_points.size() + 1 < larger and workspace.capacity == larger and workspace.growths == first_growths + 1, "compact 2D reduced vertex set safely retains high water capacity", passed, failed)
+	print("WORKSPACE_METRICS repeated_searches=64 initial_capacity=", first_capacity, " grown_capacity=", larger, " final_vertices=", world.navigation_points.size(), " growths=", workspace.growths)
+	world.queue_free()
+	await process_frame
 
 func _check_checkpoint_interruption(passed: Array[String], failed: Array[String]) -> void:
 	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
