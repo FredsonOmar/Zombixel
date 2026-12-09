@@ -827,3 +827,16 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] B25-12: composição conjunta e regressão integral.
 
 [Preflight da rodada 29](README.md#preflight-de-infraestrutura-e-protocolo-de-regressão-task-024-rodada-29).
+
+
+### Resultado da composição conjunta (rodada 30)
+
+- [x] INT-01/06: fixar 24 SHA e compor 21 passos limpos, adiar três frentes conflitantes.
+- [x] INT-04/06: reconciliar cinco conflitos por par (oito blocos) em índice separado, preservar as 24 ancestralidades e incorporar ajustes transversais.
+- [x] INT-05: git diff --check limpo; oito testes do runner, cinco casos JSON, três checks de argumentos aprovados.
+- [x] INT-02: índices e fixtures removidos, refs produtivas intactas; objetos sintéticos não publicados.
+- [ ] B25-03/04: obter estados estáveis, acordo de escopo/publicação.
+- [ ] B25-09: incorporar conciliação de aliados após SHA estável; main suja excluída.
+- [ ] INT-07/08: preflight real, importação/parse, regressão integral, GPU, coop e aceite humano.
+
+[Composição conjunta da rodada 30](README.md#composição-conjunta-simulada-das-24-frentes-task-024-rodada-30).

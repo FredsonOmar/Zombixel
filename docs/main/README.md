@@ -862,3 +862,81 @@ Prova por extração AST do método real 022 e extensão em memória: 16/16 caso
 - [ ] B25-12: executar candidato conjunto, relatório integral e aceite humano.
 
 Próxima rodada: preparar uma composição simulada mais ampla com as revisões atuais, verificando a aplicação das cinco soluções propostas e das regras transversais, sem mover refs de outras frentes. Caso não seja possível compor com segurança, registrar os conflitos cumulativos adicionais e preservar os estados locais.
+
+
+## Composição conjunta simulada das 24 frentes (TASK-024, rodada 30)
+
+Base `5d41b196e0e67afeba9ebe3e53d58634900606f5`, 09/12/2026. Fetch e coleta dos HEADs locais, sem incluir alterações não commitadas. Os SHA fixados abaixo são insumos de uma simulação técnica, não autorização de integração ou publicação dos agentes. 001 é ancestral da base; 004 e 005 possuem histórico local. A 024 está incluída até a rodada 29.
+
+| TASK | SHA fixado |
+|---|---|
+| 001 | 4b6fa9304f238cdaf88b02eed9cd8257abfc14c3 |
+| 002 | ae9f3ea184631442576242b4928ed9639b7a1336 |
+| 003 | 8cbf5d9acbe2699e04944623457b8bdfd1ba7cd3 |
+| 004 | a606b9628d70e8b3c670f7149a10feeae8fc5db9 |
+| 005 | e9baab962b904b58a4d05c62d8e3c56c373a05d4 |
+| 006 | ecee69a03cf0b41abc692cb0268f5168ac589bc7 |
+| 007 | ac7229cf87cc49bd69a99c8bd7cf178604bafae1 |
+| 008 | 80e78b2d9b6e3caaa0331434c461dab6c1634659 |
+| 009 | c880a2a9e2e3cead8b8addc05cf09d34670c0dc8 |
+| 010 | 4b9fb9759fa6e10106d5641cc87c6395327dca16 |
+| 011 | ba3ad0c45695137cb06bcb1e5cadc9f4cfcfe9c5 |
+| 012 | 2a64d85b23bd4302583d75bbb2ee714390c7f67d |
+| 013 | 3c5025f1e2988a37a3c318c6e3420935d0cddf96 |
+| 014 | 30d977566a2810cf2aa25976aa36032ebccbc54f |
+| 015 | 648ce6b5791ab02ac5b6e0f267f7f69ac15c568f |
+| 016 | 4133fc3b68b00f3e1e26b071c328097f10fefd82 |
+| 017 | 443cf4d3a4a45db7c75e0d9d991e827d39b7b0b8 |
+| 018 | f8d55a85849fbd8391f99d4631cffea777f4d568 |
+| 019 | 12cda5d2df6f4fcba15e8a857c9c5d0c2e07f3c8 |
+| 020 | 062795d562af898f09ef8536f896e31aad5651e2 |
+| 021 | ab2a85465691201953d27f5aba2a14b6f786b10e |
+| 022 | 0f6f7690351e1f6ef8d7ce5b3f88f1ad413f1a0a |
+| 023 | 45885c4c0d99d20f6f8001fb8088588119192d00 |
+| 024 | 5882ca094bee3477712ce61292f7b09417b03ce5 |
+
+### Primeira passagem sem resolver conflitos
+
+Ordem de merge-tree --write-tree: 021,003,019,018,009,016,010,011,012,013,014,020,023,006,015,017,007,008,022,004,002,005,024,001. A cada merge limpo, commit-tree com ambos os pais (exceto ancestral 001); nos três merges com conflito, manter o head anterior e adiar a frente completa, sem descartar blocos. Autor e committer sintéticos TASK024 simulation <simulation@example.invalid>, data fixa 2026-12-09T18:00:00-03:00; mensagens TASK024 r30 simulation seguidas do ID. Objetos locais sem refs.
+
+21 passos limpos (20 frentes com commits novos e 001 ancestral), três adiados (007/004/002). Árvore parcial 51dd83423172a003597bd72073658928b1000df1, commit sintético 92dee621f5d52a00b95d14be441dbe6d58b56e7f, 330 arquivos alterados, +66844/-661. Nenhum conflito textual novo além dos cinco pares conhecidos. A composição pode conter incompatibilidade semântica mesmo em arquivos sem conflito.
+
+### Segunda passagem: resolução em índice separado
+
+Usado GIT_INDEX_FILE apontando a índice descartável, read-tree sobre cada árvore diagnóstica, hash-object -w dos textos resolvidos, update-index --cacheinfo, write-tree e commit-tree. Nenhum checkout ou movimento de refs. Mensagens TASK024 r30 resolved simulation seguidas do ID, mesma identidade/data.
+
+| Frente | Árvore diagnóstica | Blocos | Árvore resolvida |
+|---|---|---:|---|
+| 007 | c875a8c60032b3026283fc47dad08a803884920f | 1 | b992f9d58bbc7be5f6b7581d98a01dcbb6d7364d |
+| 004 | 492dd944e9b47686afaa5289e6c009f796ddf623 | 4 | d7635fec0a08ed1874ca376296055e390fc121d9 |
+| 002 | 59a425d67b1892c416f52d598bbe5a3d05191c4d | 3 | e30a8f9f9ca0d72facb937b7c0e6fd742815735a |
+
+Cinco conflitos por par, quatro arquivos distintos, oito blocos textuais resolvidos em sequência:
+
+- 007/017: preservar atualização inicial de ambiência e oferta de retomada; acrescentar force para atualizar contexto sem espera e incluir os dois modais na pausa de passos.
+- 004/022: conservar todo o bloco de execução/diagnóstico 022; classificação gráfica da 004 já combinada; acrescentar Forward+ 640x360 sequencial e validação estrita do JSON checks/failed (rodadas 22/29).
+- 004/008: juntar declarações/auxiliares e inicialização dos dois lados; manter integralmente a transição de ataque 008 com perfil, alvo e recuperação.
+- 002/017: instalar flood_candidate e manter caminho seguro de recuperação, timers e terminal; proteção de favorito aceita envelope 1–3 com contagem exata, autoridade, aliados e decode do flood v3. Atualizar listener e reset de passos depois do load bem-sucedido.
+- 002/015: conservar invalidação de layout/generation e prefetch, sincronizar renderer após chunks; guardar seed/generation no momento de instalar flood e invalidar no refresh se divergem (não implementados ainda guards adicionais em export/tick).
+
+Commit intermediário aa837c1c778b3382ee2aaea8100efc095e80b62a: 24/24 SHA ancestrais, 763 arquivos alterados, +159664/-692. Sem marcadores de conflito nos arquivos inspecionados. A regra LF da 004 já está presente em .gitattributes. A composição não incorpora a main suja, em particular a correção de aliados da rodada 27.
+
+### Ajustes transversais na simulação
+
+Em novo índice temporário sobre o commit intermediário: ferramentas/check_physical_scope.py recebe contrato explícito Forward+ 640x360 com nome opcional; passos_campanha.gd recebe reset_tracking() e expedition_campaign.gd usa essa API em vez de acessar _tracks; urban_runtime_test.gd recebe o teste de preparação/impacto/recuperação da rodada 26. Sem alteração na lógica de dano. Não ativada duplicação de banco de efeitos nem ligação de água cosmética, que dependem de contratos futuros. Mensagem do commit sintético: TASK024 r30 cross-contract simulation.
+
+**Resultado final simulado:** commit `f490f1e4d7710078d616f79a1774f20b9dfac9cf`, árvore `77ea4aae66a82994b77ddaf0c9acd0739803de8f`, 763 caminhos alterados (+159678/-693); git diff --check exit 0; git merge-base --is-ancestor confirma 24/24 SHA fixados. Objetos sem referência permanente, sujeitos a coleta Git; não publicados, não confundidos com o commit de documentação da 024. Reproduzir com a ordem e os SHA fixados se necessário. Nenhuma autorização de integração inferida.
+
+### Validação focal dos arquivos da composição
+
+Extraídos run.py/test_runner.py diretamente do commit intermediário em diretório temporário. Oito testes unitários originais combinados aprovados em 15,113 s: MultiMesh renderer, orçamento de importação, isolamento paralelo, preservação de falha/retry, limites adaptativos, bloqueio de lote, rejeição de erro Godot e falha omitida no JSON. Mais cinco casos de parser (contagem válida, errada, bool, float, falha ocultada) aprovados. Chamadas de engine das fixtures simuladas, não execução real de campanha. O runner não mudou no commit transversal final. Três verificações do método suite_command final extraído por AST passaram: MultiMesh Forward+, cart headless --loaded, override gráfico de cart. Total 16 verificações focais distintas nesta rodada. Nenhuma suite Godot do conjunto foi executada. Todos os índices/cópias descartáveis foram removidos.
+
+### Portas restantes
+
+- [ ] Validar parse/importação e execução real do conjunto em candidato isolado com assets/LFS completos, perfil próprio e recursos acordados. Os 763 caminhos não são 763 arquivos validados funcionalmente.
+- [ ] Incorporar a solução de aliados após revisão estável do trabalho local; preservar memória/ruído da 012 (rodada 27).
+- [ ] Validar guards de identidade hidráulica antes de tick/export e demais WSC, AVI, AUC, RGC; adaptar fixtures reais 008 e contar sinais de impacto além da saúde. Não transferir aprovação dos ensaios anteriores para SHA novos.
+- [ ] Resolver escopos, publicação e alterações locais B25-03/04 com os responsáveis; não publicar os objetos sintéticos ou integrar automaticamente.
+- [ ] Regressão fria integral, GPU, coop, inspeção humana e aceite explícito B25-12.
+
+Próximo ciclo: preflight estático e focal da árvore conjunta (dependências, LFS, parse dos contratos cruzados e testes leves que possam ser extraídos sem carregar toda a campanha); registrar bloqueios adicionais antes de sugerir execução integral. A única entrega persistente publicada nesta rodada é a documentação no escopo da 024.
