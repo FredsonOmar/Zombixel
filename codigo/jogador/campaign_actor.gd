@@ -223,6 +223,51 @@ func voxel_finish_visual_bounds() -> Array[AABB]:
 			bounds.append(part.global_transform*part.get_aabb())
 	return bounds
 
+func voxel_finish_predicted_bounds() -> Array[AABB]:
+	# Approximate early rise envelopes from the current articulated mesh.
+	# This predicts rigid pelvis motion, not future joint IK or physics.
+	# Only the tracked finish target is sampled, in a short preparation window.
+	var result: Array[AABB] = []
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target) or not target.active or not is_instance_valid(target.voxel_visual):
+		return result
+	if target.knockdown_time>0.40 or global_position.distance_to(target.global_position)>0.75:
+		return result
+	var rig = target.voxel_visual
+	if rig.infected_kind=="crawler" or not rig.visible or rig.collapse_progress<0.55 or rig.impact_direction.length_squared()<0.001:
+		return result
+	var basis: Basis = rig.body.global_basis
+	var fall: Vector3 = basis.inverse()*rig.impact_direction
+	fall.y = 0.0
+	fall = fall.normalized()
+	var away: Vector3 = basis.inverse()*(target.global_position-global_position)
+	away.y = 0.0
+	if fall.length_squared()<0.001 or away.length_squared()<0.001:
+		return result
+	away = away.normalized()
+	var turn := clampf(fall.signed_angle_to(away,Vector3.UP),-1.85,1.85) if fall.dot(away)<-0.3 else 0.0
+	if rig.rise_clearance_latched:
+		turn = rig.rise_clearance_turn
+	var inverse: Transform3D = rig.pelvis.global_transform.affine_inverse()
+	for future in [0.08,0.16,0.25]:
+		if future<=1.0-rig.collapse_progress:
+			continue
+		var direction := fall.rotated(Vector3.UP,turn*pow(smoothstep(0.0,0.45,future),0.55))
+		var rotation := Basis(Vector3(direction.z,0,-direction.x),PI*0.5*smoothstep(0.0,1.0,1.0-future))
+		var predicted: Transform3D = rig.body.global_transform*Transform3D(rotation,rig.pelvis.position)
+		var sample: Array[AABB] = []
+		var bottom := INF
+		for part: MeshInstance3D in rig.enemy_meshes:
+			if is_instance_valid(part) and part.is_visible_in_tree():
+				var box := (predicted*inverse*part.global_transform)*part.get_aabb()
+				bottom = minf(bottom,box.position.y)
+				sample.append(box)
+		for box in sample:
+			box.position.y += target.global_position.y-bottom+0.003
+			if box.position.y<global_position.y+0.16:
+				result.append(box)
+	return result
+
 func voxel_finish_support_rising() -> bool:
 	var target = finish_support_target.get_ref() if finish_support_target != null else null
 	return is_instance_valid(target) and target.active and target.knockdown_time<=0.0 and is_instance_valid(target.voxel_visual) and target.voxel_visual.collapse_progress>0.0

@@ -856,10 +856,13 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	var finish_adjusted := [false,false]
 	var finish_rising := false
 	var finish_prebrace := false
+	var future_bounds: Array[AABB] = []
 	if survivor_lock and actor.has_method("voxel_finish_visual_bounds"):
 		finish_bounds = actor.voxel_finish_visual_bounds()
 		finish_rising = actor.has_method("voxel_finish_support_rising") and actor.voxel_finish_support_rising()
 		finish_prebrace = not moving and actor.has_method("voxel_finish_support_prebrace") and actor.voxel_finish_support_prebrace()
+	if survivor_lock and not moving and not finish_bounds.is_empty() and actor.has_method("voxel_finish_predicted_bounds"):
+		future_bounds = actor.voxel_finish_predicted_bounds()
 	var offsets_sum := 0.0
 	var supported_weight := 0.0
 	var support_weights := Vector2.ZERO
@@ -922,6 +925,8 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 				# area. Keep a safe stationary stance until it has cleared.
 				if finish_rising and not finish_prebrace and not moving and _finish_boot_overlap(i,at+body_basis*shift,finish_bounds)<=0.0:
 					desired = shift
+				if not future_bounds.is_empty():
+					desired = _finish_predict_ankle(i,at,desired,finish_bounds,future_bounds)
 				var next := shift.move_toward(desired,return_speed*maxf(delta,0.0))
 				# Safety wins over smoothing if the previous stance already intersects.
 				if _finish_boot_overlap(i,at+body_basis*next,finish_bounds)>0.0:
@@ -1035,6 +1040,41 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
 	for i in range(2):
 		_solve_leg(i,targets[i],target_bases[i],i==pivot_index or finish_adjusted[i])
+
+func _finish_reach_height(index: int,point: Vector3) -> float:
+	# Match the lateral reach cap in the final leg solve. This is an
+	# estimate before terrain correction, not a forced pelvis position.
+	var local := body.to_local(point)-thighs[index].position
+	var reach := THIGH_LENGTH+SHIN_LENGTH-0.0005
+	return local.y+sqrt(maxf(0.0,reach*reach-local.x*local.x-local.z*local.z))
+
+func _finish_predict_ankle(index: int,at: Vector3,shift: Vector3,bounds: Array[AABB],future: Array[AABB]) -> Vector3:
+	# Keep the reactive support as fallback. Anticipation may only choose
+	# currently clear, supported candidates with a similar vertical reach.
+	var basis := body.global_basis
+	var present := at+basis*shift
+	var reach_height := _finish_reach_height(index,present)
+	var risk := _finish_boot_overlap(index,present,future)
+	if risk<=0.0:
+		return shift
+	var best := shift
+	var best_cost := risk*6.0+_finish_boot_overlap(index,present,bounds)*50.0
+	var side := -1.0 if index==0 else 1.0
+	for back in [0.0,0.08,0.16,0.24,0.32]:
+		for outward in [0.0,0.08,0.16,0.24,0.32]:
+			var candidate := Vector3(side*outward,0,-back)
+			if candidate.length()>0.34:
+				continue
+			var point := at+basis*candidate
+			if _finish_reach_height(index,point)<reach_height-0.01:
+				continue
+			if _finish_boot_overlap(index,point,bounds)>0.0 or _ground_probe(point+basis.z*SOLE_CENTER).is_empty():
+				continue
+			var cost := _finish_boot_overlap(index,point,future)*6.0+candidate.distance_to(shift)
+			if cost<best_cost:
+				best = candidate
+				best_cost = cost
+	return best
 
 func _finish_boot_overlap(index: int,at: Vector3,bounds: Array[AABB]) -> float:
 	var boot: MeshInstance3D = feet[index].get_node("Boot")
