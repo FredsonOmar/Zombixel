@@ -83,6 +83,8 @@ var rise_support := 0.0
 var rise_kneel := 0.0
 var rise_hand := 0
 var rise_contact := false
+var rise_clearance_latched := false
+var rise_clearance_turn := 0.0
 # Presentation-only direction, latched at the beginning of a reaction.
 var impact_travel := Vector3.ZERO
 var impact_direction := Vector3.ZERO
@@ -2091,6 +2093,21 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		local_impact.y = 0.0
 		local_impact = local_impact.normalized()
 	var fall_direction := local_impact if directional else Vector3.RIGHT
+	# Roll to a free side before extending, rather than sweeping the head
+	# straight through the survivor. The recovery clock is unchanged.
+	if not rising:
+		rise_clearance_latched = false
+		rise_clearance_turn = 0.0
+	elif not rise_clearance_latched:
+		rise_clearance_latched = true
+		if not crawler and directional and is_instance_valid(actor) and actor.has_method("voxel_rise_clearance_direction"):
+			var away: Vector3 = body.global_basis.inverse()*actor.voxel_rise_clearance_direction()
+			away.y = 0.0
+			if away.length_squared()>0.001 and fall_direction.dot(away.normalized())< -0.3:
+				var turn := fall_direction.signed_angle_to(away.normalized(),Vector3.UP)
+				rise_clearance_turn = clampf(turn,-1.85,1.85)
+	if rising:
+		fall_direction = fall_direction.rotated(Vector3.UP,rise_clearance_turn*smoothstep(0.0,0.45,rise_phase))
 	rise_hand = 1 if fall_direction.x>0.15 else 0 if fall_direction.x< -0.15 else (0 if appearance_variant%2==0 else 1)
 	if attacking:
 		# Prepare, accelerate, then follow through; no damage or root-motion changes.

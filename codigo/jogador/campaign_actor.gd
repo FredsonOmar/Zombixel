@@ -227,6 +227,21 @@ func voxel_finish_support_rising() -> bool:
 	var target = finish_support_target.get_ref() if finish_support_target != null else null
 	return is_instance_valid(target) and target.active and target.knockdown_time<=0.0 and is_instance_valid(target.voxel_visual) and target.voxel_visual.collapse_progress>0.0
 
+func voxel_rise_clearance_direction() -> Vector3:
+	# Only the recently interrupted finish target, not the entire crowd.
+	if home==null or not active or not ("player" in home):
+		return Vector3.ZERO
+	var player = home.player
+	if not is_instance_valid(player) or player==self or not ("finish_support_target" in player):
+		return Vector3.ZERO
+	if player.finish_support_target==null or player.finish_support_target.get_ref()!=self:
+		return Vector3.ZERO
+	var away: Vector3 = global_position-player.global_position
+	away.y = 0.0
+	if away.length()>1.1 or away.length_squared()<0.000001:
+		return Vector3.ZERO
+	return away.normalized()
+
 func voxel_melee_pose_kind() -> String:
 	# Only the survivor whose combat controller is represented by this rig.
 	if home == null or home.player != self:
