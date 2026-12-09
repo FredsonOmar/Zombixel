@@ -28,6 +28,9 @@ var fast_dry_field_reuse:=true
 var fast_dry_deposit_reuse:=true
 var fast_residual_soil_reuse:=false
 var fast_sparse_soil_pack:=true
+var fast_surface_free_pack:=true
+var surface_free_packs:=0
+var static_pack_highest:=0.0
 var sparse_soil_packs:=0
 var residual_soil_water_key:=PackedByteArray()
 var residual_soil_capacity_key:=PackedByteArray()
@@ -726,7 +729,8 @@ func pack_fields() -> float:
 	var area: float=grid.AREA
 	var n:=water.size()
 	var state:=PackedFloat32Array()
-	var canonical_dry:=fast_dry_field_reuse and fast_static_pack and water.to_byte_array()==zero_aux_source and wetness.to_byte_array()==zero_wet_source
+	var surface_free: bool=(fast_dry_field_reuse or fast_surface_free_pack) and fast_static_pack and water.to_byte_array()==zero_aux_source
+	var canonical_dry:=fast_dry_field_reuse and surface_free and wetness.to_byte_array()==zero_wet_source
 	var reuse_dry:=false
 	if fast_static_pack:
 		# The byte keys also detect direct edits to terrain/obstacle arrays.
@@ -737,9 +741,11 @@ func pack_fields() -> float:
 			static_pack_bed=bed_key
 			static_pack_solid=solid_key
 			static_pack_template.resize(n*4)
+			static_pack_highest=0.0
 			for i in n:
 				static_pack_template[i*4+2]=bed[i]
 				static_pack_template[i*4+3]=float(solid[i])
+				static_pack_highest=maxf(static_pack_highest,bed[i]+0.0)
 		reuse_dry=canonical_dry and dry_state_valid
 		if not reuse_dry: state=static_pack_template.duplicate()
 	else:
@@ -784,6 +790,11 @@ func pack_fields() -> float:
 		dry_state_skips+=1
 	elif fused:
 		pass
+	elif fast_surface_free_pack and surface_free:
+		# Depth is canonical +0; preserve the float64 terrain maximum.
+		for i in n: state[i*4+1]=wetness[i]
+		highest=static_pack_highest
+		surface_free_packs+=1
 	elif fast_static_pack:
 		for i in n:
 			var k:=i*4
