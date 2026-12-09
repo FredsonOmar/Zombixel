@@ -295,6 +295,10 @@ func _visible_action_buttons() -> Array[Button]:
 		"allies":
 			for id in _ally_ids:
 				candidates.append_array(ally_buttons[id].values())
+		"network":
+			candidates = [host_button, join_button, invite_button, disconnect_button, microphone_button, radio_button]
+		"settings":
+			candidates = [minimap_orientation]
 	var result: Array[Button] = []
 	for button in candidates:
 		if button.is_visible_in_tree() and button.has_meta("action_description"):
@@ -531,6 +535,7 @@ func _build_map_settings() -> void:
 	minimap_orientation.add_theme_font_size_override("font_size", 12)
 	minimap_orientation.add_item("Girar com o personagem")
 	minimap_orientation.add_item("Norte para cima")
+	_action_feedback(minimap_orientation, "Orientação do minimapa: girar com o personagem ou manter o norte para cima. O mapa-múndi não muda.")
 	minimap_orientation.item_selected.connect(func(index: int): _invoke("set_minimap_orientation", [index == 0]))
 	_label(page, Vector2(12, 113), Vector2(550, 22), "O mapa-múndi permanece sempre com o norte para cima.", 11)
 
@@ -1163,11 +1168,19 @@ func _refresh_network() -> void:
 	microphone_button.text = "Microfone ativo • desativar" if capturing else "Ativar microfone (opcional)"
 	voice_label.text = "V segurar: proximidade • B segurar: rádio\n%s\nRádio nos dois lados • carga só ao transmitir" % ("TRANSMITINDO" if transmitting else "Sem transmissão • microfone só por opção")
 	radio_button.text = "%s rádio • carga %d%%" % ["Desligar" if s.radio_on else "Ligar", s.radio_charge]
-	radio_button.disabled = not s.radio_on and (int(s.inventory.get("radio", 0)) <= 0 or s.radio_charge <= 0)
-	host_button.disabled = online
-	join_button.disabled = online
-	invite_button.disabled = not online or not world.network.is_host
-	disconnect_button.disabled = not online
+	var radio_reason := ""
+	if not s.radio_on:
+		if int(s.inventory.get("radio", 0)) <= 0:
+			radio_reason = "Nenhum rádio na mochila."
+		elif s.radio_charge <= 0:
+			radio_reason = "Rádio sem carga."
+	_action_feedback(radio_button, radio_button.text + " • carga gasta ao transmitir", radio_reason)
+	var connected_reason := "Desconecte a sessão atual primeiro." if online else ""
+	_action_feedback(host_button, "Hospedar sessão privada • porta UDP e código", connected_reason)
+	_action_feedback(join_button, "Entrar: IP válido do anfitrião, porta UDP e código privado", connected_reason)
+	_action_feedback(invite_button, "Copiar convite com seu IP acessível aos convidados", "Disponível apenas ao anfitrião conectado." if not online or not world.network.is_host else "")
+	_action_feedback(disconnect_button, "Desconectar • personagem permanece", "Nenhuma sessão conectada." if not online else "")
+	_action_feedback(microphone_button, "Microfone opcional • " + ("desativar captura" if capturing else "ativar somente por escolha explícita"))
 
 func _build_stock() -> void:
 	var page: Control = pages.stock

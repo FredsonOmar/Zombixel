@@ -6,6 +6,11 @@ var failed: Array[String] = []
 class FixtureCampaign extends RefCounted:
 	var layout
 
+class FixtureNetwork extends RefCounted:
+	var active := true
+	var is_host := false
+	var peers := {}
+
 class FixturePlayer extends Node3D:
 	var aim_direction := Vector3(1, 0, 0)
 
@@ -215,6 +220,21 @@ func _test_network(hud, world) -> void:
 	check(world.calls.back() == ["radio"], "radio toggle is an explicit root request")
 	hud.disconnect_button.pressed.emit()
 	check(world.calls.back() == ["disconnect"], "session disconnect is available without resetting the survivor")
+	var calls_before: Array = world.calls.duplicate()
+	check(hud.action_help_panel.visible and hud.invite_button.tooltip_text.contains("anfitrião"), "solo network help explains invite restriction")
+	hud.join_button.grab_focus()
+	check(hud.action_help_label.text.contains("IP") and hud.action_help_label.text.contains("código"), "join help explains required inputs without mouse")
+	world.network = FixtureNetwork.new()
+	hud.refresh()
+	check(hud.host_button.disabled and hud.join_button.disabled and hud.host_button.tooltip_text.contains("Desconecte"), "online connection blocks hosting and joining with explanation")
+	check(root.gui_get_focus_owner() == hud.nav_buttons.network, "online transition recovers focus from join")
+	world.network.is_host = true
+	hud.refresh()
+	check(not hud.invite_button.disabled and not hud.invite_button.tooltip_text.contains("Indisponível"), "host role enables invitation and clears old reason")
+	hud.microphone_button.grab_focus()
+	check(hud.action_help_label.text.contains("opcional") and world.calls == calls_before, "voice help never opts into microphone")
+	world.network = null
+	hud.refresh()
 
 func _test_skills(hud, world) -> void:
 	check(hud.get("skill_buttons") != null, "skills panel supplies four complete scrollable trees")
@@ -399,6 +419,8 @@ func _test_focus_recovery(hud, world) -> void:
 	hud.show_tab("settings")
 	await process_frame
 	check(root.gui_get_focus_owner() == hud.minimap_orientation, "minimap settings opens with focus on its actual option, not the close button")
+	check(hud.action_help_panel.visible and hud.action_help_label.text.contains("norte") and hud.action_help_label.text.contains("minimapa"), "settings orientation help is accessible without hover")
+	check(Rect2(Vector2.ZERO, Vector2(640, 360)).encloses(hud.action_help_panel.get_global_rect()) and hud.action_help_panel.get_global_rect().encloses(hud.action_help_button.get_global_rect()), "contextual strip and action fit logical canvas")
 	hud.show_tab("inventory")
 	hud.nav_buttons.stock.disabled = true
 	await tap_controller(JOY_BUTTON_RIGHT_SHOULDER)

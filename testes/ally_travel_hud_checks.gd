@@ -217,7 +217,7 @@ func test_sos(hud, world) -> void:
 		print("ALLY_HUD_CAPTURE ", path)
 	hud.show_tab("network")
 	check(not hud.footer.tooltip_text.contains("Clara"), "leaving allies does not leak stale SOS tooltip into another page")
-	check(not hud.action_help_panel.visible and not hud.action_help_label.text.contains("Clara"), "leaving allies clears contextual help")
+	check(hud.action_help_panel.visible and not hud.action_help_label.text.contains("Clara"), "leaving allies replaces target help with network help")
 
 func run() -> void:
 	create_timer(35).timeout.connect(func(): check(false, "ally HUD watchdog"); finish())
