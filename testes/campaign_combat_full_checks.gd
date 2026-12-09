@@ -353,6 +353,7 @@ func _run() -> void:
 	await action_countdown_checks()
 	await charge_counter_countdown_checks()
 	await simultaneous_hint_checks()
+	await consecutive_contact_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4965,6 +4966,76 @@ func simultaneous_hint_checks() -> void:
 	check(detail.contains("Tiro bloqueado durante golpe") and detail.contains("Munição 2/4") and detail.contains("Vigor ") and detail.contains("recuperação de vigor bloqueada"), "heavy recovery detailed mode includes actual ammo and vigor")
 	combat.tick(combat.melee_cooldown)
 	check(combat.prompt(true).contains("Tiro pronto") and not combat.prompt(true).contains("Recuperando golpe pesado"), "recovery expiry restores independent firearm readiness")
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func consecutive_contact_checks() -> void:
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.stun_time = 0.0
+	game.player.network_input = {}
+	for scenario: String in ["shot_miss", "shot_hit", "melee_miss", "melee_hit", "push_miss", "push_resist", "dodge", "finish"]:
+		game.session = SessionFixture.new()
+		game.session.skills.combat_counter = true
+		combat.reset()
+		combat.magazine = 4
+		game.player.aim_direction = Vector3.RIGHT
+		var victim = enemy(Vector3.RIGHT, "special" if scenario == "push_resist" else "runner")
+		await frames(2)
+		combat.shoot()
+		var burst = combat.impact_fx
+		var trail = combat.shot_trail
+		check(burst_visible() and is_instance_valid(trail) and trail.visible and sound_is("shot_impact_flesh", "ShotContactAudio") and victim.health == victim.max_health - 35, "initial shot establishes actual contact: " + scenario)
+		var old_position: Vector3 = burst.global_position
+		var old_remaining: float = combat.impact_fx_remaining
+		combat.shoot()
+		check(burst_visible() and trail.visible and combat.impact_fx_remaining == old_remaining and combat.magazine == 3, "rejected second shot preserves prior presentation: " + scenario)
+		# Advance simulation without a render frame: old presentation is
+		# deliberately still alive when the next outcome is resolved.
+		if scenario in ["shot_miss", "shot_hit"]:
+			combat.tick(0.4)
+			if scenario == "shot_miss":
+				game.player.aim_direction = Vector3.LEFT
+			combat.shoot()
+			check(combat.magazine == 2 and combat.shot_trail == trail and trail.visible, "second shot reuses its ray mesh and consumes one round: " + scenario)
+			if scenario == "shot_miss":
+				check(not burst_visible() and combat.impact_fx_remaining == 0.0 and combat.feedback_text.contains("Errou") and not sound_is("shot_impact_flesh", "ShotContactAudio"), "miss clears previous shot contact without hiding new ray")
+			else:
+				check(burst_visible() and combat.impact_fx == burst and is_equal_approx(combat.impact_fx_remaining, 0.14) and victim.health == victim.max_health - 70, "second hit replaces contact and refreshes lifetime")
+		elif scenario in ["melee_miss", "melee_hit"]:
+			if scenario == "melee_miss":
+				game.player.aim_direction = Vector3.LEFT
+			combat.attack_pressed()
+			check(burst_visible() and trail.visible and burst.global_position == old_position, "melee anticipation preserves earlier shot contact: " + scenario)
+			combat.tick(0.18)
+			check(not trail.visible and not sound_is("shot_impact_flesh", "ShotContactAudio") and combat.magazine == 3, "melee resolution retires earlier shot presentation: " + scenario)
+			if scenario == "melee_miss":
+				check(not burst_visible() and combat.feedback_text.contains("Errou") and victim.health == victim.max_health - 35, "melee miss has no stale success effect")
+			else:
+				check(burst_visible() and combat.impact_fx == burst and is_equal_approx(combat.impact_fx_size, 0.32) and victim.health == victim.max_health - 60, "melee hit reuses burst with correct size and damage")
+		elif scenario in ["push_miss", "push_resist"]:
+			if scenario == "push_miss":
+				game.player.aim_direction = Vector3.LEFT
+			combat.push()
+			check(not burst_visible() and not trail.visible and not sound_is("shot_impact_flesh", "ShotContactAudio"), "unsuccessful push retires earlier shot contact: " + scenario)
+			check(combat.feedback_text.contains("Errou" if scenario == "push_miss" else "Resistiu") and victim.health == victim.max_health - 35 and game.session.stamina == 85.0, "push preserves actual outcome and effort: " + scenario)
+		elif scenario == "dodge":
+			combat.dodge()
+			check(burst_visible() and trail.visible, "unconfirmed dodge preserves previous actual contact")
+			combat.receive_attack(victim, 12)
+			check(burst_visible() and combat.impact_fx == burst and not trail.visible and not sound_is("shot_impact_flesh", "ShotContactAudio") and is_equal_approx(combat.impact_fx_size, 0.44) and combat.counter_target == victim, "confirmed dodge replaces shot with its own effect")
+		else:
+			victim.knock_down(3.0)
+			combat.contextual()
+			check(combat.mode == "finish" and burst_visible() and trail.visible, "pending finish preserves previous actual contact")
+			combat.tick(combat.action_remaining)
+			check(not victim.active and burst_visible() and combat.impact_fx == burst and not trail.visible and not sound_is("shot_impact_flesh", "ShotContactAudio") and sound_is("execution_finish"), "finished execution replaces earlier shot with kill cue")
+		combat._process(0.5)
+		check(not burst_visible() and not trail.visible and combat.impact_fx_remaining == 0.0 and combat.shot_trail_remaining == 0.0, "replacement effects still expire independently: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4

@@ -320,6 +320,13 @@ func _sync_firearm_pose() -> void:
 	firearm_pose_sprite.position = firearm_pose_origin + offset
 	set_process(true)
 
+# A new resolved non-firearm action supersedes the previous contact.
+# Do not clear it on rejected input or merely during anticipation.
+func _replace_contact_presentation() -> void:
+	_hide_impact()
+	_hide_shot_trail()
+	_clear_voice(contact_audio)
+
 func _clear_presentation() -> void:
 	_release_melee_pose()
 	_release_firearm_pose()
@@ -707,6 +714,7 @@ func _wear(kind: String, amount: float, scale_value: float) -> void:
 		world._show_notice(label + " perto de quebrar.")
 
 func _impact() -> void:
+	_replace_contact_presentation()
 	swing_pending = false
 	world.player.attack_pending = false
 	var target: CharacterBody3D
@@ -898,6 +906,7 @@ func contextual() -> void:
 			return
 		struggle_presses += 1
 		if struggle_presses >= 5:
+			_replace_contact_presentation()
 			var contact := _contact_point(action_target)
 			_play_sound(SFX_PUSH, contact)
 			_show_impact(contact, Color(0.8, 0.9, 1.0), 0.30, 0.14)
@@ -1027,6 +1036,7 @@ func _tick_execution(delta: float) -> void:
 	var wear_scale := committed_melee_wear_scale
 	_end_execution()
 	if is_instance_valid(target) and target.active and target.infected_type != "special" and world.session.has_weapon("melee"):
+		_replace_contact_presentation()
 		var contact := _contact_point(target)
 		_play_sound(SFX_EXECUTION, contact)
 		_show_impact(contact, Color(0.65, 0.9, 0.75) if kind == "stealth" else Color(1.0, 0.85, 0.65), 0.42, 0.20)
@@ -1064,6 +1074,8 @@ func shoot() -> void:
 	_extend_effort_recovery()
 	var origin: Vector3 = world.player.global_position + Vector3(0.0, 0.4, 0.0)
 	_play_sound(SFX_SHOT, origin)
+	# The new ray owns the contact result, even when it misses.
+	_hide_impact()
 	_clear_voice(contact_audio)
 	spread = maxf(spread, _base_spread())
 	var direction: Vector3 = world.player.aim_direction.rotated(Vector3.UP, randf_range(-spread, spread))
@@ -1173,6 +1185,7 @@ func _confirm_dodge(perfect: bool) -> void:
 	if dodge_feedback_shown and not perfect:
 		return
 	dodge_feedback_shown = true
+	_replace_contact_presentation()
 	var point: Vector3 = world.player.global_position + Vector3.UP * 0.5
 	_play_sound(SFX_PERFECT if perfect else SFX_DODGE, point)
 	_show_impact(point, Color(0.4, 0.95, 1.0) if perfect else Color(0.85, 0.9, 1.0), 0.44 if perfect else 0.26, 0.22 if perfect else 0.14)
@@ -1185,6 +1198,7 @@ func push() -> void:
 	_discard_counter()
 	_release_firearm_pose()
 	_clear_feedback()
+	_replace_contact_presentation()
 	melee_cooldown = 0.55
 	_emit_action_noise(4.0)
 	var target = _target(1.6)
