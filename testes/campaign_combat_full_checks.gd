@@ -331,6 +331,7 @@ func _run() -> void:
 	await counter_skill_commitment_checks()
 	crouched_aim_checks()
 	aim_meter_checks()
+	shot_readiness_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3530,6 +3531,54 @@ func aim_meter_checks() -> void:
 	combat.reset()
 	game.session.weapons.firearm = {}
 	check(not combat.prompt().contains("Mira"), "unarmed owner has no firearm stability meter")
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func shot_readiness_checks() -> void:
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	combat.reset()
+	combat.magazine = 2
+	game.player.velocity = Vector3.ZERO
+	game.player.sprinting = false
+	game.player.crouching = false
+	check(combat.prompt().contains("Tiro pronto • Munição 2/4 + 12 reserva"), "ready firearm displays actual loaded and reserve rounds")
+	combat.shoot()
+	check(combat.prompt().begins_with("Disparo") and combat.prompt().contains("Próximo tiro 0.4s • Munição 1/4 + 12 reserva"), "shot outcome and cooldown coexist with updated ammo")
+	var wear: float = game.session.weapon_durability("firearm")
+	combat.shoot()
+	check(combat.magazine == 1 and game.session.weapon_durability("firearm") == wear and combat.prompt().begins_with("Disparo"), "repeated trigger during cooldown preserves outcome and resources")
+	combat.tick(0.35)
+	check(combat.prompt().contains("Próximo tiro 0.1s") and not combat.prompt().contains("Tiro pronto"), "positive cooldown never displays zero seconds or premature readiness")
+	combat.tick(0.05)
+	check(combat.prompt().contains("Tiro pronto") and combat.prompt().begins_with("Disparo"), "exact cooldown expiry shows readiness before outcome expires")
+	combat.shoot()
+	combat.tick(0.4)
+	check(combat.prompt().contains("Tiro indisponível • [R] Recarregar • Munição 0/4 + 12 reserva"), "empty magazine with reserve shows actionable reload hint")
+	game.session.inventory.ammo = 0
+	check(combat.prompt().contains("Tiro indisponível • sem munição • Munição 0/4 + 0 reserva"), "empty reserve immediately removes misleading reload suggestion")
+	game.session.inventory.ammo = 2
+	combat.reload()
+	check(combat.prompt().begins_with("Recarregando") and combat.prompt().contains("Munição 0/4 + 2 reserva") and not combat.prompt().contains("Tiro pronto"), "reload shows actual rounds without premature transfer")
+	combat.tick(2.2)
+	check(combat.prompt().begins_with("Recarga concluída") and combat.prompt().contains("Tiro pronto • Munição 2/4 + 0 reserva"), "partial reload displays updated readiness and counts")
+	combat.reset()
+	combat.attack_pressed()
+	combat.tick(0.2)
+	combat.shoot()
+	check(combat.magazine == 2 and not combat.prompt().contains("Tiro pronto"), "swing follow-through cannot advertise or accept a shot")
+	combat.tick(0.4)
+	check(combat.prompt().contains("Tiro pronto"), "ordinary melee recovery permits firearm after swing ends")
+	game.paused = true
+	check(not combat.prompt().contains("Tiro pronto"), "blocked controls suppress firearm readiness")
+	game.paused = false
+	combat.reset()
+	game.authoritative = false
+	check(not combat.prompt().contains("Munição 2/4") and not combat.prompt().contains("Tiro pronto"), "replica does not advertise unreplicated ammo or readiness")
+	game.authoritative = true
+	game.session.weapons.firearm = {}
+	check(not combat.prompt().contains("Tiro pronto") and not combat.prompt().contains("Munição 2/4"), "missing firearm suppresses stale loaded count")
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4

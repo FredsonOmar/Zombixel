@@ -964,8 +964,21 @@ func _tick_execution(delta: float) -> void:
 		_feedback("Execução furtiva • Abate" if kind == "stealth" else "Finalização • Abate")
 	melee_cooldown = 0.5
 
+func _shot_busy_reason() -> String:
+	if mode != "idle":
+		return "Tiro bloqueado durante ação"
+	if heavy_recovery or swing_remaining > 0.0:
+		return "Tiro bloqueado durante golpe"
+	if reload_remaining > 0.0:
+		return "Tiro bloqueado durante recarga"
+	if dodge_remaining > 0.0:
+		return "Tiro bloqueado durante esquiva"
+	if shot_cooldown > 0.0:
+		return "Próximo tiro %.1fs" % (ceilf(shot_cooldown * 10.0 - TIMER_EPSILON) / 10.0)
+	return ""
+
 func shoot() -> void:
-	if not _available() or mode != "idle" or heavy_recovery or reload_remaining > 0.0 or shot_cooldown > 0.0 or swing_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("firearm"):
+	if not _available() or not world.session.has_weapon("firearm") or not _shot_busy_reason().is_empty():
 		return
 	if magazine <= 0:
 		world._show_notice("Carregador vazio. [R] Recarregar." if int(world.session.inventory.get("ammo", 0)) > 0 else "Carregador vazio. Sem munição de reserva.")
@@ -1190,6 +1203,18 @@ func _aim_hint() -> String:
 	var meter: String = "[" + "#".repeat(bars) + "-".repeat(5 - bars) + "]"
 	return status + " " + meter + (" recuperando" if current_spread > floor_spread + TIMER_EPSILON else "")
 
+func _ammo_hint() -> String:
+	return "Munição %d/4 + %d reserva" % [magazine, int(world.session.inventory.get("ammo", 0))]
+
+func _shot_hint() -> String:
+	var status: String = _shot_busy_reason()
+	if status.is_empty():
+		if magazine <= 0:
+			status = "Tiro indisponível • [R] Recarregar" if int(world.session.inventory.get("ammo", 0)) > 0 else "Tiro indisponível • sem munição"
+		else:
+			status = "Tiro pronto"
+	return status + " • " + _ammo_hint()
+
 func prompt() -> String:
 	_observe_replica()
 	if authority_action_invalidated:
@@ -1205,7 +1230,8 @@ func prompt() -> String:
 		"stealth": return "Execução furtiva • %.1fs • não faça barulho" % action_remaining
 		"struggle": return "Disputa • pressione [E] repetidamente (%d/5) • %.1fs" % [struggle_presses, action_remaining]
 	if reload_remaining > 0.0:
-		return "Recarregando • %.1fs • vulnerável" % reload_remaining
+		var reload_status: String = "Recarregando • %.1fs • vulnerável" % reload_remaining
+		return reload_status + " • " + _ammo_hint() if world.authoritative and world.session.has_weapon("firearm") else reload_status
 	if dodge_remaining > 0.0:
 		if counter_remaining > 0.0 and _live_target(counter_target) and counter_target in world.enemies:
 			return "Esquiva perfeita • prepare o contra-ataque" if world.session.has_weapon("melee") else "Esquiva perfeita • sem arma corpo a corpo"
@@ -1247,7 +1273,7 @@ func prompt() -> String:
 	if feedback_remaining > 0.0:
 		# Keep contact feedback first, but expose recovery while the next shot settles.
 		if swing_remaining <= 0.0 and _available() and world.session.has_weapon("firearm"):
-			return feedback_text + " • " + _aim_hint()
+			return feedback_text + " • " + _aim_hint() + " • " + _shot_hint()
 		return feedback_text
 	var controls: String = "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"
 	if world.authoritative:
@@ -1271,5 +1297,5 @@ func prompt() -> String:
 			reload_hint = "Sem munição de reserva"
 		controls = attack_hint + " • " + dodge_hint + " • " + reload_hint
 	if world.authoritative and world.session.has_weapon("firearm"):
-		return _aim_hint() + " • " + controls
+		return _aim_hint() + " • " + _shot_hint() + " • " + controls
 	return controls
