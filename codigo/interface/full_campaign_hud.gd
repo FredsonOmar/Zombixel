@@ -80,6 +80,8 @@ var stock_bag_quantities: Dictionary = {}
 var stock_stored_quantities: Dictionary = {}
 var withdraw_buttons: Dictionary = {}
 var deposit_preview: Dictionary = {"accepted": {}, "excess": {}}
+var select_all_button: Button
+var clear_selection_button: Button
 var review_scroll: ScrollContainer
 var review_label: Label
 var review_selected: Label
@@ -390,7 +392,7 @@ func _visible_action_buttons() -> Array[Button]:
 		"inventory":
 			candidates = consume_buttons.values() + transfer_buttons.values()
 		"stock":
-			candidates = withdraw_buttons.values() + [confirm_button]
+			candidates = withdraw_buttons.values() + [select_all_button, clear_selection_button, confirm_button]
 		"craft":
 			candidates = [craft_map_button]
 		"workshop":
@@ -445,7 +447,7 @@ func _refresh_action_help() -> void:
 	if active_tab == "stock" and focused is LineEdit and quantity_inputs.values().any(func(spin): return spin.get_line_edit() == focused):
 		action_help_label.text = "Controle: esquerda/direita ajustam; X zera.\nCima/baixo: itens. A: revisar."
 	elif active_tab == "stock" and focused == review_scroll:
-		action_help_label.text = "Ler detalhes: cima/baixo rolam.\nEsquerda: itens. Direita: sair da revisão."
+		action_help_label.text = "Ler detalhes: cima/baixo rolam.\nEsq.: itens. Dir.: sair. No topo, cima: seleção rápida."
 	elif focused is Button and actions.has(focused) and not focused.disabled:
 		action_help_label.text = String(focused.get_meta("action_description"))
 	elif active_tab == "stock" and focused == nav_buttons.stock:
@@ -1328,7 +1330,12 @@ func _refresh_network() -> void:
 
 func _build_stock() -> void:
 	var page: Control = pages.stock
-	stock_title = _label(page, Vector2.ZERO, Vector2(580, 20), "", 11)
+	stock_title = _label(page, Vector2.ZERO, Vector2(300, 20), "", 11)
+	stock_title.size = Vector2(300, 20)
+	select_all_button = _button(page, Vector2(306, 0), Vector2(132, 22), "Selecionar tudo", _set_deposit_selection.bind(true))
+	clear_selection_button = _button(page, Vector2(444, 0), Vector2(132, 22), "Limpar seleção", _set_deposit_selection.bind(false))
+	for button in [select_all_button, clear_selection_button]:
+		button.gui_input.connect(_deposit_shortcut_input.bind(button))
 	var list := _scroll(page, Vector2(0, 25), Vector2(290, 119))
 	for kind in ITEM_NAMES:
 		var row := _row(list, 34.0)
@@ -1361,7 +1368,7 @@ func _build_stock() -> void:
 	review_scroll.focus_mode = Control.FOCUS_ALL
 	review_scroll.draw_focus_border = true
 	review_scroll.add_theme_stylebox_override("focus", _focus_style())
-	review_scroll.tooltip_text = "Ler detalhes: cima/baixo rolam; esquerda volta aos itens; direita sai da revisão."
+	review_scroll.tooltip_text = "Ler detalhes: cima/baixo rolam; no topo, cima abre seleção rápida; esquerda volta aos itens; direita sai da revisão."
 	review_scroll.gui_input.connect(_review_input)
 	review_label = _label(review_list, Vector2.ZERO, Vector2(250, 100), "", 11)
 	review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1369,6 +1376,41 @@ func _build_stock() -> void:
 	confirm_button = _button(modal, Vector2(402, 209), Vector2(190, 24), "Confirmar depósito", _confirm_deposit)
 	_action_role(confirm_button, "primary")
 	confirm_button.visible = false
+
+## Batch shortcuts edit only the draft; the root still owns confirmation.
+func _set_deposit_selection(select_all: bool) -> void:
+	if not _built or active_tab != "stock" or not modal.visible or world == null:
+		return
+	_sync_quantities = true
+	for kind in quantity_inputs:
+		var spin: SpinBox = quantity_inputs[kind]
+		spin.max_value = int(world.session.inventory.get(kind, 0))
+		spin.value = spin.max_value if select_all else 0
+	_sync_quantities = false
+	_refresh_stock()
+	# Do not leave focus on a now-disabled shortcut or on the confirm button.
+	review_scroll.grab_focus()
+
+func _focus_deposit_shortcut() -> void:
+	if Navigation.can_focus(select_all_button):
+		select_all_button.grab_focus()
+	elif Navigation.can_focus(clear_selection_button):
+		clear_selection_button.grab_focus()
+
+func _deposit_shortcut_input(event: InputEvent, button: Button) -> void:
+	if active_tab != "stock" or not button.has_focus():
+		return
+	if event.is_action_pressed("ui_down"):
+		review_scroll.grab_focus()
+	elif event.is_action_pressed("ui_up"):
+		nav_buttons.stock.grab_focus()
+	elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
+		var other := clear_selection_button if button == select_all_button else select_all_button
+		if Navigation.can_focus(other):
+			other.grab_focus()
+	else:
+		return
+	button.accept_event()
 
 ## Read-only review navigation: arrows scroll, horizontal directions leave the review.
 func _review_input(event: InputEvent) -> void:
@@ -1378,6 +1420,10 @@ func _review_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_down", true):
 		step = 24
 	elif event.is_action_pressed("ui_up", true):
+		if review_scroll.scroll_vertical == 0 and not event.is_echo():
+			_focus_deposit_shortcut()
+			review_scroll.accept_event()
+			return
 		step = -24
 	elif event.is_action_pressed("ui_page_down", true):
 		step = int(review_scroll.size.y)
@@ -1433,9 +1479,15 @@ func _refresh_stock() -> void:
 		_action_feedback(withdraw_buttons[kind], "Retirar 1 " + String(ITEM_NAMES[kind]) + " do depósito", reason)
 	_sync_quantities = false
 	var selection := selected_quantities()
+	var can_select_more := false
+	for spin: SpinBox in quantity_inputs.values():
+		if spin.value < spin.max_value:
+			can_select_more = true
+			break
+	_action_feedback(select_all_button, "Selecionar todos os recursos da mochila para revisão (não transfere)", "Todos os recursos disponíveis já estão selecionados." if not can_select_more else "")
+	_action_feedback(clear_selection_button, "Limpar todas as quantidades selecionadas (não transfere)", "Nenhum recurso selecionado." if selection.is_empty() else "")
 	deposit_preview = s.preview_deposit(selection)
 	_show_capacity(stock_title, "DEPÓSITO", s.stash_count(), s.stash_capacity())
-	stock_title.text += "  /  escolha quantidades para depositar"
 	var lines: Array[String] = ["ENTRA NO DEPÓSITO"]
 	var total := 0
 	for kind in deposit_preview.accepted:
@@ -1481,6 +1533,9 @@ func _refresh_stock() -> void:
 	if deposit_reason.is_empty() and total == 0:
 		deposit_reason = "Nenhum item cabe nesta seleção." if not selection.is_empty() else "Selecione pelo menos um item."
 	_action_feedback(confirm_button, "Confirmar depósito • %d unidades aceitas" % total, deposit_reason)
+	var focused := get_viewport().gui_get_focus_owner()
+	if active_tab == "stock" and (focused == select_all_button or focused == clear_selection_button) and not Navigation.can_focus(focused):
+		review_scroll.grab_focus()
 	_refresh_action_help()
 
 func _ensure_maps() -> void:

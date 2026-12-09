@@ -126,6 +126,7 @@ func run() -> void:
 	await _test_deposit_summary(hud, world)
 	await _test_review_navigation(hud, world)
 	await _test_quantity_controller(hud, world)
+	await _test_batch_selection(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -1018,5 +1019,70 @@ func _test_quantity_controller(hud, world) -> void:
 	s.stash = stash
 	s.shelter_built = built
 	s.in_shelter = inside
+	hud._transfer_prepared = false
+	hud.refresh()
+
+func _test_batch_selection(hud, world) -> void:
+	var s = world.session
+	var inventory: Dictionary = s.inventory.duplicate(true)
+	var stash: Dictionary = s.stash.duplicate(true)
+	var built: bool = s.shelter_built
+	var inside: bool = s.in_shelter
+	var calls: Array = world.calls.duplicate(true)
+	s.shelter_built = true
+	s.in_shelter = true
+	s.stash.ammo = s.stash_capacity() - 1
+	var limited_stash: Dictionary = s.stash.duplicate(true)
+	hud.show_tab("stock")
+	await process_frame
+	await process_frame
+	check(hud.select_all_button.disabled and not hud.clear_selection_button.disabled, "initial full draft disables redundant select-all but allows clearing")
+	check(_label_fits(hud.stock_title) and not hud.stock_title.get_rect().intersects(hud.select_all_button.get_rect()) and not hud.select_all_button.get_rect().intersects(hud.clear_selection_button.get_rect()), "batch shortcuts fit beside capacity without overlap")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	hud.review_scroll.scroll_vertical = 0
+	await tap_controller(JOY_BUTTON_DPAD_UP)
+	check(root.gui_get_focus_owner() == hud.clear_selection_button and hud.action_help_label.text.contains("Limpar"), "controller reaches available clear shortcut from review top")
+	await tap_controller(JOY_BUTTON_A)
+	check(hud.selected_quantities().is_empty() and hud.confirm_button.disabled and hud.clear_selection_button.disabled and root.gui_get_focus_owner() == hud.review_scroll, "clear resets entire draft and safely returns to review")
+	await _capture_resource_state("deposit-batch-empty")
+	hud.review_scroll.scroll_vertical = 0
+	await _tap_review_key(KEY_UP)
+	check(root.gui_get_focus_owner() == hud.select_all_button and hud.action_help_label.text.contains("Selecionar"), "keyboard reaches select-all from review top")
+	await _tap_review_key(KEY_ENTER)
+	var all_selected := true
+	for kind in hud.quantity_inputs:
+		all_selected = all_selected and int(hud.quantity_inputs[kind].value) == int(inventory.get(kind, 0))
+	check(all_selected and hud.review_accepted.text == "Aceitos 1" and not hud.deposit_preview.excess.is_empty() and not hud.confirm_button.disabled, "select-all respects carried quantities and previews partial acceptance")
+	check(root.gui_get_focus_owner() == hud.review_scroll and world.calls == calls and s.inventory == inventory and s.stash == limited_stash, "select-all does not confirm or mutate gameplay state")
+	await _capture_resource_state("deposit-batch-full")
+	await tap_controller(JOY_BUTTON_A)
+	check(world.calls == calls, "repeated accept on review does not transfer the selected batch")
+	hud.quantity_inputs.food.value = 1
+	hud.review_scroll.scroll_vertical = 0
+	await tap_controller(JOY_BUTTON_DPAD_UP)
+	check(root.gui_get_focus_owner() == hud.select_all_button and not hud.clear_selection_button.disabled, "partial draft makes both shortcuts available")
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(root.gui_get_focus_owner() == hud.clear_selection_button, "horizontal navigation switches between available shortcuts")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == hud.review_scroll, "down leaves shortcut row without executing anything")
+	await click_control(hud.clear_selection_button)
+	check(hud.selected_quantities().is_empty() and world.calls == calls, "mouse can clear the draft without sending a command")
+	s.in_shelter = false
+	hud.refresh()
+	await click_control(hud.select_all_button)
+	check(not hud.selected_quantities().is_empty() and hud.confirm_button.disabled and hud.deposit_preview.accepted.is_empty() and world.calls == calls, "batch selection outside shelter remains read-only and cannot confirm")
+	await tap_controller(JOY_BUTTON_RIGHT_SHOULDER)
+	hud.show_tab("stock")
+	check(not hud.selected_quantities().is_empty() and hud.confirm_button.disabled, "tab switching preserves draft without bypassing access rules")
+	for kind in s.inventory:
+		s.inventory[kind] = 0
+	hud.refresh()
+	check(hud.select_all_button.disabled and hud.clear_selection_button.disabled and hud.selected_quantities().is_empty() and hud.confirm_button.disabled, "empty live inventory disables both redundant shortcuts and confirmation")
+	check(world.calls == calls and s.stash == limited_stash, "all batch operations leave storage and root command log unchanged")
+	s.inventory = inventory
+	s.stash = stash
+	s.shelter_built = built
+	s.in_shelter = inside
+	hud.close_panels()
 	hud._transfer_prepared = false
 	hud.refresh()
