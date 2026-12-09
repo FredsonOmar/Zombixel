@@ -807,6 +807,9 @@ func _update_secondary_motion(sample: Vector3,yaw: float,state: String,phase: fl
 	pack_offset_velocity = result[1]
 
 func reset_terrain_contact() -> void:
+	if is_instance_valid(body):
+		body.position.x = 0.0
+		body.position.z = 0.0
 	pivot_handoff_index = -1
 	pivot_handoff_time = 0.0
 	idle_pivot_valid = false
@@ -863,6 +866,29 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		finish_prebrace = not moving and actor.has_method("voxel_finish_support_prebrace") and actor.voxel_finish_support_prebrace()
 	if survivor_lock and not moving and not finish_bounds.is_empty() and actor.has_method("voxel_finish_predicted_bounds"):
 		future_bounds = actor.voxel_finish_predicted_bounds()
+	# Small root retreat only when the existing workspace cannot clear the fallen target.
+	var root_target := Vector3(body.position.x,0,body.position.z)
+	if not survivor_lock or moving or finish_bounds.is_empty():
+		root_target = Vector3.ZERO
+	elif state in ["idle","crouch_idle","attack","hurt"] and not finish_rising:
+		for i in range(2):
+			var at := feet[i].global_position
+			var safe := _finish_safe_ankle(i,at,finish_bounds)
+			if _finish_boot_overlap(i,safe,finish_bounds)>(0.001 if root_target.length_squared()>0.000001 else 0.025):
+				root_target = -body.basis.z.normalized()*0.18
+				break
+	var current_root := Vector3(body.position.x,0,body.position.z)
+	var next_root := current_root.move_toward(root_target,(1.2 if root_target.length_squared()>0.000001 else 1.0)*maxf(delta,0.0))
+	# Do not advance the presentation root over a ledge. Regular contact
+	# resolution still checks the individual displaced soles below.
+	if next_root.length_squared()>current_root.length_squared()+0.000001:
+		var world_step := global_basis*(next_root-current_root)
+		for i in range(2):
+			if _ground_probe(feet[i].global_position+world_step+body.global_basis.z*SOLE_CENTER).is_empty():
+				next_root = current_root
+				break
+	body.position.x = next_root.x
+	body.position.z = next_root.z
 	var offsets_sum := 0.0
 	var supported_weight := 0.0
 	var support_weights := Vector2.ZERO
