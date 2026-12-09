@@ -105,6 +105,7 @@ func _run_travel_checks(c) -> void:
 	_test_contingency_itinerary(c)
 	_test_contingency_replan(c)
 	_test_contingency_resupply(c)
+	_test_contingency_collection(c)
 
 func _run_persistence_checks(c) -> void:
 	if c.to_dict().version != 6:
@@ -3035,6 +3036,89 @@ func _test_contingency_resupply(c) -> void:
 	restored.threat_at = func(_pos: Vector3) -> bool: return false
 	restored.building_threat = func(_site: String) -> bool: return false
 	check(restored.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30) == c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30), "refuge resupply reconstructs from existing save")
+
+func _test_contingency_collection(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var pid: String = primary.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var first := ""
+	var second := ""
+	for id: String in c.layout.containers:
+		var box: Dictionary = c.layout.containers[id]
+		if box.building == pid or str(box.building).is_empty() or box.kind != "pantry":
+			continue
+		for other: String in c.layout.containers:
+			if other != id and c.layout.containers[other].building == box.building:
+				first = id
+				second = other
+				break
+		if not first.is_empty():
+			break
+	check(not first.is_empty() and not second.is_empty(), "refuge collection fixture finds two authored same-site containers")
+	if first.is_empty() or second.is_empty():
+		return
+	var aid: String = c.layout.containers[first].building
+	var point: Vector3 = c.layout.containers[first].position
+	var original: Vector3 = c.layout.containers[second].position
+	var threats := {"local": false}
+	c.building_threat = func(_id: String) -> bool: return false
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_pos: Vector3) -> bool: return threats.local
+	var steps: Array = [{"identity": "a", "container_id": first}, {"identity": "a", "container_id": second}, {"identity": "b", "container_id": first}]
+	check(not c.shelter_contingency_collection_status(["a", "b"], aid, steps, 120, 30).valid, "refuge collection requires primary context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", pid)
+	for who: String in ["a", "b"]:
+		c.set_position(who, point)
+		c.players[who].session.hunger = 20.0
+		c.players[who].session.thirst = 20.0
+	c.shelter.stash.water = 10
+	c.shelter.stash.food = 10
+	# Fixture-only adjacent containers, preserving actual generated stock.
+	c.layout.containers[second].position = point
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_collection_status(["b", "a"], aid, steps, 120, 30)
+	check(plan.valid and plan.all_steps_ready and plan.covered and plan.steps.size() == 3, "refuge collection previews complete ordered team sequence")
+	check(plan.baseline.shortfall == {"food": 2, "water": 2} and plan.projected_shortfall == {"food": 0, "water": 0}, "refuge collection accounts for each survivor's individual needs")
+	check(plan.steps[0].taken == plan.steps[2].taken and not plan.steps[0].taken.is_empty(), "refuge collection respects independent owner ledgers for same container")
+	check(plan.steps[1].free_after <= plan.steps[0].free_after and plan.steps[2].free_after == plan.steps[0].free_after, "refuge collection carries forward only each actor's own remaining capacity")
+	check(c.to_dict() == before and c.shelter_contingency_collection_status(["a", "b"], aid, steps, 120, 30) == plan, "refuge collection deterministic and read-only")
+	check(not c.shelter_contingency_collection_status(["a", "b"], aid, [steps[0], steps[0]], 120, 30).valid and not c.shelter_contingency_collection_status(["a"], aid, steps, 120, 30).valid and not c.shelter_contingency_collection_status(["a"], aid, [null], 120, 30).valid, "refuge collection rejects duplicate owner-container and malformed steps")
+	c.set_position("b", p)
+	var remote: Dictionary = c.shelter_contingency_collection_status(["a", "b"], aid, steps, 120, 30)
+	check(remote.valid and remote.blocked_steps == [2] and not remote.all_steps_ready and remote.steps[0].taken.is_empty() and remote.steps[2].taken.is_empty(), "refuge collection blocks entire preview for inaccessible step without exposing remote stock")
+	c.set_position("b", point)
+	threats.local = true
+	check(c.shelter_contingency_collection_status(["a", "b"], aid, steps, 120, 30).blocked_steps == [0, 1, 2], "refuge collection rejects live local danger")
+	threats.local = false
+	a.session.inventory.scrap = a.session.capacity - 3
+	var tight: Dictionary = c.shelter_contingency_collection_status(["a", "b"], aid, steps, 120, 30)
+	check(tight.all_steps_ready and tight.steps[0].free_after == 0 and tight.steps[1].taken.is_empty() and tight.members.a.free == 0, "refuge collection prevents sequential capacity reuse")
+	for step: Dictionary in tight.steps:
+		check(c.loot(step.identity, step.container_id).taken == step.taken, "refuge collection matches actual ordered loot step " + str(step.index))
+	var actual: Dictionary = c.shelter_contingency_provision_status(["a", "b"], aid, 0, 120, 0, 30)
+	check(actual.covered == tight.covered and actual.shortfall == tight.projected_shortfall and is_equal_approx(maxf(0.0, actual.max_stay_minutes - 120.0), tight.projected_margin_minutes), "refuge collection collective autonomy matches real inventory after execution")
+	_empty(b.session)
+	var depleted: Dictionary = c.shelter_contingency_collection_status(["b"], aid, [steps[2]], 120, 30)
+	check(depleted.all_steps_ready and not depleted.covered and depleted.steps[0].taken.is_empty(), "refuge collection never assumes future refill")
+	c.set_connected("b", false)
+	check(not c.shelter_contingency_collection_status(["a", "b"], aid, steps, 120, 30).valid, "refuge collection rejects disconnected member")
+	c.set_connected("b", true)
+	check(c.shelter.stash.water == 10 and c.shelter.stash.food == 10 and c.shelter.position == p, "refuge collection preserves primary stock and anchor")
+	c.layout.containers[second].position = original
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.shelter_contingency_collection_status(["b"], aid, [steps[2]], 120, 30).all_steps_ready, "refuge collection checkpoint requires fresh observations")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.shelter_contingency_collection_status(["b"], aid, [steps[2]], 120, 30) == c.shelter_contingency_collection_status(["b"], aid, [steps[2]], 120, 30), "refuge collection reconstructs personal depletion without persistent plan")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

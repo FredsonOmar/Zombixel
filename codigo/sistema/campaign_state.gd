@@ -2731,6 +2731,53 @@ func shelter_contingency_replan_status(identities: Array, building_id: String, c
 		result.reason = "ready_to_plan_departure" if result.can_plan_departure else best.plan.reason
 	return result
 
+## Identical local admission for independent and sequential previews.
+func _resupply_access_reason(identity: String, building: Dictionary, id: String, security: Dictionary) -> String:
+	if not _actor_ready(identity):
+		return "invalid_actor"
+	var current: Vector3 = players[identity].position
+	var point: Vector3 = layout.containers[id].position
+	if not _building_contains(building, current) or not _near(current, point) or absf(current.y - point.y) > 0.25:
+		return "out_of_reach"
+	var origin: Vector3 = building.position
+	var local: Vector3 = current - origin
+	var target: Vector3 = point - origin
+	if not _egress_segment_clear(building, roundi(local.y / 3.2), Vector2(local.x, local.z), Vector2(target.x, target.z)):
+		return "approach_obstructed"
+	if security.alert != "clear":
+		return "security_" + str(security.alert)
+	var at_actor: Variant = threat_at.call(current) if threat_at.is_valid() else null
+	var at_box: Variant = threat_at.call(point) if threat_at.is_valid() else null
+	if not at_actor is bool or not at_box is bool or at_actor or at_box:
+		return "local_threat" if (at_actor is bool and at_actor) or (at_box is bool and at_box) else "threat_unknown"
+	return "ready" if players[identity].loot.has(id) else "stock_unknown"
+
+## Use the real session inventory rules on a detached scratch session.
+func _resupply_scratch(session):
+	var scratch = session.get_script().new()
+	scratch.inventory = session.inventory.duplicate(true)
+	scratch.capacity = session.capacity
+	scratch.health = session.health
+	scratch.permadead = session.permadead
+	return scratch
+
+func _preview_resupply_take(scratch, stock: Dictionary) -> Dictionary:
+	var remaining: Dictionary = stock.duplicate(true)
+	var taken: Dictionary = {}
+	var priority: Array[String] = scratch.first_map_loot_priority(remaining)
+	var order: Array = priority + remaining.keys()
+	for index: int in range(order.size()):
+		var kind: String = order[index]
+		var available: int = int(remaining.get(kind, 0))
+		var count: int = scratch.add_item(kind, 1 if index < priority.size() else available)
+		if count <= 0:
+			continue
+		taken[kind] = int(taken.get(kind, 0)) + count
+		remaining[kind] -= count
+		if remaining[kind] == 0:
+			remaining.erase(kind)
+	return taken
+
 ## Personal, local resupply alternatives. Never expose another survivor's
 ## loot ledger, remote contents, future refills or the primary depot.
 ## Each candidate is an independent preview of ONE existing loot action,
@@ -2760,44 +2807,15 @@ func shelter_contingency_resupply_status(identity: String, building_id: String, 
 	var record: Dictionary = players[identity]
 	var session = record.session
 	var security: Dictionary = baseline.security
-	var origin: Vector3 = building.position
-	var current: Vector3 = record.position
 	var required: Dictionary = baseline.required
 	for id: String in container_ids:
 		var report := {"id": id, "reason": "out_of_reach", "assessed": false, "taken": {}, "projected_shortfall": {}, "projected_margin_minutes": 0.0, "covered": false, "recommended": false}
 		result.candidates.append(report)
-		var point: Vector3 = layout.containers[id].position
-		if not _building_contains(building, current) or not _near(current, point) or absf(current.y - point.y) > 0.25:
+		report.reason = _resupply_access_reason(identity, building, id, security)
+		if report.reason != "ready":
 			continue
-		var local: Vector3 = current - origin
-		var target: Vector3 = point - origin
-		if not _egress_segment_clear(building, roundi(local.y / 3.2), Vector2(local.x, local.z), Vector2(target.x, target.z)):
-			report.reason = "approach_obstructed"
-			continue
-		if security.alert != "clear":
-			report.reason = "security_" + str(security.alert)
-			continue
-		var at_actor: Variant = threat_at.call(current) if threat_at.is_valid() else null
-		var at_box: Variant = threat_at.call(point) if threat_at.is_valid() else null
-		if not at_actor is bool or not at_box is bool or at_actor or at_box:
-			report.reason = "local_threat" if (at_actor is bool and at_actor) or (at_box is bool and at_box) else "threat_unknown"
-			continue
-		if not record.loot.has(id):
-			report.reason = "stock_unknown"
-			continue
-		var stock: Dictionary = record.loot[id].remaining.duplicate(true)
-		var priority: Array[String] = session.first_map_loot_priority(stock)
-		var order: Array = priority + stock.keys()
-		var free: int = maxi(0, session.capacity - session.bag_count())
 		report.assessed = true
-		for index: int in range(order.size()):
-			var kind: String = order[index]
-			var count: int = mini(free, mini(int(stock.get(kind, 0)), 1 if index < priority.size() else int(stock.get(kind, 0))))
-			if count <= 0:
-				continue
-			report.taken[kind] = int(report.taken.get(kind, 0)) + count
-			stock[kind] -= count
-			free -= count
+		report.taken = _preview_resupply_take(_resupply_scratch(session), record.loot[id].remaining)
 		var margin: float = PROVISION_MAX_HORIZON - baseline.total_minutes
 		for kind: String in PROVISION_DRAIN:
 			var forecast: Dictionary = baseline.members[identity][kind]
@@ -2824,6 +2842,72 @@ func shelter_contingency_resupply_status(identity: String, building_id: String, 
 		result.recommended_id = result.candidates[0].id
 		result.can_collect_now = true
 	result.reason = "ready" if result.can_collect_now else "already_covered" if baseline.covered else "no_local_resupply"
+	return result
+
+## Ordered, explicit team collection plan. Each step is a single normal
+## personal loot interaction from the actor's CURRENT position. All steps
+## are admitted before previewing stock; no movement, transfer or refill.
+## Same container may occur once per owner, never twice for the same owner.
+func shelter_contingency_collection_status(identities: Array, building_id: String, steps: Array, horizon_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "baseline": {}, "steps": [], "members": {}, "blocked_steps": [], "projected_shortfall": {"food": 0, "water": 0}, "projected_margin_minutes": 0.0, "covered": false, "all_steps_ready": false}
+	var building: Dictionary = _contingency_emergency_building(building_id)
+	if building.is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if steps.is_empty() or steps.size() > 32:
+		return result
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, horizon_minutes, 0.0, buffer_minutes)
+	result.baseline = baseline
+	if not baseline.valid:
+		result.reason = baseline.reason
+		return result
+	var seen: Dictionary = {}
+	for step: Variant in steps:
+		if not _keys(step, ["identity", "container_id"]) or not step.identity is String or not step.container_id is String or not baseline.members.has(step.identity) or not layout.containers.has(step.container_id) or layout.containers[step.container_id].building != building_id:
+			return result
+		if not seen.has(step.identity):
+			seen[step.identity] = {}
+		if seen[step.identity].has(step.container_id):
+			return result
+		seen[step.identity][step.container_id] = true
+	result.valid = true
+	for i: int in range(steps.size()):
+		var step: Dictionary = steps[i]
+		var reason: String = _resupply_access_reason(step.identity, building, step.container_id, baseline.security)
+		result.steps.append({"index": i, "identity": step.identity, "container_id": step.container_id, "reason": reason, "taken": {}, "free_after": null})
+		if reason != "ready":
+			result.blocked_steps.append(i)
+	if not result.blocked_steps.is_empty():
+		result.reason = "step_blocked"
+		return result
+	result.all_steps_ready = true
+	var scratch: Dictionary = {}
+	for who: String in baseline.members:
+		scratch[who] = _resupply_scratch(players[who].session)
+	for step: Dictionary in result.steps:
+		var bag = scratch[step.identity]
+		step.taken = _preview_resupply_take(bag, players[step.identity].loot[step.container_id].remaining)
+		step.free_after = maxi(0, bag.capacity - bag.bag_count())
+	var margin: float = PROVISION_MAX_HORIZON - baseline.total_minutes
+	for who: String in baseline.members:
+		var session = players[who].session
+		var bag = scratch[who]
+		var member := {"carried": {}, "shortfall": {}, "free": maxi(0, bag.capacity - bag.bag_count()), "margin_minutes": 0.0}
+		var member_margin: float = PROVISION_MAX_HORIZON - baseline.total_minutes
+		for kind: String in PROVISION_DRAIN:
+			var carried: int = int(bag.inventory[kind])
+			var forecast: Dictionary = baseline.members[who][kind]
+			var rate: float = float(PROVISION_DRAIN[kind]) * session.needs_drain_scale() / session.GAME_MINUTES_PER_SECOND
+			member.carried[kind] = carried
+			member.shortfall[kind] = maxi(0, int(forecast.required) - carried)
+			result.projected_shortfall[kind] += member.shortfall[kind]
+			member_margin = minf(member_margin, (float(forecast.current) + carried * float(PROVISION_GAIN[kind]) - PROVISION_RESERVE) / rate - baseline.total_minutes)
+		member.margin_minutes = maxf(0.0, member_margin)
+		margin = minf(margin, member_margin)
+		result.members[who] = member
+	result.projected_margin_minutes = maxf(0.0, margin)
+	result.covered = result.projected_shortfall.food == 0 and result.projected_shortfall.water == 0
+	result.reason = "ready" if result.covered else "supplies_required"
 	return result
 
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
