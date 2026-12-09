@@ -146,7 +146,7 @@ func _show_impact(point: Vector3, color: Color, size_value: float, duration: flo
 
 func _refresh_presentation_processing() -> void:
 	var audio_pending: bool = _voice_has_stream(combat_audio) or _voice_has_stream(contact_audio) or _voice_has_stream(handling_audio)
-	set_process(impact_fx_remaining > 0.0 or shot_trail_remaining > 0.0 or is_instance_valid(firearm_pose_sprite) or melee_pose_owned or audio_pending)
+	set_process(impact_fx_remaining > 0.0 or shot_trail_remaining > 0.0 or _firearm_pose_pending() or is_instance_valid(firearm_pose_sprite) or melee_pose_owned or audio_pending)
 
 func _hide_impact() -> void:
 	impact_fx_remaining = 0.0
@@ -191,17 +191,32 @@ func _hide_shot_trail() -> void:
 	_refresh_presentation_processing()
 
 ## The atlas has no firearm clips. Offset only the visual sprite, never the body.
-func _release_firearm_pose() -> void:
+func _firearm_pose_pending() -> bool:
+	return shot_pose_remaining > 0.0 or (reload_remaining > 0.0 and reload_pose_duration > 0.0)
+
+func _detach_firearm_pose() -> void:
 	if is_instance_valid(firearm_pose_sprite):
 		firearm_pose_sprite.position = firearm_pose_origin
 	firearm_pose_sprite = null
+
+func _release_firearm_pose() -> void:
+	_detach_firearm_pose()
 	shot_pose_remaining = 0.0
 	reload_pose_duration = 0.0
 	_refresh_presentation_processing()
 
 func _sync_firearm_pose() -> void:
-	if not _available() or mode != "idle" or swing_remaining > 0.0 or dodge_remaining > 0.0 or not is_instance_valid(world.player.sprite):
+	if not _available() or mode != "idle" or swing_remaining > 0.0 or dodge_remaining > 0.0:
 		_release_firearm_pose()
+		return
+	if not _firearm_pose_pending():
+		_release_firearm_pose()
+		return
+	# A missing or retiring sprite is not an interrupted combat action.
+	var sprite = world.player.sprite
+	if not is_instance_valid(sprite) or sprite.is_queued_for_deletion() or not sprite.is_inside_tree():
+		_detach_firearm_pose()
+		_refresh_presentation_processing()
 		return
 	var offset := Vector3.ZERO
 	if reload_remaining > 0.0 and reload_pose_duration > 0.0:
@@ -212,10 +227,9 @@ func _sync_firearm_pose() -> void:
 	else:
 		_release_firearm_pose()
 		return
-	if firearm_pose_sprite != world.player.sprite:
-		if is_instance_valid(firearm_pose_sprite):
-			firearm_pose_sprite.position = firearm_pose_origin
-		firearm_pose_sprite = world.player.sprite
+	if firearm_pose_sprite != sprite:
+		_detach_firearm_pose()
+		firearm_pose_sprite = sprite
 		firearm_pose_origin = firearm_pose_sprite.position
 	firearm_pose_sprite.position = firearm_pose_origin + offset
 	set_process(true)
@@ -239,8 +253,11 @@ func _process(delta: float) -> void:
 		_prune_finished_audio()
 		# Actor physics can change the directional clip after the combat tick.
 		# Reassert the authoritative frame before rendering, without advancing time.
-		if melee_pose_owned and not world.simulation_paused():
-			_sync_melee_pose()
+		if not world.simulation_paused():
+			if melee_pose_owned:
+				_sync_melee_pose()
+			if _firearm_pose_pending() or is_instance_valid(firearm_pose_sprite):
+				_sync_firearm_pose()
 	# Presentation expires even if the owner dies or the simulation pauses.
 	impact_fx_remaining = _timer_after(impact_fx_remaining, delta)
 	if impact_fx_remaining <= 0.0 or not is_instance_valid(impact_fx):
@@ -680,8 +697,10 @@ func tick(delta: float) -> void:
 			_impact()
 		_sync_swing_pose()
 	_tick_execution(delta)
-	if is_instance_valid(firearm_pose_sprite):
+	if _firearm_pose_pending() or is_instance_valid(firearm_pose_sprite) or reload_pose_duration > 0.0:
 		_sync_firearm_pose()
+	elif is_processing():
+		_refresh_presentation_processing()
 
 func _crouched() -> bool:
 	return Input.is_key_pressed(KEY_CTRL) if world.player.controlled_locally else world.player.network_input.get("crouch", false) == true

@@ -320,6 +320,7 @@ func _run() -> void:
 	await actor_checks()
 	await counter_commitment_checks()
 	await directional_pose_checks()
+	await firearm_sprite_lifecycle_checks()
 	await queued_target_checks()
 	queued_owner_checks()
 	await done()
@@ -2760,6 +2761,67 @@ func directional_pose_checks() -> void:
 	game.combat.tick(0.016)
 	check(game.combat.mode == "idle" and not game.combat.melee_pose_owned, "next authoritative tick cancels interrupted charge")
 	game.player.stun_time = 0.0
+	game.combat.reset()
+
+func firearm_sprite_lifecycle_checks() -> void:
+	game.session = SessionFixture.new()
+	game.combat.reset()
+	game.combat.magazine = 4
+	game.player.aim_at(Vector3.RIGHT)
+	var sprite: AnimatedSprite3D = game.player.sprite
+	var origin: Vector3 = sprite.position
+	var body: Vector3 = game.player.position
+	game.combat.shoot()
+	game.combat.tick(0.03)
+	var remaining: float = game.combat.shot_pose_remaining
+	var offset: Vector3 = -Vector3.RIGHT * 0.085 * pow(remaining / 0.12, 2.0)
+	game.player.aim_at(Vector3.LEFT)
+	game.combat._process(0.016)
+	check(sprite.position.is_equal_approx(origin + offset) and game.combat.shot_pose_remaining == remaining, "turning during recoil retains shot direction and simulation clock")
+	var replacement: AnimatedSprite3D = sprite.duplicate() as AnimatedSprite3D
+	var replacement_origin := Vector3(0.02, 0.72, -0.03)
+	replacement.position = replacement_origin
+	game.player.add_child(replacement)
+	game.player.sprite = replacement
+	game.combat._process(0.016)
+	check(sprite.position.is_equal_approx(origin) and replacement.position.is_equal_approx(replacement_origin + offset), "render pass transfers recoil to replacement sprite at same phase")
+	check(game.combat.magazine == 3 and game.player.position == body and game.combat.shot_pose_remaining == remaining, "sprite replacement never repeats shot or moves body")
+	replacement.queue_free()
+	game.combat._process(0.016)
+	check(not is_instance_valid(game.combat.firearm_pose_sprite) and replacement.position.is_equal_approx(replacement_origin) and game.combat.shot_pose_remaining == remaining, "retiring sprite detaches without ending recoil")
+	game.player.sprite = null
+	await frames(2)
+	game.combat.tick(0.03)
+	check(is_equal_approx(game.combat.shot_pose_remaining, 0.06), "recoil clock advances while sprite is absent")
+	game.player.sprite = sprite
+	game.combat._process(0.016)
+	check(sprite.position.is_equal_approx(origin - Vector3.RIGHT * 0.02125), "returning sprite resumes remaining recoil without restarting")
+	game.combat.tick(0.06)
+	check(sprite.position.is_equal_approx(origin) and game.combat.shot_pose_remaining == 0.0, "recoil finishes at original sprite position")
+	game.combat.reset()
+	game.combat.magazine = 1
+	game.player.sprite = null
+	game.combat.reload()
+	game.combat._stop_sound()
+	check(is_equal_approx(game.combat.reload_pose_duration, 2.2) and game.combat.is_processing(), "reload started without sprite retains presentation clock")
+	game.combat.tick(1.1)
+	game.player.sprite = sprite
+	game.combat._process(0.016)
+	check(sprite.position.is_equal_approx(origin - Vector3.UP * 0.065) and game.combat.magazine == 1 and game.session.inventory.ammo == 12, "sprite returns at reload midpoint without early ammo transfer")
+	game.paused = true
+	var held: Vector3 = sprite.position
+	game.combat._process(0.5)
+	game.combat.tick(0.5)
+	check(sprite.position == held and is_equal_approx(game.combat.reload_remaining, 1.1), "pause freezes reacquired reload pose and progress")
+	game.paused = false
+	game.player.sprite = null
+	game.combat._process(0.016)
+	check(sprite.position.is_equal_approx(origin) and is_equal_approx(game.combat.reload_pose_duration, 2.2), "temporary sprite loss restores baseline without cancelling reload")
+	game.combat.tick(1.1)
+	check(game.combat.magazine == 4 and game.session.inventory.ammo == 9 and game.combat.reload_pose_duration == 0.0, "reload completes exactly once without sprite and clears presentation duration")
+	game.player.sprite = sprite
+	game.combat._process(0.016)
+	check(sprite.position.is_equal_approx(origin) and not is_instance_valid(game.combat.firearm_pose_sprite), "completed reload cannot reacquire stale pose")
 	game.combat.reset()
 
 func queued_target_checks() -> void:
