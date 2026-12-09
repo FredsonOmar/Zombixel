@@ -9,6 +9,8 @@ var hostiles: Array[CharacterBody3D] = []
 var motion_status: Dictionary = {}
 var _bound_state
 var _routes: Dictionary = {}
+var _threat_memory: Dictionary = {}
+const THREAT_MEMORY_SECONDS := 3.0
 var _blocked_notices: Dictionary = {}
 
 func _ready() -> void: refresh()
@@ -28,6 +30,7 @@ func dispose() -> void:
 	hostiles.clear()
 	motion_status.clear()
 	_routes.clear()
+	_threat_memory.clear()
 
 func refresh() -> void:
 	if state != _bound_state:
@@ -38,6 +41,7 @@ func refresh() -> void:
 		if not state.records.has(id):
 			nodes[id].queue_free()
 			nodes.erase(id)
+			_threat_memory.erase(id)
 			_routes.erase(id)
 			motion_status.erase(id)
 	for id: String in state.records:
@@ -62,6 +66,7 @@ func _running() -> bool:
 func tick(delta: float) -> void:
 	if not _running() or delta <= 0 or not is_finite(delta): return
 	refresh()
+	_age_threat_memory(delta)
 	# Resolve real arrivals before rolling danger; a resident already at its
 	# destination is no longer making a solo journey even in this first tick.
 	for id: String in nodes:
@@ -477,16 +482,42 @@ func _steer_safe(body, direction: Vector3) -> Vector3:
 		if world.campaign.layout.passable(Vector2(end.x, end.z)) and _los(body.global_position, end): return candidate
 	return Vector3.ZERO
 
+# Short-lived perception only: no enemy references, save data or replicated orders.
+func _age_threat_memory(delta: float) -> void:
+	for id: String in _threat_memory.keys():
+		var record: Dictionary = state.records.get(id, {})
+		var memory: Dictionary = _threat_memory[id]
+		memory.remaining -= delta
+		if memory.remaining <= 0.0 or record.get("state") not in ["following", "returning", "to_shelter", "waiting"]:
+			_threat_memory.erase(id)
+
+func _avoid_remembered_threat(id: String, body, desired: Vector3) -> Vector3:
+	if not _threat_memory.has(id): return desired
+	var point: Vector3 = _threat_memory[id].position
+	var away: Vector3 = body.global_position - point
+	if absf(away.y) > 1.4 or away.length() >= 11.0: return desired
+	away.y = 0.0
+	away = away.normalized()
+	# Continue safe orders; only interrupt a direction toward the last sighting.
+	if desired.dot(-away) <= 0.1: return desired
+	_routes.erase(id)
+	motion_status[id] = "avoiding"
+	var detour := _steer_safe(body, away.rotated(Vector3.UP, PI / 3))
+	# A blocked detour must not steer back into the remembered danger.
+	return detour if detour.dot(away) >= 0.0 else Vector3.ZERO
+
+
 func _avoid_infected(id: String, body, desired: Vector3) -> Vector3:
 	var nearest
 	var distance := INF
 	for enemy in world.enemies:
 		if not is_instance_valid(enemy) or not enemy.active: continue
+		if absf(body.global_position.y - enemy.global_position.y) > 1.4: continue
 		var d: float = body.global_position.distance_to(enemy.global_position)
 		if d < distance and d < 11.0 and _los(body.global_position, enemy.global_position):
 			nearest = enemy
 			distance = d
-	if nearest == null: return desired
+	if nearest == null: return _avoid_remembered_threat(id, body, desired)
 	var sight := 7.5
 	var context = nearest.get("home")
 	if is_instance_valid(context) and context.has_method("sight_range"): sight = context.sight_range(nearest.infected_type)
@@ -495,6 +526,7 @@ func _avoid_infected(id: String, body, desired: Vector3) -> Vector3:
 	away = away.normalized()
 	_routes.erase(id)
 	if distance <= sight:
+		_threat_memory[id] = {"position": nearest.global_position, "remaining": THREAT_MEMORY_SECONDS}
 		motion_status[id] = "fleeing"
 		if nearest.has_method("hear_noise"): nearest.hear_noise(body.global_position, sight)
 		return _steer_safe(body, away)
