@@ -48,6 +48,7 @@ func _run() -> void:
 	await _test_dodge_damage()
 	await _test_special_damage()
 	await _test_consumable_feedback()
+	await _test_workshop_world()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -523,6 +524,49 @@ func _test_consumable_feedback() -> void:
 	world.consume("medicine")
 	world.consume("cure")
 	check(world.session.health == 0.0 and world.session.infection == 10.0 and world.session.stash.medicine == 1 and world.session.stash.cure == 1, "inactive zero-health actor cannot consume resources before defeat resolves")
+	world.queue_free()
+	await process_frame
+
+func _test_workshop_world() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.session.stash.scrap = 8
+	world.session.firearm_durability = 0.0
+	world.session.melee_durability = 40.0
+	world.player.active = false
+	world.repair("firearm")
+	world.upgrade()
+	check(world.session.stash.scrap == 8 and world.session.firearm_durability == 0.0 and world.session.handling_level == 0, "inactive actor cannot spend workshop resources")
+	world.player.active = true
+	world.session.stash.scrap = 8
+	world.session.firearm_durability = 0.0
+	world.session.handling_level = 0
+	world.repair("firearm")
+	check(world.session.stash.scrap == 6 and world.session.firearm_durability == 100.0 and world.session.melee_durability == 40.0, "normal workshop repairs only requested weapon for two scrap")
+	world.repair("firearm")
+	check(world.session.stash.scrap == 6 and world.hint_label.text.contains("preservada"), "full weapon preserves scrap with accurate feedback")
+	world.session.stash.manual_workshop = 1
+	check(world.session.study_manual("manual_workshop"), "workshop manual enables discounted repair")
+	world.repair("melee")
+	check(world.session.stash.scrap == 5 and world.session.melee_durability == 100.0 and world.hint_label.text.contains("-1"), "discounted repair reports actual single scrap cost")
+	world.upgrade()
+	check(world.session.handling_level == 1 and world.session.stash.scrap == 1 and is_equal_approx(world.session.reload_duration(), 1.5), "handling upgrade charges four scrap and reduces reload")
+	world.upgrade()
+	check(world.session.stash.scrap == 1 and world.hint_label.text.contains("adquirida"), "owned upgrade reports ownership without additional spending")
+	world.start_outing()
+	world.session.stash.scrap = 8
+	world.session.firearm_durability = 0.0
+	world.repair("firearm")
+	check(world.session.firearm_durability == 0.0 and world.session.stash.scrap == 8, "repair outside shelter leaves stock untouched")
+	world.magazine = 0
+	world.session.inventory.ammo = 2
+	world.begin_reload()
+	check(world.reload_remaining == 0.0 and world.session.inventory.ammo == 2 and world.hint_label.text.contains("quebrada"), "broken firearm refuses reload with accurate reason")
 	world.queue_free()
 	await process_frame
 

@@ -262,7 +262,10 @@ func begin_reload() -> void:
 	# Do not overlap a new reload with a committed melee action or hit stun.
 	if player.attack_pending or player.attack_time > 0 or player.stun_time > 0:
 		return
-	if ammo_count() <= 0 or session.firearm_durability <= 0:
+	if session.firearm_durability <= 0:
+		_show_notice("Pistola quebrada. Repare na oficina do abrigo.")
+		return
+	if ammo_count() <= 0:
 		_show_notice("Sem munição de reserva")
 		return
 	reload_remaining = session.reload_duration()
@@ -911,15 +914,26 @@ func toggle_rest() -> void:
 		_show_notice("Descansando: saúde sobe aos poucos e o horário avança." if session.resting else "Descanso interrompido.")
 		_update_hud()
 
+func _workshop_available() -> bool:
+	return not finished and not simulation_paused() and not map_open and is_instance_valid(player) and player.active and player.health > 0 and not session.permadead
+
 func repair(kind: String) -> void:
-	if finished or simulation_paused() or map_open:
+	if not _workshop_available():
+		return
+	if is_home() and kind in ["firearm", "melee"] and (session.firearm_durability if kind == "firearm" else session.melee_durability) >= 100.0:
+		_show_notice("Arma em perfeito estado. Sucata preservada.")
+		_update_hud()
 		return
 	var cost := 1 if skill_active("workshop_special") else 2
 	_show_notice("Arma reparada. -%d sucata do depósito." % cost if session.repair_weapon(kind) else "Reparo exige abrigo, arma gasta e %d sucatas." % cost)
 	_update_hud()
 
 func upgrade() -> void:
-	if finished or simulation_paused() or map_open:
+	if not _workshop_available():
+		return
+	if is_home() and session.handling_level > 0:
+		_show_notice("Melhoria já adquirida. Sucata preservada.")
+		_update_hud()
 		return
 	_show_notice("Manuseio melhorado permanentemente: recarga mais rápida." if session.upgrade_handling() else "Melhoria exige 4 sucatas no depósito; só pode ser comprada uma vez.")
 	_update_hud()
