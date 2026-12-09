@@ -83,6 +83,10 @@ var fast_solver:=true
 var fast_cell_updates:=true
 var fast_wet_updates:=true
 var fast_face_terms:=true
+var fast_seam_filter:=false
+var fast_inline_infiltration:=true
+var seam_key: Dictionary={}
+var seam_origins:=PackedByteArray()
 var fast_foam_shelter:=true
 var foam_solid_key:=PackedByteArray()
 var foam_sheltered:=PackedByteArray()
@@ -518,6 +522,13 @@ func _step(sub: float, weather: bool) -> void:
 		phase_rain_us=Time.get_ticks_usec()-phase_start
 		phase_start=Time.get_ticks_usec()
 	var has_seams:=not seam_faces.is_empty()
+	var filter_seams:=fast_seam_filter and has_seams
+	if filter_seams and (seam_key!=seam_faces or seam_origins.size()!=water.size()):
+		seam_key=seam_faces.duplicate()
+		seam_origins.resize(water.size())
+		seam_origins.fill(0)
+		for seam: Vector2i in seam_faces:
+			seam_origins[seam.x]=1
 	# Lazy per-substep cache: water is read-only throughout face transfer.
 	if fast_face_terms: face_power.fill(-1.0)
 	for face in faces:
@@ -564,7 +575,7 @@ func _step(sub: float, weather: bool) -> void:
 			var transport:=direction*amount/sub
 			flow[donor]+=transport
 			flow[receiver]+=transport
-		if (not fast_wet_updates or has_seams) and seam_faces.has(face):
+		if (not fast_wet_updates or has_seams) and (not filter_seams or seam_origins[a]!=0) and seam_faces.has(face):
 			seam_transfer+=amount
 	if profile_step_phases:
 		phase_faces_us=Time.get_ticks_usec()-phase_start
@@ -597,7 +608,16 @@ func _step(sub: float, weather: bool) -> void:
 			var sat:=clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if fast_wet_updates else saturation(i)
 			seep=minf(water[i],minf(soil_capacity[i]-soil_water[i],natural_seep*lerpf(1.0,0.12,sat)))
 			soil_water[i]+=seep
-		if not fast_solver or (sediment_enabled and seep>0.0 and (not fast_wet_updates or suspended[i]!=0.0 or foam_mass[i]!=0.0)): _remove_tracers(i,seep,false)
+		if not fast_solver or (sediment_enabled and seep>0.0 and (not fast_wet_updates or suspended[i]!=0.0 or foam_mass[i]!=0.0)):
+			# The fast-solver guard above already requires tracers and positive seep.
+			if fast_inline_infiltration and fast_solver:
+				var fraction:=clampf(seep/maxf(water[i],0.000000000001),0.0,1.0)
+				var removed:=suspended[i]*fraction
+				suspended[i]-=removed
+				settled[i]+=removed
+				foam_mass[i]*=1.0-fraction
+			else:
+				_remove_tracers(i,seep,false)
 		water[i]-=seep
 		infiltrated+=seep
 		if weather and drains.has(i):
