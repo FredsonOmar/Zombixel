@@ -209,10 +209,23 @@ func _actions() -> void:
 	var health: float = game.session.health
 	await tap(KEY_Q)
 	await frames(5)
-	check(game.combat.counter_remaining > 0 and game.session.health == health and game.hud.help_label.text.contains("Contra-atacar"), "actual enemy impact during perfect dodge opens visible counter window without damage")
+	check(game.combat.counter_remaining > 0 and game.session.health == health and game.combat.counter_target == enemy and game.hud.help_label.text.contains("Janela"), "actual enemy impact during perfect dodge opens visible counter window without damage")
+	check(game.combat.dodge_remaining > 0.0 and not game.combat._can_counter(enemy) and game.hud.help_label.text.contains("aproxime-se e mire") and not game.hud.help_label.text.contains("Contra-atacar"), "backward dodge outside reach shows guidance rather than premature counter shortcut")
+	await capture("counter_reposition")
+	# Let the real dodge/recovery clocks expire, then establish reachable
+	# fixture geometry without changing the granted counter timer or target.
+	for _i in range(24):
+		if game.combat.dodge_remaining == 0.0 and game.combat.melee_cooldown == 0.0: break
+		await frames(1)
+	game.player.position = origin
+	game.player.velocity = Vector3.ZERO
+	enemy.position = origin + Vector3(0.9, 0, 0)
+	aim(enemy.position)
+	await frames(2)
+	check(game.combat.counter_remaining > 0.0 and game.combat.dodge_remaining == 0.0 and game.combat.melee_cooldown == 0.0 and game.combat._can_counter(enemy) and game.session.health == health and game.hud.help_label.text.contains("Contra-atacar") and game.hud.help_label.text.contains("Janela"), "recovered survivor within reach and aimed at attacker exposes live counter shortcut")
 	await capture("counter")
 	await frames(60)
-	check(game.combat.counter_remaining == 0 and not game.hud.help_label.text.contains("janela breve"), "expired counter opportunity leaves no stale HUD progress")
+	check(game.combat.counter_remaining == 0 and not game.hud.help_label.text.contains("Janela") and not game.hud.help_label.text.contains("Contra-atacar"), "expired counter opportunity leaves no stale HUD progress")
 
 func _status_feedback() -> void:
 	clear_enemies()
