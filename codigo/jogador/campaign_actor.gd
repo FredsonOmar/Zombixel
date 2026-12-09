@@ -259,6 +259,28 @@ func voxel_finish_arm_clearance_mix() -> float:
 	var toward: float = -target.voxel_visual.impact_direction.dot(away.normalized())
 	return smoothstep(0.3,0.8,toward)*(1.0-smoothstep(0.55,0.75,distance))
 
+func voxel_finish_arm_clearance_side() -> float:
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target) or not is_instance_valid(target.voxel_visual) or not is_instance_valid(voxel_visual):
+		return 0.0
+	var rig = target.voxel_visual
+	var away: Vector3 = target.global_position-global_position
+	away.y = 0.0
+	if away.length_squared()<0.000001:
+		return 0.0
+	# Predict the initial head sweep in the same frame as the rise animation.
+	var basis: Basis = rig.body.global_basis
+	var fall: Vector3 = basis.inverse()*rig.impact_direction
+	fall.y = 0.0
+	var safe: Vector3 = basis.inverse()*away.normalized()
+	safe.y = 0.0
+	if fall.length_squared()<0.001 or safe.length_squared()<0.001:
+		return 0.0
+	fall = fall.normalized()
+	var turn: float = rig.rise_clearance_turn if rig.rise_clearance_latched else clampf(fall.signed_angle_to(safe.normalized(),Vector3.UP),-1.85,1.85)
+	var sweep: Vector3 = voxel_visual.body.global_basis.inverse()*(basis*fall.rotated(Vector3.UP,turn*0.30))
+	return signf(sweep.x)
+
 func voxel_finish_support_prebrace() -> bool:
 	# When the head fell away, the legs sweep toward us during recovery.
 	var target = finish_support_target.get_ref() if finish_support_target != null else null

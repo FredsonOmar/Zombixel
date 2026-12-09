@@ -510,8 +510,11 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	# Both rigs yield around the same recovery event, keeping leg IK independent.
 	lean += 0.60*clearance.z
 	var clearance_mix := 0.0
+	var clearance_side := 0.0
 	if clearance.length_squared()>0.000001 and actor.has_method("voxel_finish_arm_clearance_mix"):
 		clearance_mix = actor.voxel_finish_arm_clearance_mix()
+		if clearance_mix>0.0 and actor.has_method("voxel_finish_arm_clearance_side"):
+			clearance_side = actor.voxel_finish_arm_clearance_side()
 	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
 	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing-dodge_local.x*0.38*dodge_load-0.60*clearance.x)+inertial,upper_blend)
 	var head_yaw_compensation := 0.70 if moving else 0.40
@@ -597,7 +600,7 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 			arm_yaw -= side*0.30*(1.0-clearance_mix)*clearance_weight
 			elbow = minf(0.0,elbow+lerpf(0.15,-0.40,clearance_mix)*clearance_weight)
 			# Clear the near hand from the initial lateral head sweep.
-			if i==0:
+			if side==clearance_side:
 				var close_weight := clearance_weight*clearance_mix
 				arm += 0.50*close_weight
 				elbow = clampf(elbow+0.50*close_weight,-1.8,0.0)
