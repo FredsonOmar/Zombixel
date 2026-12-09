@@ -345,6 +345,7 @@ func _run() -> void:
 	await incapacitated_owner_checks()
 	await stunned_recovery_checks()
 	await provisions_authority_checks()
+	await blocked_panel_hint_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4361,6 +4362,76 @@ func provisions_authority_checks() -> void:
 	game.enemies.erase(victim)
 	victim.queue_free()
 	await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func blocked_panel_hint_checks() -> void:
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.controlled_locally = false
+	for scenario: String in ["charge", "reload", "counter", "struggle", "finish", "heavy", "feedback"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 1
+		game.player.network_input = {}
+		var victim = enemy(Vector3.RIGHT, "runner")
+		victim.aim_direction = Vector3.RIGHT
+		await frames(2)
+		match scenario:
+			"charge", "heavy":
+				game.session.skills.combat_heavy = true
+				combat.attack_pressed()
+				combat.tick(0.4)
+				if scenario == "heavy":
+					combat.attack_released()
+			"reload": combat.reload()
+			"counter":
+				game.session.skills.combat_counter = true
+				combat.dodge()
+				combat.receive_attack(victim, 12)
+			"struggle":
+				game.player.network_input = {"crouch": true}
+				combat.contextual()
+				combat.interrupt()
+				combat.contextual()
+			"finish":
+				victim.knock_down(2.0)
+				combat.contextual()
+			"feedback": combat.push()
+		var old_mode: String = combat.mode
+		var old_action: float = combat.action_remaining
+		var old_reload: float = combat.reload_remaining
+		var old_swing: float = combat.swing_remaining
+		var old_stamina: float = game.session.stamina
+		var old_feedback: String = combat.feedback_text
+		for panel: String in ["inventory", "map", "pause", "skills"]:
+			game.inventory_open = panel == "inventory"
+			game.map_open = panel == "map"
+			game.paused = panel == "pause"
+			game.skills_open = panel == "skills"
+			var hint: String = combat.prompt()
+			var detailed: String = combat.prompt(true)
+			check(hint.contains("controles bloqueados") and detailed.contains("controles bloqueados") and not hint.contains("Solte [Espaço]") and not hint.contains("pressione [E]") and not hint.contains("prepare o contra-ataque") and not detailed.contains("Tiro pronto"), "blocked panel suppresses unusable combat hints: " + scenario + "/" + panel)
+			check(hint.contains("Combate pausado") == (panel in ["pause", "skills"]) and ThemeDB.fallback_font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x <= 590.0, "blocked HUD distinguishes pause and fits label: " + scenario + "/" + panel)
+			if scenario == "struggle":
+				check(hint.contains("Disputa (1/5)") and hint.contains("3.0s"), "blocked struggle retains progress and deadline: " + panel)
+			if scenario == "heavy":
+				check(hint.contains("Recuperando golpe pesado"), "blocked heavy HUD retains committed recovery: " + panel)
+			if not old_feedback.is_empty():
+				check(detailed.contains(old_feedback), "blocked detailed HUD retains confirmed feedback: " + scenario + "/" + panel)
+			check(combat.mode == old_mode and combat.action_remaining == old_action and combat.reload_remaining == old_reload and combat.swing_remaining == old_swing and game.session.stamina == old_stamina and combat.feedback_text == old_feedback, "HUD query does not mutate pending action: " + scenario + "/" + panel)
+		game.inventory_open = false
+		game.map_open = false
+		game.paused = false
+		game.skills_open = false
+		check(not combat.prompt().contains("controles bloqueados") and not combat.prompt().contains("Combate pausado"), "closing panel restores ordinary combat hint: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.player.network_input = {}
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4

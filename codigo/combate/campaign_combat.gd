@@ -1352,6 +1352,19 @@ func prompt(detailed: bool = false) -> String:
 		if detailed:
 			return stun_hint + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
 		return _compact_line([stun_hint, outcome, _compact_vigor_hint()])
+	# Panels can lock input before the next authoritative tick cancels an
+	# action. Never advertise a release, counter or struggle press meanwhile.
+	if world.authoritative and not _available():
+		var blocked_hint: String = "Combate pausado • controles bloqueados" if world.simulation_paused() else "Combate indisponível • controles bloqueados"
+		var pending_hint: String = ""
+		if mode == "struggle":
+			pending_hint = "Disputa (%d/5) • %.1fs" % [struggle_presses, action_remaining]
+		elif heavy_recovery:
+			pending_hint = "Recuperando golpe pesado"
+		var outcome: String = feedback_text if feedback_remaining > 0.0 else ""
+		if detailed:
+			return blocked_hint + (" • " + pending_hint if not pending_hint.is_empty() else "") + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
+		return _compact_line([blocked_hint, pending_hint, outcome, _compact_vigor_hint()])
 	match mode:
 		"charge":
 			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if _heavy_ready() else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
