@@ -318,6 +318,7 @@ func _run() -> void:
 	await impact_response_checks()
 	await recoil_and_recovery_checks()
 	await actor_checks()
+	await counter_commitment_checks()
 	await queued_target_checks()
 	queued_owner_checks()
 	await done()
@@ -2612,6 +2613,86 @@ func swing_interrupt_checks() -> void:
 	game.combat.reset()
 	game.player.health = 100
 	game.player.stun_time = 0.0
+
+func _open_counter_for(attacker: CharacterBody3D) -> void:
+	game.session = SessionFixture.new()
+	game.session.skills = {"combat_counter": true}
+	game.combat.reset()
+	game.combat.magazine = 4
+	game.player.aim_direction = Vector3.RIGHT
+	attacker.knockdown_time = 0.0
+	attacker.alert_state = "idle"
+	game.combat.dodge()
+	game.combat.receive_attack(attacker, 12)
+	game.combat.tick(0.31)
+
+func counter_commitment_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.player.position = Vector3.ZERO
+	game.player.velocity = Vector3.ZERO
+	game.player.sprinting = false
+	game.player.stun_time = 0.0
+	game.player.controlled_locally = false
+	game.player.network_input = {}
+	var attacker = enemy(Vector3.RIGHT)
+	await frames(2)
+	_open_counter_for(attacker)
+	var remaining: float = game.combat.counter_remaining
+	check(remaining > 0.0 and game.combat.counter_target == attacker, "commitment scenario earns a live counter through actual dodge")
+	game.combat.reload()
+	check(game.combat.counter_target == attacker and game.combat.counter_remaining == remaining and game.combat.reload_remaining == 0.0, "full magazine reload attempt preserves counter")
+	game.combat.magazine = 0
+	game.combat.shoot()
+	check(game.combat.counter_target == attacker and game.combat.counter_remaining == remaining and game.combat.magazine == 0, "empty trigger preserves counter")
+	game.session.inventory.ammo = 0
+	game.combat.reload()
+	check(game.combat.counter_target == attacker and game.combat.counter_remaining == remaining and game.combat.reload_remaining == 0.0, "no reserve reload attempt preserves counter")
+	game.session.stamina = 0.0
+	game.combat.push()
+	game.combat.attack_pressed()
+	check(game.combat.counter_target == attacker and game.combat.counter_remaining == remaining and not game.combat.swing_pending, "unaffordable push and counter preserve opportunity")
+	game.session.stamina = 100.0
+	game.combat.contextual()
+	check(game.combat.counter_target == attacker and game.combat.counter_remaining == remaining and game.combat.mode == "idle", "context input without eligible target preserves counter")
+	game.combat.magazine = 4
+	game.player.aim_direction = Vector3.LEFT
+	game.combat.shoot()
+	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0 and game.combat.magazine == 3 and game.combat.prompt().contains("Disparo"), "committed shot discards counter and shows shot outcome")
+	_open_counter_for(attacker)
+	game.combat.magazine = 1
+	game.combat.reload()
+	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0 and game.combat.reload_remaining == 2.2 and game.session.inventory.ammo == 12, "committed reload discards counter without early ammo transfer")
+	game.combat.interrupt()
+	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0, "cancelled reload cannot restore spent counter")
+	_open_counter_for(attacker)
+	game.player.aim_direction = Vector3.LEFT
+	game.combat.push()
+	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0 and game.combat.prompt().contains("Empurrão") and game.session.stamina == 67.0, "committed push miss discards counter at normal cost")
+	_open_counter_for(attacker)
+	attacker.knockdown_time = 3.5
+	game.session.stamina = 0.0
+	game.combat.contextual()
+	check(game.combat.counter_target == attacker and game.combat.counter_remaining > 0.0 and game.combat.mode == "idle", "unaffordable execution preserves counter")
+	game.session.stamina = 100.0
+	game.combat.contextual()
+	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0 and game.combat.mode == "finish" and game.combat.action_target == attacker, "committed execution consumes alternative counter opportunity")
+	_open_counter_for(attacker)
+	game.player.aim_direction = Vector3.LEFT
+	game.combat.attack_pressed()
+	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0 and game.combat.swing_kind == "normal" and game.combat.swing_pending and game.combat.prompt().contains("preparando impacto"), "normal fallback swing discards unavailable counter and displays windup")
+	_open_counter_for(attacker)
+	game.session.skills.combat_heavy = true
+	game.player.aim_direction = Vector3.LEFT
+	game.combat.attack_pressed()
+	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0 and game.combat.mode == "charge" and game.session.stamina == 58.0, "committed charge consumes counter at existing heavy cost")
+	_open_counter_for(attacker)
+	game.combat.attack_pressed()
+	check(game.combat.counter_target == null and game.combat.counter_remaining == 0.0 and game.combat.swing_kind == "counter" and game.combat.swing_target == attacker, "counter still transfers bound attacker into committed swing")
+	game.combat.reset()
 
 func queued_target_checks() -> void:
 	for old in game.get_node("Actors").get_children():

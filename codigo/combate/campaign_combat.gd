@@ -371,14 +371,17 @@ func _extend_effort_recovery(duration: float = 0.6) -> void:
 func provisions_blocked() -> bool:
 	return not _owner_present() or mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
 
+# A counter opportunity belongs to the dodge, not to a later committed action.
+func _discard_counter() -> void:
+	counter_remaining = 0.0
+	counter_target = null
+
 func attack_pressed() -> void:
 	if not _available() or mode != "idle" or melee_cooldown > 0.0 or swing_remaining > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
 		return
 	if counter_remaining > 0.0 and _can_counter(counter_target):
 		if _pay("attack"):
 			swing_target = counter_target
-			counter_remaining = 0.0
-			counter_target = null
 			_start_swing("counter")
 		return
 	var downed = _target()
@@ -387,6 +390,7 @@ func attack_pressed() -> void:
 		return
 	if world.session.has_skill("combat_heavy") and world.session.stamina >= world.session.effort_cost("heavy"):
 		if _pay("heavy"):
+			_discard_counter()
 			# Reserve the heavy cost up front; a valid quick release settles at light cost.
 			charge_light_refund = maxf(0.0, world.session.effort_cost("heavy") - world.session.effort_cost("attack"))
 			_clear_feedback()
@@ -414,6 +418,7 @@ func attack_released() -> void:
 	# Keep the raised pose until the released swing completes.
 
 func _start_swing(kind: String) -> void:
+	_discard_counter()
 	melee_weapon_id = _weapon_id("melee")
 	swing_kind = kind
 	swing_remaining = 0.38
@@ -708,6 +713,7 @@ func _can_stealth(target: CharacterBody3D) -> bool:
 func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	if not _pay("execution"):
 		return
+	_discard_counter()
 	_release_firearm_pose()
 	_clear_feedback()
 	mode = kind
@@ -789,6 +795,7 @@ func shoot() -> void:
 	if magazine <= 0:
 		world._show_notice("Carregador vazio. [R] Recarregar." if int(world.session.inventory.get("ammo", 0)) > 0 else "Carregador vazio. Sem munição de reserva.")
 		return
+	_discard_counter()
 	magazine -= 1
 	shot_cooldown = 0.4
 	shot_pose_remaining = SHOT_POSE_DURATION
@@ -841,6 +848,7 @@ func reload() -> void:
 	if int(world.session.inventory.get("ammo", 0)) <= 0:
 		_feedback("Sem munição de reserva")
 		return
+	_discard_counter()
 	_clear_feedback()
 	reload_weapon_id = _weapon_id("firearm")
 	reload_remaining = world.session.reload_duration()
@@ -857,8 +865,7 @@ func dodge() -> void:
 	_release_firearm_pose()
 	_clear_feedback()
 	# A paid new dodge supersedes the previous uncommitted counter opportunity.
-	counter_remaining = 0.0
-	counter_target = null
+	_discard_counter()
 	dodge_elapsed = 0.0
 	dodge_feedback_shown = false
 	dodge_counter_granted = false
@@ -904,6 +911,7 @@ func push() -> void:
 		return
 	if not _pay("push"):
 		return
+	_discard_counter()
 	_release_firearm_pose()
 	_clear_feedback()
 	melee_cooldown = 0.55
