@@ -26,6 +26,11 @@ var profile_refresh_phases:=false
 var skip_equal_field_uploads:=false
 var fast_dry_field_reuse:=true
 var fast_dry_deposit_reuse:=true
+var fast_residual_soil_reuse:=false
+var residual_soil_water_key:=PackedByteArray()
+var residual_soil_capacity_key:=PackedByteArray()
+var residual_soil_skips:=0
+var residual_soil_builds:=0
 var dry_deposit_key:=PackedByteArray()
 var dry_deposit_skips:=0
 var dry_deposit_builds:=0
@@ -410,6 +415,8 @@ func setup(model: RefCounted) -> void:
 	static_pack_template.clear()
 	tracer_is_zero=false
 	soil_is_zero=false
+	residual_soil_water_key.clear()
+	residual_soil_capacity_key.clear()
 	zero_aux_source.resize(model.water.size()*8)
 	zero_aux_source.fill(0)
 	zero_wet_source.resize(model.water.size()*4)
@@ -450,6 +457,8 @@ func setup(model: RefCounted) -> void:
 	wet_mat.set_shader_parameter("exposure_field",exposure_texture)
 	soil_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RF)
 	soil_texture=ImageTexture.create_from_image(soil_image)
+	residual_soil_water_key.clear()
+	residual_soil_capacity_key.clear()
 	wet_mat.set_shader_parameter("soil_field",soil_texture)
 	wet_mat.set_shader_parameter("tracer_field",tracer_texture)
 	water_mat.set_shader_parameter("soil_field",soil_texture)
@@ -628,6 +637,8 @@ func refresh_field() -> void:
 		dry_deposit_key.clear()
 		tracer_is_zero=false
 		soil_is_zero=false
+		residual_soil_water_key.clear()
+		residual_soil_capacity_key.clear()
 		super.refresh_field()
 	if profile_refresh_phases:
 		refresh_pack_us=Time.get_ticks_usec()-phase_start
@@ -762,6 +773,8 @@ func pack_fields() -> float:
 			dry_deposit_key.clear()
 			tracer_is_zero=false
 			soil_is_zero=false
+			residual_soil_water_key.clear()
+			residual_soil_capacity_key.clear()
 			fused=true
 			fused_pack_calls+=1
 	if reuse_dry:
@@ -862,19 +875,36 @@ func pack_fields() -> float:
 	if not fused and soil_texture!=null and grid.soil_weather:
 		var stored: PackedFloat64Array=grid.soil_water
 		var capacity: PackedFloat64Array=grid.soil_capacity
-		var empty:=fast_empty_aux_fields and stored.to_byte_array()==zero_aux_source
+		var stored_key:=stored.to_byte_array() if fast_empty_aux_fields or fast_residual_soil_reuse else PackedByteArray()
+		var empty:=fast_empty_aux_fields and stored_key==zero_aux_source
 		if empty:
+			residual_soil_water_key.clear()
+			residual_soil_capacity_key.clear()
 			if not soil_is_zero:
 				soil_image.fill(Color(0,0,0,0))
 				soil_texture.update(soil_image)
 				soil_uploads+=1
 			soil_is_zero=true
 		else:
-			var values:=PackedFloat32Array()
-			values.resize(n)
-			for i in n:
-				values[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
-			if upload_packed_field(soil_image,soil_texture,dims,Image.FORMAT_RF,values.to_byte_array()): soil_uploads+=1
+			# Only cache residual soil when surface water is canonically zero.
+			# Wetness can still evolve, and capacity edits invalidate the key.
+			var eligible: bool=fast_residual_soil_reuse and grid.rain_rate<=0.0 and water.to_byte_array()==zero_aux_source
+			var capacity_key:=capacity.to_byte_array() if eligible else PackedByteArray()
+			if eligible and residual_soil_water_key==stored_key and residual_soil_capacity_key==capacity_key:
+				residual_soil_skips+=1
+			else:
+				var values:=PackedFloat32Array()
+				values.resize(n)
+				for i in n:
+					values[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
+				if upload_packed_field(soil_image,soil_texture,dims,Image.FORMAT_RF,values.to_byte_array()): soil_uploads+=1
+				if eligible:
+					residual_soil_water_key=stored_key
+					residual_soil_capacity_key=capacity_key
+					residual_soil_builds+=1
+				else:
+					residual_soil_water_key.clear()
+					residual_soil_capacity_key.clear()
 			soil_is_zero=false
 	return highest
 
