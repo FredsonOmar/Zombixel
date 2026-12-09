@@ -2115,7 +2115,7 @@ func _early_rise_chest_clearance() -> void:
 					waist_best=waist.rotation
 					waist_cost=score
 		waist.rotation=waist_best
-		# Transfer up to one fifth of a large lumbar correction to the chest.
+		# Transfer up to one quarter of a large lumbar correction to the chest.
 		# Retain the accepted two-joint pose if no conservative alternative exists.
 		var original_waist := waist_best-waist_base
 		if original_waist.length()>0.50:
@@ -2125,10 +2125,10 @@ func _early_rise_chest_clearance() -> void:
 			var original_cost := original_waist.length()+(chest_best-base).length()
 			var chosen_waist := waist_best
 			var chosen_chest := chest_best
-			waist.rotation=waist_base+original_waist*0.80
+			waist.rotation=waist_base+original_waist*0.75
 			for transfer in [0.75,1.0,1.25,1.5]:
-				torso.rotation=chest_best+original_waist*0.20*transfer
-				if (torso.rotation-base).length()>0.50 or (waist.rotation-waist_base).length()+(torso.rotation-base).length()>=original_cost:
+				torso.rotation=chest_best+original_waist*0.25*transfer
+				if (torso.rotation-base).length()>0.5 or (waist.rotation-waist_base).length()+(torso.rotation-base).length()>=original_cost:
 					continue
 				if _early_rise_chest_cost(boots)<=best_depth+0.001 and _early_rise_chest_cost(arms)<=best_arm+0.002 and _lowest_mesh_y()>=global_position.y-0.006:
 					chosen_waist=waist.rotation
