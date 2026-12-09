@@ -80,6 +80,7 @@ var bank_cells := 0
 # Opt-in timing only; not serialized.
 var profile_weather:=false
 var fast_solver:=true
+var fast_cell_updates:=true
 var last_weather_us:=0
 
 func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
@@ -525,6 +526,12 @@ func _step(sub: float, weather: bool) -> void:
 		if seam_faces.has(face):
 			seam_transfer+=amount
 	for i in range(water.size()):
+		# Quiescent cells cannot infiltrate, drain, or exchange tracers this substep.
+		# Keep residual soil moisture, wetness, and incoming flux on the full path.
+		if fast_cell_updates and water[i]==0.0 and delta[i]==0.0 and wetness[i]==0.0:
+			if (not weather or not soil_weather or soil_water[i]==0.0) and (not track_flow or flow[i]==Vector2.ZERO):
+				if not sediment_enabled or (suspended[i]==0.0 and sediment_delta[i]==0.0 and foam_mass[i]==0.0 and foam_delta[i]==0.0):
+					continue
 		water[i]+=delta[i]
 		if sediment_enabled:
 			suspended[i]=maxf(0.0,suspended[i]+sediment_delta[i])
@@ -553,10 +560,9 @@ func _step(sub: float, weather: bool) -> void:
 		wetness[i]=maxf(wetness[i]*wet_decay,smoothstep(0.001,0.018,water[i]/AREA))
 		if weather and soil_weather:
 			wetness[i]=maxf(wetness[i],saturation(i)*0.8)
-		if track_flow:
+		if track_flow and (not fast_cell_updates or flow[i]!=Vector2.ZERO):
 			flow[i]=(flow[i]/maxf(water[i],0.001)*DX*0.5).limit_length(2.0)
 		if sediment_enabled and solid[i]==0:
-			var speed:=flow[i].length()
 			var depth:=water[i]/AREA
 			# Bounded illustrative entrainment/deposition, not calibrated erosion.
 			if depth<0.0005:
@@ -564,6 +570,7 @@ func _step(sub: float, weather: bool) -> void:
 				suspended[i]=0.0
 				foam_mass[i]=0.0
 			else:
+				var speed:=flow[i].length()
 				var entrain:=minf(settled[i],maxf(0.0,0.7*water[i]-suspended[i])*smoothstep(0.08,0.6,speed)*entrain_rate)
 				settled[i]-=entrain
 				suspended[i]+=entrain
@@ -571,7 +578,8 @@ func _step(sub: float, weather: bool) -> void:
 				suspended[i]-=deposit
 				settled[i]+=deposit
 				var production:=smoothstep(0.12,0.7,speed)*smoothstep(0.015,0.12,depth)
-				foam_mass[i]=minf(water[i],foam_mass[i]*exp(-sub/foam_lifetime(i,speed))+water[i]*production*sub*0.6)
+				if not fast_cell_updates or foam_mass[i]>0.0 or production>0.0:
+					foam_mass[i]=minf(water[i],foam_mass[i]*exp(-sub/foam_lifetime(i,speed))+water[i]*production*sub*0.6)
 
 func sample_contact(foot: Vector3) -> Dictionary:
 	if not foot.is_finite():
