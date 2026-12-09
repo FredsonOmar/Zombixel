@@ -1243,6 +1243,10 @@ func push() -> void:
 		var contact := _contact_point(target)
 		_play_sound(SFX_PUSH, contact)
 		_show_impact(contact, Color(0.8, 0.9, 1.0), 0.30, 0.14)
+	elif _voice_has_stream(combat_audio) and combat_audio.stream != SFX_SHOT:
+		# No new contact cue: retire stale melee/movement confirmation,
+		# but let a resolved firearm report and independent handling finish.
+		_clear_voice(combat_audio)
 	_recoil(target, 0.32)
 
 func interrupt() -> void:

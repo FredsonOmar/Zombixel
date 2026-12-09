@@ -355,6 +355,7 @@ func _run() -> void:
 	await simultaneous_hint_checks()
 	await consecutive_contact_checks()
 	await reload_audio_transition_checks()
+	await resisted_push_audio_checks()
 	await spatial_audio_checks()
 	await queued_group_checks()
 	await queued_target_checks()
@@ -5038,6 +5039,54 @@ func consecutive_contact_checks() -> void:
 		check(not burst_visible() and not trail.visible and combat.impact_fx_remaining == 0.0 and combat.shot_trail_remaining == 0.0, "replacement effects still expire independently: " + scenario)
 		game.enemies.erase(victim)
 		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func resisted_push_audio_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["push", "melee", "miss", "shot"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 2
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		combat.reload()
+		combat.tick(combat.reload_remaining)
+		match scenario:
+			"push":
+				combat.push()
+				combat.tick(combat.melee_cooldown)
+			"melee":
+				combat.attack_pressed()
+				combat.tick(1.0)
+			"miss":
+				game.player.aim_direction = Vector3.LEFT
+				combat.push()
+				combat.tick(combat.melee_cooldown)
+			"shot":
+				combat.shoot()
+		var voice = combat.combat_audio
+		var prior = voice.stream
+		var expected: String = {"push": "push_contact", "melee": "melee_light", "miss": "melee_miss", "shot": "firearm_shot"}[scenario]
+		check(sound_is(expected) and sound_is("reload_click", "ReloadHandlingAudio"), "resistance fixture retains earlier distinct cues: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		var special = enemy(Vector3.RIGHT, "special")
+		game.player.aim_direction = Vector3.RIGHT
+		game.session.stamina = 100.0
+		var ammo: int = combat.magazine
+		combat.push()
+		check(combat.feedback_text.contains("Resistiu") and not burst_visible() and special.health == special.max_health and game.session.stamina == 85.0 and combat.magazine == ammo, "resistance keeps real outcome and cost: " + scenario)
+		check(voice.stream == (prior if scenario == "shot" else null), "resistance retires stale non-firearm cue without cutting prior shot: " + scenario)
+		check(sound_is("reload_click", "ReloadHandlingAudio"), "resistance preserves independent reload confirmation: " + scenario)
+		combat.reset()
+		check(voice.stream == null and combat.handling_audio.stream == null, "reset clears reused voices after resistance: " + scenario)
+		game.enemies.erase(special)
+		special.queue_free()
 		await frames(2)
 	game.session = SessionFixture.new()
 	combat.reset()
