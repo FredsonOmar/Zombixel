@@ -46,6 +46,7 @@ func _run() -> void:
 	await _test_camera_aim()
 	await _test_enemy_impact_guards()
 	await _test_dodge_damage()
+	await _test_special_damage()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -435,6 +436,61 @@ func _test_dodge_damage() -> void:
 	world.player.immunity = 0.0
 	world.request_dodge()
 	check(world.dodge_remaining > 0.0 and world.stamina == 50.0, "fresh dodge resumes after hit stun expires")
+	world.queue_free()
+	await process_frame
+
+func _test_special_damage() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	var special = world.find_infected("special")
+	if special == null:
+		special = world.spawn_special(Vector3(1, 0, 8))
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	special.position = Vector3(0.8, 0, 8)
+	await physics_frame
+	await physics_frame
+	# Select a deterministic infectious roll without relying on a particular engine RNG version.
+	var rng := RandomNumberGenerator.new()
+	var seed_value := 0
+	for candidate in range(100):
+		rng.seed = candidate
+		if rng.randf() < 0.35:
+			seed_value = candidate
+			break
+	world.special_rng.seed = seed_value
+	world.session.health = 80.75
+	world.player.health = 80
+	world.player.immunity = 0.3
+	var state: int = world.special_rng.state
+	world.enemy_attack(special)
+	check(world.session.health == 80.75 and world.session.infection == 0.0 and world.special_rng.state == state, "immune special hit neither damages nor rolls infection")
+	world.player.immunity = 0.0
+	world.enemy_attack(special)
+	check(world.player.health == 60 and is_equal_approx(world.session.health, 60.75) and world.session.infection == 1.0, "infectious damage preserves fractional health and starts infection")
+	world.session.inventory.cure = 1
+	world.consume("cure")
+	check(world.session.infection == 0.0 and world.session.immunity_minutes == 4320.0, "cure clears infection and grants three days of immunity")
+	world.player.immunity = 0.0
+	world.special_rng.seed = seed_value
+	world.enemy_attack(special)
+	check(world.player.health == 40 and is_equal_approx(world.session.health, 40.75) and world.session.infection == 0.0, "cure immunity blocks reinfection but not damage or fractional health")
+	world.session.immunity_minutes = 0.0
+	world.player.immunity = 0.0
+	world.special_rng.seed = seed_value
+	world.session.health = 10.75
+	world.player.health = 10
+	state = world.special_rng.state
+	world.enemy_attack(special)
+	check(world.finished and world.is_home() and not world.session.permadead and world.session.infection == 0.0 and world.special_rng.state == state, "fatal uninfected bite resolves ordinary death without posthumous infection roll")
+	world.recover_at_home()
+	check(world.player.active and world.player.health == 30 and world.session.health == 30.0, "ordinary special-hit death restores the established rescue health")
 	world.queue_free()
 	await process_frame
 

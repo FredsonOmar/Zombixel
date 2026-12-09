@@ -250,7 +250,8 @@ func damage_flash() -> void:
 		player.velocity = Vector3.ZERO
 	damage_time = 0.3
 	damage_overlay.color.a = damage_time * 0.8
-	session.health = player.health
+	# Whole-HP actor damage must not discard the fractional model remainder.
+	session.health = minf(100.0, float(player.health) + fposmod(session.health, 1.0)) if player.health > 0 else 0.0
 	if melee != null:
 		melee.interrupt()
 	_show_notice("Ferido! Afaste-se antes do próximo golpe.")
