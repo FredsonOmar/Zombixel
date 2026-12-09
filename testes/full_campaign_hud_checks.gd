@@ -121,6 +121,7 @@ func run() -> void:
 	await _test_controller_navigation(hud, world)
 	await _test_focus_recovery(hud, world)
 	await _test_visual_states(hud, world)
+	await _test_action_hierarchy(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -668,3 +669,81 @@ func _contrast(a: Color, b: Color) -> float:
 	var l1 := linear_a.r * 0.2126 + linear_a.g * 0.7152 + linear_a.b * 0.0722
 	var l2 := linear_b.r * 0.2126 + linear_b.g * 0.7152 + linear_b.b * 0.0722
 	return (maxf(l1, l2) + 0.05) / (minf(l1, l2) + 0.05)
+
+class VisualShelterWorld extends FixtureWorld:
+	var context := {"building": "visual-house", "title": "Casa do teste", "active": true, "bed": true, "shared_active_title": "Casa do teste", "can_abandon": true, "stash_count": 0}
+	func shelter_context() -> Dictionary:
+		return context.duplicate(true)
+	func shelter_action(op: String) -> void:
+		calls.append(["shelter_action", op])
+
+func _test_action_hierarchy(hud, world) -> void:
+	var primary: Button = hud.confirm_button
+	var secondary: Button = hud.withdraw_buttons.food
+	var danger: Button = hud.shelter_buttons.abandon_shelter
+	var caution: Button = hud.disconnect_button
+	check(primary.get_meta("visual_action_role", "") == "primary" and hud.craft_map_button.get_meta("visual_action_role", "") == "primary" and hud.shelter_buttons.activate_shelter.get_meta("visual_action_role", "") == "primary", "primary actions have explicit roles distinct from navigation selection")
+	check(primary.get_theme_stylebox("normal").get("border_width_left") == 3 and secondary.get_theme_stylebox("normal").get("border_width_left") == 1 and primary.get_theme_stylebox("normal").get("border_width_bottom") == 1, "primary actions use a left edge rather than selected-tab underline")
+	check(danger.get_meta("visual_action_role", "") == "danger" and caution.get_meta("visual_action_role", "") == "caution" and danger.get_theme_stylebox("normal").get("border_color") != caution.get_theme_stylebox("normal").get("border_color"), "destructive abandonment differs from reversible disconnection")
+	var readable := true
+	for button: Button in [primary, secondary, danger, caution]:
+		for state in ["normal", "hover", "pressed", "disabled"]:
+			var style := button.get_theme_stylebox(state) as StyleBoxFlat
+			var color_key: String = {"normal": "font_color", "hover": "font_hover_color", "pressed": "font_pressed_color", "disabled": "font_disabled_color"}[state]
+			readable = readable and style != null and _contrast(button.get_theme_color(color_key), style.bg_color) >= 4.5
+	check(readable, "all action roles retain 4.5:1 text contrast across enabled and disabled states")
+	var fixture := VisualShelterWorld.new()
+	fixture.session = world.session
+	fixture.campaign = world.campaign
+	fixture.map_model = world.map_model
+	fixture.player = FixturePlayer.new()
+	fixture.add_child(fixture.player)
+	root.add_child(fixture)
+	var fresh = load("res://codigo/interface/full_campaign_hud.gd").new()
+	fresh.world = fixture
+	root.add_child(fresh)
+	await process_frame
+	fresh.show_tab("shelter")
+	await process_frame
+	await process_frame
+	var abandon: Button = fresh.shelter_buttons.abandon_shelter
+	fresh.shelter_scroll.ensure_control_visible(abandon)
+	await process_frame
+	await process_frame
+	var idle_style := abandon.get_theme_stylebox("normal") as StyleBoxFlat
+	await _capture_action_role("abandon-idle")
+	await click_control(abandon)
+	var armed_style := abandon.get_theme_stylebox("normal") as StyleBoxFlat
+	print("ACTION_ROLE_STATE ", abandon.text, " role=", abandon.get_meta("visual_action_role", ""), " calls=", fixture.calls, " before=", idle_style.bg_color, " after=", armed_style.bg_color)
+	check(fixture.calls.is_empty() and abandon.text.contains("Confirmar") and abandon.get_meta("visual_action_role", "") == "danger_confirm" and armed_style.bg_color != idle_style.bg_color, "first click visibly arms abandonment without submitting it")
+	check(_contrast(abandon.get_theme_color("font_color"), armed_style.bg_color) >= 4.5, "armed destructive confirmation remains readable")
+	fresh.refresh()
+	check(abandon.get_theme_stylebox("normal") == armed_style, "ordinary refresh reuses the armed visual style")
+	await _capture_action_role("abandon-confirm")
+	fixture.context.stash_count = 1
+	fresh.refresh()
+	check(abandon.disabled and abandon.get_meta("visual_action_role", "") == "danger" and not abandon.text.contains("Confirmar") and fixture.calls.is_empty(), "authority change clears the armed style and disables abandonment")
+	fixture.context.stash_count = 0
+	fresh.refresh()
+	await click_control(abandon)
+	fresh.show_tab("inventory")
+	fresh.show_tab("shelter")
+	check(abandon.get_meta("visual_action_role", "") == "danger" and not abandon.text.contains("Confirmar") and fixture.calls.is_empty(), "leaving the page resets the visual confirmation without submitting")
+	fresh.shelter_scroll.ensure_control_visible(abandon)
+	await process_frame
+	await process_frame
+	await click_control(abandon)
+	await click_control(abandon)
+	check(fixture.calls == [["shelter_action", "abandon_shelter"]] and abandon.get_meta("visual_action_role", "") == "danger", "two current clicks submit once and reset destructive style")
+	fresh.queue_free()
+	fixture.queue_free()
+	await process_frame
+
+func _capture_action_role(name: String) -> void:
+	if not OS.get_cmdline_user_args().has("--capture-matrix") or DisplayServer.get_name() == "headless":
+		return
+	await process_frame
+	RenderingServer.force_draw()
+	var directory := ProjectSettings.globalize_path("res://output/validation/task006-v40")
+	DirAccess.make_dir_recursive_absolute(directory)
+	check(root.get_texture().get_image().save_png(directory.path_join(name + ".png")) == OK, "action role capture: " + name)

@@ -295,6 +295,43 @@ func _select_button(button: Button, selected: bool) -> void:
 	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
 		button.add_theme_color_override(state, text_color)
 
+## Action importance is presentation only; permission and focus remain independent.
+func _action_role(button: Button, role: String) -> void:
+	if button.get_meta("visual_action_role", "") == role:
+		return
+	button.set_meta("visual_action_role", role)
+	var edge := Color("a6d8b0")
+	var fill := Color("25443d")
+	var hover_fill := Color("30574b")
+	var pressed_fill := Color("203a33")
+	var width := 3
+	if role == "caution":
+		edge = GOLD
+		fill = Color("342e23")
+		hover_fill = Color("473c29")
+		pressed_fill = Color("2b251c")
+		width = 2
+	elif role in ["danger", "danger_confirm"]:
+		edge = Color("f2a69b")
+		fill = Color("38282a") if role == "danger" else Color("713c3a")
+		hover_fill = Color("543335") if role == "danger" else Color("804542")
+		pressed_fill = Color("302123") if role == "danger" else Color("633331")
+		width = 2
+	var normal := _style(fill, edge)
+	var hover := _style(hover_fill, edge)
+	var pressed := _style(pressed_fill, edge)
+	for style in [normal, hover, pressed]:
+		if role == "primary":
+			style.border_width_left = width
+		else:
+			style.set_border_width_all(width)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	var text_color := INK if role == "danger_confirm" else edge
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(state, text_color)
+
 ## Keep the explanation and the displayed permission in sync, without changing root authority.
 func _action_feedback(button: Button, description: String, reason: String = "") -> void:
 	button.disabled = not reason.is_empty()
@@ -533,6 +570,7 @@ func _build_craft() -> void:
 	craft_materials = _label(card, Vector2(12, 75), Vector2(550, 18), "", 10)
 	_label(card, Vector2(12, 103), Vector2(363, 20), Copy.CRAFT_MAP_USE, 10)
 	craft_map_button = _button(card, Vector2(387, 98), Vector2(180, 28), Copy.CRAFT_MAP_ACTION, _invoke.bind("craft_map", []))
+	_action_role(craft_map_button, "primary")
 	craft_map_button.tooltip_text = Copy.CRAFT_MAP_TOOLTIP
 
 func _item_icon(parent: Node, at: Vector2, dimensions: Vector2, path: String) -> TextureRect:
@@ -634,6 +672,7 @@ func _build_shelter() -> void:
 	shelter_recipe_label = _shelter_label()
 	_shelter_button_row({"craft_bed": "Fabricar cama", "place_bed": "Colocar cama", "pickup_bed": "Recolher cama"})
 	_shelter_button_row({"activate_shelter": "Ativar abrigo"})
+	_action_role(shelter_buttons.activate_shelter, "primary")
 	# Reuse the existing action row; legacy fixtures retain exactly its old layout.
 	ally_open_button = _button(shelter_buttons.activate_shelter.get_parent(), Vector2.ZERO, Vector2.ZERO, "Aliados NPC [J] →", show_tab.bind("allies"))
 	ally_open_button.custom_minimum_size.y = 27
@@ -645,6 +684,7 @@ func _build_shelter() -> void:
 	# Reserve the confirmation copy height so its button never jumps off the pointer.
 	shelter_abandon_label.custom_minimum_size.y = 58
 	_shelter_button_row({"abandon_shelter": "Abandonar abrigo"})
+	_action_role(shelter_buttons.abandon_shelter, "danger")
 
 
 func _has_ally_api() -> bool:
@@ -895,6 +935,7 @@ func _refresh_shelter() -> void:
 	if not _shelter_abandon_confirmation.is_empty():
 		shelter_abandon_label.text = "CONFIRMAR ABANDONO? A equipe perde este abrigo ativo; a cama volta à mochila. Barricadas permanecem. Clique novamente para confirmar."
 	shelter_buttons.abandon_shelter.text = "Confirmar abandono do abrigo" if not _shelter_abandon_confirmation.is_empty() else "Abandonar abrigo"
+	_action_role(shelter_buttons.abandon_shelter, "danger" if _shelter_abandon_confirmation.is_empty() else "danger_confirm")
 	if not _shelter_actor_ready():
 		shelter_reason_label.text = "Ações bloqueadas: morte ou sobrevivente indisponível. O abrigo da equipe é preservado."
 	if c.has("barricade_recipe"):
@@ -1143,6 +1184,7 @@ func _build_network() -> void:
 	join_button = _button(page, Vector2(99, 86), Vector2(92, 25), "Entrar", _network_action.bind("join"))
 	invite_button = _button(page, Vector2(198, 86), Vector2(92, 25), "Convite", _network_action.bind("invite"))
 	disconnect_button = _button(page, Vector2(0, 116), Vector2(290, 25), "Desconectar • personagem permanece", _invoke.bind("disconnect_session", []))
+	_action_role(disconnect_button, "caution")
 	microphone_button = _button(page, Vector2(306, 25), Vector2(274, 26), "Ativar microfone (opcional)", _toggle_microphone)
 	radio_button = _button(page, Vector2(306, 55), Vector2(274, 26), "", _invoke.bind("toggle_radio", []))
 	voice_label = _label(page, Vector2(306, 87), Vector2(274, 57), "", 10)
@@ -1236,6 +1278,7 @@ func _build_stock() -> void:
 	review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	review_label.custom_minimum_size = Vector2(250, 0)
 	confirm_button = _button(modal, Vector2(402, 209), Vector2(190, 24), "Confirmar depósito", _confirm_deposit)
+	_action_role(confirm_button, "primary")
 	confirm_button.visible = false
 
 func selected_quantities() -> Dictionary:
