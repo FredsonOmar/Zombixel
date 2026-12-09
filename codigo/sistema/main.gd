@@ -14,6 +14,8 @@ const CORNER_MARGIN := 2.0
 const NAV_CELL_SIZE := 128.0
 const NAV_INDEX_MIN_OBSTACLES := 16
 const NAV_MAX_CELL_VISITS := 1024
+const NAV_LAZY_MIN_OBSTACLES := 32
+const NAV_VISIBILITY_CACHE_LIMIT := 65536
 
 # Only this prototype changes pursuit; the shared enemy script stays untouched.
 class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
@@ -228,6 +230,7 @@ var navigation_obstacles: Array[Rect2] = []
 var navigation_cells: Dictionary = {}
 var navigation_large_obstacles: Array[int] = []
 var navigation_graph := AStar2D.new()
+var navigation_visibility: Dictionary = {}
 var navigation_dirty := true
 var navigation_revision := 0
 var horde_slots: Dictionary = {}
@@ -498,19 +501,89 @@ func _navigation_clearance_state(from: Vector2, to: Vector2, margin: float) -> i
 				return 0
 	return 2 if certified else 1
 
+func _use_lazy_navigation_graph() -> bool:
+	return navigation_obstacles.size() >= NAV_LAZY_MIN_OBSTACLES
+
 func _rebuild_navigation_graph() -> void:
 	navigation_graph.clear()
+	navigation_visibility.clear()
 	for rect in navigation_obstacles:
 		var corners := rect.grow(CORNER_MARGIN)
 		for point in [corners.position, Vector2(corners.end.x, corners.position.y), corners.end, Vector2(corners.position.x, corners.end.y)]:
 			if _local_navigation_clear(point, point):
 				navigation_graph.add_point(navigation_graph.get_point_count(), point)
-	var count := navigation_graph.get_point_count()
-	for a in range(count):
-		for b in range(a + 1, count):
-			if _local_navigation_clear(navigation_graph.get_point_position(a), navigation_graph.get_point_position(b)):
-				navigation_graph.connect_points(a, b)
+	# Dense maps retain the same corner set, but evaluate visibility only
+	# when A* needs an edge. Small maps keep the original eager graph.
+	if not _use_lazy_navigation_graph():
+		var count := navigation_graph.get_point_count()
+		for a in range(count):
+			for b in range(a + 1, count):
+				if _local_navigation_clear(navigation_graph.get_point_position(a), navigation_graph.get_point_position(b)):
+					navigation_graph.connect_points(a, b)
 	navigation_dirty = false
+
+func _cached_corner_visibility(a: int, b: int, points: PackedVector2Array) -> bool:
+	var key := Vector2i(mini(a, b), maxi(a, b))
+	if navigation_visibility.has(key):
+		return navigation_visibility[key]
+	var clear := _local_navigation_clear(points[a], points[b])
+	if navigation_visibility.size() < NAV_VISIBILITY_CACHE_LIMIT:
+		navigation_visibility[key] = clear
+	return clear
+
+# A* on the implicit complete visibility graph. Euclidean distance is a
+# consistent heuristic, so a popped vertex with a clear edge to the goal
+# completes an optimal graph path. No speculative edge can become a route.
+func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	var count := navigation_graph.get_point_count()
+	for id in range(count):
+		points.append(navigation_graph.get_point_position(id))
+	points.append(origin)
+	var costs := PackedFloat64Array()
+	costs.resize(count + 1)
+	costs.fill(INF)
+	var estimates := PackedFloat64Array()
+	estimates.resize(count + 1)
+	estimates.fill(INF)
+	var parents := PackedInt32Array()
+	parents.resize(count + 1)
+	parents.fill(-1)
+	var closed := PackedByteArray()
+	closed.resize(count + 1)
+	closed.fill(0)
+	costs[count] = 0.0
+	estimates[count] = origin.distance_to(goal)
+	while true:
+		var current := -1
+		var lowest := INF
+		for id in range(count + 1):
+			if closed[id] == 0 and estimates[id] < lowest:
+				current = id
+				lowest = estimates[id]
+		if current < 0:
+			return PackedVector2Array()
+		if _local_navigation_clear(points[current], goal):
+			var route := PackedVector2Array([goal])
+			var cursor := current
+			while cursor >= 0:
+				route.append(points[cursor])
+				cursor = parents[cursor]
+			route.reverse()
+			return route
+		closed[current] = 1
+		for id in range(count):
+			if closed[id] != 0:
+				continue
+			var tentative := costs[current] + points[current].distance_to(points[id])
+			if tentative >= costs[id]:
+				continue
+			var visible := _local_navigation_clear(points[current], points[id]) if current == count else _cached_corner_visibility(current, id, points)
+			if visible:
+				costs[id] = tentative
+				estimates[id] = tentative + points[id].distance_to(goal)
+				parents[id] = current
+	return PackedVector2Array()
 
 # The player is slightly smaller than an infected. Approach the closest
 # reachable edge when its center lies inside the enemy's clearance margin.
@@ -535,10 +608,16 @@ func _next_detour_waypoint(from: Vector2, to: Vector2) -> Variant:
 	var goal: Variant = _navigation_goal(to_local(to))
 	if goal == null or not _local_navigation_clear(origin, origin):
 		return null
+	var route := _navigation_path_local(origin, goal)
+	return to_global(route[1]) if route.size() > 1 else null
+
+func _navigation_path_local(origin: Vector2, goal: Vector2) -> PackedVector2Array:
 	if _local_navigation_clear(origin, goal):
-		return to_global(goal)
+		return PackedVector2Array([origin, goal])
 	if navigation_dirty:
 		_rebuild_navigation_graph()
+	if _use_lazy_navigation_graph():
+		return _lazy_navigation_path(origin, goal)
 	var start_id := navigation_graph.get_point_count()
 	var goal_id := start_id + 1
 	navigation_graph.add_point(start_id, origin)
@@ -552,7 +631,7 @@ func _next_detour_waypoint(from: Vector2, to: Vector2) -> Variant:
 	var route := navigation_graph.get_point_path(start_id, goal_id)
 	navigation_graph.remove_point(start_id)
 	navigation_graph.remove_point(goal_id)
-	return to_global(route[1]) if route.size() > 1 else null
+	return route
 
 # Only use formation steering in genuinely open space. The normal obstacle
 # planner and local queue avoidance remain responsible for confined terrain.

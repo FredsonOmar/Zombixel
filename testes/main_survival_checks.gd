@@ -10,6 +10,13 @@ class CompactRouteProbe extends "res://codigo/sistema/main.gd":
 	var route_queries := 0
 	var clearance_queries := 0
 	var slab_queries := 0
+	var visibility_queries := 0
+	var force_eager_graph := false
+	func _use_lazy_navigation_graph() -> bool:
+		return not force_eager_graph and super._use_lazy_navigation_graph()
+	func _local_navigation_clear(from: Vector2, to: Vector2) -> bool:
+		visibility_queries += 1
+		return super._local_navigation_clear(from, to)
 	func _segment_hits_rect(from: Vector2, to: Vector2, rect: Rect2) -> bool:
 		slab_queries += 1
 		return super._segment_hits_rect(from, to, rect)
@@ -60,6 +67,7 @@ func _run() -> void:
 	await _check_compact_2d_distance_tiers(passed, failed)
 	await _check_compact_2d_moving_clearance(passed, failed)
 	await _check_compact_2d_spatial_index(passed, failed)
+	await _check_compact_2d_lazy_graph(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -771,6 +779,80 @@ func _check_compact_2d_spatial_index(passed: Array[String], failed: Array[String
 	_check(candidates.count(wall) == 1, "compact 2D multicell obstacle appears once in spatial query", passed, failed)
 	world._add_obstacle(Vector2(0, 4000), Vector2(150000, 20), Color.WHITE)
 	_check(world.navigation_large_obstacles.size() == 1 and not world._local_navigation_clear(Vector2(3000, 3960), Vector2(3000, 4040)), "compact 2D oversized obstacles retain exact global collision checks", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _compact_path_length(path: PackedVector2Array) -> float:
+	var length := 0.0
+	for i in range(1, path.size()):
+		length += path[i - 1].distance_to(path[i])
+	return length
+
+func _check_compact_2d_lazy_graph(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	for y in range(-5, 5):
+		for x in range(-5, 5):
+			world._add_obstacle(Vector2(x * 96, y * 96), Vector2(26, 38), Color.WHITE)
+	await physics_frame
+	var starts := [Vector2(-48, 0), Vector2(0, -48), Vector2(-144, -96), Vector2(-240, 96), Vector2(144, -192), Vector2(48, 48), Vector2(-48, -48), Vector2(48, 144)]
+	var goals := [Vector2(48, 0), Vector2(0, 48), Vector2(144, 96), Vector2(240, 96), Vector2(144, 192), Vector2(48, -48), Vector2(48, 48), Vector2(-144, -48)]
+	var before := world.visibility_queries
+	var first := world._navigation_path_local(starts[0], goals[0])
+	var cold_lazy := world.visibility_queries - before
+	var vertices := world.navigation_graph.get_point_count()
+	var cache_size := world.navigation_visibility.size()
+	before = world.visibility_queries
+	var repeat_path := world._navigation_path_local(starts[0], goals[0])
+	var warm_lazy := world.visibility_queries - before
+	_check(first.size() > 2 and first == repeat_path and cache_size > 0 and warm_lazy < cold_lazy, "compact 2D lazy graph reuses verified corner visibility", passed, failed)
+	var lazy_routes: Array[PackedVector2Array] = []
+	var valid := true
+	for i in range(starts.size()):
+		var path := world._navigation_path_local(starts[i], goals[i])
+		lazy_routes.append(path)
+		if path.is_empty():
+			valid = false
+			continue
+		valid = valid and path[0] == starts[i] and path[-1] == goals[i]
+		for j in range(1, path.size()):
+			valid = valid and world._local_navigation_clear(path[j - 1], path[j])
+	_check(valid and world.navigation_graph.get_point_count() == vertices, "compact 2D lazy paths use only clear edges and leave no temporary vertices", passed, failed)
+	# Use the original eager graph as an independent distance reference.
+	world.force_eager_graph = true
+	world.navigation_dirty = true
+	before = world.visibility_queries
+	var eager_first := world._navigation_path_local(starts[0], goals[0])
+	var cold_eager := world.visibility_queries - before
+	var equivalent := absf(_compact_path_length(eager_first) - _compact_path_length(first)) < 0.02
+	for i in range(starts.size()):
+		var reference := world._navigation_path_local(starts[i], goals[i])
+		equivalent = equivalent and not reference.is_empty() and absf(_compact_path_length(reference) - _compact_path_length(lazy_routes[i])) < 0.02
+	print("LAZY_GRAPH_METRICS obstacles=", world.navigation_obstacles.size(), " vertices=", vertices, " eager=", cold_eager, " lazy=", cold_lazy, " warm=", warm_lazy, " cache=", cache_size)
+	_check(equivalent, "compact 2D lazy AStar preserves eager shortest path lengths for eight routes", passed, failed)
+	_check(cold_lazy * 5 < cold_eager, "compact 2D dense lazy graph avoids most cold visibility checks", passed, failed)
+	world.force_eager_graph = false
+	world.navigation_dirty = true
+	var initial := world._navigation_path_local(starts[0], goals[0])
+	var old_size := world.navigation_visibility.size()
+	# Close the initial path by adding a wall across its first detour.
+	var midpoint := initial[0].lerp(initial[1], 0.5)
+	world._add_obstacle(midpoint, Vector2(4, 4), Color.WHITE)
+	_check(world.navigation_dirty and old_size > 0 and not world._local_navigation_clear(initial[0], initial[1]), "compact 2D obstacle addition marks cached visibility stale", passed, failed)
+	var changed := world._navigation_path_local(starts[0], goals[0])
+	var changed_valid := not changed.is_empty()
+	for i in range(1, changed.size()):
+		changed_valid = changed_valid and world._local_navigation_clear(changed[i - 1], changed[i])
+	_check(changed_valid and not world.navigation_dirty and changed != initial, "compact 2D lazy graph rebuilds after new wall and finds safe alternate route", passed, failed)
+	# An enclosed origin has no connection to the surrounding dense graph.
+	world._add_obstacle(Vector2(900, 38), Vector2(88, 12), Color.WHITE)
+	world._add_obstacle(Vector2(900, -38), Vector2(88, 12), Color.WHITE)
+	world._add_obstacle(Vector2(862, 0), Vector2(12, 88), Color.WHITE)
+	world._add_obstacle(Vector2(938, 0), Vector2(12, 88), Color.WHITE)
+	var inaccessible := world._navigation_path_local(Vector2(900, 0), Vector2(800, 0))
+	_check(inaccessible.is_empty(), "compact 2D lazy graph correctly rejects inaccessible enclosed origin", passed, failed)
 	world.queue_free()
 	await process_frame
 
