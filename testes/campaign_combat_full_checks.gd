@@ -359,6 +359,7 @@ func _run() -> void:
 	await spatial_audio_checks()
 	await inactive_presentation_checks()
 	await revived_pending_action_checks()
+	await revived_resolved_presentation_checks()
 	await resolved_session_presentation_checks()
 	await session_tick_effect_checks()
 	await session_feedback_checks()
@@ -5447,6 +5448,76 @@ func resolved_session_presentation_checks() -> void:
 				combat.tick(0.18)
 				check(sound_is("melee_light") and burst.visible and victim.health == health - 25, "fresh melee still resolves normally")
 		check(original.inventory.ammo == 9 and replacement.inventory.ammo == 12, "session cosmetics never transfer reserve ammo: " + scenario)
+		combat.reset()
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func revived_resolved_presentation_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["shot_tick", "shot_render", "reload", "notice", "new_shot", "new_reload", "new_notice"]:
+		game.session = SessionFixture.new()
+		game.player.active = true
+		game.player.stun_time = 0.0
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		combat.reset()
+		combat.magazine = 2
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		if scenario == "notice":
+			game.session.inventory.ammo = 0
+			combat.reload()
+		else:
+			combat.shoot()
+			if scenario in ["reload", "new_shot", "new_reload", "new_notice"]:
+				combat.reload()
+				combat.tick(combat.reload_remaining)
+		var old_text: String = combat.feedback_text
+		var old_remaining: float = combat.feedback_remaining
+		var ammo: int = combat.magazine
+		var reserve: int = game.session.inventory.ammo
+		var health: int = victim.health
+		var cooldown: float = combat.shot_cooldown
+		check(not combat._has_pending_action() and not old_text.is_empty() and combat.prompt(true).contains(old_text), "revival fixture retains resolved confirmation: " + scenario)
+		game.player.active = false
+		check(combat.prompt().contains("incapacitado") and combat.feedback_text == old_text and combat.feedback_remaining == old_remaining, "inactive preview observes without changing stored outcome: " + scenario)
+		game.player.active = true
+		if scenario == "notice":
+			# A fresh supply removes the legitimate current no-ammo hint.
+			game.session.inventory.ammo = 12
+			reserve = 12
+		check(not combat.prompt().contains(old_text) and not combat.prompt(true).contains(old_text), "revived HUD hides old resolved confirmation: " + scenario)
+		match scenario:
+			"new_shot":
+				combat.shoot()
+				check(not sound_is("reload_click", "ReloadHandlingAudio") and sound_is("firearm_shot") and burst_visible() and combat.magazine == ammo - 1 and victim.health == health - 35, "fresh revived shot replaces old handling while retaining new contact")
+				check(is_instance_valid(combat.firearm_pose_sprite), "fresh revived shot retains its own recoil")
+			"new_reload":
+				combat.magazine = 2
+				combat.reload()
+				check(not combat._voice_has_stream(combat.combat_audio) and not combat._voice_has_stream(combat.contact_audio) and sound_is("reload_open", "ReloadHandlingAudio") and combat.reload_remaining > 0.0, "fresh revived reload removes old shot voices")
+				check(is_instance_valid(combat.firearm_pose_sprite), "fresh revived reload retains its own pose")
+			"new_notice":
+				combat.reload()
+				var fresh: String = combat.feedback_text
+				combat._process(0.01)
+				check(not fresh.is_empty() and fresh != old_text and combat.prompt(true).contains(fresh) and not combat._voice_has_stream(combat.handling_audio) and not combat._voice_has_stream(combat.combat_audio), "fresh revived notice survives retirement of old effects")
+			_:
+				game.paused = true
+				if scenario == "shot_render":
+					combat._process(0.01)
+				else:
+					combat.tick(0.0)
+				check(combat.feedback_text.is_empty() and combat.feedback_remaining == 0.0 and not combat._voice_has_stream(combat.combat_audio) and not combat._voice_has_stream(combat.contact_audio) and not combat._voice_has_stream(combat.handling_audio) and not is_instance_valid(combat.firearm_pose_sprite), "revived update retires old confirmation and audio: " + scenario)
+				check(combat.magazine == ammo and victim.health == health and combat.shot_cooldown == cooldown, "revived cleanup preserves committed gameplay: " + scenario)
+				if scenario != "notice":
+					check(burst_visible() and combat.shot_trail.visible, "revived cleanup leaves fixed world impact to expire: " + scenario)
+				game.paused = false
+		check(game.session.inventory.ammo == reserve, "revived presentation never transfers ammo: " + scenario)
 		combat.reset()
 		game.enemies.erase(victim)
 		victim.queue_free()

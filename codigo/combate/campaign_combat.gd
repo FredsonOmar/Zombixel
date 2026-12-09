@@ -7,6 +7,7 @@ var inactive_action_invalidated: bool = false
 var action_session_id: int = 0
 var effect_session_id: int = 0
 var effect_authority_invalidated: bool = false
+var effect_inactive_invalidated: bool = false
 var magazine: int = 4
 var reload_remaining: float = 0.0
 var shot_cooldown: float = 0.0
@@ -41,7 +42,7 @@ var reload_weapon_id: String = ""
 var feedback_text: String = ""
 var feedback_remaining: float = 0.0
 var feedback_session_id: int = 0
-var feedback_authority_invalidated: bool = false
+var feedback_context_invalidated: bool = false
 var impact_fx: MeshInstance3D
 var impact_fx_remaining: float = 0.0
 var impact_fx_duration: float = 0.0
@@ -82,7 +83,15 @@ var handling_audio: AudioStreamPlayer3D
 func _effect_session_changed() -> bool:
 	return effect_session_id != 0 and (not is_instance_valid(world.session) or world.session.get_instance_id() != effect_session_id)
 
+func _retire_inactive_effects() -> void:
+	effect_inactive_invalidated = false
+	_stop_sound()
+	if impact_fx_follows_owner:
+		_hide_impact()
+
 func _sync_effect_session() -> void:
+	if effect_inactive_invalidated:
+		_retire_inactive_effects()
 	if effect_authority_invalidated or _effect_session_changed():
 		effect_authority_invalidated = false
 		_hide_impact()
@@ -93,7 +102,7 @@ func _sync_effect_session() -> void:
 # Both simulation and rendering must retire resolved presentation before
 # their pause gates, without releasing a newly committed action's pose.
 func _reconcile_effect_context() -> void:
-	if not effect_authority_invalidated and not _effect_session_changed():
+	if not effect_inactive_invalidated and not effect_authority_invalidated and not _effect_session_changed():
 		return
 	if not _has_pending_action():
 		_release_firearm_pose()
@@ -193,8 +202,13 @@ func _pending_session_changed() -> bool:
 # Observe incapacitation without advancing an action from a HUD/render read.
 # A later revival cannot resurrect an action seen on an inactive owner.
 func _observe_inactive_owner() -> bool:
-	if _owner_present() and not world.player.active and _has_pending_action():
-		inactive_action_invalidated = true
+	if _owner_present() and not world.player.active:
+		if _has_pending_action():
+			inactive_action_invalidated = true
+		if feedback_remaining > 0.0:
+			feedback_context_invalidated = true
+		if effect_session_id != 0:
+			effect_inactive_invalidated = true
 	return inactive_action_invalidated
 
 func _observe_replica() -> bool:
@@ -206,7 +220,7 @@ func _observe_replica() -> bool:
 	if effect_session_id != 0:
 		effect_authority_invalidated = true
 	if feedback_remaining > 0.0:
-		feedback_authority_invalidated = true
+		feedback_context_invalidated = true
 	if _has_pending_action():
 		authority_action_invalidated = true
 	return true
@@ -384,10 +398,11 @@ func _replace_contact_presentation() -> void:
 	_clear_voice(contact_audio)
 
 func _clear_presentation() -> void:
-	if feedback_authority_invalidated:
+	if feedback_context_invalidated:
 		_clear_feedback()
 	effect_session_id = 0
 	effect_authority_invalidated = false
+	effect_inactive_invalidated = false
 	_release_melee_pose()
 	_release_firearm_pose()
 	_hide_impact()
@@ -400,15 +415,13 @@ func _clear_inactive_owner_presentation() -> void:
 	_clear_feedback()
 	_release_melee_pose()
 	_release_firearm_pose()
-	_stop_sound()
-	if impact_fx_follows_owner:
-		_hide_impact()
+	_retire_inactive_effects()
 
 func _process(delta: float) -> void:
 	if _observe_replica() or authority_action_invalidated or not _owner_present() or _pending_session_changed():
 		_clear_presentation()
 		return
-	if feedback_authority_invalidated or _feedback_session_changed():
+	if feedback_context_invalidated or _feedback_session_changed():
 		_clear_feedback()
 	_reconcile_effect_context()
 	if _observe_inactive_owner() and world.player.active:
@@ -517,6 +530,7 @@ func reset(clear_actor: bool = true) -> void:
 	action_session_id = 0
 	effect_session_id = 0
 	effect_authority_invalidated = false
+	effect_inactive_invalidated = false
 	_release_firearm_pose()
 	_release_melee_pose()
 	mode = "idle"
@@ -554,13 +568,13 @@ func reset(clear_actor: bool = true) -> void:
 		world.player.attack_time = 0.0
 
 func _clear_feedback() -> void:
-	feedback_authority_invalidated = false
+	feedback_context_invalidated = false
 	feedback_session_id = 0
 	feedback_text = ""
 	feedback_remaining = 0.0
 
 func _feedback(message: String) -> void:
-	feedback_authority_invalidated = false
+	feedback_context_invalidated = false
 	feedback_session_id = world.session.get_instance_id() if is_instance_valid(world) and is_instance_valid(world.session) else 0
 	feedback_text = message
 	feedback_remaining = 0.75
@@ -570,7 +584,7 @@ func _feedback_session_changed() -> bool:
 	return feedback_session_id != 0 and (not is_instance_valid(world) or not is_instance_valid(world.session) or world.session.get_instance_id() != feedback_session_id)
 
 func _feedback_visible() -> bool:
-	return feedback_remaining > 0.0 and not feedback_authority_invalidated and not _feedback_session_changed()
+	return feedback_remaining > 0.0 and not feedback_context_invalidated and not _feedback_session_changed()
 
 func _node_present(node) -> bool:
 	if not is_instance_valid(node) or not node.is_inside_tree():
@@ -911,7 +925,7 @@ func tick(delta: float) -> void:
 		_cancel_retired_actions()
 		_feedback("Ação interrompida • sessão alterada")
 		return
-	if feedback_authority_invalidated or _feedback_session_changed():
+	if feedback_context_invalidated or _feedback_session_changed():
 		_clear_feedback()
 	_reconcile_effect_context()
 	# Retirement is not ordinary simulation advancement: reconcile even
