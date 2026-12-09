@@ -1015,7 +1015,14 @@ func shoot() -> void:
 		var target: CharacterBody3D = hit.collider
 		contact_audio = _play_cue(contact_audio, "ShotContactAudio", SFX_SHOT_FLESH, hit.position, -12.0)
 		_show_impact(hit.position + hit.normal * 0.025, Color(1.0, 0.92, 0.65), 0.28, 0.14)
+		# Like melee, firearm contact must not shorten a surviving target's
+		# existing control effects. Keep damage and kill accounting in the world.
+		var prior_stun: float = target.stun_time
+		var prior_down: float = target.knockdown_time
 		world.damage_enemy(target, 35)
+		if _live_target(target) and target in world.enemies:
+			target.stun_time = maxf(target.stun_time, prior_stun)
+			_down_at_least(target, prior_down)
 		_feedback("Disparo • Abate" if not is_instance_valid(target) or not target.active else "Disparo • Acerto")
 	elif not hit.is_empty():
 		contact_audio = _play_cue(contact_audio, "ShotContactAudio", SFX_SHOT_SURFACE, hit.position, -12.0)

@@ -336,6 +336,7 @@ func _run() -> void:
 	await vigor_hint_checks()
 	await compact_prompt_checks()
 	await melee_contact_balance_checks()
+	await firearm_contact_balance_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3838,6 +3839,74 @@ func melee_contact_balance_checks() -> void:
 	check(walker.health == walker.max_health - 55 and is_equal_approx(walker.knockdown_time, 5.0), "heavy within reach damages newly downed walker without shortening control")
 	game.enemies.erase(walker)
 	walker.queue_free()
+	await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func firearm_contact_balance_checks() -> void:
+	for old in game.enemies.duplicate():
+		if is_instance_valid(old):
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.velocity = Vector3.ZERO
+	game.player.sprinting = false
+	game.player.crouching = false
+	game.player.stun_time = 0.0
+	game.player.active = true
+	for kind: String in ["walker", "runner", "crawler", "special"]:
+		combat.reset()
+		combat.magazine = 4
+		game.session.weapons.firearm.durability = 100.0
+		# The ray starts inside the collider, so random spread cannot affect this test.
+		var victim = enemy(Vector3(0.1, 0, 0), kind)
+		victim.max_health = 100
+		victim.health = 100
+		victim.stun_time = 0.85
+		await frames(2)
+		combat.shoot()
+		check(victim.health == 65 and is_equal_approx(victim.stun_time, 0.85), "firearm contact preserves longer stun on " + kind)
+		check(combat.magazine == 3 and game.session.weapon_durability("firearm") == 98.0 and combat.feedback_text.contains("Acerto"), "preserved firearm control keeps normal damage accounting on " + kind)
+		combat.reset()
+		victim.health = 100
+		victim.stun_time = 0.05
+		victim.attack_pending = true
+		victim.attack_time = 0.4
+		combat.shoot()
+		if kind == "special":
+			check(is_equal_approx(victim.stun_time, 0.05) and victim.attack_pending, "firearm does not add stun or interrupt resistant special")
+		else:
+			check(is_equal_approx(victim.stun_time, 0.22) and not victim.attack_pending, "firearm still applies normal hit reaction on " + kind)
+		combat.reset()
+		victim.health = 100
+		victim.knock_down(0.3 if kind == "special" else 5.0)
+		var prior_down: float = victim.knockdown_time
+		victim.stun_time = 0.9
+		combat.shoot()
+		check(is_equal_approx(victim.knockdown_time, prior_down) and is_equal_approx(victim.stun_time, 0.9), "firearm preserves existing knockdown and stun on " + kind)
+		combat.reset()
+		victim.health = 35
+		combat.shoot()
+		check(not victim.active and victim.health == 0 and not victim in game.enemies and combat.feedback_text.contains("Abate"), "lethal shot retains world kill accounting on " + kind)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+	var wall := box(Vector3(0.35, 0.4, 0), Vector3(0.2, 1, 2))
+	var blocked = enemy(Vector3.RIGHT, "runner")
+	blocked.stun_time = 0.9
+	await frames(2)
+	combat.shoot()
+	check(blocked.health == blocked.max_health and is_equal_approx(blocked.stun_time, 0.9) and combat.feedback_text.contains("Obstáculo"), "blocked shot leaves enemy control state untouched")
+	wall.queue_free()
+	blocked.queue_free()
+	game.enemies.clear()
 	await frames(2)
 	game.session = SessionFixture.new()
 	combat.reset()
