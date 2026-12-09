@@ -34,6 +34,7 @@ func _run() -> void:
 	await _check_compact_2d_obstacles(passed, failed)
 	await _check_compact_2d_pursuit(passed, failed)
 	await _check_compact_2d_route_stability(passed, failed)
+	await _check_compact_2d_corner_clearance(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -160,7 +161,10 @@ func _check_compact_2d_pursuit(passed: Array[String], failed: Array[String]) -> 
 	var attacked_behind_wall := false
 	for i in range(420):
 		await physics_frame
-		penetrated = penetrated or Rect2(-15, 145, 30, 110).grow(12.5).has_point(enemy.position)
+		# Measure the circular body against the actual rectangle, keeping
+		# the original half-pixel tolerance for physics contact.
+		var nearest: Vector2 = enemy.position.clamp(Vector2(-15, 145), Vector2(15, 255))
+		penetrated = penetrated or enemy.position.distance_to(nearest) < 12.5
 		detoured = detoured or absf(enemy.position.y - 200.0) > 65.0
 		if enemy.position.x < -15.0 and world.player.health < 100:
 			attacked_behind_wall = true
@@ -270,6 +274,86 @@ func _check_compact_2d_route_stability(passed: Array[String], failed: Array[Stri
 			break
 	_check(world.player.health == 91, "compact 2D refreshed route still reaches target", passed, failed)
 	_check(graph_size > 0 and not world.navigation_dirty and world.navigation_graph.get_point_count() == graph_size, "compact 2D repeated searches leave no temporary graph vertices", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_corner_clearance(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactRouteProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	for other in world.enemies:
+		other.set_physics_process(false)
+	var enemy = world.enemies[0]
+	world._add_obstacle(Vector2(0, 200), Vector2(40, 40), Color.WHITE)
+	await physics_frame
+	_check(world._navigation_segment_clear(Vector2(30, 230), Vector2(90, 290)), "compact 2D rounded collision permits clear diagonal outside inflated box", passed, failed)
+	_check(not world._navigation_segment_clear(Vector2(27, 227), Vector2(90, 290)), "compact 2D rounded collision rejects actual corner penetration", passed, failed)
+	_check(not world._navigation_segment_clear(Vector2(-50, 220), Vector2(50, 220)), "compact 2D swept circle rejects tangent wall crossing", passed, failed)
+	enemy.position = Vector2(30, 230)
+	world.player.position = Vector2(90, 290)
+	enemy.set_physics_process(true)
+	for i in range(150):
+		await physics_frame
+		if world.player.health < 100:
+			break
+	_check(world.player.health == 91, "compact 2D infected escapes conservatively inflated corner", passed, failed)
+	enemy.set_physics_process(false)
+	world._add_obstacle(Vector2(-50, -300), Vector2(100, 40), Color.WHITE)
+	world._add_obstacle(Vector2(-50, -232), Vector2(100, 40), Color.WHITE)
+	# 28-pixel gap admits a 26-pixel diameter enemy, but not its old 30-pixel graph envelope.
+	enemy.position = Vector2(-130, -266)
+	world.player.position = Vector2(35, -266)
+	world.player.health = 100
+	enemy.attack_timer = 0.0
+	await physics_frame
+	_check(world._navigation_segment_clear(enemy.position, world.player.position), "compact 2D 28-pixel corridor admits 26-pixel infected", passed, failed)
+	enemy.set_physics_process(true)
+	for i in range(200):
+		await physics_frame
+		if world.player.health < 100:
+			break
+	_check(world.player.health == 91, "compact 2D narrow corridor supports normal pursuit", passed, failed)
+	enemy.set_physics_process(false)
+	enemy.position = Vector2(-130, -245)
+	world.player.position = Vector2(35, -266)
+	world.player.health = 100
+	enemy.attack_timer = 0.0
+	await physics_frame
+	_check(not world._navigation_segment_clear(enemy.position, world.player.position), "compact 2D off-axis corridor entrance requires detour", passed, failed)
+	var entrance: Variant = world._next_detour_waypoint(enemy.position, world.player.position)
+	_check(entrance is Vector2 and absf(entrance.y + 266.0) < 3.0, "compact 2D narrow corridor exposes an entrance waypoint", passed, failed)
+	enemy.set_physics_process(true)
+	for i in range(220):
+		await physics_frame
+		if world.player.health < 100:
+			break
+	_check(world.player.health == 91, "compact 2D off-axis pursuit enters narrow corridor", passed, failed)
+	enemy.set_physics_process(false)
+	world._add_obstacle(Vector2(300, -300), Vector2(90, 30), Color.WHITE)
+	world._add_obstacle(Vector2(300, -246), Vector2(90, 30), Color.WHITE)
+	_check(not world._navigation_segment_clear(Vector2(230, -273), Vector2(370, -273)), "compact 2D 24-pixel corridor remains too narrow for infected", passed, failed)
+	# Overlapping envelopes must not be mistaken for an open passage.
+	world._add_obstacle(Vector2(-45, 275), Vector2(28, 120), Color.WHITE)
+	world._add_obstacle(Vector2(45, 325), Vector2(28, 120), Color.WHITE)
+	world._add_obstacle(Vector2(0, 410), Vector2(12, 70), Color.WHITE)
+	enemy.position = Vector2(-100, 410)
+	world.player.position = Vector2(100, 410)
+	world.player.health = 100
+	enemy.attack_timer = 0.0
+	await physics_frame
+	enemy.set_physics_process(true)
+	var collided := false
+	for i in range(600):
+		await physics_frame
+		for rect: Rect2 in world.navigation_obstacles:
+			var solid := rect.grow(-13.0)
+			var nearest: Vector2 = enemy.position.clamp(solid.position, solid.end)
+			collided = collided or enemy.position.distance_to(nearest) < 12.5
+		if world.player.health < 100:
+			break
+	_check(not collided, "compact 2D overlapping obstacles preserve physical clearance", passed, failed)
+	_check(world.player.health == 91, "compact 2D overlapping obstacle chain can be traversed within ten seconds", passed, failed)
 	world.queue_free()
 	await process_frame
 

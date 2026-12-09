@@ -229,8 +229,7 @@ func _clear_scenery_path(from: Vector2, to: Vector2) -> bool:
 	query.hit_from_inside = true
 	return get_world_2d().direct_space_state.intersect_ray(query).is_empty()
 
-# Slab intersection includes tangencies, so graph edges keep the full radius
-# clear of the rectangular scenery rather than merely clearing its centerline.
+# Slab intersection is the broad phase for the circular body's swept path.
 func _segment_hits_rect(from: Vector2, to: Vector2, rect: Rect2) -> bool:
 	var enter := 0.0
 	var leave := 1.0
@@ -248,9 +247,30 @@ func _segment_hits_rect(from: Vector2, to: Vector2, rect: Rect2) -> bool:
 				return false
 	return true
 
+# An expanded rectangle is a cheap broad phase, not the actual collision
+# envelope: the corners of a circle's Minkowski sum are rounded.
+func _swept_circle_hits_rect(from: Vector2, to: Vector2, envelope: Rect2) -> bool:
+	if not _segment_hits_rect(from, to, envelope):
+		return false
+	var rect := envelope.grow(-ENEMY_RADIUS)
+	if _segment_hits_rect(from, to, rect):
+		return true
+	var radius_squared := ENEMY_RADIUS * ENEMY_RADIUS
+	# If the centerline misses the rectangle, the nearest pair includes
+	# either a path endpoint or one of the rectangle's four vertices.
+	for endpoint: Vector2 in [from, to]:
+		var nearest := endpoint.clamp(rect.position, rect.end)
+		if endpoint.distance_squared_to(nearest) <= radius_squared:
+			return true
+	for corner: Vector2 in [rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]:
+		var nearest := from if from.is_equal_approx(to) else Geometry2D.get_closest_point_to_segment(corner, from, to)
+		if corner.distance_squared_to(nearest) <= radius_squared:
+			return true
+	return false
+
 func _local_navigation_clear(from: Vector2, to: Vector2) -> bool:
 	for rect in navigation_obstacles:
-		if _segment_hits_rect(from, to, rect):
+		if _swept_circle_hits_rect(from, to, rect):
 			return false
 	return true
 
@@ -279,7 +299,7 @@ func _navigation_goal(goal: Vector2) -> Variant:
 	var best: Variant = null
 	var distance := INF
 	for rect in navigation_obstacles:
-		if not _segment_hits_rect(goal, goal, rect):
+		if not _swept_circle_hits_rect(goal, goal, rect):
 			continue
 		var edge := rect.grow(0.5)
 		for candidate in [Vector2(edge.position.x, goal.y), Vector2(edge.end.x, goal.y), Vector2(goal.x, edge.position.y), Vector2(goal.x, edge.end.y)]:
