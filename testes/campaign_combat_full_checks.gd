@@ -350,6 +350,7 @@ func _run() -> void:
 	await blocked_panel_hint_checks()
 	await equipment_hint_checks()
 	await temporary_equipment_checks()
+	await invalid_equipment_presentation_checks()
 	await pending_target_hint_checks()
 	await dodge_notice_checks()
 	await recovery_hint_checks()
@@ -4606,6 +4607,80 @@ func blocked_panel_hint_checks() -> void:
 		game.paused = false
 		game.skills_open = false
 		check(not combat.prompt().contains("controles bloqueados") and not combat.prompt().contains("Combate pausado"), "closing panel restores ordinary combat hint: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.player.network_input = {}
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func invalid_equipment_presentation_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["reload_render", "reload_paused_render", "reload_paused_tick", "reload_input", "charge_render", "light_paused_render", "finish_paused_hud", "stealth_stun_hud"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 2
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		game.player.stun_time = 0.0
+		game.player.controlled_locally = false
+		game.player.network_input = {"crouch": scenario == "stealth_stun_hud"}
+		var victim = enemy(Vector3.RIGHT, "runner")
+		victim.aim_direction = Vector3.RIGHT
+		await frames(2)
+		var firearm: bool = scenario.begins_with("reload")
+		if firearm:
+			combat.shoot()
+			combat.reload()
+			check(sound_is("firearm_shot") and sound_is("reload_open", "ReloadHandlingAudio") and is_instance_valid(combat.firearm_pose_sprite), "invalid equipment fixture retains independent shot and reload: " + scenario)
+		else:
+			match scenario:
+				"charge_render":
+					game.session.skills.combat_heavy = true
+					combat.attack_pressed()
+				"light_paused_render":
+					combat.attack_pressed()
+				"finish_paused_hud":
+					victim.knock_down(3.5)
+					combat.contextual()
+				"stealth_stun_hud":
+					combat.contextual()
+			check(combat._has_pending_action(), "invalid equipment fixture has pending melee: " + scenario)
+		var kind: String = "firearm" if firearm else "melee"
+		var original: Dictionary = game.session.weapons[kind].duplicate(true)
+		var health: int = victim.health
+		var stamina: float = game.session.stamina
+		var ammo: int = combat.magazine
+		var reload_before: float = combat.reload_remaining
+		var swing_before: float = combat.swing_remaining
+		var action_before: float = combat.action_remaining
+		var charge_before: float = combat.charge_elapsed
+		var mode_before: String = combat.mode
+		game.session.weapons[kind] = {}
+		game.paused = scenario.contains("paused")
+		game.player.stun_time = 0.5 if scenario == "stealth_stun_hud" else 0.0
+		if scenario == "reload_input":
+			combat.shoot()
+		elif scenario == "reload_paused_tick":
+			combat.tick(0.0)
+		elif scenario.ends_with("render"):
+			combat._process(0.0)
+		else:
+			check(combat.prompt().contains("arma alterada") and combat.prompt(true).contains("arma alterada") and not combat.prompt().contains("pendente"), "blocked HUD reports invalid equipment rather than stale progress: " + scenario)
+		if scenario.ends_with("render") or scenario == "reload_paused_tick":
+			if firearm:
+				check(not is_instance_valid(combat.firearm_pose_sprite) and not sound_is("reload_open", "ReloadHandlingAudio") and sound_is("firearm_shot") and burst_visible() and combat.shot_trail.visible, "invalid reload presentation retires handling but preserves resolved shot: " + scenario)
+			else:
+				check(not combat.melee_pose_requested and not combat.melee_pose_owned, "invalid melee presentation releases stale pose: " + scenario)
+		check(combat.mode == mode_before and combat.reload_remaining == reload_before and combat.swing_remaining == swing_before and combat.action_remaining == action_before and combat.charge_elapsed == charge_before and game.session.stamina == stamina, "equipment observation leaves gameplay frozen: " + scenario)
+		game.session.weapons[kind] = original
+		game.paused = false
+		game.player.stun_time = 0.0
+		check(combat.prompt().contains("arma alterada"), "equipment observation remains latched after return: " + scenario)
+		combat.tick(3.0)
+		check(not combat._has_pending_action() and combat.feedback_text.to_lower().contains("arma alterada") and combat.magazine == ammo and game.session.inventory.ammo == 12 and victim.health == health and game.session.stamina == stamina, "invalidated equipment cancels without new contact or transfer: " + scenario)
+		combat.reset()
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)

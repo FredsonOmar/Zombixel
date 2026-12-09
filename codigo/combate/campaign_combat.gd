@@ -441,6 +441,7 @@ func _process(delta: float) -> void:
 		_clear_feedback()
 	_reconcile_effect_context()
 	_observe_equipment_bindings()
+	_retire_invalid_equipment_presentation()
 	if _observe_inactive_owner() and world.player.active:
 		_clear_presentation()
 		return
@@ -630,7 +631,10 @@ func _owner_context_ready() -> bool:
 	return _owner_present() and not owner_context_invalidated
 
 func _available() -> bool:
-	return not _observe_replica() and not authority_action_invalidated and not _observe_inactive_owner() and _owner_context_ready() and not _pending_session_changed() and world.player.active and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
+	if _observe_replica() or authority_action_invalidated or _observe_inactive_owner() or not _owner_context_ready() or _pending_session_changed():
+		return false
+	_observe_equipment_bindings()
+	return world.player.active and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
 
 ## Pending actions belong to the equipped instance, not merely its weapon class.
 func _weapon_id(kind: String) -> String:
@@ -654,6 +658,22 @@ func _observe_equipment_bindings() -> void:
 	if reload_remaining > 0.0:
 		_same_weapon("firearm", reload_weapon_id)
 	_melee_binding_invalid()
+
+# Invalidated presentation can be retired independently of action clocks.
+# A previous resolved shot retains its own report, contact and trace.
+func _retire_invalid_equipment_presentation() -> void:
+	if reload_remaining > 0.0 and reload_binding_invalidated:
+		_release_firearm_pose()
+		_clear_voice(handling_audio)
+	if _melee_binding_invalid():
+		_release_melee_pose()
+
+func _equipment_binding_hint() -> String:
+	if reload_remaining > 0.0 and not _same_weapon("firearm", reload_weapon_id):
+		return "Recarga indisponível • arma alterada"
+	if _melee_binding_invalid():
+		return ("Execução" if mode in ["finish", "stealth"] else "Golpe") + " indisponível • arma alterada"
+	return ""
 
 func _melee_binding_invalid() -> bool:
 	# A resolved impact and a live struggle no longer depend on the weapon.
@@ -974,6 +994,7 @@ func tick(delta: float) -> void:
 		_clear_feedback()
 	_reconcile_effect_context()
 	_observe_equipment_bindings()
+	_retire_invalid_equipment_presentation()
 	# Retirement is not ordinary simulation advancement: reconcile even
 	# during pause, preserving committed resource and recovery state.
 	if _observe_inactive_owner():
@@ -1608,14 +1629,18 @@ func prompt(detailed: bool = false) -> String:
 		return "Combate indisponível • sobrevivente incapacitado"
 	if inactive_action_invalidated:
 		return "Combate aguardando sincronização do sobrevivente"
+	var equipment_hint: String = ""
 	if world.authoritative:
 		_observe_equipment_bindings()
+		equipment_hint = _equipment_binding_hint()
 	if world.authoritative and world.player.stun_time > 0.0:
 		var stun_hint: String = "Atordoado • ações bloqueadas"
 		if mode == "struggle":
 			stun_hint = "Disputa • atordoado (%d/5) • %.1fs" % [struggle_presses, _display_seconds(action_remaining)]
 		if world.simulation_paused():
 			stun_hint = "Combate pausado • " + stun_hint
+		if not equipment_hint.is_empty():
+			return stun_hint + " • " + equipment_hint + _vigor_suffix() if detailed else _compact_line([stun_hint, equipment_hint, _compact_vigor_hint()])
 		var outcome: String = feedback_text if _feedback_visible() else ""
 		if detailed:
 			return stun_hint + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
@@ -1625,7 +1650,9 @@ func prompt(detailed: bool = false) -> String:
 	if world.authoritative and not _available():
 		var blocked_hint: String = "Combate pausado • controles bloqueados" if world.simulation_paused() else "Combate indisponível • controles bloqueados"
 		var pending_hint: String = ""
-		if mode == "struggle":
+		if not equipment_hint.is_empty():
+			pending_hint = equipment_hint
+		elif mode == "struggle":
 			pending_hint = "Disputa (%d/5) • %.1fs" % [struggle_presses, _display_seconds(action_remaining)]
 		elif heavy_recovery:
 			pending_hint = _melee_recovery_hint()
@@ -1648,11 +1675,6 @@ func prompt(detailed: bool = false) -> String:
 	# Equipment can change between the HUD refresh and the next combat tick.
 	# Report the invalid binding without resolving or refunding the action here.
 	if world.authoritative:
-		var equipment_hint: String = ""
-		if reload_remaining > 0.0 and not _same_weapon("firearm", reload_weapon_id):
-			equipment_hint = "Recarga indisponível • arma alterada"
-		elif _melee_binding_invalid():
-			equipment_hint = ("Execução" if mode in ["finish", "stealth"] else "Golpe") + " indisponível • arma alterada"
 		if not equipment_hint.is_empty():
 			return equipment_hint + _vigor_suffix() if detailed else _compact_line([equipment_hint, _compact_vigor_hint()])
 		var target_hint: String = _pending_target_hint()
