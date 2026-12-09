@@ -17,6 +17,8 @@ const NAV_MAX_CELL_VISITS := 1024
 const NAV_LAZY_MIN_OBSTACLES := 32
 const NAV_VISIBILITY_CACHE_LIMIT := 65536
 const NAV_GOAL_CACHE_LIMIT := 8
+const NAV_SEARCHES_PER_FRAME := 4
+const NAV_BUDGET_MIN_ENEMIES := 8
 
 # Only this prototype changes pursuit; the shared enemy script stays untouched.
 class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
@@ -149,11 +151,13 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 
 	func _physics_process(delta: float) -> void:
 		if is_dead or not is_instance_valid(target):
+			get_parent()._cancel_navigation_search(self)
 			velocity = Vector2.ZERO
 			return
 		var goal := target.global_position
 		var distance_squared := global_position.distance_squared_to(goal)
 		if distance_squared > NOTICE_RANGE * NOTICE_RANGE:
+			get_parent()._cancel_navigation_search(self)
 			_update_distant_idle(delta)
 			return
 		if distant_idle:
@@ -164,6 +168,7 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 		var world = get_parent()
 		var distance := sqrt(distance_squared)
 		if distance <= STRIKE_RANGE and world._clear_scenery_path(global_position, goal):
+			world._cancel_navigation_search(self)
 			has_waypoint = false
 			planned_revision = -1
 			replan_time = 0.0
@@ -179,6 +184,7 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 		if slot is Vector2:
 			goal = slot
 			if global_position.distance_to(goal) <= 1.0:
+				world._cancel_navigation_search(self)
 				attack_timer = maxf(0.0, attack_timer - delta)
 				wobble += delta * 4.0
 				velocity = Vector2.ZERO
@@ -190,6 +196,7 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 				queue_redraw()
 				return
 		if (slot is Vector2 or distance > STRIKE_RANGE) and _pursuit_segment_clear(global_position, goal):
+			world._cancel_navigation_search(self)
 			has_waypoint = false
 			planned_revision = -1
 			replan_time = 0.0
@@ -211,15 +218,23 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 		else:
 			# A failed search remains valid until geometry or either endpoint changes.
 			refresh = refresh or (replan_time <= 0.0 and (target_shift > 0.5 or planned_origin.distance_to(global_position) > 0.5))
+			# A previously deferred corner arrival must not restart the cooldown.
+			refresh = refresh or world.navigation_search_queue.has(get_instance_id())
 		if refresh:
-			var next_point: Variant = world._next_detour_waypoint(global_position, goal)
-			has_waypoint = next_point is Vector2 and global_position.distance_to(next_point) > 0.05
-			if has_waypoint:
-				waypoint = next_point
-			planned_target = goal
-			planned_origin = global_position
-			planned_revision = world.navigation_revision
-			replan_time = 0.25
+			if world._claim_navigation_search(self):
+				var next_point: Variant = world._next_detour_waypoint(global_position, goal)
+				has_waypoint = next_point is Vector2 and global_position.distance_to(next_point) > 0.05
+				if has_waypoint:
+					waypoint = next_point
+				planned_target = goal
+				planned_origin = global_position
+				planned_revision = world.navigation_revision
+				replan_time = 0.25
+			elif has_waypoint and (global_position.distance_to(waypoint) <= 0.05 or not world._navigation_segment_clear(global_position, waypoint)):
+				# Pending work may retain a safe corner, never a blocked edge.
+				has_waypoint = false
+		else:
+			world._cancel_navigation_search(self)
 		velocity = Vector2.ZERO
 		if has_waypoint:
 			var offset := waypoint - global_position
@@ -233,6 +248,9 @@ var navigation_large_obstacles: Array[int] = []
 var navigation_graph := AStar2D.new()
 var navigation_visibility: Dictionary = {}
 var navigation_goal_visibility: Dictionary = {}
+var navigation_search_queue: Array[int] = []
+var navigation_search_frame := -1
+var navigation_searches_this_frame := 0
 var navigation_dirty := true
 var navigation_revision := 0
 var horde_slots: Dictionary = {}
@@ -502,6 +520,33 @@ func _navigation_clearance_state(from: Vector2, to: Vector2, margin: float) -> i
 			if _swept_circle_hits_rect(from, to, rect):
 				return 0
 	return 2 if certified else 1
+
+# FIFO admission spreads expensive detour searches across physics frames.
+# Only searches actually requested by active actors consume the budget.
+func _claim_navigation_search(enemy: CharacterBody2D) -> bool:
+	if not _use_lazy_navigation_graph() or enemies.size() < NAV_BUDGET_MIN_ENEMIES:
+		_cancel_navigation_search(enemy)
+		return true
+	var frame := Engine.get_physics_frames()
+	if navigation_search_frame != frame:
+		navigation_search_frame = frame
+		navigation_searches_this_frame = 0
+		for i in range(navigation_search_queue.size() - 1, -1, -1):
+			var actor := instance_from_id(navigation_search_queue[i]) as CharacterBody2D if is_instance_id_valid(navigation_search_queue[i]) else null
+			if not is_instance_valid(actor) or actor.is_queued_for_deletion() or not actor.is_physics_processing():
+				navigation_search_queue.remove_at(i)
+	var id := enemy.get_instance_id()
+	if not navigation_search_queue.has(id):
+		navigation_search_queue.append(id)
+	if navigation_searches_this_frame >= NAV_SEARCHES_PER_FRAME or navigation_search_queue.front() != id:
+		return false
+	navigation_search_queue.pop_front()
+	navigation_searches_this_frame += 1
+	return true
+
+func _cancel_navigation_search(enemy: CharacterBody2D) -> void:
+	if not navigation_search_queue.is_empty():
+		navigation_search_queue.erase(enemy.get_instance_id())
 
 func _use_lazy_navigation_graph() -> bool:
 	return navigation_obstacles.size() >= NAV_LAZY_MIN_OBSTACLES
@@ -808,6 +853,7 @@ func _finish(message: String) -> void:
 	if finished:
 		return
 	finished = true
+	navigation_search_queue.clear()
 	player.controls_enabled = false
 	player.velocity = Vector2.ZERO
 	for enemy in enemies:
@@ -819,6 +865,7 @@ func _finish(message: String) -> void:
 	hud.show_ending(message)
 
 func _on_enemy_removed(enemy: Node2D) -> void:
+	navigation_search_queue.erase(enemy.get_instance_id())
 	enemies.erase(enemy)
 	horde_slots.erase(enemy.get_instance_id())
 	horde_slot_count = -1

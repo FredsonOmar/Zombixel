@@ -14,6 +14,11 @@ class CompactRouteProbe extends "res://codigo/sistema/main.gd":
 	var force_eager_graph := false
 	var force_uncached_goal := false
 	var goal_geometry_queries := 0
+	var searches_by_frame: Dictionary = {}
+	var searched_origins: Dictionary = {}
+	var force_unlimited_search := false
+	func _claim_navigation_search(enemy: CharacterBody2D) -> bool:
+		return true if force_unlimited_search else super._claim_navigation_search(enemy)
 	func _corner_goal_clear(id: int, point: Vector2, goal: Vector2) -> bool:
 		if force_uncached_goal:
 			goal_geometry_queries += 1
@@ -37,6 +42,9 @@ class CompactRouteProbe extends "res://codigo/sistema/main.gd":
 		return super._navigation_clearance_state(from, to, margin)
 	func _next_detour_waypoint(from: Vector2, to: Vector2) -> Variant:
 		route_queries += 1
+		var frame := Engine.get_physics_frames()
+		searches_by_frame[frame] = int(searches_by_frame.get(frame, 0)) + 1
+		searched_origins[from] = true
 		return super._next_detour_waypoint(from, to)
 
 class CompactArenaProbe extends CompactRouteProbe:
@@ -78,6 +86,7 @@ func _run() -> void:
 	await _check_compact_2d_spatial_index(passed, failed)
 	await _check_compact_2d_lazy_graph(passed, failed)
 	await _check_compact_2d_shared_goal(passed, failed)
+	await _check_compact_2d_search_budget(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -921,6 +930,65 @@ func _check_compact_2d_shared_goal(passed: Array[String], failed: Array[String])
 	_check(valid and not world.navigation_dirty and not world.navigation_goal_visibility.has(shifted), "compact 2D geometry revision invalidates shared destination visibility", passed, failed)
 	world.queue_free()
 	await process_frame
+
+func _check_compact_2d_search_budget(passed: Array[String], failed: Array[String]) -> void:
+	var peaks: Array[int] = []
+	for unlimited: bool in [true, false]:
+		var world := CompactArenaProbe.new()
+		root.add_child(world)
+		world.set_process(false)
+		world.player.set_physics_process(false)
+		world.force_unlimited_search = unlimited
+		world.player.position = Vector2(100, 0)
+		world._add_obstacle(Vector2(0, 0), Vector2(20, 360), Color.WHITE)
+		for i in range(32):
+			world._add_obstacle(Vector2(600 + (i % 8) * 96, -600 + (i / 8) * 96), Vector2(26, 38), Color.WHITE)
+		for i in range(16):
+			world._add_enemy(Vector2(-100 - (i / 8) * 32, -112 + (i % 8) * 32))
+		await physics_frame
+		var completion_frame := -1
+		var safe := true
+		for i in range(12):
+			await physics_frame
+			for enemy in world.enemies:
+				safe = safe and enemy.position.distance_to(enemy.position.clamp(Vector2(-10, -180), Vector2(10, 180))) >= 12.5
+			if completion_frame < 0 and world.searched_origins.size() >= 16:
+				completion_frame = i
+		var peak := 0
+		for searches in world.searches_by_frame.values():
+			peak = maxi(peak, int(searches))
+		peaks.append(peak)
+		print("SEARCH_BUDGET_METRICS unlimited=", unlimited, " peak=", peak, " origins=", world.searched_origins.size(), " completion_frame=", completion_frame)
+		if not unlimited:
+			_check(peak <= 4 and peak > 0, "compact 2D dense horde respects four searches per physics frame", passed, failed)
+			_check(completion_frame >= 0 and completion_frame <= 5 and world.navigation_search_queue.is_empty(), "compact 2D all sixteen requests complete without starvation", passed, failed)
+			_check(safe, "compact 2D deferred route requests preserve wall clearance", passed, failed)
+			# Trigger a fresh simultaneous replan, then invalidate queued actors.
+			world._add_obstacle(Vector2(-60, 600), Vector2(20, 20), Color.WHITE)
+			await physics_frame
+			await physics_frame
+			var queued := world.navigation_search_queue.duplicate()
+			_check(not queued.is_empty(), "compact 2D geometry revision queues new detour requests", passed, failed)
+			if not queued.is_empty():
+				var doomed = instance_from_id(queued[-1])
+				doomed.take_damage(100)
+				_check(not world.navigation_search_queue.has(queued[-1]), "compact 2D dead actor releases pending request", passed, failed)
+			world.player.position = Vector2(-220, 0)
+			await physics_frame
+			await physics_frame
+			_check(world.navigation_search_queue.is_empty(), "compact 2D direct pursuit cancels queued detours", passed, failed)
+			world.player.position = Vector2(100, 0)
+			await physics_frame
+			await physics_frame
+			var had_pending := not world.navigation_search_queue.is_empty()
+			world._finish("test ending")
+			var searches_at_finish := world.route_queries
+			for i in range(4):
+				await physics_frame
+			_check(had_pending and world.navigation_search_queue.is_empty() and world.route_queries == searches_at_finish, "compact 2D terminal state cancels pending navigation work", passed, failed)
+		world.queue_free()
+		await process_frame
+	_check(peaks.size() == 2 and peaks[0] == 16 and peaks[1] <= 4, "compact 2D search budget reduces simultaneous peak from sixteen to four", passed, failed)
 
 func _check_checkpoint_interruption(passed: Array[String], failed: Array[String]) -> void:
 	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
