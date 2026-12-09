@@ -11,6 +11,9 @@ const INTERACTION_RANGE := 64.0
 # Match the compact enemy's circular collision shape.
 const ENEMY_RADIUS := 13.0
 const CORNER_MARGIN := 2.0
+const NAV_CELL_SIZE := 128.0
+const NAV_INDEX_MIN_OBSTACLES := 16
+const NAV_MAX_CELL_VISITS := 1024
 
 # Only this prototype changes pursuit; the shared enemy script stays untouched.
 class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
@@ -222,6 +225,8 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 		queue_redraw()
 
 var navigation_obstacles: Array[Rect2] = []
+var navigation_cells: Dictionary = {}
+var navigation_large_obstacles: Array[int] = []
 var navigation_graph := AStar2D.new()
 var navigation_dirty := true
 var navigation_revision := 0
@@ -292,7 +297,9 @@ func _build_obstacles() -> void:
 	_add_obstacle(Vector2(700, 0), Vector2(70, 1400), Color("#53634e"))
 
 func _add_obstacle(at: Vector2, dimensions: Vector2, color: Color) -> void:
-	navigation_obstacles.append(Rect2(at - dimensions * 0.5, dimensions).grow(ENEMY_RADIUS))
+	var envelope := Rect2(at - dimensions * 0.5, dimensions).grow(ENEMY_RADIUS)
+	navigation_obstacles.append(envelope)
+	_index_navigation_obstacle(navigation_obstacles.size() - 1, envelope)
 	navigation_dirty = true
 	navigation_revision += 1
 	var body := StaticBody2D.new()
@@ -428,8 +435,50 @@ func _swept_circle_hits_rect(from: Vector2, to: Vector2, envelope: Rect2) -> boo
 			return true
 	return false
 
+func _navigation_cell(point: Vector2) -> Vector2i:
+	return Vector2i(floori(point.x / NAV_CELL_SIZE), floori(point.y / NAV_CELL_SIZE))
+
+func _index_navigation_obstacle(id: int, rect: Rect2) -> void:
+	var first := _navigation_cell(rect.position)
+	var last := _navigation_cell(rect.end)
+	# Large walls remain in a small global list rather than flooding cells.
+	if float(last.x - first.x + 1) * float(last.y - first.y + 1) > NAV_MAX_CELL_VISITS:
+		navigation_large_obstacles.append(id)
+		return
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			var cell := Vector2i(x, y)
+			if not navigation_cells.has(cell):
+				navigation_cells[cell] = []
+			navigation_cells[cell].append(id)
+
+func _navigation_candidates(from: Vector2, to: Vector2, margin: float = 0.0) -> Array[Rect2]:
+	# Small maps and very long queries retain the simple exhaustive path.
+	if navigation_obstacles.size() < NAV_INDEX_MIN_OBSTACLES:
+		return navigation_obstacles
+	var padding := Vector2.ONE * maxf(margin, 0.0)
+	var first := _navigation_cell(from.min(to) - padding)
+	var last := _navigation_cell(from.max(to) + padding)
+	var visits := float(last.x - first.x + 1) * float(last.y - first.y + 1)
+	if visits > NAV_MAX_CELL_VISITS or visits >= navigation_obstacles.size():
+		return navigation_obstacles
+	var seen: Dictionary = {}
+	for id in navigation_large_obstacles:
+		seen[id] = true
+	for y in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			for id in navigation_cells.get(Vector2i(x, y), []):
+				seen[id] = true
+	# Preserve registration order, including equal-distance goal choices.
+	var ids := seen.keys()
+	ids.sort()
+	var candidates: Array[Rect2] = []
+	for id in ids:
+		candidates.append(navigation_obstacles[id])
+	return candidates
+
 func _local_navigation_clear(from: Vector2, to: Vector2) -> bool:
-	for rect in navigation_obstacles:
+	for rect in _navigation_candidates(from, to):
 		if _swept_circle_hits_rect(from, to, rect):
 			return false
 	return true
@@ -442,7 +491,7 @@ func _navigation_segment_clear(from: Vector2, to: Vector2) -> bool:
 # a bounded neighborhood of safe endpoint changes in a single broad phase.
 func _navigation_clearance_state(from: Vector2, to: Vector2, margin: float) -> int:
 	var certified := true
-	for rect in navigation_obstacles:
+	for rect in _navigation_candidates(from, to, margin):
 		if _segment_hits_rect(from, to, rect.grow(margin)):
 			certified = false
 			if _swept_circle_hits_rect(from, to, rect):
@@ -470,7 +519,7 @@ func _navigation_goal(goal: Vector2) -> Variant:
 		return goal
 	var best: Variant = null
 	var distance := INF
-	for rect in navigation_obstacles:
+	for rect in _navigation_candidates(goal, goal):
 		if not _swept_circle_hits_rect(goal, goal, rect):
 			continue
 		var edge := rect.grow(0.5)
@@ -544,7 +593,7 @@ func _rebuild_horde_slots(goal: Vector2) -> void:
 			ring += 1
 			radius += 30.0
 	var local_goal := to_local(goal)
-	for rect in navigation_obstacles:
+	for rect in _navigation_candidates(local_goal, local_goal, radius + 4.0):
 		if local_goal.distance_to(local_goal.clamp(rect.position, rect.end)) <= radius + 4.0:
 			horde_slots.clear()
 			return

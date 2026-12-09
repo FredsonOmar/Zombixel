@@ -59,6 +59,7 @@ func _run() -> void:
 	await _check_compact_2d_horde_transitions(passed, failed)
 	await _check_compact_2d_distance_tiers(passed, failed)
 	await _check_compact_2d_moving_clearance(passed, failed)
+	await _check_compact_2d_spatial_index(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -711,6 +712,65 @@ func _check_compact_2d_moving_clearance(passed: Array[String], failed: Array[Str
 	var initial_clear: bool = enemy._pursuit_segment_clear(clear_from, clear_to)
 	var blocked: bool = not enemy._pursuit_segment_clear(clear_from, Vector2(20, 20))
 	_check(initial_clear and blocked, "compact 2D abrupt target movement cannot reuse a stale clear path", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_spatial_index(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	# Deterministic dense map with negative coordinates and multicell walls.
+	for y in range(-8, 9):
+		for x in range(-8, 9):
+			world._add_obstacle(Vector2(x * 96, y * 96), Vector2(26, 38), Color.WHITE)
+	world._add_obstacle(Vector2(-200, 865), Vector2(600, 20), Color.WHITE)
+	await physics_frame
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 230817
+	var paths: Array[Vector2] = []
+	for i in range(300):
+		var start := Vector2(rng.randf_range(-900, 900), rng.randf_range(-900, 900))
+		paths.append(start)
+		paths.append(start + Vector2(rng.randf_range(-150, 150), rng.randf_range(-150, 150)))
+	# Include zero-length, boundary and very long segments.
+	paths.append_array([Vector2(-96, 0), Vector2(-96, 0), Vector2(64, -64), Vector2(64, 64), Vector2(-2000, 865), Vector2(2000, 865), Vector2(-100000, -100000), Vector2(100000, 100000)])
+	var expected: Array[int] = []
+	var before := world.slab_queries
+	for i in range(0, paths.size(), 2):
+		var state := 2
+		for rect: Rect2 in world.navigation_obstacles:
+			if world._segment_hits_rect(paths[i], paths[i + 1], rect.grow(8.0)):
+				state = 1
+				if world._swept_circle_hits_rect(paths[i], paths[i + 1], rect):
+					state = 0
+					break
+		expected.append(state)
+	var reference_count := world.slab_queries - before
+	before = world.slab_queries
+	var matches := true
+	for i in range(0, paths.size(), 2):
+		var actual: int = world._navigation_clearance_state(paths[i], paths[i + 1], 8.0)
+		matches = matches and actual == expected[i / 2]
+	var indexed_count := world.slab_queries - before
+	print("SPATIAL_INDEX_METRICS obstacles=", world.navigation_obstacles.size(), " paths=", expected.size(), " reference=", reference_count, " indexed=", indexed_count)
+	_check(matches, "compact 2D spatial clearance matches exhaustive reference for 304 paths", passed, failed)
+	_check(indexed_count < reference_count / 5, "compact 2D spatial clearance skips distant obstacles in dense map", passed, failed)
+	# Check exact paths independently; the expanded certificate has different bounds.
+	var exact_matches := true
+	for i in range(0, paths.size(), 2):
+		exact_matches = exact_matches and world._local_navigation_clear(paths[i], paths[i + 1]) == (expected[i / 2] != 0)
+	_check(exact_matches, "compact 2D indexed exact clearance preserves blocked and tangent paths", passed, failed)
+	var origin := Vector2(-20, 950)
+	var destination := Vector2(20, 950)
+	var initially_clear: bool = world._local_navigation_clear(origin, destination)
+	world._add_obstacle(Vector2(0, 950), Vector2(4, 30), Color.WHITE)
+	_check(initially_clear and not world._local_navigation_clear(origin, destination), "compact 2D spatial index registers new obstacles immediately", passed, failed)
+	var candidates: Array[Rect2] = world._navigation_candidates(Vector2(-500, 865), Vector2(100, 865))
+	var wall := Rect2(-500, 855, 600, 20).grow(13.0)
+	_check(candidates.count(wall) == 1, "compact 2D multicell obstacle appears once in spatial query", passed, failed)
+	world._add_obstacle(Vector2(0, 4000), Vector2(150000, 20), Color.WHITE)
+	_check(world.navigation_large_obstacles.size() == 1 and not world._local_navigation_clear(Vector2(3000, 3960), Vector2(3000, 4040)), "compact 2D oversized obstacles retain exact global collision checks", passed, failed)
 	world.queue_free()
 	await process_frame
 
