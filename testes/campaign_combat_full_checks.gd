@@ -325,6 +325,7 @@ func _run() -> void:
 	await combat_exit_checks()
 	await combat_reentry_checks()
 	await owner_binding_checks()
+	await authority_handoff_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3092,6 +3093,98 @@ func owner_binding_checks() -> void:
 	replacement.queue_free()
 	game.enemies.erase(victim)
 	victim.queue_free()
+	await frames(2)
+
+func authority_handoff_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	var victim = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	combat.magazine = 1
+	combat.reload()
+	combat.tick(2.1)
+	var remaining: float = combat.reload_remaining
+	game.authoritative = false
+	combat.tick(0.2)
+	check(combat.reload_remaining == remaining and combat.magazine == 1 and game.session.inventory.ammo == 12, "replica tick preserves pending reload without transfer")
+	check(not sound_is("reload_open", "ReloadHandlingAudio") and not is_instance_valid(combat.firearm_pose_sprite), "replica tick releases reload presentation")
+	game.authoritative = true
+	check(not combat._available() and combat.prompt().contains("sincronização"), "restored authority blocks input before stale action reconciliation")
+	game.paused = true
+	combat.tick(0.2)
+	check(combat.reload_remaining == 0.0 and combat.magazine == 1 and game.session.inventory.ammo == 12 and combat.effort_remaining >= 0.6, "authority regain cancels stale reload even during pause")
+	game.paused = false
+	combat.reload()
+	combat.tick(3.0)
+	check(combat.magazine == 4 and game.session.inventory.ammo == 9, "fresh reload after authority regain transfers rounds once")
+	combat.reset()
+	game.session.skills.combat_heavy = true
+	combat.attack_pressed()
+	combat.tick(0.05)
+	var stamina: float = game.session.stamina
+	game.authoritative = false
+	combat.attack_released()
+	check(combat.mode == "charge" and game.session.stamina == stamina, "replica release preserves reserved heavy effort")
+	game.authoritative = true
+	combat.attack_released()
+	check(combat.mode == "charge" and not combat.swing_pending and game.session.stamina == stamina, "stale release cannot settle charge or refund stamina before reconciliation")
+	combat.tick(0.2)
+	check(combat.mode == "idle" and combat.charge_elapsed == 0.0 and game.session.stamina == stamina and combat.effort_remaining >= 0.6, "authority regain cancels held charge without refund")
+	combat.reset()
+	game.session.stamina = 100.0
+	combat.attack_pressed()
+	combat.tick(0.45)
+	combat.attack_released()
+	var recovery: float = combat.melee_cooldown
+	var wear: float = game.session.weapon_durability("melee")
+	game.authoritative = false
+	combat._process(0.01)
+	game.authoritative = true
+	combat.tick(0.2)
+	check(victim.health == victim.max_health and game.session.weapon_durability("melee") == wear and not combat.swing_pending, "regained authority cannot apply previous swing impact")
+	check(combat.heavy_recovery and combat.melee_cooldown == recovery, "authority reconciliation preserves committed heavy recovery")
+	# Isolate later defense/execution scenarios from a failed heavy-impact check.
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
+	victim = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	combat.reset()
+	game.session.skills.combat_counter = true
+	game.session.stamina = 100.0
+	combat.dodge()
+	combat.receive_attack(victim, 12)
+	check(combat.counter_target == victim, "authority fixture earns a counter opportunity")
+	game.authoritative = false
+	combat.interrupt()
+	game.authoritative = true
+	check(not combat.receive_attack(victim, 12), "stale dodge cannot avoid attacks before reconciliation")
+	combat.tick(0.01)
+	check(combat.dodge_remaining == 0.0 and combat.counter_remaining == 0.0 and combat.counter_target == null, "authority regain discards old dodge and counter")
+	combat.reset()
+	game.session.stamina = 100.0
+	victim.knockdown_time = 3.5
+	combat.contextual()
+	check(combat.mode == "finish", "authority fixture starts execution")
+	game.last_noise_radius = 0.0
+	wear = game.session.weapon_durability("melee")
+	game.authoritative = false
+	combat.tick(2.0)
+	game.authoritative = true
+	combat.tick(2.0)
+	check(combat.mode == "idle" and victim.active and game.session.weapon_durability("melee") == wear and game.last_noise_radius == 0.0, "authority regain cancels execution without kill wear or noise")
+	combat.reset()
+	combat.magazine = 4
+	victim.queue_free()
+	game.enemies.clear()
 	await frames(2)
 
 func queued_group_checks() -> void:

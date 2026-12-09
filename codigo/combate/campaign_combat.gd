@@ -2,6 +2,7 @@ extends Node
 ## One combat owner per survivor/context. World ticks this node explicitly.
 var world: Node3D
 var observed_owner: CharacterBody3D
+var authority_action_invalidated: bool = false
 var magazine: int = 4
 var reload_remaining: float = 0.0
 var shot_cooldown: float = 0.0
@@ -134,8 +135,18 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	set_process(false)
 
+func _observe_replica() -> bool:
+	if not is_instance_valid(world):
+		return true
+	if world.authoritative:
+		return false
+	# Only record invalidation here; replicas must not mutate gameplay state.
+	if mode != "idle" or swing_remaining > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or counter_remaining > 0.0:
+		authority_action_invalidated = true
+	return true
+
 func _owner_exiting() -> void:
-	if is_instance_valid(world) and world.authoritative:
+	if not _observe_replica():
 		_cancel_retired_actions()
 	else:
 		_clear_presentation()
@@ -143,7 +154,7 @@ func _owner_exiting() -> void:
 func _exit_tree() -> void:
 	# No subsequent tick is guaranteed, and a reattached node must not
 	# complete actions committed before its removal.
-	if is_instance_valid(world) and world.authoritative:
+	if not _observe_replica():
 		_cancel_retired_actions()
 	else:
 		_clear_presentation()
@@ -302,7 +313,7 @@ func _clear_presentation() -> void:
 	_stop_sound()
 
 func _process(delta: float) -> void:
-	if not _owner_present() or not world.authoritative:
+	if _observe_replica() or authority_action_invalidated or not _owner_present():
 		_clear_presentation()
 		return
 	if not is_instance_valid(world.player) or not world.player.active:
@@ -402,6 +413,7 @@ func _sync_swing_pose() -> void:
 		_set_melee_pose(clampi(2 + int((0.20 - swing_remaining) / 0.05), 2, 5))
 
 func reset(clear_actor: bool = true) -> void:
+	authority_action_invalidated = false
 	_release_firearm_pose()
 	_release_melee_pose()
 	mode = "idle"
@@ -459,7 +471,7 @@ func _owner_present() -> bool:
 	return _node_present(self) and _node_present(world) and _node_present(world.player) and world.player == observed_owner
 
 func _available() -> bool:
-	return _owner_present() and world.player.active and world.authoritative and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
+	return not _observe_replica() and not authority_action_invalidated and _owner_present() and world.player.active and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
 
 ## Pending actions belong to the equipped instance, not merely its weapon class.
 func _weapon_id(kind: String) -> String:
@@ -520,7 +532,7 @@ func attack_pressed() -> void:
 		_start_swing("normal")
 
 func attack_released() -> void:
-	if not is_instance_valid(world) or not world.authoritative or mode != "charge":
+	if _observe_replica() or authority_action_invalidated or mode != "charge":
 		return
 	if _available() and _same_weapon("melee", melee_weapon_id):
 		mode = "idle"
@@ -713,13 +725,20 @@ func _heavy_ready() -> bool:
 	return charge_elapsed >= 0.4 - TIMER_EPSILON
 
 func tick(delta: float) -> void:
-	if not is_instance_valid(world) or not world.authoritative:
+	if _observe_replica():
+		_clear_presentation()
 		return
+	var invalidated := authority_action_invalidated
+	if invalidated:
+		_cancel_retired_actions()
 	if is_inside_tree() and not is_queued_for_deletion():
 		_sync_owner_binding()
 	# Retirement is not a combat interruption: never resolve a kill, struggle or reload.
 	if not _owner_present():
 		_cancel_retired_actions()
+		return
+	if invalidated:
+		_feedback("Ação interrompida • autoridade alterada")
 		return
 	if world.simulation_paused():
 		return
@@ -1062,7 +1081,7 @@ func push() -> void:
 
 func interrupt() -> void:
 	# Replica UI events may release local presentation, but never resolve actions.
-	if not is_instance_valid(world) or not world.authoritative:
+	if _observe_replica() or authority_action_invalidated:
 		_clear_presentation()
 		return
 	if not _owner_present():
@@ -1123,6 +1142,9 @@ func interrupt() -> void:
 		_feedback(swing_notice)
 
 func prompt() -> String:
+	_observe_replica()
+	if authority_action_invalidated:
+		return "Combate aguardando sincronização"
 	if not _owner_present():
 		return "Combate indisponível • personagem removido"
 	match mode:
