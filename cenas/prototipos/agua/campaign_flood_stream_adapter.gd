@@ -27,6 +27,12 @@ var drip_texture: ImageTexture
 var drip_routes: Dictionary={}
 var drip_selected: Array[int]=[]
 var residual_drips_enabled:=true
+var cache_residual_field:=true
+var drip_cache_valid:=false
+var drip_cached_water:=PackedFloat64Array()
+var drip_cached_active: Dictionary={}
+var drip_field_builds:=0
+var drip_field_uploads:=0
 var canopy_wetness=preload("res://cenas/prototipos/agua/campaign_canopy_wetness.gd").new()
 var rain_shelter_image: Image
 var rain_shelter_texture: ImageTexture
@@ -381,6 +387,9 @@ func setup(model: RefCounted) -> void:
 	drip_selected=DRIPS.select(drip_routes)
 	drip_image=Image.create_empty(grid.size.x,grid.size.y,false,Image.FORMAT_RGBAF)
 	drip_texture=ImageTexture.create_from_image(drip_image)
+	drip_cache_valid=false
+	drip_cached_water=PackedFloat64Array()
+	drip_cached_active={}
 	drip_material=ShaderMaterial.new()
 	drip_material.shader=DRIPS.SHADER
 	drip_material.set_shader_parameter("state_field",texture)
@@ -658,10 +667,35 @@ func _sync_rain() -> void:
 	_sync_residual_drips()
 
 func _sync_residual_drips() -> void:
+	var eligible: bool=residual_drips_enabled and rain_visual_enabled and grid.canopy_enabled and grid.weather_surface and grid.rain_rate<=0.0 and not drip_routes.is_empty()
 	var active: Dictionary={}
-	if residual_drips_enabled and rain_visual_enabled and grid.canopy_enabled and grid.weather_surface and grid.rain_rate<=0.0 and not drip_routes.is_empty():
-		active=DRIPS.update_field(grid,drip_routes,drip_image)
+	if not cache_residual_field:
+		if eligible:
+			active=DRIPS.update_field(grid,drip_routes,drip_image)
+			drip_field_builds+=1
 		drip_texture.update(drip_image)
+		drip_field_uploads+=1
+		drip_cache_valid=false
+	elif eligible:
+		# Geometry, routes, capacity and shelter are fixed for this adapter setup.
+		# Only reservoir volumes change; compare the exact packed values.
+		var water: PackedFloat64Array=grid.canopy_water
+		if drip_cache_valid and water==drip_cached_water:
+			active=drip_cached_active
+		else:
+			active=DRIPS.update_field(grid,drip_routes,drip_image)
+			drip_field_builds+=1
+			drip_texture.update(drip_image)
+			drip_field_uploads+=1
+			drip_cached_water=water.duplicate()
+			drip_cached_active=active
+			drip_cache_valid=true
+	else:
+		# Hidden nodes cannot sample the unchanged field; do not upload it.
+		drip_cache_valid=false
+		drip_cached_water=PackedFloat64Array()
+		drip_cached_active={}
+
 	for key in chunks:
 		var holder: Node3D=chunks[key]
 		var node:=holder.get_node_or_null("CanopyDripVisual") as MultiMeshInstance3D
