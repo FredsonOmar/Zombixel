@@ -24,12 +24,58 @@ func _run() -> void:
 	await _check_isometric_compatibility(passed, failed)
 	await _check_long_run(passed, failed)
 	await _check_checkpoint_interruption(passed, failed)
+	await _check_compact_2d_terminal(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
 func _check(ok: bool, label: String, passed: Array[String], failed: Array[String]) -> void:
 	print(("PASS " if ok else "FAIL ") + label)
 	(passed if ok else failed).append(label)
+
+func _check_compact_2d_terminal(passed: Array[String], failed: Array[String]) -> void:
+	var packed := load("res://cenas/principal/main.tscn") as PackedScene
+	var world = packed.instantiate()
+	root.add_child(world)
+	world.player.position = Vector2.ZERO
+	world.interact_nearest()
+	_check(not world.finished, "compact 2D shelter requires three supplies", passed, failed)
+	var first = world.pickups[0]
+	world.player.position = first.position
+	world.interact_nearest()
+	world.interact_nearest()
+	_check(world.player.supplies == 1, "compact 2D same-frame pickup cannot count twice", passed, failed)
+	for i in range(1, 3):
+		world.player.position = world.pickups[0].position
+		world.interact_nearest()
+	_check(world.player.supplies == 3, "compact 2D collects three distinct supplies", passed, failed)
+	var enemy = world.enemies[0]
+	enemy.position = Vector2(25, 0)
+	enemy.velocity = Vector2.LEFT
+	world.player.position = Vector2.ZERO
+	world.player.facing = Vector2.RIGHT
+	world.interact_nearest()
+	var ending: String = world.hud.ending
+	var hp: int = enemy.health
+	_check(world.finished and not world.player.controls_enabled and ending.contains("concluída"), "compact 2D victory locks controls", passed, failed)
+	_check(not enemy.is_physics_processing() and enemy.velocity == Vector2.ZERO, "compact 2D victory stops enemy movement", passed, failed)
+	world.perform_melee_attack()
+	world._on_enemy_attack(100, enemy.position)
+	world._on_player_defeated()
+	world._on_pickup_collected("late")
+	_check(world.player.health == 100 and enemy.health == hp and world.player.supplies == 3 and world.hud.ending == ending, "compact 2D victory rejects late combat pickup and defeat callbacks", passed, failed)
+	world.queue_free()
+	await process_frame
+	world = packed.instantiate()
+	root.add_child(world)
+	_check(not world.finished and world.player.health == 100 and world.player.supplies == 0 and world.enemies[0].is_physics_processing(), "compact 2D fresh scene resets terminal state", passed, failed)
+	world._on_enemy_attack(100, world.enemies[0].position)
+	ending = world.hud.ending
+	_check(world.finished and world.player.health == 0 and world.hud.health == 0 and ending.contains("não conseguiu"), "compact 2D fatal damage resolves defeat and HUD", passed, failed)
+	world.player.supplies = 3
+	world._on_shelter_activated()
+	_check(world.hud.ending == ending and not world.enemies[0].is_physics_processing(), "compact 2D defeat cannot be replaced by victory", passed, failed)
+	world.queue_free()
+	await process_frame
 
 func _check_checkpoint_interruption(passed: Array[String], failed: Array[String]) -> void:
 	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()

@@ -143,9 +143,10 @@ func _update_hud() -> void:
 	if not is_instance_valid(hud) or not is_instance_valid(player):
 		return
 	var hint := ""
-	var nearest: Node2D = _nearest_interactable()
-	if is_instance_valid(nearest) and player.global_position.distance_to(nearest.global_position) <= INTERACTION_RANGE:
-		hint = nearest.interaction_hint()
+	if not finished:
+		var nearest: Node2D = _nearest_interactable()
+		if is_instance_valid(nearest) and player.global_position.distance_to(nearest.global_position) <= INTERACTION_RANGE:
+			hint = nearest.interaction_hint()
 	hud.objective = "Volte ao abrigo" if player.supplies >= SUPPLIES_REQUIRED else "Encontre %d suprimentos e volte ao abrigo." % (SUPPLIES_REQUIRED - player.supplies)
 	hud.set_state(player.health, player.supplies, hint)
 
@@ -153,7 +154,7 @@ func _nearest_interactable() -> Node2D:
 	var nearest: Node2D = shelter
 	var nearest_distance := player.global_position.distance_to(shelter.global_position)
 	for pickup in pickups:
-		if not is_instance_valid(pickup):
+		if not is_instance_valid(pickup) or pickup.is_queued_for_deletion():
 			continue
 		var distance := player.global_position.distance_to(pickup.global_position)
 		if distance < nearest_distance:
@@ -162,15 +163,22 @@ func _nearest_interactable() -> Node2D:
 	return nearest
 
 func interact_nearest() -> void:
+	if finished:
+		return
 	var nearest := _nearest_interactable()
 	if player.global_position.distance_to(nearest.global_position) > INTERACTION_RANGE:
 		return
+	# Remove before the synchronous collected signal; queue_free is deferred.
+	if nearest != shelter:
+		pickups.erase(nearest)
 	nearest.interact(player)
 
 func perform_melee_attack() -> void:
 	_on_attack_requested(player.global_position, player.facing)
 
 func _on_attack_requested(origin: Vector2, direction: Vector2) -> void:
+	if finished:
+		return
 	var target_enemy: CharacterBody2D
 	var best_distance := 62.0
 	for enemy in enemies:
@@ -188,30 +196,48 @@ func _on_attack_requested(origin: Vector2, direction: Vector2) -> void:
 		hud.show_notice("O golpe cortou o ar", 0.8)
 
 func _on_pickup_collected(label: String) -> void:
+	if finished:
+		return
 	player.add_supply(label)
 	hud.show_notice("Encontrado: " + label)
 	pickups = pickups.filter(func(item): return is_instance_valid(item))
 	_update_hud()
 
 func _on_shelter_activated() -> void:
+	if finished:
+		return
 	if player.supplies >= SUPPLIES_REQUIRED:
-		finished = true
-		player.controls_enabled = false
-		hud.show_ending("Expedição concluída — suprimentos garantidos.")
+		_finish("Expedição concluída — suprimentos garantidos.")
 	else:
 		var missing: int = SUPPLIES_REQUIRED - player.supplies
 		hud.show_notice("Ainda faltam %d suprimentos." % missing)
 
 func _on_enemy_attack(amount: int, position: Vector2) -> void:
+	if finished:
+		return
 	player.take_damage(amount, position)
-	hud.show_notice("Você foi ferido!", 1.0)
+	if not finished:
+		hud.show_notice("Você foi ferido!", 1.0)
 
 func _on_health_changed(_value: int) -> void:
 	_update_hud()
 
 func _on_player_defeated() -> void:
+	_finish("Você não conseguiu voltar ao abrigo.")
+
+func _finish(message: String) -> void:
+	if finished:
+		return
 	finished = true
-	hud.show_ending("Você não conseguiu voltar ao abrigo.")
+	player.controls_enabled = false
+	player.velocity = Vector2.ZERO
+	for enemy in enemies:
+		if is_instance_valid(enemy):
+			enemy.velocity = Vector2.ZERO
+			enemy.set_physics_process(false)
+	hud.show_notice("", 0.0)
+	_update_hud()
+	hud.show_ending(message)
 
 func _on_enemy_removed(enemy: Node2D) -> void:
 	enemies.erase(enemy)
