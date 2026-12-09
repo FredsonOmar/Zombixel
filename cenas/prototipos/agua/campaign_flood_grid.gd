@@ -83,6 +83,9 @@ var fast_solver:=true
 var fast_cell_updates:=true
 var fast_wet_updates:=true
 var fast_face_terms:=true
+var fast_foam_shelter:=true
+var foam_solid_key:=PackedByteArray()
+var foam_sheltered:=PackedByteArray()
 var face_power:=PackedFloat64Array()
 var profile_step_phases:=false
 var phase_rain_us:=0
@@ -442,6 +445,18 @@ func foam_lifetime(i: int,speed: float) -> float:
 	if not adjacent or solid[i]!=0: return 4.0
 	return lerpf(4.0,6.0,1.0-smoothstep(0.06,0.35,speed))
 
+# Derived only from the current obstacle mask; never serialized.
+func _refresh_foam_shelter() -> void:
+	if foam_solid_key==solid and foam_sheltered.size()==solid.size(): return
+	foam_solid_key=solid.duplicate()
+	foam_sheltered.resize(solid.size())
+	for i in solid.size():
+		var x:=i%size.x
+		var z:=i/size.x
+		var adjacent: bool=(x>0 and solid[i-1]!=0) or (x+1<size.x and solid[i+1]!=0) or (z>0 and solid[i-size.x]!=0) or (z+1<size.y and solid[i+size.x]!=0)
+		foam_sheltered[i]=int(adjacent and solid[i]==0)
+
+
 func _remove_tracers(i: int,amount: float,drain: bool) -> void:
 	if not sediment_enabled or amount<=0.0:
 		return
@@ -558,6 +573,11 @@ func _step(sub: float, weather: bool) -> void:
 	var percolation:=SOIL_PERCOLATION_M_S*AREA*sub
 	var natural_seep:=INFILTRATION*AREA*sub
 	var road_seep:=ROAD_INFILTRATION*AREA*sub
+	var cached_foam:=fast_foam_shelter and sediment_enabled
+	var exposed_decay:=0.0
+	if cached_foam:
+		_refresh_foam_shelter()
+		exposed_decay=exp(-sub/4.0)
 	for i in range(water.size()):
 		# Quiescent cells cannot infiltrate, drain, or exchange tracers this substep.
 		# Keep residual soil moisture, wetness, and incoming flux on the full path.
@@ -615,7 +635,12 @@ func _step(sub: float, weather: bool) -> void:
 					settled[i]+=deposit
 				var production:=smoothstep(0.12,0.7,speed)*smoothstep(0.015,0.12,depth)
 				if not fast_cell_updates or foam_mass[i]>0.0 or production>0.0:
-					foam_mass[i]=minf(water[i],foam_mass[i]*exp(-sub/foam_lifetime(i,speed))+water[i]*production*sub*0.6)
+					var decay: float
+					if cached_foam:
+						decay=exp(-sub/lerpf(4.0,6.0,1.0-smoothstep(0.06,0.35,speed))) if foam_sheltered[i]!=0 else exposed_decay
+					else:
+						decay=exp(-sub/foam_lifetime(i,speed))
+					foam_mass[i]=minf(water[i],foam_mass[i]*decay+water[i]*production*sub*0.6)
 	if profile_step_phases: phase_cells_us=Time.get_ticks_usec()-phase_start
 
 func sample_contact(foot: Vector3) -> Dictionary:
