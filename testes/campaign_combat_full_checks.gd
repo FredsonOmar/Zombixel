@@ -360,6 +360,7 @@ func _run() -> void:
 	await resolved_session_presentation_checks()
 	await session_feedback_checks()
 	await authority_feedback_checks()
+	await authority_effect_handoff_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -5158,6 +5159,72 @@ func reload_audio_transition_checks() -> void:
 				game.paused = false
 		combat.reset()
 		check(handling.stream == null and primary.stream == null and contact.stream == null, "reset clears all independent voices: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func authority_effect_handoff_checks() -> void:
+	var combat = game.combat
+	for scenario: String in ["render", "tick", "paused", "input", "new_shot", "new_reload", "new_melee"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 2
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		game.player.stun_time = 0.0
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		combat.shoot()
+		if scenario in ["new_shot", "new_reload", "new_melee"]:
+			combat.reload()
+			combat.tick(combat.reload_remaining)
+		var primary = combat.combat_audio
+		var contact = combat.contact_audio
+		var handling = combat.handling_audio
+		var burst = combat.impact_fx
+		var trail = combat.shot_trail
+		var ammo: int = combat.magazine
+		var reserve: int = game.session.inventory.ammo
+		var recovery: float = combat.shot_cooldown
+		var health: int = victim.health
+		check(not combat._has_pending_action() and burst.visible and trail.visible and sound_is("firearm_shot"), "authority effect fixture retains resolved shot: " + scenario)
+		game.authoritative = false
+		if scenario == "input":
+			combat.shoot()
+		else:
+			combat.prompt()
+		check(combat.magazine == ammo and game.session.inventory.ammo == reserve and victim.health == health and combat.shot_cooldown == recovery, "observed replica never mutates resolved gameplay: " + scenario)
+		game.authoritative = true
+		match scenario:
+			"new_shot":
+				combat.shoot()
+				check(handling.stream == null and combat.combat_audio == primary and sound_is("firearm_shot") and burst.visible and trail.visible and combat.magazine == ammo - 1, "regained authority fresh shot replaces all retired cues")
+				check(victim.health == health - 35 and is_instance_valid(combat.firearm_pose_sprite), "fresh authority shot keeps recoil and damage")
+			"new_reload":
+				combat.magazine = 2
+				combat.reload()
+				check(primary.stream == null and contact.stream == null and not burst.visible and not trail.visible and combat.handling_audio == handling and sound_is("reload_open", "ReloadHandlingAudio"), "regained authority reload removes retired shot presentation")
+				check(combat.reload_remaining > 0.0 and is_instance_valid(combat.firearm_pose_sprite), "fresh authority reload keeps pose and pending transfer")
+			"new_melee":
+				combat.attack_pressed()
+				combat._process(0.01)
+				check(primary.stream == null and contact.stream == null and handling.stream == null and not burst.visible and not trail.visible and combat.swing_pending, "regained authority melee retires old cues without losing windup")
+				combat.tick(0.18)
+				check(sound_is("melee_light") and burst.visible and victim.health == health - 25, "fresh authority melee resolves normally")
+			_:
+				game.paused = scenario == "paused"
+				if scenario == "tick" or scenario == "paused":
+					combat.tick(0.0)
+				else:
+					combat._process(0.01)
+				check(primary.stream == null and contact.stream == null and not burst.visible and not trail.visible and not is_instance_valid(combat.firearm_pose_sprite) and not combat.is_processing(), "regained authority retires resolved cosmetics: " + scenario)
+				check(combat.magazine == ammo and combat.shot_cooldown == recovery and victim.health == health, "cosmetic cleanup retains shot recovery and damage: " + scenario)
+				game.paused = false
+		check(game.session.inventory.ammo == reserve, "authority effect handoff never transfers reserve: " + scenario)
+		combat.reset()
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)

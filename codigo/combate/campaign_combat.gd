@@ -5,6 +5,7 @@ var observed_owner: CharacterBody3D
 var authority_action_invalidated: bool = false
 var action_session_id: int = 0
 var effect_session_id: int = 0
+var effect_authority_invalidated: bool = false
 var magazine: int = 4
 var reload_remaining: float = 0.0
 var shot_cooldown: float = 0.0
@@ -81,7 +82,8 @@ func _effect_session_changed() -> bool:
 	return effect_session_id != 0 and (not is_instance_valid(world.session) or world.session.get_instance_id() != effect_session_id)
 
 func _sync_effect_session() -> void:
-	if _effect_session_changed():
+	if effect_authority_invalidated or _effect_session_changed():
+		effect_authority_invalidated = false
 		_hide_impact()
 		_hide_shot_trail()
 		_stop_sound()
@@ -184,6 +186,8 @@ func _observe_replica() -> bool:
 	if world.authoritative:
 		return false
 	# Only record invalidation here; replicas must not mutate gameplay state.
+	if effect_session_id != 0:
+		effect_authority_invalidated = true
 	if feedback_remaining > 0.0:
 		feedback_authority_invalidated = true
 	if _has_pending_action():
@@ -366,6 +370,7 @@ func _clear_presentation() -> void:
 	if feedback_authority_invalidated:
 		_clear_feedback()
 	effect_session_id = 0
+	effect_authority_invalidated = false
 	_release_melee_pose()
 	_release_firearm_pose()
 	_hide_impact()
@@ -378,7 +383,7 @@ func _process(delta: float) -> void:
 		return
 	if feedback_authority_invalidated or _feedback_session_changed():
 		_clear_feedback()
-	if _effect_session_changed():
+	if effect_authority_invalidated or _effect_session_changed():
 		# An idle recoil belongs to the retired session; do not release a
 		# new pending action's pose when clearing only its predecessor's cues.
 		if not _has_pending_action():
@@ -487,6 +492,7 @@ func reset(clear_actor: bool = true) -> void:
 	authority_action_invalidated = false
 	action_session_id = 0
 	effect_session_id = 0
+	effect_authority_invalidated = false
 	_release_firearm_pose()
 	_release_melee_pose()
 	mode = "idle"
@@ -883,6 +889,10 @@ func tick(delta: float) -> void:
 		return
 	if feedback_authority_invalidated or _feedback_session_changed():
 		_clear_feedback()
+	if effect_authority_invalidated:
+		if not _has_pending_action():
+			_release_firearm_pose()
+		_sync_effect_session()
 	if world.simulation_paused():
 		return
 	feedback_remaining = _timer_after(feedback_remaining, delta)
