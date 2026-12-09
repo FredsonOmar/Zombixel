@@ -695,3 +695,48 @@ Isso acrescenta quatro critérios sem remover a exigência de dano. A proposta d
 - [ ] Reexecutar regressão original da 008 após incorporar correção LF da rodada 25, sem ignorar os outros bloqueios.
 
 Classificação: incompatibilidade entre teste antigo e alteração deliberada de tempo de ataque, comprovada para o cenário reproduzido; não significa que todas as regras de ataque ou a frente 008 estejam aprovadas. B25-10 passa de investigação para correção de teste acordada e validação adicional. Próxima rodada: investigar B25-09, desvio de aliado diante de infectado, separando baseline commitada de mudanças locais da main. Não houve alteração na main, em 008 ou nos cartões.
+
+
+## Diagnóstico de percepção e desvio dos aliados (TASK-024, rodada 27)
+
+Bloqueio B25-09. Base `5d41b196`, TASK-012 `2a64d85b`, 09/12/2026. O relatório histórico da main de 20261208T011254.198239Z falhou em "ally detours around a visible infected ahead even when another is closer to the side". A suite commitada na base tem seis critérios; o relatório tinha dez. A cópia local atual tem 12 critérios e alterações em runtime/ator/teste. Portanto o relatório não é evidência de execução do teste commitado nem da versão local atual. Leitura da main somente; snapshot dos bytes de codigo/sistema/ally_travel_runtime.gd com SHA-256 `e0f8b14b1c3bde1a9e6ec0b34da8e327fa69cb97bf19f6fc4fc3a248b34f081d`, confirmado inalterado ao final das provas.
+
+### Causa e divergência de evolução
+
+- Base: _avoid_infected escolhe somente o infectado visível mais próximo a menos de 11 m. Fora da zona de fuga, verifica apenas se o deslocamento desejado aponta para aquele infectado. Um segundo infectado à frente, mais distante que o lateral, fica ignorado. A fuga também pode apontar para outro infectado.
+- 012: mantém a escolha do mais próximo, adiciona filtro de desnível, memória temporária da última ameaça e cautela por ruído. Não resolve sozinha a seleção de ameaça à frente.
+- Main local: coleta todas as ameaças visíveis, considera qualquer ameaça à frente quando fora do raio de fuga, maximiza folga entre candidatos, usa teste físico de deslocamento, defesa se não há fuga e ameaça próxima. A implementação local não incorpora memória/cautela sonora da 012. Não é uma regressão comprovada da main commitada; é risco de perder funcionalidades da branch ao integrar.
+
+### Comparação focal de métodos
+
+Godot 4.7.2 headless, física a 60 Hz, projetos descartáveis e perfil isolado. Extraídos os métodos reais _avoid_infected, _steer_safe, _los e, quando presentes, _avoid_remembered_threat e _sound_caution. Fixture Node3D com CharacterBody3D, collider real do aliado, StaticBody3D para oclusão, raycast real e test_move real na versão que o utiliza. Layout passable sempre true; inimigos, callback de ruído e defesa simulados; não instanciada a campanha completa. As comparações imprimem resultados booleanos (exit 0 indica conclusão da fixture, não aprovação dos critérios).
+
+| Cenário | Base | 012 | Main local | Composição proposta |
+|---|---|---|---|---|
+| Ameaça à frente apesar de outra mais próxima ao lado | FAIL | FAIL | PASS | PASS |
+| Ameaça à frente ocluída, manter curso | PASS | PASS | PASS | PASS |
+| Fuga lateral entre duas ameaças | FAIL | FAIL | PASS | PASS |
+| Ameaça secundária ocluída, recuo permitido | PASS | PASS | PASS | PASS |
+| Fuga de ameaça única visível | PASS | PASS | PASS | PASS |
+| Desvio por memória de última ameaça | FAIL | PASS | FAIL | PASS |
+| Cautela por ruído sem visão | FAIL | PASS | FAIL | PASS |
+| Excluir ameaça em outro piso | FAIL | PASS | PASS | PASS |
+| Total | 3/8 | 6/8 | 6/8 | 8/8 |
+
+Os FAIL da base representam ausência de requisitos novos além do defeito alvo; não são oito critérios originalmente prometidos. Nenhum erro de motor nas execuções. No cenário do relatório, ameaça lateral em (8,5; 0; 0), ameaça à frente em (0; 0; -9,5), direção desejada (0; 0; -1). Base e 012 devolvem a direção original, enquanto a main local devolve aproximadamente (-0,5; 0; 0,866025). Na fuga entre ameaças opostas a 1,5 e 2,1 m, base e 012 devolvem (-1; 0; 0), e a local (0; 0; 1). São vetores de steering, não distâncias percorridas em campanha.
+
+### Resolução candidata
+
+Preservar _steer_safe e o levantamento de ameaças da main local. Preservar memória e cautela da 012: quando não há ameaça visível, primeiro avaliar _avoid_remembered_threat, depois _sound_caution; no ramo de fuga de ameaça dentro do alcance de visão, atualizar _threat_memory com posição do infectado mais próximo e THREAT_MEMORY_SECONDS. A prova usou esses dois transplantes mais os auxiliares da 012 sem mudar a geometria ou o algoritmo de ameaça à frente. COMPOSED_CHECKS=8 FAILURES=0, exit 0, stderr vazio, em projeto mínimo separado; ambos os temporários removidos.
+
+A composição é de métodos, não merge integral do runtime. Antes de incorporar, conservar expiração e limpeza de memória/ruído na 012 e ciclos de vida/defesa/replica da main local; verificar callbacks de ruído, ausência de vazamento de IDs e ausência de conhecimento de inimigos ocluídos além da memória legítima. Considerar interação de nearest sight range com tipos distintos (não validada). Não sobrepor a 012 à main local nem descartar o trabalho de agentes.
+
+### Condições de saída B25-09
+
+- [x] Identificar a diferença de proveniência do relatório e a causa reproduzida no steering.
+- [x] Confirmar, na fixture de métodos, que a versão local já contém solução do desvio e que a composição preserva memória/cautela.
+- [ ] Aguardar SHA estável das mudanças locais; alinhar a integração da 012 e os hooks da 008, incluindo autoridade e eventos sonoros.
+- [ ] Executar a suite ally_travel_perception_checks completa na campanha, com movimento real, e as suites de memória, audição, coop, defesa, residência e resgate. Registrar a revisão e não reusar os 8 checks como evidência integral.
+- [ ] Validar barreiras reais, alturas, todos os tipos de infectado, alvos múltiplos, expiração de memória e pausa/reload.
+
+B25-09 passa de investigação para composição acordada e validação completa. Próxima rodada: reexecutar o contrato residencial completo numa cópia isolada com a regra LF existente da 004, ou avançar no pacote de integração de infraestrutura caso o conjunto de assets não esteja disponível. Nenhuma branch alheia alterada.

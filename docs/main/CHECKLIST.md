@@ -790,3 +790,15 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] B25-09: reproduzir falha de desvio de aliado com proveniência estável.
 
 [Diagnóstico de dano urbano na rodada 26](README.md#diagnóstico-do-dano-urbano-e-contrato-de-ataque-task-024-rodada-26).
+
+
+### Resultado do diagnóstico de aliados (rodada 27)
+
+- [x] B25-09: distinguir relatório histórico local do teste commitado; identificar seleção limitada à ameaça mais próxima.
+- [x] B25-09: comparar base 3/8, 012 6/8 e main local 6/8 em fixture focal de métodos com raios/colisor reais.
+- [x] B25-09: composição candidata 8/8, preservando desvio múltiplo e memória/cautela da 012; sem erros de motor.
+- [x] INT-02: confirmar bytes do runtime local inalterados e remover temporários.
+- [ ] B25-09: integração acordada e suites completas de aliados/campanha/coop em SHA estável.
+- [ ] B25-01: executar suite residencial real com checkout LF corrigido.
+
+[Diagnóstico de aliados na rodada 27](README.md#diagnóstico-de-percepção-e-desvio-dos-aliados-task-024-rodada-27).
