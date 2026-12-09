@@ -659,3 +659,21 @@ persistente. Captura visual ou teste de modelo isolado não
 prova ausência de clipping físico. Definir tolerâncias e
 orçamento de desempenho com medições da versão integrada,
 não como promessa desta rodada documental.
+
+
+## Roteiro de coordenação e integração Multi-IA (TASK-024)
+
+**Estado: protocolo proposto; inventário Git executado na rodada 17.** Ver o [inventário das 24 frentes](README.md#coordenação-das-frentes-paralelas-task-024-rodada-17). Nenhum merge ou aceite de gameplay foi executado nesta rodada.
+
+| ID | Verificação por candidato | Critério |
+|---|---|---|
+| INT-01 | Identidade | Task, issue, branch, HEAD, base e data registrados; ref remota conferida. |
+| INT-02 | Preservação | Worktree da frente e main inspecionados sem alterar arquivos pendentes; candidato fixado por SHA. |
+| INT-03 | Escopo | Diff desde merge-base comparado ao cartão; desvios justificados com o responsável. |
+| INT-04 | Contratos compartilhados | Sobreposição de caminhos, dependências sem sobreposição textual e possíveis implementações duplicadas registradas. |
+| INT-05 | Evidências | Testes e capturas vinculados ao SHA e ambiente; distinguir protótipo, gameplay integrado, desempenho e aceite humano. |
+| INT-06 | Integração isolada | Simular integração fora da main; registrar conflitos reais e não resolver automaticamente em favor de um lado. |
+| INT-07 | Regressão | Executar verificações focais e executor central conforme o contrato, com marcadores válidos e sem erros do motor; registrar bloqueios. |
+| INT-08 | Decisão | Separar rodada validada, candidata à integração, integrada e aceite do usuário. Não encerrar frente só porque houve commit ou push. |
+
+Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, alterações locais, dependências, evidência/resultado, limitações, próximo passo e decisão pendente. Não converter contagem de commits em progresso percentual. Atualizar o retrato se qualquer HEAD mudar antes da integração.
