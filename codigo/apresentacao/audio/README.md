@@ -69,3 +69,11 @@ V4 focused evidence (Godot 4.7.2, isolated Dummy-driver project): 33/33 ambience
 the near channel fell to -40.8 dBFS. Full campaign integration and subjective
 listening remain pending. V3 full regression: 92/93 suites approved; one
 residential_mixed_leaf_profiles_checks SHA-256 assertion failed.
+
+## V5 - Passos espacializados
+
+`passos_campanha.gd` observes local survivor positions on host and client; it does not call gameplay noise or change replication. Distance-based strides, pause/teleport resets, downward support ray, and a fixed 12-emitter pool keep playback bounded. Running is louder and uses longer strides; crouching is quieter on the host. Clients estimate running from snapshot displacement, not authoritative animation state. Terrain/road classification mirrors layout rectangles; forest/field ground is an approximation, not individual grass blades. Concrete bridge/floor, shallow water and metal footbridge have priority. Wood samples are ready for explicit `audio_surface = "madeira"` collider metadata, but no existing wooden floor was identified or modified. Deep water remains impassable. No NPC/infected footsteps yet.
+
+21 original synthetic PCM samples (three per surface), regenerated with `python assets/audio/passos/gerar.py`. Initial gain, stride, distance and pitch are tuning values; human listening and complete campaign integration remain to be validated.
+
+Focused probe: `godot --headless --audio-driver Dummy --script res://codigo/apresentacao/audio/passos_probe.gd`.

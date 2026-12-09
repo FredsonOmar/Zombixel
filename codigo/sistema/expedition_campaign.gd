@@ -22,6 +22,7 @@ var hud: CanvasLayer
 var network: Node
 var voice: Node
 var local_ambience: Node
+var local_steps: Node
 var _ambience_clock: float = 0.0
 var environment_stream: Node3D
 var local_identity: String = ""
@@ -105,6 +106,9 @@ func _ready() -> void:
 	local_ambience = preload("res://codigo/apresentacao/audio/ambiente_campanha.gd").new()
 	local_ambience.name = "LocalAmbience"
 	add_child(local_ambience)
+	local_steps = preload("res://codigo/apresentacao/audio/passos_campanha.gd").new()
+	local_steps.name = "LocalSteps"
+	add_child(local_steps)
 	_spawn_survivors()
 	enemy_context = load("res://codigo/sistema/campaign_avatar_context.gd").new()
 	enemy_context.name = "InfectedContext"
@@ -425,6 +429,7 @@ func _physics_process(delta: float) -> void:
 			network.submit({"op": "input", "move": movement, "sprint": Input.is_key_pressed(KEY_SHIFT), "crouch": Input.is_key_pressed(KEY_CTRL), "aim": player.aim_direction})
 	_follow_camera(delta)
 	_update_ambience(delta)
+	local_steps.update_survivors(survivors, campaign.players, campaign.layout, player.global_position, delta, paused or skills_open or remote_panels.values().has("skills") or campaign.ended, authoritative)
 	_update_grass_contact(delta)
 	scene_lighting.set_time(campaign.minute)
 	if dark_overlay != null:
