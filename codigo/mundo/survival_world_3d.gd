@@ -144,11 +144,15 @@ func provisions_blocked() -> bool:
 	return (sprint_requested() and can_sprint()) or player.attack_time > 0 or player.attack_pending or Input.is_action_pressed("attack") or Input.is_action_just_pressed("attack") or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or reload_remaining > 0 or shot_cooldown > 0 or dodge_remaining > 0 or player.stun_time > 0 or melee.mode != "idle"
 
 func regenerate_stamina(delta: float) -> void:
-	stamina = minf(stamina, stamina_limit())
-	if dodge_remaining > 0 or player.sprinting or player.attack_time > 0 or player.stun_time > 0 or shot_cooldown > 0 or reload_remaining > 0 or melee.mode != "idle":
+	if not is_finite(delta) or delta <= 0.0:
 		return
+	stamina = minf(stamina, stamina_limit())
+	if player.sprinting or player.attack_pending or player.attack_time > 0 or player.stun_time > 0 or melee.mode != "idle":
+		return
+	# These timers have not advanced yet. Recover only after all have expired.
+	var recovery_seconds := maxf(0.0, delta - maxf(dodge_remaining, maxf(shot_cooldown, reload_remaining)))
 	var moving := Input.get_vector("move_left", "move_right", "move_up", "move_down").length_squared() > 0 and not controls_blocked() and not map_open
-	stamina = minf(stamina_limit(), stamina + delta * (7.0 if moving else 14.0))
+	stamina = minf(stamina_limit(), stamina + recovery_seconds * (7.0 if moving else 14.0))
 
 func begin_melee_swing() -> bool:
 	if player_action_locked() or dodge_remaining > 0 or player.stun_time > 0 or player.attack_pending or player.attack_time > 0 or not can_melee():
@@ -394,9 +398,10 @@ func _physics_process(delta: float) -> void:
 		session.tick(delta)
 		if session.permadead:
 			permanent_end()
-	dodge_remaining = maxf(0, dodge_remaining - delta)
 	if not finished:
 		regenerate_stamina(delta)
+	dodge_remaining = maxf(0, dodge_remaining - delta)
+	if not finished:
 		melee.tick(delta)
 	notice_time = maxf(0, notice_time - delta)
 	_loot_prompt_remaining = maxf(0.0, _loot_prompt_remaining - delta)

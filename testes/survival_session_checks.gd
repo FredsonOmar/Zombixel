@@ -118,6 +118,32 @@ func _test_world_reload() -> void:
 	world.shoot()
 	check(world.magazine == 2 and world.session.firearm_durability == 95.0,
 		"normal shot resumes after actions clear")
+	# Recovery accrues only after the last world-owned action timer expires.
+	for timer in ["dodge_remaining", "shot_cooldown", "reload_remaining"]:
+		for steps in [1, 4]:
+			world.stamina = 50.0
+			world.session.hunger = 100.0
+			world.session.thirst = 100.0
+			world.dodge_remaining = 0.0
+			world.shot_cooldown = 0.0
+			world.reload_remaining = 0.0
+			world.set(timer, 0.125)
+			for i in range(steps):
+				world._physics_process(0.25 / steps)
+			check(is_equal_approx(world.stamina, 51.75), "recovery excludes %s duration with %d steps" % [timer, steps])
+	world.stamina = 50.0
+	world.player.attack_pending = true
+	world.regenerate_stamina(1.0)
+	check(world.stamina == 50.0, "pending melee impact blocks vigor recovery")
+	world.player.attack_pending = false
+	world.stamina = 50.0
+	world.regenerate_stamina(-1.0)
+	check(world.stamina == 50.0, "negative recovery delta cannot consume vigor")
+	world.regenerate_stamina(1.0)
+	check(world.stamina == 64.0, "idle recovery resumes at fourteen vigor per second")
+	world.session.hunger = 0.0
+	world.regenerate_stamina(1.0)
+	check(world.stamina == 50.0, "depleted needs clamp recovery to current vigor limit")
 	world.queue_free()
 	await process_frame
 
