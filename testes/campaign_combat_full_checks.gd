@@ -339,6 +339,7 @@ func _run() -> void:
 	await firearm_contact_balance_checks()
 	await overlapping_control_recovery_checks()
 	await unavailable_execution_checks()
+	await struggle_rescue_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -1885,9 +1886,9 @@ func execution_outcome_checks() -> void:
 	game.combat.tick(0.4)
 	game.combat.contextual()
 	check(game.combat.prompt().contains("1/5") and game.combat.prompt().contains("2.6s"), "struggle reports progress and remaining time")
-	victim.knock_down(3.5)
+	victim.stun_time = 3.5
 	for _i in range(4): game.combat.contextual()
-	check(game.combat.mode == "idle" and game.player.attack_time == 0.0 and game.combat.struggle_presses == 0 and victim.knockdown_time >= 3.5 and game.combat.prompt().contains("Disputa vencida"), "winning struggle clears pose and preserves longer knockdown")
+	check(game.combat.mode == "idle" and game.player.attack_time == 0.0 and game.combat.struggle_presses == 0 and victim.knockdown_time >= 2.5 and victim.stun_time >= 3.5 and game.combat.prompt().contains("Disputa vencida"), "winning struggle clears pose and preserves longer stun")
 	check(sound_is("push_contact") and burst_visible(), "winning struggle confirms knockdown contact")
 	check(is_equal_approx(game.combat.effort_remaining, 0.6), "winning struggle starts full effort recovery")
 	game.combat.reset()
@@ -4032,6 +4033,59 @@ func unavailable_execution_checks() -> void:
 		game.enemies.erase(victim)
 		if not victim.is_queued_for_deletion():
 			victim.queue_free()
+		await frames(2)
+	game.player.network_input = {}
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func struggle_rescue_checks() -> void:
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.controlled_locally = false
+	game.player.network_input = {"crouch": true}
+	for route: String in ["tick", "input", "interrupt", "map", "pause", "dead"]:
+		combat.reset()
+		game.session.stamina = 100.0
+		var victim = enemy(Vector3.RIGHT)
+		victim.aim_direction = Vector3.RIGHT
+		await frames(2)
+		combat.contextual()
+		combat.interrupt()
+		for _i in range(4):
+			combat.contextual()
+		check(combat.mode == "struggle" and combat.struggle_presses == 4, "struggle awaits last press before rescue: " + route)
+		if route == "dead":
+			game.damage_enemy(victim, victim.health)
+		else:
+			victim.knock_down(0.7)
+		game.last_noise_radius = 7.0
+		match route:
+			"input": combat.contextual()
+			"interrupt", "dead": combat.interrupt()
+			"map":
+				game.map_open = true
+				combat.tick(3.1)
+				game.map_open = false
+			"pause":
+				game.paused = true
+				combat.tick(3.1)
+				check(combat.mode == "struggle" and combat.action_remaining == 3.0, "pause freezes struggle even when rescue is pending")
+				game.paused = false
+				combat.tick(0.01)
+			_: combat.tick(3.1)
+		check(combat.mode == "idle" and combat.action_target == null and combat.struggle_presses == 0 and game.player.attack_time == 0.0, "external rescue clears struggle and pose: " + route)
+		check(combat.feedback_text.contains("Disputa encerrada") and not combat.feedback_text.contains("perdida") and not sound_is("push_contact") and not burst_visible(), "rescue has no false victory or timeout cue: " + route)
+		check(game.session.stamina == 90.0 and game.session.weapon_durability("melee") == 100.0 and game.last_noise_radius == 7.0 and combat.effort_remaining >= 0.6, "rescue preserves cost and effort without extra noise or wear: " + route)
+		if route != "dead":
+			check(is_equal_approx(victim.knockdown_time, 0.7) and combat.melee_cooldown >= 0.5, "rescue preserves ally fall and prevents immediate execution: " + route)
+			combat.contextual()
+			check(combat.mode == "idle" and game.session.stamina == 90.0, "extra context press during rescue recovery cannot start execution: " + route)
+		game.enemies.erase(victim)
+		victim.queue_free()
 		await frames(2)
 	game.player.network_input = {}
 	game.session = SessionFixture.new()

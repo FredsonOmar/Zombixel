@@ -866,9 +866,7 @@ func contextual() -> void:
 	if not _available():
 		return
 	if mode == "struggle":
-		if not _execution_target_valid():
-			_end_execution()
-			_feedback("Disputa encerrada • alvo indisponível")
+		if _resolve_struggle_target():
 			return
 		struggle_presses += 1
 		if struggle_presses >= 5:
@@ -935,15 +933,30 @@ func _end_execution() -> void:
 	world.player.attack_time = 0.0
 	world.player.attack_pending = false
 
+# A teammate can end a struggle without the trapped survivor landing a hit.
+# Check before counting input or resolving a timeout; never extend the fall.
+func _resolve_struggle_target() -> bool:
+	if mode != "struggle":
+		return false
+	if not _execution_target_valid():
+		_end_execution()
+		_feedback("Disputa encerrada • alvo indisponível")
+		return true
+	if action_target.knockdown_time > 0.0:
+		_end_execution()
+		melee_cooldown = maxf(melee_cooldown, 0.5)
+		_feedback("Disputa encerrada • infectado já derrubado")
+		return true
+	return false
+
 func _tick_execution(delta: float) -> void:
 	if mode not in ["finish", "stealth", "struggle"]:
 		return
-	if not _execution_target_valid():
-		if mode == "struggle":
-			_end_execution()
-			_feedback("Disputa encerrada • alvo indisponível")
-		else:
-			interrupt()
+	if mode == "struggle":
+		if _resolve_struggle_target():
+			return
+	elif not _execution_target_valid():
+		interrupt()
 		return
 	if mode != "struggle" and world.controls_blocked():
 		interrupt()
@@ -1163,6 +1176,8 @@ func interrupt() -> void:
 		return
 	if not _owner_present() or _pending_session_changed():
 		_cancel_retired_actions()
+		return
+	if mode == "struggle" and _resolve_struggle_target():
 		return
 	# A held charge still requires recovery if interrupted after the initial cost timer.
 	if mode == "charge":
