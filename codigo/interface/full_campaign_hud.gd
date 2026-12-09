@@ -80,6 +80,10 @@ var resource_filters := {"inventory": "all", "stock": "all"}
 var resource_filter_buttons: Dictionary = {}
 var resource_hide_empty := {"inventory": false, "stock": false}
 var resource_empty_buttons: Dictionary = {}
+const RESOURCE_SORT_NAMES := {"default": "Padrão", "name": "Nome A-Z", "quantity": "Quantidade", "category": "Categoria"}
+var resource_sort := {"inventory": "default", "stock": "default"}
+var resource_sort_buttons: Dictionary = {}
+var resource_row_order: Dictionary = {}
 var resource_empty_labels: Dictionary = {}
 var resource_filter_scrolls: Dictionary = {}
 var quantity_inputs: Dictionary = {}
@@ -478,7 +482,9 @@ func _refresh_action_help() -> void:
 	action_help_button.text = "Motivos %d/%d ›" % [blocked.find(_blocked_action) + 1, blocked.size()] if not blocked.is_empty() else "Sem bloqueios"
 	var focused := get_viewport().gui_get_focus_owner()
 	if resource_filter_buttons.get(active_tab) == focused and is_instance_valid(focused):
-		action_help_label.text = "Categoria: esquerda/direita ou A; X alterna vazios.\nBaixo: itens visíveis. Filtros não transferem."
+		action_help_label.text = "Categoria: esquerda/direita ou A; X alterna vazios.\nCima: ordem. Baixo: itens visíveis."
+	elif resource_sort_buttons.get(active_tab) == focused and is_instance_valid(focused):
+		action_help_label.text = "Ordem: esquerda/direita ou A. Baixo: categoria.\nQuantidade: maior primeiro" + (" (mochila + depósito)." if active_tab == "stock" else " (mochila).")
 	elif resource_empty_buttons.get(active_tab) == focused and is_instance_valid(focused):
 		action_help_label.text = "A: mostrar/ocultar zerados. Esquerda: categoria.\nBaixo: itens visíveis. Filtros não transferem."
 	elif active_tab == "stock" and not withdraw_kind.is_empty() and focused == withdraw_quantity.get_line_edit():
@@ -656,6 +662,13 @@ func _build_resource_filter(page_key: String, list: VBoxContainer) -> void:
 	empty_button.add_theme_font_size_override("font_size", 10)
 	resource_empty_buttons[page_key] = empty_button
 	empty_button.gui_input.connect(_resource_empty_input.bind(page_key))
+	var sort_button := _button(pages[page_key], Vector2(194, 0), Vector2(96, 22), "", _cycle_resource_sort.bind(page_key, 1))
+	sort_button.add_theme_font_size_override("font_size", 10)
+	resource_sort_buttons[page_key] = sort_button
+	sort_button.gui_input.connect(_resource_sort_input.bind(page_key))
+	var capacity_label: Label = inventory_capacity_label if page_key == "inventory" else stock_title
+	capacity_label.size.x = 190
+	capacity_label.add_theme_font_size_override("font_size", 10)
 	var empty_label := _label(_row(list, 44), Vector2.ZERO, Vector2(270, 42), "", 11)
 	empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	empty_label.add_theme_color_override("font_color", MUTED)
@@ -674,10 +687,90 @@ func _resource_rows(page_key: String) -> Dictionary:
 func _visible_resource_kinds(page_key: String) -> Array:
 	var result: Array = []
 	var category: String = resource_filters[page_key]
-	for kind in _resource_rows(page_key):
+	for kind in _ordered_resource_kinds(page_key):
 		if (category == "all" or _resource_category(kind) == category) and (not resource_hide_empty[page_key] or _resource_has_units(page_key, kind)):
 			result.append(kind)
 	return result
+
+# The list order never changes ITEM_NAMES, the draft dictionary or deposit priority.
+func _resource_name_key(kind: String) -> String:
+	var name_key := String(ITEM_NAMES.get(kind, kind)).to_lower()
+	for pair in [["áàâãä", "a"], ["éêèë", "e"], ["íìîï", "i"], ["óôõòö", "o"], ["úùûü", "u"], ["ç", "c"]]:
+		for letter in String(pair[0]):
+			name_key = name_key.replace(letter, pair[1])
+	return name_key
+
+func _resource_quantity(page_key: String, kind: String) -> int:
+	if world == null or world.session == null:
+		return 0
+	var s = world.session
+	return int(s.inventory.get(kind, 0)) + (int(s.stash.get(kind, 0)) if page_key == "stock" else 0)
+
+func _resource_less(a: String, b: String, page_key: String) -> bool:
+	match resource_sort[page_key]:
+		"quantity":
+			var count_a := _resource_quantity(page_key, a)
+			var count_b := _resource_quantity(page_key, b)
+			if count_a != count_b:
+				return count_a > count_b
+		"category":
+			var categories := Copy.RESOURCE_CATEGORY_NAMES.keys()
+			var category_a := categories.find(_resource_category(a))
+			var category_b := categories.find(_resource_category(b))
+			if category_a != category_b:
+				return category_a < category_b
+	var name_a := _resource_name_key(a)
+	var name_b := _resource_name_key(b)
+	return a < b if name_a == name_b else name_a < name_b
+
+func _ordered_resource_kinds(page_key: String) -> Array:
+	var kinds := _resource_rows(page_key).keys()
+	if resource_sort[page_key] != "default":
+		kinds.sort_custom(_resource_less.bind(page_key))
+	return kinds
+
+func _apply_resource_order(page_key: String) -> void:
+	var kinds := _ordered_resource_kinds(page_key)
+	if resource_row_order.get(page_key, []) == kinds:
+		return
+	resource_row_order[page_key] = kinds
+	var rows := _resource_rows(page_key)
+	var focused := get_viewport().gui_get_focus_owner()
+	for index in kinds.size():
+		var row: Control = rows[kinds[index]]
+		if row.get_index() != index:
+			row.get_parent().move_child(row, index)
+		if active_tab == page_key and is_instance_valid(focused) and row.is_ancestor_of(focused) and row.visible:
+			_ensure_sorted_focus_visible.call_deferred(page_key, focused)
+
+func _ensure_sorted_focus_visible(page_key: String, focused: Control) -> void:
+	if active_tab == page_key and is_instance_valid(focused) and focused.has_focus() and focused.is_visible_in_tree():
+		resource_filter_scrolls[page_key].ensure_control_visible(focused)
+
+func _cycle_resource_sort(page_key: String, direction: int) -> void:
+	if not _built or active_tab != page_key or not modal.visible:
+		return
+	var modes := RESOURCE_SORT_NAMES.keys()
+	resource_sort[page_key] = modes[posmod(modes.find(resource_sort[page_key]) + direction, modes.size())]
+	_update_resource_filter(page_key)
+	resource_filter_scrolls[page_key].scroll_vertical = 0
+	_refresh_action_help()
+
+func _resource_sort_input(event: InputEvent, page_key: String) -> void:
+	var button: Button = resource_sort_buttons[page_key]
+	if active_tab != page_key or not button.has_focus():
+		return
+	if event.is_action_pressed("ui_left"):
+		_cycle_resource_sort(page_key, -1)
+	elif event.is_action_pressed("ui_right"):
+		_cycle_resource_sort(page_key, 1)
+	elif event.is_action_pressed("ui_down"):
+		resource_filter_buttons[page_key].grab_focus()
+	elif event.is_action_pressed("ui_up"):
+		nav_buttons[page_key].grab_focus()
+	else:
+		return
+	button.accept_event()
 
 func _resource_has_units(page_key: String, kind: String) -> bool:
 	if world == null or world.session == null:
@@ -705,13 +798,14 @@ func _resource_empty_input(event: InputEvent, page_key: String) -> void:
 	elif event.is_action_pressed("ui_down"):
 		_focus_first_resource(page_key)
 	elif event.is_action_pressed("ui_up"):
-		nav_buttons[page_key].grab_focus()
+		resource_sort_buttons[page_key].grab_focus()
 	else:
 		return
 	button.accept_event()
 
 func _update_resource_filter(page_key: String) -> void:
 	var rows := _resource_rows(page_key)
+	_apply_resource_order(page_key)
 	var visible_kinds := _visible_resource_kinds(page_key)
 	var button: Button = resource_filter_buttons[page_key]
 	var focused := get_viewport().gui_get_focus_owner()
@@ -725,6 +819,9 @@ func _update_resource_filter(page_key: String) -> void:
 	var empty_button: Button = resource_empty_buttons[page_key]
 	empty_button.text = "Só disponíveis" if resource_hide_empty[page_key] else "Com vazios"
 	empty_button.tooltip_text = "Exibindo apenas recursos com unidades. Clique/A para mostrar todos." if resource_hide_empty[page_key] else "Exibindo também recursos zerados. Clique/A para ocultar vazios."
+	var sort_button: Button = resource_sort_buttons[page_key]
+	sort_button.text = "Ordem: " + String(RESOURCE_SORT_NAMES[resource_sort[page_key]]) if resource_sort[page_key] == "default" else String(RESOURCE_SORT_NAMES[resource_sort[page_key]]) + " ›"
+	sort_button.tooltip_text = "Ordenação: " + String(RESOURCE_SORT_NAMES[resource_sort[page_key]]) + "\nClique/A ou esquerda/direita para mudar. Quantidade: maior primeiro" + (" (mochila + depósito)." if page_key == "stock" else " (mochila).") + "\nA ordem não altera a prioridade de depósito."
 	var empty_label: Label = resource_empty_labels[page_key]
 	empty_label.get_parent().visible = visible_kinds.is_empty()
 	empty_label.text = "Nenhum recurso disponível nesta categoria.\nAltere a categoria ou mostre os vazios."
@@ -772,7 +869,7 @@ func _resource_filter_input(event: InputEvent, page_key: String) -> void:
 	elif event.is_action_pressed("ui_down"):
 		_focus_first_resource(page_key)
 	elif event.is_action_pressed("ui_up"):
-		nav_buttons[page_key].grab_focus()
+		resource_sort_buttons[page_key].grab_focus()
 	else:
 		return
 	button.accept_event()

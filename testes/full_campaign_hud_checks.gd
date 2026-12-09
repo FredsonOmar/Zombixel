@@ -137,6 +137,7 @@ func run() -> void:
 	await _test_withdraw_quantities(hud, world)
 	await _test_resource_filters(hud, world)
 	await _test_hide_empty_resources(hud, world)
+	await _test_resource_sort(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -1000,6 +1001,7 @@ func _test_quantity_controller(hud, world) -> void:
 	await tap_controller(JOY_BUTTON_DPAD_UP)
 	check(root.gui_get_focus_owner() == hud.resource_filter_buttons.stock, "up from first quantity returns to category filter")
 	await tap_controller(JOY_BUTTON_DPAD_UP)
+	await tap_controller(JOY_BUTTON_DPAD_UP)
 	await tap_controller(JOY_BUTTON_DPAD_DOWN)
 	await tap_controller(JOY_BUTTON_DPAD_LEFT)
 	await tap_controller(JOY_BUTTON_A)
@@ -1416,6 +1418,88 @@ func _test_hide_empty_resources(hud, world) -> void:
 	hud.show_tab("stock")
 	hud._toggle_resource_empty("stock")
 	while hud.resource_filters.stock != "all": hud._cycle_resource_filter("stock", 1)
+	s.inventory = inventory
+	s.stash = stash
+	s.shelter_built = built
+	s.in_shelter = inside
+	hud.close_panels()
+	hud._transfer_prepared = false
+	hud.refresh()
+
+func _test_resource_sort(hud, world) -> void:
+	var s = world.session
+	var inventory: Dictionary = s.inventory.duplicate(true)
+	var stash: Dictionary = s.stash.duplicate(true)
+	var calls: Array = world.calls.duplicate(true)
+	var built: bool = s.shelter_built
+	var inside: bool = s.in_shelter
+	s.shelter_built = true
+	s.in_shelter = true
+	for kind in s.inventory: s.inventory[kind] = 0
+	for kind in s.stash: s.stash[kind] = 0
+	s.inventory.food = 2
+	s.inventory.water = 3
+	s.inventory.scrap = 3
+	s.stash.food = 5
+	s.stash.paper = 4
+	hud.show_tab("inventory")
+	var button: Button = hud.resource_sort_buttons.inventory
+	check(hud._visible_resource_kinds("inventory") == hud.inventory_rows.keys(), "default order preserves original resource order")
+	await click_control(button)
+	check(hud.resource_sort.inventory == "name" and hud._visible_resource_kinds("inventory").front() == "water", "alphabetical sort uses Portuguese names and ignores accents")
+	check(hud.inventory_rows.water.get_index() == 0, "visual row order matches alphabetical navigation")
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(hud.resource_sort.inventory == "quantity" and hud._visible_resource_kinds("inventory").slice(0, 3) == ["water", "scrap", "food"], "quantity descending uses alphabetical tie-break")
+	await click_control(hud.resource_empty_buttons.inventory)
+	check(hud._visible_resource_kinds("inventory") == ["water", "scrap", "food"], "quantity sorting composes with available-only filter")
+	hud.consume_buttons.water.grab_focus()
+	s.inventory.food = 5
+	hud.refresh()
+	await process_frame
+	check(hud._visible_resource_kinds("inventory").front() == "food" and hud.inventory_rows.food.get_index() == 0, "live quantity changes reorder actual rows")
+	check(root.gui_get_focus_owner() == hud.consume_buttons.water, "live reorder preserves focused item")
+	await _capture_resource_state("inventory-sort-quantity")
+	button.grab_focus()
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(hud.resource_sort.inventory == "category" and hud._visible_resource_kinds("inventory") == ["water", "food", "scrap"], "category sort groups then sorts by name")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == hud.resource_filter_buttons.inventory, "sort down reaches category selector")
+	await tap_controller(JOY_BUTTON_DPAD_UP)
+	check(root.gui_get_focus_owner() == button, "category up reaches sort selector")
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	check(hud.resource_sort.inventory == "quantity", "controller cycles sort backwards")
+	await _tap_review_key(KEY_SPACE)
+	check(hud.resource_sort.inventory == "category", "keyboard activates sort selector")
+	hud.show_tab("stock")
+	check(hud.resource_sort.stock == "default", "stock has independent order")
+	hud._set_deposit_selection(false)
+	hud.quantity_inputs.food.value = 5
+	hud.quantity_inputs.water.value = 3
+	var draft: Dictionary = hud.selected_quantities()
+	var preview: Dictionary = hud.deposit_preview.duplicate(true)
+	await click_control(hud.resource_sort_buttons.stock)
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(hud._visible_resource_kinds("stock").slice(0, 4) == ["food", "paper", "water", "scrap"], "stock quantity sort counts carried plus stored units")
+	check(hud.selected_quantities() == draft and hud.deposit_preview == preview, "sorting preserves selection and authoritative preview priority")
+	await click_control(hud.resource_empty_buttons.stock)
+	check(hud._visible_resource_kinds("stock") == ["food", "paper", "water", "scrap"], "stock sorted availability includes stash-only items")
+	await _capture_resource_state("stock-sort-quantity")
+	hud.resource_sort_buttons.stock.grab_focus()
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == hud.quantity_inputs.food.get_line_edit(), "sorted stock navigation starts at first displayed row")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == hud.quantity_inputs.paper.get_line_edit(), "controller follows sorted visual row order")
+	check(_label_fits(hud.stock_title) and not hud.stock_title.get_rect().intersects(hud.resource_sort_buttons.stock.get_rect()), "sort selector fits beside stock capacity")
+	hud.show_tab("inventory")
+	check(hud.resource_sort.inventory == "category" and _label_fits(hud.inventory_capacity_label), "inventory remembers sort and capacity remains legible")
+	check(world.calls == calls and s.inventory.food == 5 and s.stash.food == 5, "sort and navigation do not mutate resources or issue commands")
+	while hud.resource_sort.inventory != "default": hud._cycle_resource_sort("inventory", 1)
+	hud._toggle_resource_empty("inventory")
+	hud.show_tab("stock")
+	while hud.resource_sort.stock != "default": hud._cycle_resource_sort("stock", 1)
+	hud._toggle_resource_empty("stock")
+	check(hud._visible_resource_kinds("stock") == hud.stock_rows.keys() and hud.stock_rows.food.get_index() == 0, "default restores original visual and navigation order")
 	s.inventory = inventory
 	s.stash = stash
 	s.shelter_built = built
