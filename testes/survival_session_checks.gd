@@ -39,7 +39,49 @@ func _run() -> void:
 	_test_return_ammo(script)
 	_test_persistence(script)
 	_test_dictionary_checkpoint(script)
+	await _test_world_reload()
 	_finish()
+
+func _test_world_reload() -> void:
+	var packed := load("res://cenas/prototipos/survival_prototype.tscn") as PackedScene
+	var world = packed.instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.start_outing()
+	world.magazine = 1
+	world.session.inventory.ammo = 2
+	for state in ["windup", "recovery", "stun"]:
+		world.player.attack_pending = state == "windup"
+		world.player.attack_time = 0.3 if state == "recovery" else 0.0
+		world.player.stun_time = 0.2 if state == "stun" else 0.0
+		world.begin_reload()
+		check(world.reload_remaining == 0.0 and world.magazine == 1 and world.session.inventory.ammo == 2,
+			"reload cannot start during " + state)
+		world.reload_remaining = 0.0
+	world.player.attack_pending = false
+	world.player.attack_time = 0.0
+	world.player.stun_time = 0.0
+	world.begin_reload()
+	var remaining: float = world.reload_remaining
+	world.begin_reload()
+	check(remaining > 0.0 and world.reload_remaining == remaining and world.magazine == 1
+		and world.session.inventory.ammo == 2, "valid reload starts once without consuming reserve")
+	world.stamina = 100.0
+	world.request_dodge()
+	check(world.reload_remaining == 0.0 and world.magazine == 1 and world.session.inventory.ammo == 2,
+		"cancelled reload conserves reserve and magazine")
+	world.dodge_remaining = 0.0
+	world.begin_reload()
+	world._physics_process(world.reload_remaining + 0.01)
+	check(world.reload_remaining == 0.0 and world.magazine == 3 and world.session.inventory.ammo == 0,
+		"partial reload transfers only available rounds")
+	world._physics_process(0.1)
+	check(world.magazine == 3 and world.session.inventory.ammo == 0, "completed reload cannot transfer twice")
+	world.queue_free()
+	await process_frame
 
 func _test_tick_thresholds(script) -> void:
 	for scenario in [{"hunger": 50.5, "thirst": 100.0, "expected": 41.25},

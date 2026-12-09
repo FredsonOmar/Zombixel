@@ -234,6 +234,9 @@ func damage_flash() -> void:
 func begin_reload() -> void:
 	if player_action_locked() or reload_remaining > 0 or magazine >= 4 or dodge_remaining > 0:
 		return
+	# Do not overlap a new reload with a committed melee action or hit stun.
+	if player.attack_pending or player.attack_time > 0 or player.stun_time > 0:
+		return
 	if ammo_count() <= 0 or session.firearm_durability <= 0:
 		_show_notice("Sem munição de reserva")
 		return
