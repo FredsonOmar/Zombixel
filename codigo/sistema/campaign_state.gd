@@ -3050,17 +3050,7 @@ func shelter_contingency_collection_redistribution_status(identities: Array, bui
 	var sharing := {"valid": true, "reason": "unavailable", "baseline": baseline, "steps": [], "members": {}, "shortfall": {"food": 0, "water": 0}, "return_shortfall": {"food": 0, "water": 0}, "covered": false, "return_covered": false, "max_stay_minutes": 0.0, "moved": {"food": 0, "water": 0}}
 	for who: String in baseline.members:
 		var session = players[who].session
-		var point: Vector3 = players[who].position
-		var reason: String = "ready"
-		if not _actor_ready(who):
-			reason = "member_unavailable"
-		elif not _building_contains(building, point) or not _floor_free(point):
-			reason = "outside_refuge"
-		elif baseline.security.alert != "clear":
-			reason = "security_" + str(baseline.security.alert)
-		else:
-			var observed: Variant = threat_at.call(point) if threat_at.is_valid() else null
-			reason = "threat_unknown" if not observed is bool else "local_threat" if observed else "ready"
+		var reason: String = _local_provision_sharing_reason(who, building, baseline.security)
 		if reason != "ready":
 			result.blocked_members[who] = reason
 		var counts: Dictionary = {"food": int(session.inventory.food), "water": int(session.inventory.water)}
@@ -3077,6 +3067,101 @@ func shelter_contingency_collection_redistribution_status(identities: Array, bui
 	result.can_plan = not sharing.steps.is_empty()
 	for step: Dictionary in result.collection.get("steps", []):
 		if not step.taken.is_empty():
+			result.can_plan = true
+			break
+	result.reason = "ready" if result.covered else "supplies_required" if result.can_plan else "no_local_improvement"
+	return result
+
+## Shared local admission for both batch and interleaved redistribution.
+func _local_provision_sharing_reason(who: String, building: Dictionary, security: Dictionary) -> String:
+	if not _actor_ready(who):
+		return "member_unavailable"
+	var point: Vector3 = players[who].position
+	if not _building_contains(building, point) or not _floor_free(point):
+		return "outside_refuge"
+	if security.alert != "clear":
+		return "security_" + str(security.alert)
+	var observed: Variant = threat_at.call(point) if threat_at.is_valid() else null
+	return "threat_unknown" if not observed is bool else "local_threat" if observed else "ready"
+
+## Apply a conservative transfer round to scratch bags only. Each round
+## uses the same donor reserve, capacity and geometry rules as V44.
+func _interleaved_sharing_round(baseline: Dictionary, building: Dictionary, bags: Dictionary, blocked: Dictionary, actions: Array) -> Dictionary:
+	var sharing := {"valid": true, "reason": "unavailable", "baseline": baseline, "steps": [], "members": {}, "shortfall": {"food": 0, "water": 0}, "return_shortfall": {"food": 0, "water": 0}, "covered": false, "return_covered": false, "max_stay_minutes": 0.0, "moved": {"food": 0, "water": 0}}
+	for who: String in baseline.members:
+		var bag = bags[who]
+		sharing.members[who] = {"food": int(bag.inventory.food), "water": int(bag.inventory.water), "free": maxi(0, bag.capacity - bag.bag_count()), "ready": not blocked.has(who), "shortfall": {}, "return_shortfall": {}, "max_stay_minutes": 0.0}
+	_plan_provision_transfers(sharing, building)
+	for step: Dictionary in sharing.steps:
+		bags[step.sender].inventory[step.kind] -= step.count
+		bags[step.receiver].inventory[step.kind] += step.count
+		var action: Dictionary = step.duplicate()
+		action.action = "transfer"
+		actions.append(action)
+	return sharing
+
+## Interleave sharing BEFORE the first collection and AFTER each subsequent
+## collection. A donation may free a real slot for a later personal loot
+## interaction. No automatic execution, movement, consumption, refill or
+## relay is assumed. Each owner/container may be visited once per preview.
+func shelter_contingency_interleaved_collection_status(identities: Array, building_id: String, steps: Array, horizon_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_refuge", "id": building_id, "baseline": {}, "actions": [], "rounds": [], "blocked_steps": [], "blocked_members": {}, "final_sharing": {}, "projected_shortfall": {}, "projected_margin_minutes": 0.0, "covered": false, "can_plan": false}
+	var building: Dictionary = _contingency_emergency_building(building_id)
+	if building.is_empty():
+		return result
+	result.reason = "invalid_selection"
+	if steps.size() > 32:
+		return result
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, horizon_minutes, 0.0, buffer_minutes)
+	result.baseline = baseline
+	if not baseline.valid:
+		result.reason = baseline.reason
+		return result
+	result.projected_shortfall = baseline.shortfall.duplicate()
+	result.projected_margin_minutes = maxf(0.0, baseline.max_stay_minutes - horizon_minutes)
+	var seen: Dictionary = {}
+	for step: Variant in steps:
+		if not _keys(step, ["identity", "container_id"]) or not step.identity is String or not step.container_id is String or not baseline.members.has(step.identity) or not layout.containers.has(step.container_id) or layout.containers[step.container_id].building != building_id:
+			return result
+		if not seen.has(step.identity):
+			seen[step.identity] = {}
+		if seen[step.identity].has(step.container_id):
+			return result
+		seen[step.identity][step.container_id] = true
+	result.valid = true
+	# Validate every collection before inspecting any private stock.
+	for i: int in range(steps.size()):
+		var step: Dictionary = steps[i]
+		var reason: String = _resupply_access_reason(step.identity, building, step.container_id, baseline.security)
+		if reason != "ready":
+			result.blocked_steps.append({"index": i, "reason": reason})
+	if not result.blocked_steps.is_empty():
+		result.reason = "step_blocked"
+		return result
+	var bags: Dictionary = {}
+	for who: String in baseline.members:
+		var reason: String = _local_provision_sharing_reason(who, building, baseline.security)
+		if reason != "ready":
+			result.blocked_members[who] = reason
+		bags[who] = _resupply_scratch(players[who].session)
+	var sharing: Dictionary = _interleaved_sharing_round(baseline, building, bags, result.blocked_members, result.actions)
+	result.rounds.append({"after_collection": -1, "transfers": sharing.steps, "shortfall": sharing.shortfall})
+	for i: int in range(steps.size()):
+		var step: Dictionary = steps[i]
+		var bag = bags[step.identity]
+		var free_before: int = maxi(0, bag.capacity - bag.bag_count())
+		var taken: Dictionary = _preview_resupply_take(bag, players[step.identity].loot[step.container_id].remaining)
+		var action := {"action": "loot", "identity": step.identity, "container_id": step.container_id, "taken": taken, "free_before": free_before, "free_after": maxi(0, bag.capacity - bag.bag_count())}
+		# Keep even zero-yield rounds visible; only nonempty actions count.
+		result.actions.append(action)
+		sharing = _interleaved_sharing_round(baseline, building, bags, result.blocked_members, result.actions)
+		result.rounds.append({"after_collection": i, "transfers": sharing.steps, "shortfall": sharing.shortfall})
+	result.final_sharing = sharing
+	result.projected_shortfall = sharing.shortfall
+	result.projected_margin_minutes = maxf(0.0, sharing.max_stay_minutes - horizon_minutes)
+	result.covered = sharing.covered
+	for action: Dictionary in result.actions:
+		if action.action == "transfer" or not action.taken.is_empty():
 			result.can_plan = true
 			break
 	result.reason = "ready" if result.covered else "supplies_required" if result.can_plan else "no_local_improvement"

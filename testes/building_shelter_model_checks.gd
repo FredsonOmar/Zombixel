@@ -109,6 +109,7 @@ func _run_travel_checks(c) -> void:
 	_test_contingency_collection_optimization(c)
 	_test_contingency_collection_redistribution(c)
 	_test_contingency_team_collection_optimization(c)
+	_test_contingency_interleaved_collection(c)
 
 func _run_persistence_checks(c) -> void:
 	if c.to_dict().version != 6:
@@ -3402,6 +3403,118 @@ func _test_contingency_team_collection_optimization(c) -> void:
 	restored.threat_at = func(_pos: Vector3) -> bool: return false
 	restored.building_threat = func(_id: String) -> bool: return false
 	check(restored.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30) == c.shelter_contingency_team_collection_optimization(["a", "b"], aid, boxes, 120, 30), "team collection optimizer reconstructs without persistent plan")
+
+func _test_contingency_interleaved_collection(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	var scout: Dictionary = c.add_player("scout")
+	for record: Dictionary in [a, b, scout]:
+		_empty(record.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var pid: String = primary.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var first := ""
+	var second := ""
+	for id: String in c.layout.containers:
+		var box: Dictionary = c.layout.containers[id]
+		if box.building == pid or str(box.building).is_empty() or box.kind != "pantry":
+			continue
+		for other: String in c.layout.containers:
+			if other != id and c.layout.containers[other].building == box.building:
+				first = id
+				second = other
+				break
+		if not first.is_empty():
+			break
+	check(not first.is_empty() and not second.is_empty(), "interleaved collection fixture finds same-site containers")
+	if first.is_empty() or second.is_empty():
+		return
+	var aid: String = c.layout.containers[first].building
+	var point: Vector3 = c.layout.containers[first].position
+	var original_point: Vector3 = c.layout.containers[second].position
+	var original_loot: Dictionary = a.loot.duplicate(true)
+	var threats := {"local": false, "inside": false}
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_pos: Vector3) -> bool: return threats.local
+	var roster: Array = ["a", "b", "scout"]
+	var steps: Array = [{"identity": "a", "container_id": first}, {"identity": "a", "container_id": second}]
+	check(not c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30).valid, "interleaved collection requires primary context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", pid)
+	for who: String in roster:
+		c.set_position(who, point)
+		c.players[who].session.hunger = 20.0
+		c.players[who].session.thirst = 20.0
+	a.session.inventory.food = 2
+	a.session.inventory.water = 1
+	a.session.inventory.scrap = a.session.capacity - 3
+	scout.session.inventory.food = 1
+	c.shelter.stash.food = 10
+	c.shelter.stash.water = 10
+	# Fixture: adjacent containers each offer one water. Restore the
+	# generated stocks and geometry before checking persistence.
+	c.layout.containers[second].position = point
+	a.loot[first].remaining = {"water": 1}
+	a.loot[second].remaining = {"water": 1}
+	var batch: Dictionary = c.shelter_contingency_collection_redistribution_status(roster, aid, steps, 120, 30)
+	check(batch.valid and not batch.covered and batch.projected_shortfall == {"food": 0, "water": 2} and batch.collection.steps[0].taken.is_empty() and batch.collection.steps[1].taken.is_empty(), "interleaved collection counterexample blocks batch loot with full donor bag")
+	var before: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30)
+	check(plan.valid and plan.can_plan and plan.covered and plan.projected_shortfall == {"food": 0, "water": 0}, "interleaved collection recovers capacity and fully covers team")
+	check(plan.actions.size() == 5 and plan.actions[0] == {"action": "transfer", "sender": "a", "receiver": "b", "kind": "food", "count": 1} and plan.actions[1].action == "loot" and plan.actions[2].action == "transfer" and plan.actions[3].action == "loot" and plan.actions[4].action == "transfer", "interleaved collection orders transfer loot transfer loot transfer")
+	check(plan.actions[1].free_before == 1 and plan.actions[1].free_after == 0 and plan.actions[3].free_before == 1 and plan.actions[3].free_after == 0, "interleaved collection reuses only genuinely freed slots")
+	check(plan.rounds.size() == 3 and plan.rounds[0].shortfall.water == 2 and plan.rounds[1].shortfall.water == 1 and plan.rounds[2].shortfall.water == 0, "interleaved collection reports progressive shortage recovery")
+	check(plan.final_sharing.members.a.food == 1 and plan.final_sharing.members.a.water == 1 and plan.final_sharing.members.a.free == 1, "interleaved collection preserves donor's full reserve")
+	check(c.to_dict() == before and c.shelter_contingency_interleaved_collection_status(["scout", "b", "a"], aid, steps, 120, 30) == plan, "interleaved collection is deterministic and read-only")
+	check(not c.shelter_contingency_interleaved_collection_status(roster, aid, [steps[0], steps[0]], 120, 30).valid and not c.shelter_contingency_interleaved_collection_status(roster, aid, [null], 120, 30).valid and not c.shelter_contingency_interleaved_collection_status(roster, aid, steps, NAN, 30).valid, "interleaved collection rejects invalid selections")
+	var transfer_only: Dictionary = c.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30)
+	check(transfer_only.valid and transfer_only.actions.size() == 1 and transfer_only.projected_shortfall == batch.projected_shortfall, "interleaved collection supports existing-stock redistribution")
+	c.set_position("a", p)
+	var remote: Dictionary = c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30)
+	check(remote.valid and not remote.can_plan and remote.actions.is_empty() and remote.blocked_steps.size() == 2 and remote.blocked_steps[0].reason == "out_of_reach", "interleaved collection validates all interactions before revealing stock")
+	c.set_position("a", point)
+	c.set_position("scout", p)
+	var absent: Dictionary = c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30)
+	check(absent.can_plan and not absent.covered and absent.blocked_members.scout == "outside_refuge" and absent.projected_shortfall.water == 1, "interleaved collection never shares remotely")
+	c.set_position("scout", point)
+	b.session.inventory.scrap = b.session.capacity
+	var tight: Dictionary = c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30)
+	check(not tight.can_plan and not tight.covered and tight.actions[0].taken.is_empty() and tight.actions[1].taken.is_empty(), "interleaved collection never invents capacity when receiver cannot accept surplus")
+	_empty(b.session)
+	threats.local = true
+	check(not c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30).can_plan, "interleaved collection rejects local danger")
+	threats.local = false
+	threats.inside = true
+	check(c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30).blocked_steps[0].reason == "security_infected", "interleaved collection rejects infected site")
+	threats.inside = false
+	c.set_connected("scout", false)
+	check(not c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30).valid, "interleaved collection rejects disconnected roster")
+	c.set_connected("scout", true)
+	for i: int in range(plan.actions.size()):
+		var action: Dictionary = plan.actions[i]
+		var matched: bool = false
+		if action.action == "transfer":
+			matched = c.transfer(action.sender, action.receiver, action.kind, action.count) == action.count
+		else:
+			matched = c.loot(action.identity, action.container_id).taken == action.taken
+		check(matched, "interleaved collection matches actual action " + str(i))
+	var actual: Dictionary = c.shelter_contingency_provision_status(roster, aid, 0, 120, 0, 30)
+	check(actual.covered and actual.shortfall == plan.projected_shortfall and is_equal_approx(actual.max_stay_minutes - 120.0, plan.projected_margin_minutes), "interleaved collection matches actual team autonomy")
+	var depleted: Dictionary = c.shelter_contingency_interleaved_collection_status(roster, aid, steps, 120, 30)
+	check(depleted.covered and not depleted.can_plan and depleted.actions.size() == 2 and depleted.actions[0].taken.is_empty() and depleted.actions[1].taken.is_empty(), "interleaved collection never reuses depleted stock")
+	check(c.shelter.stash.food == 10 and c.shelter.stash.water == 10 and c.shelter.position == p, "interleaved collection preserves depot and anchor")
+	a.loot = original_loot
+	c.layout.containers[second].position = original_point
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30).can_plan, "interleaved collection checkpoint preserves real inventory")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(_id: String) -> bool: return false
+	check(restored.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30) == c.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30), "interleaved collection reconstructs without persistent plan")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
