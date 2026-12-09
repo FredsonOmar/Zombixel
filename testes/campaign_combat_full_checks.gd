@@ -323,6 +323,7 @@ func _run() -> void:
 	await firearm_sprite_lifecycle_checks()
 	await melee_sprite_lifecycle_checks()
 	await combat_exit_checks()
+	await combat_reentry_checks()
 	await queued_target_checks()
 	queued_owner_checks()
 	await done()
@@ -2938,6 +2939,79 @@ func combat_exit_checks() -> void:
 	check(not is_instance_valid(retiring.impact_fx) and not is_instance_valid(retiring.shot_trail) and not is_instance_valid(retiring.combat_audio), "queued combat node cannot allocate new presentation effects")
 	await frames(2)
 	check(not is_instance_valid(retiring), "retiring combat node is freed normally")
+	combat.reset()
+
+func combat_reentry_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	var actors: Node = game.player.get_parent()
+	var victim = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	combat.magazine = 1
+	combat.reload()
+	combat.tick(2.1)
+	game.paused = true
+	actors.remove_child(game.player)
+	actors.add_child(game.player)
+	game.player.set_physics_process(false)
+	check(combat.reload_remaining == 0.0 and combat.reload_weapon_id.is_empty() and combat.effort_remaining >= 0.6, "actor exit cancels reload immediately during pause")
+	game.paused = false
+	combat.tick(0.2)
+	check(combat.magazine == 1 and game.session.inventory.ammo == 12, "reinserted actor cannot finish previous reload")
+	combat.reset()
+	game.session.skills.combat_heavy = true
+	combat.attack_pressed()
+	combat.tick(0.45)
+	var stamina: float = game.session.stamina
+	combat.attack_released()
+	combat.tick(0.1)
+	var recovery: float = combat.melee_cooldown
+	var wear: float = game.session.weapon_durability("melee")
+	game.remove_child(combat)
+	game.add_child(combat)
+	check(not combat.swing_pending and combat.swing_remaining == 0.0 and combat.heavy_recovery and combat.melee_cooldown == recovery, "combat reentry cancels swing while retaining heavy recovery")
+	combat.tick(0.2)
+	check(victim.health == victim.max_health and game.session.weapon_durability("melee") == wear and game.session.stamina == stamina, "reentry cannot resolve old swing or refund paid effort")
+	combat.reset()
+	victim.knockdown_time = 3.5
+	combat.contextual()
+	check(combat.mode == "finish" and combat.action_target == victim, "reentry scenario starts real execution")
+	game.last_noise_radius = 0.0
+	actors.remove_child(game.player)
+	actors.add_child(game.player)
+	game.player.set_physics_process(false)
+	check(combat.mode == "idle" and combat.action_target == null and combat.action_remaining == 0.0, "actor exit cancels execution without struggle")
+	combat.tick(2.0)
+	check(victim.active and game.last_noise_radius == 0.0 and game.session.weapon_durability("melee") == wear, "reinserted actor cannot kill or emit execution noise")
+	combat.reset()
+	combat.magazine = 4
+	combat.shoot()
+	var shot: float = combat.shot_cooldown
+	var aim: float = combat.spread
+	actors.remove_child(game.player)
+	actors.add_child(game.player)
+	game.player.set_physics_process(false)
+	check(combat.shot_cooldown == shot and combat.spread == aim and combat.magazine == 3, "actor reentry preserves shot recovery aim penalty and ammunition")
+	combat.shoot()
+	check(combat.magazine == 3, "actor reentry cannot bypass shot cooldown")
+	combat.reset()
+	combat.magazine = 1
+	combat.reload()
+	var remaining: float = combat.reload_remaining
+	game.authoritative = false
+	actors.remove_child(game.player)
+	actors.add_child(game.player)
+	game.player.set_physics_process(false)
+	check(combat.reload_remaining == remaining and not is_instance_valid(combat.firearm_pose_sprite) and not sound_is("reload_open", "ReloadHandlingAudio"), "replica exit clears presentation without mutating authoritative action state")
+	game.authoritative = true
 	combat.reset()
 
 func queued_target_checks() -> void:

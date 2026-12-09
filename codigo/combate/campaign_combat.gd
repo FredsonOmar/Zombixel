@@ -1,6 +1,7 @@
 extends Node
 ## One combat owner per survivor/context. World ticks this node explicitly.
 var world: Node3D
+var observed_owner: CharacterBody3D
 var magazine: int = 4
 var reload_remaining: float = 0.0
 var shot_cooldown: float = 0.0
@@ -107,13 +108,46 @@ func _stop_sound() -> void:
 	_clear_voice(contact_audio)
 	_clear_voice(handling_audio)
 
+func _enter_tree() -> void:
+	if is_instance_valid(world) and is_instance_valid(world.player):
+		observed_owner = world.player
+		observed_owner.tree_exiting.connect(_owner_exiting)
+
 func _ready() -> void:
 	set_process(false)
 
+func _owner_exiting() -> void:
+	if is_instance_valid(world) and world.player == observed_owner and world.authoritative:
+		_cancel_retired_actions()
+	else:
+		_clear_presentation()
+
 func _exit_tree() -> void:
-	# The sprite belongs to the actor, not this node. Restore it even when
-	# removal prevents another presentation frame from running.
-	_clear_presentation()
+	if is_instance_valid(observed_owner) and observed_owner.tree_exiting.is_connected(_owner_exiting):
+		observed_owner.tree_exiting.disconnect(_owner_exiting)
+	observed_owner = null
+	# No subsequent tick is guaranteed, and a reattached node must not
+	# complete actions committed before its removal.
+	if is_instance_valid(world) and world.authoritative:
+		_cancel_retired_actions()
+	else:
+		_clear_presentation()
+
+func _cancel_retired_actions() -> void:
+	# Keep committed recovery and aim penalties; removal is not a refund.
+	var recovery := melee_cooldown
+	var heavy := heavy_recovery
+	var shot := shot_cooldown
+	var effort := effort_remaining
+	var aim := spread
+	if mode != "idle" or reload_remaining > 0.0:
+		effort = maxf(effort, 0.6)
+	reset()
+	melee_cooldown = recovery
+	heavy_recovery = heavy
+	shot_cooldown = shot
+	effort_remaining = effort
+	spread = aim
 
 ## One reusable, cosmetic burst per combat owner. No physics or global hit-stop.
 func _show_impact(point: Vector3, color: Color, size_value: float, duration: float) -> void:
@@ -653,7 +687,7 @@ func tick(delta: float) -> void:
 		return
 	# Retirement is not a combat interruption: never resolve a kill, struggle or reload.
 	if not _owner_present():
-		reset()
+		_cancel_retired_actions()
 		return
 	if world.simulation_paused():
 		return
@@ -1000,7 +1034,7 @@ func interrupt() -> void:
 		_clear_presentation()
 		return
 	if not _owner_present():
-		reset()
+		_cancel_retired_actions()
 		return
 	# A held charge still requires recovery if interrupted after the initial cost timer.
 	if mode == "charge":
