@@ -354,6 +354,7 @@ func _run() -> void:
 	await charge_counter_countdown_checks()
 	await simultaneous_hint_checks()
 	await consecutive_contact_checks()
+	await reload_audio_transition_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -1405,12 +1406,12 @@ func sound_checks() -> void:
 	game.combat.interrupt()
 	check(is_instance_valid(handling) and handling.stream == null, "interrupted reload clears handling sound")
 	game.combat.tick(3.0)
-	check(not sound_is("reload_click") and game.combat.magazine == 3, "cancelled reload does not play completion sound")
+	check(not sound_is("reload_click", "ReloadHandlingAudio") and game.combat.magazine == 3, "cancelled reload does not play completion sound")
 	game.session.inventory.ammo = 12
 	game.combat.reload()
 	game.combat.tick(3.0)
-	check(sound_is("reload_click") and game.combat.magazine == 4, "completed reload selects mechanical click")
-	check(is_instance_valid(handling) and handling == game.combat.get_node_or_null("ReloadHandlingAudio") and handling.stream == null, "completed reload clears opening cue and reuses voice")
+	check(sound_is("reload_click", "ReloadHandlingAudio") and game.combat.magazine == 4, "completed reload selects mechanical click")
+	check(is_instance_valid(handling) and handling == game.combat.get_node_or_null("ReloadHandlingAudio") and not sound_is("reload_open", "ReloadHandlingAudio"), "completed reload replaces opening cue and reuses voice")
 	game.combat.reset()
 	game.combat.reload()
 	check(is_instance_valid(handling) and handling.stream == null, "full magazine rejects reload handling audio")
@@ -1419,11 +1420,11 @@ func sound_checks() -> void:
 	game.combat.reload()
 	game.session.replace_weapon("firearm")
 	game.combat.tick(0.1)
-	check(is_instance_valid(handling) and handling.stream == null and not sound_is("reload_click") and game.combat.magazine == 2, "weapon swap cancels reload audio without completion")
+	check(is_instance_valid(handling) and handling.stream == null and not sound_is("reload_click", "ReloadHandlingAudio") and game.combat.magazine == 2, "weapon swap cancels reload audio without completion")
 	game.combat.reload()
 	game.session.inventory.ammo = 0
 	game.combat.tick(3.0)
-	check(is_instance_valid(handling) and handling.stream == null and not sound_is("reload_click") and game.combat.magazine == 2, "empty reserve at completion never plays success cue")
+	check(is_instance_valid(handling) and handling.stream == null and not sound_is("reload_click", "ReloadHandlingAudio") and game.combat.magazine == 2, "empty reserve at completion never plays success cue")
 	game.combat.reload()
 	check(is_instance_valid(handling) and handling.stream == null, "empty reserve rejects opening cue")
 	game.combat.magazine = 4
@@ -1457,10 +1458,11 @@ func audio_lifecycle_checks() -> void:
 	game.session.inventory.ammo = 4
 	game.combat.reload()
 	game.combat.tick(3.0)
-	check(sound_is("reload_click") and voice == game.combat.get_node_or_null("CombatAudio") and game.combat.is_processing(), "audio-only reload completion reuses voice and keeps lifecycle active")
+	var handling = game.combat.get_node_or_null("ReloadHandlingAudio")
+	check(sound_is("reload_click", "ReloadHandlingAudio") and is_instance_valid(handling) and voice.stream == null and game.combat.is_processing(), "audio-only reload completion uses handling voice and keeps lifecycle active")
 	game.authoritative = false
 	await frames(3)
-	check(voice.stream == null and not voice.playing and not game.combat.is_processing(), "authority loss clears audio-only completion without manual process")
+	check(handling.stream == null and not handling.playing and not game.combat.is_processing(), "authority loss clears audio-only completion without manual process")
 	check(game.combat.magazine == 4 and game.session.inventory.ammo == 0, "audio cleanup preserves completed ammo transfer")
 	game.authoritative = true
 	game.combat.reset()
@@ -2554,7 +2556,7 @@ func reload_interrupt_checks() -> void:
 	check(game.damages == damage_count + 1 and game.session.health == 95.0 and game.player.stun_time > 0.0, "actual damage callback interrupts reload once")
 	check(game.combat.reload_remaining == 0.0 and game.combat.reload_weapon_id.is_empty() and game.combat.magazine == 1 and game.session.inventory.ammo == 12, "near complete reload cancellation preserves all rounds")
 	check(game.combat.prompt().contains("Recarga cancelada") and game.combat.feedback_remaining == 0.75, "duplicate damage interruption preserves cancellation notice")
-	check(not sound_is("reload_open", "ReloadHandlingAudio") and not sound_is("reload_click") and not is_instance_valid(game.combat.firearm_pose_sprite), "cancellation releases reload audio and pose without completion cue")
+	check(not sound_is("reload_open", "ReloadHandlingAudio") and not sound_is("reload_click", "ReloadHandlingAudio") and not is_instance_valid(game.combat.firearm_pose_sprite), "cancellation releases reload audio and pose without completion cue")
 	check(is_equal_approx(game.combat.effort_remaining, 0.6) and game.combat.provisions_blocked(), "interrupted reload starts effort recovery")
 	game.combat.tick(0.1)
 	var recovery: float = game.combat.effort_remaining
@@ -2570,7 +2572,7 @@ func reload_interrupt_checks() -> void:
 	game.combat.reload()
 	check(game.combat.reload_remaining == 2.2 and game.combat.feedback_text.is_empty(), "retry begins fresh reload and clears cancellation")
 	game.combat.tick(2.2)
-	check(game.combat.magazine == 4 and game.session.inventory.ammo == 9 and sound_is("reload_click"), "retry completes only once with actual rounds")
+	check(game.combat.magazine == 4 and game.session.inventory.ammo == 9 and sound_is("reload_click", "ReloadHandlingAudio"), "retry completes only once with actual rounds")
 	game.combat.reset()
 	game.combat.magazine = 1
 	game.combat.reload()
@@ -5040,6 +5042,76 @@ func consecutive_contact_checks() -> void:
 	combat.reset()
 	combat.magazine = 4
 
+func reload_audio_transition_checks() -> void:
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.network_input = {}
+	for scenario: String in ["shot", "melee", "restart", "cancel", "no_ammo", "full", "natural_end"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 2
+		var victim = enemy(Vector3.RIGHT, "runner")
+		await frames(2)
+		combat.shoot()
+		var primary = combat.combat_audio
+		var contact = combat.contact_audio
+		combat.reload()
+		var handling = combat.handling_audio
+		check(sound_is("firearm_shot") and sound_is("shot_impact_flesh", "ShotContactAudio") and sound_is("reload_open", "ReloadHandlingAudio"), "reload opening layers three independent cues: " + scenario)
+		check(combat.magazine == 1 and game.session.inventory.ammo == 12, "opening cue transfers no rounds: " + scenario)
+		if scenario == "cancel":
+			game.session.weapons.firearm.id = "replacement-firearm"
+			combat.tick(0.1)
+			check(handling.stream == null and combat.magazine == 1 and game.session.inventory.ammo == 12 and not sound_is("reload_click"), "weapon swap cancels handling without success cue")
+			check(primary.stream == combat.SFX_SHOT and contact.stream == combat.SFX_SHOT_FLESH, "reload cancellation leaves earlier confirmed shot audio intact")
+		elif scenario in ["no_ammo", "full"]:
+			if scenario == "no_ammo":
+				game.session.inventory.ammo = 0
+			else:
+				combat.magazine = 4
+			combat.tick(combat.reload_remaining)
+			check(handling.stream == null and sound_is("firearm_shot") and not sound_is("reload_click"), "zero transfer retires opening without click or cutting shot: " + scenario)
+			check(combat.magazine == (1 if scenario == "no_ammo" else 4) and game.session.inventory.ammo == (0 if scenario == "no_ammo" else 12), "zero transfer preserves actual ammo: " + scenario)
+		else:
+			combat.tick(combat.reload_remaining)
+			check(combat.magazine == 4 and game.session.inventory.ammo == 9, "completion transfers only missing rounds: " + scenario)
+			check(combat.handling_audio == handling and sound_is("reload_click", "ReloadHandlingAudio") and not sound_is("reload_open", "ReloadHandlingAudio"), "completion replaces opening on reusable handling voice: " + scenario)
+			check(combat.combat_audio == primary and sound_is("firearm_shot") and contact.stream == combat.SFX_SHOT_FLESH, "completion does not cut confirmed shot or contact: " + scenario)
+			combat.reload()
+			check(sound_is("reload_click", "ReloadHandlingAudio") and combat.reload_remaining == 0.0, "rejected full reload preserves confirmed click: " + scenario)
+			if scenario == "shot":
+				combat.shoot()
+				check(sound_is("firearm_shot") and sound_is("reload_click", "ReloadHandlingAudio") and combat.magazine == 3, "next shot does not truncate reload click")
+			elif scenario == "melee":
+				combat.attack_pressed()
+				combat.tick(0.18)
+				check(sound_is("melee_light") and sound_is("reload_click", "ReloadHandlingAudio") and combat.magazine == 4, "next melee contact does not truncate reload click")
+			elif scenario == "restart":
+				combat.shoot()
+				combat.reload()
+				check(combat.handling_audio == handling and sound_is("reload_open", "ReloadHandlingAudio") and combat.magazine == 3, "new accepted reload replaces prior click on same voice")
+				combat.interrupt()
+				check(handling.stream == null and combat.magazine == 3 and game.session.inventory.ammo == 9, "interrupt stops new handling without duplicate transfer")
+			else:
+				game.paused = true
+				for i in range(30):
+					OS.delay_msec(30)
+					await process_frame
+					if handling.stream == null:
+						break
+				check(handling.stream == null and not handling.playing and combat.magazine == 4 and game.session.inventory.ammo == 9, "completed handling expires naturally during pause")
+				game.paused = false
+		combat.reset()
+		check(handling.stream == null and primary.stream == null and contact.stream == null, "reset clears all independent voices: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
 func queued_group_checks() -> void:
 	for old in game.get_node("Actors").get_children():
 		if old != game.player:
@@ -5227,7 +5299,7 @@ func queued_owner_checks() -> void:
 	check(game.combat.reload_remaining == 0.0 and game.combat.reload_weapon_id.is_empty(), "retirement discards pending reload even while paused")
 	game.paused = false
 	game.combat.tick(3.0)
-	check(game.combat.magazine == 1 and game.session.inventory.ammo == 12 and not sound_is("reload_click"), "retired owner cannot complete ammunition transfer")
+	check(game.combat.magazine == 1 and game.session.inventory.ammo == 12 and not sound_is("reload_click", "ReloadHandlingAudio"), "retired owner cannot complete ammunition transfer")
 	game.combat.reset()
 	game.combat.magazine = 4
 	game.last_noise_radius = 0.0

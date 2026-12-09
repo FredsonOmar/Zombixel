@@ -871,14 +871,16 @@ func tick(delta: float) -> void:
 		else:
 			reload_remaining = _timer_after(reload_remaining, delta)
 			if reload_remaining == 0.0:
-				_clear_voice(handling_audio)
 				var rounds: int = mini(maxi(0, 4 - magazine), maxi(0, int(world.session.inventory.get("ammo", 0))))
 				if rounds > 0:
 					magazine += rounds
 					world.session.inventory.ammo -= rounds
-					_play_sound(SFX_RELOAD, world.player.global_position + Vector3.UP * 0.4)
+					# Replace the opening cue on its own voice, without cutting
+					# an earlier shot or losing the click to the next attack.
+					handling_audio = _play_cue(handling_audio, "ReloadHandlingAudio", SFX_RELOAD, world.player.global_position + Vector3.UP * 0.4, -12.0)
 					_feedback("Recarga concluída • %d/4" % magazine)
 				else:
+					_clear_voice(handling_audio)
 					_feedback("Carregador cheio" if magazine >= 4 else "Sem munição de reserva")
 				reload_weapon_id = ""
 	if _melee_binding_invalid():
