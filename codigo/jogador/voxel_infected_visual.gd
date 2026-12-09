@@ -2107,7 +2107,10 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 				var turn := fall_direction.signed_angle_to(away.normalized(),Vector3.UP)
 				rise_clearance_turn = clampf(turn,-1.85,1.85)
 	if rising:
-		fall_direction = fall_direction.rotated(Vector3.UP,rise_clearance_turn*smoothstep(0.0,0.45,rise_phase))
+		# Advance the initial arc gently: the face otherwise sweeps through
+		# the nearby survivor before the lateral roll has developed.
+		var clearance_arc := pow(smoothstep(0.0,0.45,rise_phase),0.55)
+		fall_direction = fall_direction.rotated(Vector3.UP,rise_clearance_turn*clearance_arc)
 	rise_hand = 1 if fall_direction.x>0.15 else 0 if fall_direction.x< -0.15 else (0 if appearance_variant%2==0 else 1)
 	if attacking:
 		# Prepare, accelerate, then follow through; no damage or root-motion changes.
