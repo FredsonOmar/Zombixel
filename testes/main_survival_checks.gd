@@ -115,6 +115,7 @@ func _run() -> void:
 	await _check_compact_2d_adaptive_budget(passed, failed)
 	await _check_compact_2d_navigation_frontier(passed, failed)
 	await _check_compact_2d_navigation_workspace(passed, failed)
+	await _check_compact_2d_region_cache(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -1205,6 +1206,36 @@ func _check_compact_2d_navigation_workspace(passed: Array[String], failed: Array
 	var shrunk := world._navigation_path_local(origins[0], goals[0])
 	_check(shrunk == initial and world.navigation_points.size() + 1 < larger and workspace.capacity == larger and workspace.growths == first_growths + 1, "compact 2D reduced vertex set safely retains high water capacity", passed, failed)
 	print("WORKSPACE_METRICS repeated_searches=64 initial_capacity=", first_capacity, " grown_capacity=", larger, " final_vertices=", world.navigation_points.size(), " growths=", workspace.growths)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_region_cache(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	for i in range(40):
+		world._add_obstacle(Vector2(600 + i * 96, 600), Vector2(26, 38), Color.WHITE)
+	world._add_obstacle(Vector2(64, 64), Vector2(12, 12), Color.WHITE)
+	var blocked_from := Vector2(10, 64)
+	var blocked_to := Vector2(110, 64)
+	var clear_from := Vector2(10, 10)
+	var clear_to := Vector2(110, 10)
+	var first: Array[Rect2] = world._navigation_candidates(blocked_from, blocked_to)
+	var second: Array[Rect2] = world._navigation_candidates(clear_from, clear_to)
+	_check(first == second and world.navigation_region_cache.size() == 1, "compact 2D identical spatial bounds reuse one ordered candidate list", passed, failed)
+	_check(not world._local_navigation_clear(blocked_from, blocked_to) and world._local_navigation_clear(clear_from, clear_to), "compact 2D shared region does not share collision decisions", passed, failed)
+	world._add_obstacle(Vector2(64, 10), Vector2(12, 12), Color.WHITE)
+	_check(world.navigation_region_cache.is_empty() and not world._local_navigation_clear(clear_from, clear_to), "compact 2D obstacle insertion invalidates cached region candidates", passed, failed)
+	# Populate distinct empty regions, including negative coordinates.
+	for i in range(300):
+		var point := Vector2(-1024 - i * 128, -1024)
+		world._navigation_candidates(point, point)
+	_check(world.navigation_region_cache.size() == 256 and not world.navigation_region_cache.has(Vector4i(0, 0, 0, 0)), "compact 2D spatial region cache has bounded FIFO capacity", passed, failed)
+	var far := Vector2(-1000, 4000)
+	_check(world._local_navigation_clear(far, far), "compact 2D distant point initially has clear cached region", passed, failed)
+	world._add_obstacle(Vector2(0, 4000), Vector2(150000, 20), Color.WHITE)
+	_check(world.navigation_region_cache.is_empty() and not world._local_navigation_clear(far, far), "compact 2D oversized wall invalidates cached empty region", passed, failed)
 	world.queue_free()
 	await process_frame
 

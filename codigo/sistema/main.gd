@@ -14,6 +14,8 @@ const CORNER_MARGIN := 2.0
 const NAV_CELL_SIZE := 128.0
 const NAV_INDEX_MIN_OBSTACLES := 16
 const NAV_MAX_CELL_VISITS := 1024
+const NAV_REGION_CACHE_LIMIT := 256
+const NAV_REGION_CACHE_MAX_CANDIDATES := 128
 const NAV_LAZY_MIN_OBSTACLES := 32
 const NAV_VISIBILITY_CACHE_LIMIT := 65536
 const NAV_GOAL_CACHE_LIMIT := 8
@@ -246,6 +248,7 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 
 var navigation_obstacles: Array[Rect2] = []
 var navigation_cells: Dictionary = {}
+var navigation_region_cache: Dictionary = {}
 var navigation_large_obstacles: Array[int] = []
 var navigation_graph := AStar2D.new()
 var navigation_points := PackedVector2Array()
@@ -468,6 +471,8 @@ func _navigation_cell(point: Vector2) -> Vector2i:
 	return Vector2i(floori(point.x / NAV_CELL_SIZE), floori(point.y / NAV_CELL_SIZE))
 
 func _index_navigation_obstacle(id: int, rect: Rect2) -> void:
+	# Candidate lists depend on every registered obstacle, including large walls.
+	navigation_region_cache.clear()
 	var first := _navigation_cell(rect.position)
 	var last := _navigation_cell(rect.end)
 	# Large walls remain in a small global list rather than flooding cells.
@@ -491,6 +496,11 @@ func _navigation_candidates(from: Vector2, to: Vector2, margin: float = 0.0) -> 
 	var visits := float(last.x - first.x + 1) * float(last.y - first.y + 1)
 	if visits > NAV_MAX_CELL_VISITS or visits >= navigation_obstacles.size():
 		return navigation_obstacles
+	# Identical inclusive cell bounds imply identical ordered candidates.
+	# This cache stores only broad-phase lists, never collision decisions.
+	var region := Vector4i(first.x, first.y, last.x, last.y)
+	if navigation_region_cache.has(region):
+		return navigation_region_cache[region]
 	var seen: Dictionary = {}
 	for id in navigation_large_obstacles:
 		seen[id] = true
@@ -504,6 +514,11 @@ func _navigation_candidates(from: Vector2, to: Vector2, margin: float = 0.0) -> 
 	var candidates: Array[Rect2] = []
 	for id in ids:
 		candidates.append(navigation_obstacles[id])
+	if candidates.size() <= NAV_REGION_CACHE_MAX_CANDIDATES:
+		if navigation_region_cache.size() >= NAV_REGION_CACHE_LIMIT:
+			navigation_region_cache.erase(navigation_region_cache.keys()[0])
+		# All callers treat this candidate list as read-only.
+		navigation_region_cache[region] = candidates
 	return candidates
 
 func _local_navigation_clear(from: Vector2, to: Vector2) -> bool:
