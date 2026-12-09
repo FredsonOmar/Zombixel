@@ -4,6 +4,13 @@ var passed: Array[String] = []
 var failed: Array[String] = []
 var game
 
+class CountingCombat extends "res://codigo/combate/campaign_combat.gd":
+	var line_checks: Array = []
+	var blocked_targets: Array = []
+	func _clear_line(candidate: CharacterBody3D) -> bool:
+		line_checks.append(candidate)
+		return not candidate in blocked_targets
+
 class SessionFixture extends RefCounted:
 	var stamina: float = 100.0
 	var health: float = 100.0
@@ -312,6 +319,7 @@ func _run() -> void:
 	await recoil_and_recovery_checks()
 	await actor_checks()
 	await queued_target_checks()
+	queued_owner_checks()
 	await done()
 
 func weapon_identity_checks() -> void:
@@ -2679,3 +2687,101 @@ func queued_target_checks() -> void:
 	game.enemies.erase(victim)
 	game.combat.reset()
 	await frames(2)
+	target_query_checks()
+
+func queued_owner_checks() -> void:
+	game.session = SessionFixture.new()
+	game.combat.reset()
+	game.combat.magazine = 1
+	game.player.stun_time = 0.0
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.network_input = {"crouch": true}
+	game.combat.reload()
+	game.combat.tick(2.1)
+	check(game.combat.reload_remaining > 0.0 and is_instance_valid(game.combat.firearm_pose_sprite), "owner retirement scenario begins with pending reload")
+	game.player.queue_free()
+	check(not game.combat._available() and game.combat.prompt().contains("personagem removido"), "queued owner immediately loses combat availability and action prompt")
+	game.paused = true
+	game.combat._process(0.01)
+	check(not is_instance_valid(game.combat.firearm_pose_sprite) and not sound_is("reload_open", "ReloadHandlingAudio") and not game.combat.is_processing(), "queued owner releases presentation even during pause")
+	game.combat.tick(0.1)
+	check(game.combat.reload_remaining == 0.0 and game.combat.reload_weapon_id.is_empty(), "retirement discards pending reload even while paused")
+	game.paused = false
+	game.combat.tick(3.0)
+	check(game.combat.magazine == 1 and game.session.inventory.ammo == 12 and not sound_is("reload_click"), "retired owner cannot complete ammunition transfer")
+	game.combat.reset()
+	game.combat.magazine = 4
+	game.last_noise_radius = 0.0
+	game.combat.shoot()
+	check(game.combat.magazine == 4 and game.session.weapon_durability("firearm") == 100.0 and game.last_noise_radius == 0.0, "retired owner cannot fire or emit shot noise")
+	game.combat.reset()
+	var victim = enemy(Vector3.RIGHT)
+	victim.aim_direction = Vector3.RIGHT
+	game.combat.contextual()
+	check(game.combat.mode == "idle" and game.combat.action_target == null and game.session.stamina == 100.0, "retired owner cannot begin stealth execution")
+	# Simulate an already committed action at retirement without relying on new input.
+	game.combat.mode = "stealth"
+	game.combat.action_target = victim
+	game.combat.action_remaining = 0.5
+	game.combat.melee_weapon_id = "melee-1"
+	game.last_noise_radius = 0.0
+	game.combat.interrupt()
+	check(game.combat.mode == "idle" and game.combat.action_target == null and game.last_noise_radius == 0.0 and victim.active, "retirement cancels committed stealth without struggle or noise")
+	game.combat.reset()
+	game.combat.mode = "finish"
+	game.combat.action_target = victim
+	game.combat.action_remaining = 0.1
+	game.combat.melee_weapon_id = "melee-1"
+	game.combat.tick(0.2)
+	check(game.combat.mode == "idle" and victim.active and game.session.weapon_durability("melee") == 100.0, "retired owner cannot resolve committed finish")
+	game.combat.reset()
+	check(game.combat.provisions_blocked(), "retired owner cannot recover or consume provisions")
+
+func target_query_checks() -> void:
+	for old in game.enemies:
+		if is_instance_valid(old):
+			old.position = Vector3(20, 0, 0)
+	game.enemies.clear()
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.controlled_locally = false
+	game.player.network_input = {"crouch": false}
+	var probe := CountingCombat.new()
+	probe.world = game
+	game.add_child(probe)
+	var closest = enemy(Vector3(0.65, 0, 0))
+	for i in range(12):
+		enemy(Vector3(0.8 + i * 0.05, 0, 0))
+	var next_best = game.enemies[1]
+	var last = game.enemies.back()
+	check(probe._target() == closest and probe.line_checks == [closest], "crowd best-first selection needs only one line query for thirteen candidates")
+	probe.line_checks.clear()
+	probe.blocked_targets = [closest]
+	check(probe._target() == next_best and probe.line_checks == [closest, next_best], "blocked best candidate falls back to visible runner-up without redundant rays")
+	probe.line_checks.clear()
+	probe.blocked_targets.clear()
+	game.enemies.reverse()
+	check(probe._target() == closest, "reversed crowd order preserves best target")
+	game.enemies.reverse()
+	probe.line_checks.clear()
+	closest.infected_type = "special"
+	closest.knockdown_time = 0.3
+	last.knockdown_time = 3.5
+	check(probe._target(1.45, true, true) == last and probe.line_checks == [last], "context eligibility filters standing and special enemies before line queries")
+	probe.line_checks.clear()
+	probe.blocked_targets = [last]
+	check(probe._target(1.45, true, true) == null and probe.line_checks == [last], "blocked contextual target is still rejected")
+	probe.line_checks.clear()
+	check(not probe._can_counter(last) and probe.line_checks == [last], "bound counter still checks its own line of sight")
+	probe.line_checks.clear()
+	last.position = Vector3(-1, 0, 0)
+	check(not probe._can_counter(last) and probe.line_checks.is_empty(), "out-of-cone counter rejects before physics query")
+	probe.blocked_targets.clear()
+	probe.line_checks.clear()
+	next_best.position = closest.position
+	var tied = probe._target()
+	game.enemies.reverse()
+	check(probe._target() == tied, "optimized selection preserves deterministic score ties")
+	probe.free()
+	game.combat.reset()

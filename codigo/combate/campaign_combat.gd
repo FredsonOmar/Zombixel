@@ -228,7 +228,7 @@ func _clear_presentation() -> void:
 	_stop_sound()
 
 func _process(delta: float) -> void:
-	if not is_instance_valid(world) or not world.authoritative:
+	if not _owner_present() or not world.authoritative:
 		_clear_presentation()
 		return
 	if not is_instance_valid(world.player) or not world.player.active:
@@ -339,8 +339,11 @@ func _feedback(message: String) -> void:
 	feedback_text = message
 	feedback_remaining = 0.75
 
+func _owner_present() -> bool:
+	return is_instance_valid(world) and world.is_inside_tree() and not world.is_queued_for_deletion() and is_instance_valid(world.player) and world.player.is_inside_tree() and not world.player.is_queued_for_deletion()
+
 func _available() -> bool:
-	return is_instance_valid(world) and is_instance_valid(world.player) and world.player.active and world.authoritative and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
+	return _owner_present() and world.player.active and world.authoritative and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
 
 ## Pending actions belong to the equipped instance, not merely its weapon class.
 func _weapon_id(kind: String) -> String:
@@ -366,7 +369,7 @@ func _extend_effort_recovery(duration: float = 0.6) -> void:
 	effort_remaining = maxf(effort_remaining, duration)
 
 func provisions_blocked() -> bool:
-	return mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
+	return not _owner_present() or mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
 
 func attack_pressed() -> void:
 	if not _available() or mode != "idle" or melee_cooldown > 0.0 or swing_remaining > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
@@ -397,7 +400,7 @@ func attack_pressed() -> void:
 		_start_swing("normal")
 
 func attack_released() -> void:
-	if not world.authoritative or mode != "charge":
+	if not is_instance_valid(world) or not world.authoritative or mode != "charge":
 		return
 	if _available() and _same_weapon("melee", melee_weapon_id):
 		mode = "idle"
@@ -441,7 +444,7 @@ func _live_target(candidate) -> bool:
 	# queue_free leaves a valid object and collider until the end of the frame.
 	return is_instance_valid(candidate) and candidate is CharacterBody3D and not candidate.is_queued_for_deletion() and candidate.is_inside_tree() and candidate.active
 
-func _can_target(candidate, max_distance: float = 1.45, facing: bool = true) -> bool:
+func _within_reach(candidate, max_distance: float, facing: bool) -> bool:
 	if not _live_target(candidate):
 		return false
 	var offset: Vector3 = candidate.global_position - world.player.global_position
@@ -450,7 +453,10 @@ func _can_target(candidate, max_distance: float = 1.45, facing: bool = true) -> 
 	var flat := Vector3(offset.x, 0.0, offset.z)
 	if facing and flat.length() > 0.1 and world.player.aim_direction.dot(flat.normalized()) < 0.25:
 		return false
-	return _clear_line(candidate)
+	return true
+
+func _can_target(candidate, max_distance: float = 1.45, facing: bool = true) -> bool:
+	return _within_reach(candidate, max_distance, facing) and _clear_line(candidate)
 
 func _can_counter(candidate) -> bool:
 	return is_instance_valid(candidate) and candidate in world.enemies and _can_target(candidate)
@@ -459,7 +465,7 @@ func _target(max_distance: float = 1.45, facing: bool = true, context_only: bool
 	var selected: CharacterBody3D = null
 	var best_score: float = INF
 	for candidate in world.enemies:
-		if not _can_target(candidate, max_distance, facing):
+		if not _within_reach(candidate, max_distance, facing):
 			continue
 		if context_only and (candidate.infected_type == "special" or (candidate.knockdown_time <= 0.0 and not _can_stealth(candidate))):
 			continue
@@ -468,9 +474,11 @@ func _target(max_distance: float = 1.45, facing: bool = true, context_only: bool
 		# Prefer the aimed enemy without extending reach or ignoring obstructions.
 		var alignment: float = clampf(world.player.aim_direction.dot(flat.normalized()), 0.0, 1.0) if flat.length() > 0.1 else 1.0
 		var score: float = offset.length() + (0.65 * (1.0 - alignment) if facing else 0.0)
+		# Only a candidate that can beat the visible best needs a physics query.
 		if score < best_score or (score == best_score and is_instance_valid(selected) and candidate.get_instance_id() < selected.get_instance_id()):
-			selected = candidate
-			best_score = score
+			if _clear_line(candidate):
+				selected = candidate
+				best_score = score
 	return selected
 
 func _down_at_least(target: CharacterBody3D, duration: float) -> void:
@@ -584,7 +592,13 @@ func _heavy_ready() -> bool:
 	return charge_elapsed >= 0.4 - TIMER_EPSILON
 
 func tick(delta: float) -> void:
-	if world.simulation_paused() or not world.authoritative:
+	if not is_instance_valid(world) or not world.authoritative:
+		return
+	# Retirement is not a combat interruption: never resolve a kill, struggle or reload.
+	if not _owner_present():
+		reset()
+		return
+	if world.simulation_paused():
 		return
 	feedback_remaining = _timer_after(feedback_remaining, delta)
 	if feedback_remaining == 0.0:
@@ -923,6 +937,9 @@ func interrupt() -> void:
 	if not is_instance_valid(world) or not world.authoritative:
 		_clear_presentation()
 		return
+	if not _owner_present():
+		reset()
+		return
 	# A held charge still requires recovery if interrupted after the initial cost timer.
 	if mode == "charge":
 		_extend_effort_recovery()
@@ -978,6 +995,8 @@ func interrupt() -> void:
 		_feedback(swing_notice)
 
 func prompt() -> String:
+	if not _owner_present():
+		return "Combate indisponível • personagem removido"
 	match mode:
 		"charge":
 			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if _heavy_ready() else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
