@@ -10,6 +10,8 @@ var player: CharacterBody3D
 var enemies: Array[CharacterBody3D] = []
 var pickups: Array[Node3D] = []
 var finished := false
+var _interact_requested := false
+var _restart_requested := false
 var won := false
 var actors: Node3D
 var camera: Camera3D
@@ -352,16 +354,21 @@ func _build_hud() -> void:
 	ending_panel.add_child(ending_text)
 
 func _physics_process(delta: float) -> void:
+	# Latch one discrete input until the next physics step.
+	var interact_requested := _interact_requested
+	var restart_requested := _restart_requested
+	_interact_requested = false
+	_restart_requested = false
 	attack_cooldown = maxf(0.0, attack_cooldown-delta)
 	notice_time = maxf(0.0, notice_time-delta)
 	if finished:
-		if Input.is_action_just_pressed("restart"):
+		if restart_requested:
 			get_tree().reload_current_scene()
 		return
 	if player.health <= 0:
 		_finish(false)
 		return
-	if Input.is_action_just_pressed("interact"):
+	if interact_requested:
 		interact_nearest()
 	_update_hud()
 	_follow_camera(delta)
@@ -466,6 +473,8 @@ func _finish(success: bool) -> void:
 	if finished:
 		return
 	finished = true
+	_interact_requested = false
+	_restart_requested = false
 	won = success and player.health > 0
 	player.active = false
 	player.attack_pending = false
@@ -483,5 +492,9 @@ func _finish(success: bool) -> void:
 	text.text = "VOCÊ CHEGOU AO ABRIGO" if won else "A EXPEDIÇÃO TERMINOU"
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("interact") and not finished:
+		_interact_requested = true
+	elif event.is_action_pressed("restart") and finished:
+		_restart_requested = true
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		get_tree().quit()

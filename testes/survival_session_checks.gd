@@ -41,6 +41,7 @@ func _run() -> void:
 	_test_dictionary_checkpoint(script)
 	await _test_world_reload()
 	await _test_world_interaction()
+	await _test_isometric_interaction()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -197,6 +198,42 @@ func _test_world_interaction() -> void:
 	check(not target.visible and world.session.bag_count() == world.session.capacity, "next short press collects once")
 	world._physics_process(0.016)
 	check(world.session.bag_count() == world.session.capacity, "consumed interaction cannot repeat next tick")
+	world.queue_free()
+	await process_frame
+
+func _test_isometric_interaction() -> void:
+	var world = load("res://cenas/prototipos/isometric_3d.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var item = world.pickups[0]
+	world.player.position = item.position + Vector3(0, 0, 0.5)
+	await physics_frame
+	check(world.nearest_loot() == item, "isometric interaction fixture is reachable")
+	var press := InputEventKey.new()
+	press.physical_keycode = KEY_F
+	press.pressed = true
+	var release := press.duplicate() as InputEventKey
+	release.pressed = false
+	world._unhandled_input(press)
+	world._unhandled_input(release)
+	world._physics_process(0.016)
+	check(world.player.supplies == 1 and bool(item.get_meta("collected")), "isometric short press collects once")
+	world._physics_process(0.016)
+	check(world.player.supplies == 1, "isometric next tick does not repeat interaction")
+	var next = world.pickups[1]
+	world.player.position = next.position + Vector3(0, 0, 0.5)
+	var echo := press.duplicate() as InputEventKey
+	echo.echo = true
+	world._unhandled_input(echo)
+	world._physics_process(0.016)
+	check(not bool(next.get_meta("collected")), "isometric held key cannot collect next resource")
+	world._unhandled_input(press)
+	world._finish(false)
+	world._physics_process(0.016)
+	check(not bool(next.get_meta("collected")) and world.finished and not world.won, "isometric defeat discards queued interaction")
 	world.queue_free()
 	await process_frame
 

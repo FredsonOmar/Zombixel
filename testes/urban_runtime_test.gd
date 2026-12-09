@@ -66,7 +66,28 @@ func _run() -> void:
 	await tap(KEY_F)
 	check(not game.finished and game.player.controls_enabled and game.player.supplies == 0, "shelter refuses early return without locking controls")
 	# Collect through the same F path as normal gameplay, without assigning supplies.
-	for index in range(3):
+	var first: Node2D = game.pickups[0]
+	game.player.position = first.position + Vector2(0,10)
+	await frames(2)
+	var short_press := InputEventKey.new()
+	short_press.physical_keycode = KEY_F
+	short_press.pressed = true
+	var short_release := short_press.duplicate() as InputEventKey
+	short_release.pressed = false
+	if game.has_method("_unhandled_input"):
+		game._unhandled_input(short_press)
+		game._unhandled_input(short_release)
+	await frames(2)
+	check(game.player.supplies == 1 and game.pickups.size() == 3, "urban short press collects exactly once")
+	# Restore fixture only if short press was not supported by the old code.
+	var remaining_loot: int = 3 - game.player.supplies
+	game.player.position = game.pickups[0].position + Vector2(0,10)
+	var echo := short_press.duplicate() as InputEventKey
+	echo.echo = true
+	game._unhandled_input(echo)
+	await frames(2)
+	check(game.player.supplies == 1, "urban echo cannot collect another resource")
+	for index in range(remaining_loot):
 		var item: Node2D = game.pickups[0]
 		game.player.position = item.position + Vector2(0,10)
 		await frames(2)
@@ -114,7 +135,13 @@ func _run() -> void:
 	game._defeated()
 	game.interact_nearest()
 	check(game.won and game.player.health == final_health and game.player.supplies == final_supplies, "late callbacks cannot change a completed victory")
-	await tap(KEY_R)
+	var restart_press := InputEventKey.new()
+	restart_press.physical_keycode = KEY_R
+	restart_press.pressed = true
+	var restart_release := restart_press.duplicate() as InputEventKey
+	restart_release.pressed = false
+	game._unhandled_input(restart_press)
+	game._unhandled_input(restart_release)
 	await frames(3)
 	var fresh: Node2D = current_scene
 	check(fresh != game and fresh.player.health == 100 and fresh.player.supplies == 0, "R restarts clean scene")

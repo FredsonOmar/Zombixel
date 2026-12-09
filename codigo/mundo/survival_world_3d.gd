@@ -42,7 +42,6 @@ var new_run_armed := false
 # Prompt sampling never caches actual interaction results.
 const LOOT_PROMPT_INTERVAL := 0.1
 var _loot_prompt_remaining := 0.0
-var _interact_requested := false
 var _district_signs: Array[Label3D] = []
 
 func _ready() -> void:
