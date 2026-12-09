@@ -4,6 +4,13 @@ const WET := preload("res://cenas/prototipos/agua/campaign_flood_wet_overlay_v53
 const OPTICS := preload("res://cenas/prototipos/agua/campaign_flood_surface_v100.gdshader")
 var overlays: Dictionary = {}
 var profile_water:=false
+var profile_sync:=false
+var sync_calls:=0
+var sync_resident_us:=0
+var sync_contact_us:=0
+var sync_overlay_us:=0
+var sync_field_us:=0
+var sync_total_us:=0
 var bulk_fields:=true
 var field_us:=0
 var field_calls:=0
@@ -383,6 +390,8 @@ func setup(model: RefCounted) -> void:
 	drip_material.render_priority=2
 
 func sync(stream_chunks: Dictionary) -> void:
+	var started:=Time.get_ticks_usec() if profile_sync else 0
+	var phase:=started
 	automatic_roots=stream_chunks.values()
 	automatic_timer=0.0
 	var wanted: Array = []
@@ -394,10 +403,16 @@ func sync(stream_chunks: Dictionary) -> void:
 		if not wanted.has(key) or not is_instance_valid(previous.chunk) or previous.chunk != stream_chunks[key]:
 			_restore_overlay(key)
 	set_resident(wanted)
+	if profile_sync:
+		sync_resident_us=Time.get_ticks_usec()-phase
+		phase=Time.get_ticks_usec()
 	if contact_fx!=null:
 		contact_fx.prune()
 		contact_fx.sync_waves(water_mat)
 		update_contact_detail()
+	if profile_sync:
+		sync_contact_us=Time.get_ticks_usec()-phase
+		phase=Time.get_ticks_usec()
 	for key in wanted:
 		if overlays.has(key):
 			continue
@@ -410,7 +425,14 @@ func sync(stream_chunks: Dictionary) -> void:
 				node.material_overlay = wet_mat
 		overlays[key] = {"chunk": chunk, "surfaces": surfaces}
 		canopy_wetness.bind_chunk(key,chunk,grid)
+	if profile_sync:
+		sync_overlay_us=Time.get_ticks_usec()-phase
+		phase=Time.get_ticks_usec()
 	refresh_field()
+	if profile_sync:
+		sync_field_us=Time.get_ticks_usec()-phase
+		sync_total_us=Time.get_ticks_usec()-started
+		sync_calls+=1
 
 func _restore_overlay(key: Vector2i) -> void:
 	canopy_wetness.release_chunk(key)

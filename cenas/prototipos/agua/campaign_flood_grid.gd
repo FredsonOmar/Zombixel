@@ -82,6 +82,8 @@ var profile_weather:=false
 var fast_solver:=true
 var fast_cell_updates:=true
 var fast_wet_updates:=true
+var fast_face_terms:=true
+var face_power:=PackedFloat64Array()
 var profile_step_phases:=false
 var phase_rain_us:=0
 var phase_faces_us:=0
@@ -98,6 +100,7 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 	var n := size.x*size.y
 	bed.resize(n)
 	water.resize(n)
+	face_power.resize(n)
 	delta.resize(n)
 	flow.resize(n)
 	suspended.resize(n)
@@ -500,22 +503,35 @@ func _step(sub: float, weather: bool) -> void:
 		phase_rain_us=Time.get_ticks_usec()-phase_start
 		phase_start=Time.get_ticks_usec()
 	var has_seams:=not seam_faces.is_empty()
+	# Lazy per-substep cache: water is read-only throughout face transfer.
+	if fast_face_terms: face_power.fill(-1.0)
 	for face in faces:
 		var a := face.x
 		var b := face.y
-		if fast_solver and water[a]<=0.0 and water[b]<=0.0: continue
-		var h := floor_heights[a]+water[a]/AREA-floor_heights[b]-water[b]/AREA
+		var wa:=water[a]
+		var wb:=water[b]
+		if fast_solver and wa<=0.0 and wb<=0.0: continue
+		var h := floor_heights[a]+wa/AREA-floor_heights[b]-wb/AREA
 		if absf(h)<0.000000001:
 			continue
 		var donor := a if h>0 else b
 		var receiver := b if h>0 else a
-		if water[donor]<=0.0:
+		var donor_water:=wa if h>0.0 else wb
+		if donor_water<=0.0:
 			continue
-		var amount := minf(water[donor]*0.25,0.65*pow(water[donor]/AREA,1.5)*sqrt(absf(h)/DX)*DX*sub)
+		var power: float
+		if fast_face_terms:
+			power=face_power[donor]
+			if power<0.0:
+				power=0.65*pow(donor_water/AREA,1.5)
+				face_power[donor]=power
+		else:
+			power=0.65*pow(donor_water/AREA,1.5)
+		var amount := minf(donor_water*0.25,power*sqrt(absf(h)/DX)*DX*sub)
 		delta[donor]-=amount
 		delta[receiver]+=amount
 		if sediment_enabled and (not fast_wet_updates or suspended[donor]!=0.0 or foam_mass[donor]!=0.0):
-			var fraction:=amount/water[donor]
+			var fraction:=amount/donor_water
 			var kg:=suspended[donor]*fraction
 			var bubbles:=foam_mass[donor]*fraction
 			sediment_delta[donor]-=kg
@@ -526,7 +542,7 @@ func _step(sub: float, weather: bool) -> void:
 			var direction: Vector2
 			if fast_solver:
 				# Faces are axis neighbours on a half-metre lattice.
-				var axis:=Vector2.RIGHT if b-a==1 and a/size.x==b/size.x else Vector2.DOWN
+				var axis:=Vector2.RIGHT if b-a==1 and (size.x>1 if fast_face_terms else a/size.x==b/size.x) else Vector2.DOWN
 				direction=axis if donor==a else -axis
 			else:
 				direction=(center_at(receiver)-center_at(donor))/DX
