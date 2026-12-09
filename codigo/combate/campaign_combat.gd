@@ -1181,6 +1181,15 @@ func interrupt() -> void:
 	if interrupted_swing:
 		_feedback(swing_notice)
 
+## Compact stability meter for the existing HUD label, without adding scene dependencies.
+func _aim_hint() -> String:
+	var floor_spread: float = _base_spread()
+	var current_spread: float = maxf(spread, floor_spread)
+	var status: String = "Mira firme" if current_spread <= 0.05 else ("Mira instável" if current_spread <= 0.18 else "Mira muito instável")
+	var bars: int = 5 if current_spread <= 0.05 else (4 if current_spread <= 0.10 else (3 if current_spread <= 0.18 else (2 if current_spread <= 0.30 else 1)))
+	var meter: String = "[" + "#".repeat(bars) + "-".repeat(5 - bars) + "]"
+	return status + " " + meter + (" recuperando" if current_spread > floor_spread + TIMER_EPSILON else "")
+
 func prompt() -> String:
 	_observe_replica()
 	if authority_action_invalidated:
@@ -1236,6 +1245,9 @@ func prompt() -> String:
 					return prefix + ("[Espaço/E] Finalizar infectado caído" if _target() == target else "[E] Finalizar infectado caído")
 				return prefix + "[E] Executar furtivamente"
 	if feedback_remaining > 0.0:
+		# Keep contact feedback first, but expose recovery while the next shot settles.
+		if swing_remaining <= 0.0 and _available() and world.session.has_weapon("firearm"):
+			return feedback_text + " • " + _aim_hint()
 		return feedback_text
 	var controls: String = "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"
 	if world.authoritative:
@@ -1259,7 +1271,5 @@ func prompt() -> String:
 			reload_hint = "Sem munição de reserva"
 		controls = attack_hint + " • " + dodge_hint + " • " + reload_hint
 	if world.authoritative and world.session.has_weapon("firearm"):
-		var current_spread: float = maxf(spread, _base_spread())
-		var aim_status: String = "Mira firme" if current_spread <= 0.05 else ("Mira instável" if current_spread <= 0.18 else "Mira muito instável")
-		return aim_status + " • " + controls
+		return _aim_hint() + " • " + controls
 	return controls

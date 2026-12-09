@@ -330,6 +330,7 @@ func _run() -> void:
 	await committed_skill_checks()
 	await counter_skill_commitment_checks()
 	crouched_aim_checks()
+	aim_meter_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3487,6 +3488,49 @@ func crouched_aim_checks() -> void:
 	check(is_equal_approx(combat.spread, 0.01875), "fallback session uses same crouched precision scale")
 	game.player.network_input = {}
 	game.player._player_motion()
+	combat.reset()
+	combat.magazine = 4
+
+func aim_meter_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	var combat = game.combat
+	combat.reset()
+	combat.magazine = 4
+	game.player.velocity = Vector3.ZERO
+	game.player.sprinting = false
+	game.player.crouching = false
+	combat.tick(0.1)
+	check(combat.prompt().contains("Mira firme [#####]") and not combat.prompt().contains("recuperando"), "settled aim shows full stability meter")
+	game.player.velocity = Vector3.RIGHT
+	var before: float = combat.spread
+	check(combat.prompt().contains("Mira instável [###--]") and combat.spread == before, "meter reflects immediate movement floor without mutating spread")
+	game.session.skills.combat_move = true
+	check(combat.prompt().contains("[####-]"), "movement training improves displayed stability tier")
+	game.player.sprinting = true
+	check(combat.prompt().contains("Mira muito instável [#----]"), "sprint displays lowest stability tier")
+	combat.tick(0.016)
+	game.player.sprinting = false
+	game.player.velocity = Vector3.ZERO
+	combat.tick(0.5)
+	check(combat.prompt().contains("[##---] recuperando"), "settling from sprint restores meter progressively")
+	combat.tick(0.5)
+	check(combat.prompt().contains("[###--] recuperando"), "recovery crosses next stability tier")
+	combat.tick(1.0)
+	check(combat.prompt().contains("[#####]") and not combat.prompt().contains("recuperando"), "meter stops indicating recovery at posture floor")
+	combat.shoot()
+	check(combat.prompt().begins_with("Disparo") and combat.prompt().contains("[##---] recuperando"), "shot feedback remains first while recoil meter is visible")
+	combat.tick(0.4)
+	check(combat.prompt().begins_with("Disparo") and combat.prompt().contains("[####-] recuperando"), "meter updates during existing contact feedback")
+	combat.reload()
+	check(combat.prompt().begins_with("Recarregando") and not combat.prompt().contains("Mira"), "reload timing takes priority over stability meter")
+	combat.interrupt()
+	game.authoritative = false
+	check(not combat.prompt().contains("Mira") and not combat.prompt().contains("[####"), "replica does not display unreplicated stability meter")
+	game.authoritative = true
+	combat.reset()
+	game.session.weapons.firearm = {}
+	check(not combat.prompt().contains("Mira"), "unarmed owner has no firearm stability meter")
+	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
 
