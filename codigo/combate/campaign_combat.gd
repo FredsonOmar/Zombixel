@@ -515,9 +515,12 @@ func _extend_effort_recovery(duration: float = 0.6) -> void:
 	effort_remaining = maxf(effort_remaining, duration)
 
 func provisions_blocked() -> bool:
-	# The actor owns the stun clock. Recovery and food/water remain blocked
-	# until it clears, independently of any previously committed effort timer.
-	return not _owner_present() or not world.player.active or world.player.stun_time > 0.0 or mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
+	# Provisions and regeneration are authoritative simulation operations.
+	# Unlike combat inputs, ordinary inventory panels must permit provisions.
+	if _observe_replica() or authority_action_invalidated or not _owner_present() or _pending_session_changed() or world.simulation_paused():
+		return true
+	# The actor owns the stun clock, independently of committed effort.
+	return not world.player.active or world.player.stun_time > 0.0 or mode != "idle" or swing_remaining > 0.0 or effort_remaining > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or shot_cooldown > 0.0 or world.player.sprinting
 
 # A counter opportunity belongs to the dodge, not to a later committed action.
 func _discard_counter() -> void:

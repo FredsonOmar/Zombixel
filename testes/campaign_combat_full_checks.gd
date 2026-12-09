@@ -46,6 +46,7 @@ class WorldFixture extends Node3D:
 	var combat
 	var camera: Camera3D
 	var finished: bool = false
+	var inventory_open: bool = false
 	var map_open: bool = false
 	var skills_open: bool = false
 	var paused: bool = false
@@ -54,7 +55,7 @@ class WorldFixture extends Node3D:
 	var notice: String = ""
 	var damages: int = 0
 	var deaths: int = 0
-	func controls_blocked() -> bool: return finished or skills_open or paused
+	func controls_blocked() -> bool: return finished or inventory_open or skills_open or paused
 	func simulation_paused() -> bool: return paused or skills_open
 	func emit_noise(origin: Vector3, radius: float) -> void:
 		last_noise_radius = radius
@@ -343,6 +344,7 @@ func _run() -> void:
 	await stealth_fall_checks()
 	await incapacitated_owner_checks()
 	await stunned_recovery_checks()
+	await provisions_authority_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4294,6 +4296,71 @@ func stunned_recovery_checks() -> void:
 	victim.queue_free()
 	await frames(2)
 	game.player.network_input = {}
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func provisions_authority_checks() -> void:
+	var combat = game.combat
+	game.session = SessionFixture.new()
+	game.player.active = true
+	game.player.stun_time = 0.0
+	game.player.sprinting = false
+	game.player.velocity = Vector3.ZERO
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	combat.reset()
+	combat.magazine = 1
+	game.session.stamina = 50.0
+	check(not combat.provisions_blocked(), "idle authoritative survivor may consume and recover")
+	game.inventory_open = true
+	check(not combat._available() and not combat.provisions_blocked(), "ordinary inventory panel blocks attacks but permits provisions")
+	game.inventory_open = false
+	game.map_open = true
+	check(not combat._available() and not combat.provisions_blocked(), "non-pausing map preserves idle provisions")
+	game.map_open = false
+	for pause_kind: String in ["pause", "skills"]:
+		game.paused = pause_kind == "pause"
+		game.skills_open = pause_kind == "skills"
+		check(combat.provisions_blocked(), "paused simulation blocks provisions: " + pause_kind)
+		combat.tick(1.0)
+		check(game.session.stamina == 50.0 and combat.effort_remaining == 0.0, "paused query does not invent recovery cost: " + pause_kind)
+		game.paused = false
+		game.skills_open = false
+		check(not combat.provisions_blocked(), "idle provisions resume after simulation pause: " + pause_kind)
+	game.authoritative = false
+	check(combat.provisions_blocked() and not combat.authority_action_invalidated, "idle replica cannot authorize provisions or invalidate nonexistent action")
+	game.authoritative = true
+	check(not combat.provisions_blocked(), "idle authority regain permits provisions without reconciliation delay")
+	combat.reload()
+	var remaining: float = combat.reload_remaining
+	game.authoritative = false
+	check(combat.provisions_blocked() and combat.authority_action_invalidated, "provisions query observes authority loss during reload")
+	check(combat.reload_remaining == remaining and combat.magazine == 1 and game.session.inventory.ammo == 12, "replica provisions query never mutates reload or ammunition")
+	game.authoritative = true
+	check(combat.provisions_blocked(), "restored authority blocks provisions before reconciliation")
+	combat.tick(3.0)
+	check(combat.reload_remaining == 0.0 and combat.magazine == 1 and game.session.inventory.ammo == 12 and combat.provisions_blocked(), "reconciliation cancels reload and preserves effort gate")
+	combat.tick(0.6)
+	check(not combat.provisions_blocked(), "provisions resume after cancelled reload recovery")
+	var victim = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	combat.reset()
+	game.session.skills.combat_counter = true
+	game.session.stamina = 100.0
+	combat.dodge()
+	combat.receive_attack(victim, 12)
+	combat.tick(0.6)
+	check(combat.counter_remaining > 0.0 and combat.effort_remaining == 0.0 and not combat.provisions_blocked(), "uncommitted counter alone does not prevent idle provisions")
+	game.authoritative = false
+	check(combat.provisions_blocked() and combat.authority_action_invalidated, "replica query invalidates uncommitted counter even without effort")
+	game.authoritative = true
+	check(combat.provisions_blocked(), "unreconciled counter cannot authorize provisions")
+	combat.tick(0.01)
+	check(combat.counter_remaining == 0.0 and not combat.provisions_blocked(), "counter reconciliation clears stale gate without new effort")
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
