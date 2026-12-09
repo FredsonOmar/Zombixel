@@ -472,3 +472,61 @@ A fixture de combate chama o callback enemy_attack e conta impactos; não mede d
 | AVI-05 | Medir custo integrado de horda, steering, rigs e MultiMesh sem trocar os critérios de aprovação; regressão global isolada com runner conciliado. |
 
 Próximo ciclo: conciliar 007/017, ambiência na inicialização e retomada da campanha, incluindo a compatibilidade 007/009 registrada na rodada 19. A proposta 004/008 foi ensaiada em projeto mínimo, não aplicada nas branches. A main e os worktrees das outras tasks permanecem preservados.
+
+
+## Conciliação de áudio, retomada e combate (TASK-024, rodada 24)
+
+Base `5d41b19`, 09/12/2026. Revisões fixadas: áudio `ac7229c`, campanha/checkpoints `443cf4d`, combate `de9a797`.
+
+| Par | Resultado Git | Árvore diagnóstica |
+|---|---|---|
+| 007/017 | Conflito em expedition_campaign.gd, um bloco no final de _ready | 8ee0bdd0f51cd1f00fcc0b2da10f6c4287df5a27 |
+| 007/009 | Limpo | 798d2fd43eceed009590fe7e9a21c9f3d936adbd |
+| 017/009 | Limpo | 1e9d089b5347b5f2c6a4edab60a03ea5c8e3c910 |
+
+### Resolução candidata 007/017
+
+Preservar a criação única de LocalAmbience e LocalSteps antes do spawn, a aplicação do contexto inicial após o spawn/streaming e a oferta de retomada com STARTUP_SKIP_META, automatic_persistence e _developer_mode da 017. No bloco conflitante, manter ambas as ações, inicializando a ambiência antes da oferta de retomada. Não replicar os eventos cosméticos ou confundi-los com ruído autoritativo da IA.
+
+Lacunas semânticas adicionais: a amostragem de contexto usa intervalo de 0,25 s e o listener acompanha o ator a cada tick. Depois de uma recarga bem-sucedida, o contexto pode permanecer temporariamente associado ao layout anterior. Os passos recebem uma condição de pausa que não inclui _startup_choice_pending nem _checkpoint_browser_open da 017. Não substituir essa condição por simulation_paused() integral: essa função retorna true em clientes não autoritativos e bloquearia indevidamente passos de apresentação.
+
+Proposta: acrescentar argumento opcional force em _update_ambience, mantendo o listener e a proteção de contexto inválido. Bypassar somente a espera de 0,25 s quando force for true. Após confirmar a nova campanha/layout e recriar atores, atualizar a ambiência imediatamente e limpar acumuladores de passada por uma API de reset de passos (a fixture acessa _tracks diretamente, não é proposta de acoplamento produtivo). Em erro de load, preservar contexto atual e diálogo. Acrescentar os dois estados de modal à condição de pausa de passos, sem alterar a autoridade do host. A ambiência pode continuar como fundo durante a escolha; não gerar passos de uma campanha ainda não retomada. Testar política de cauda de sons já emitidos: limpar tracks não interrompe automaticamente os emissores em reprodução.
+
+### Prova focal do ciclo de vida
+
+Projeto mínimo temporário Compatibility, Godot 4.7.2, Dummy. Extraídos 64 arquivos reais (.gd, .wav, .tres) de ac7229c; a fixture usa os nós ambiente_campanha e passos_campanha reais, e o corpo de _update_ambience extraído da árvore diagnóstica com extensão force. Campanha, layout, atores e decisões de recuperação simulados; não há cena de campanha, saves reais, rede, UI ou escuta humana.
+
+| Grupo | Resultado |
+|---|---:|
+| Contexto inicial e quantidade de nós | 2/2 |
+| Diálogo, catálogo e retomada de tracking | 3/3 |
+| Troca de contexto, relógio, listener e reutilização de nós | 3/3 |
+| Apresentação cliente, pausa e teardown | 4/4 |
+| Total | 12/12 |
+
+AUDIO_LIFECYCLE_CHECKS=12 FAILURES=0; importação e teste exit 0, sem erros de motor. Confirmado cinco filhos de ambiência (quatro players e listener), 12 emissores de passos, atualização imediata em contexto urbano com água/noite, amanhecer no cliente e liberação dos nós. Os passos foram observados via tracking; não é teste de reprodução de passos sobre colisores reais.
+
+### Banco de efeitos e configuração de importação
+
+A 007 fornece 18 amostras, seis famílias com três variantes, barramento Combate, perfil de ganho/alcance e POOL_SIZE=16 como preparação; não tem produtor de eventos de combate ativo na campanha. A 009 já possui produtor: três vozes reutilizáveis por controlador (CombatAudio, ShotContactAudio, ReloadHandlingAudio), 13 amostras de assets/weapons/sfx, guarda de autoridade, alcance de 32 m e limpeza baseada no estado real de playback. A última revisão separa conclusão de recarga de ataque. Na criação de voz ainda não atribui bus Combate. O risco de duplicação é futuro ao conectar o banco 007, não prova de dupla reprodução atual.
+
+O probe original combate_assets_probe.gd inicialmente produziu 20 PASS/18 FAIL em projeto mínimo que omitiu os .wav.import versionados. Os 18 FAIL eram critérios PCM; mixer passou nas seis famílias. A configuração original exige compress/mode=0 e não força conversão de taxa/mono/8 bits. Repetida a prova sem mudar critérios, com 39 arquivos (18 WAV, 18 .wav.import, perfil, mixagem e probe), importação limpa. Python wave confirmou 18/18 fontes mono, 16-bit, 24 kHz e duração >0,1 s; o probe original confirmou 38/38, incluindo formato importado, três variantes, ganhos/alcances e sinal em cada família. Exit 0, sem erros do motor. Não usar os 20/18 da primeira execução como regressão do banco, nem ignorar a dependência dos sidecars. Ambos os temporários removidos.
+
+Picos do mixer Dummy na segunda execução: disparo -36,66, golpe -34,16, impacto -43,87, recarga -84,87, infectado -42,23, ataque_infectado -29,13 dBFS. A recarga ficou próxima do piso de detecção do probe (-100 dBFS); não ajustar ganho só com essa medição, nem confundir com qualidade perceptiva ou nível de saída final.
+
+### Contrato proposto 007/009
+
+Manter a 009 como produtor de eventos de combate e a 007 como fornecedora de assets/mixagem; escolher uma única amostra/voz por evento lógico, sem disparar a família genérica em paralelo com a específica. Preservar a distinção entre disparo e contato (dois eventos intencionais), recarga de abertura e conclusão, esquiva/perfeita, contra-ataque, empurrão e execução. Mapear famílias de infectado para eventos ainda sem produtor, mediante acordo com a 008. Não trocar a semântica de ruído de IA.
+
+Avaliar encaminhamento ao bus Combate com perfil de ganho explícito: bus tem -5 dB e Master limiter; preservar balanceamento relativo e alcance, não simplesmente somar novos ganhos. Dimensionar pool por cena/quantidade de controladores, pois três vozes por controlador não equivalem ao teto global de 16. Replicação de eventos cosméticos em cliente requer contrato próprio, deduplicação e não iniciar dano/IA; a guarda de autoridade atual não demonstra playback remoto. Não implementar segundo produtor antes dessa validação.
+
+| ID | Porta de integração real |
+|---|---|
+| AUC-01 | Inicialização normal, skip, escolha de retomar/nova campanha, cancelamento e erro sem contexto obsoleto. |
+| AUC-02 | Carregamento real pelo diálogo e catálogo, seed/posição/minuto diferentes, backup/favorito/histórico preservados. |
+| AUC-03 | Pausa/modal, teleporte, respawn, sessão cliente e teardown, sem passos falsos ou emissores vazados. |
+| AUC-04 | Uma emissão por evento, sem mascarar disparo/contato ou abertura/conclusão, roteamento e teto de vozes. |
+| AUC-05 | Co-op real, latência, deduplicação, ruído de IA inalterado, escuta humana e ganho/alcance. |
+| AUC-06 | Importação fria com sidecars, formatos de samples e regressão integral em revisão estável. |
+
+Todas as cinco colisões textuais da rodada 19 agora têm propostas de resolução ensaiadas parcialmente (rodadas 21–24). Não foram aplicadas em branches produtivas nem fechadas. Próximo ciclo: reauditar as 24 refs e evidências mais recentes, investigar a falha residencial compartilhada e consolidar a fila de bloqueios com donos e critérios de aceite. Nenhuma alteração fora dos documentos desta task.

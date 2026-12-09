@@ -753,3 +753,16 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] INT-07/08: regressão integrada e aceite humano.
 
 [Conciliação de animação e IA na rodada 23](README.md#conciliação-de-animação-voxel-e-ia-de-infectados-task-024-rodada-23).
+
+
+### Resultado da conciliação áudio/campanha (rodada 24)
+
+- [x] INT-04: confirmar conflito 007/017 e identificar lacunas de pausa/contexto e integração 007/009.
+- [x] INT-05: 12/12 checks de ciclo de vida com nós de áudio reais e campanha simulada.
+- [x] INT-05: 18/18 fontes PCM e probe original 38/38 com sidecars versionados; execução anterior sem sidecars reprovada e registrada.
+- [x] INT-02: remover ambos os projetos temporários, sem alteração nas frentes produtivas.
+- [x] INT-04: cinco conflitos históricos têm propostas ensaiadas parcialmente, não resoluções integradas.
+- [ ] AUC-01–06: aplicar acordo de áudio, validar saves reais, playback, multiplayer e escuta.
+- [ ] INT-07/08: regressão integral e aceite humano.
+
+[Conciliação de áudio na rodada 24](README.md#conciliação-de-áudio-retomada-e-combate-task-024-rodada-24).
