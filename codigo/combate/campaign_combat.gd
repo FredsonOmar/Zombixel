@@ -39,8 +39,10 @@ var action_target: CharacterBody3D
 var action_remaining: float = 0.0
 var struggle_presses: int = 0
 var melee_weapon_id: String = ""
+var melee_binding_invalidated: bool = false
 var committed_melee_wear_scale: float = 1.0
 var reload_weapon_id: String = ""
+var reload_binding_invalidated: bool = false
 var feedback_text: String = ""
 var feedback_remaining: float = 0.0
 var feedback_session_id: int = 0
@@ -438,6 +440,7 @@ func _process(delta: float) -> void:
 	if feedback_context_invalidated or _feedback_session_changed():
 		_clear_feedback()
 	_reconcile_effect_context()
+	_observe_equipment_bindings()
 	if _observe_inactive_owner() and world.player.active:
 		_clear_presentation()
 		return
@@ -572,8 +575,10 @@ func reset(clear_actor: bool = true) -> void:
 	action_target = null
 	action_remaining = 0.0
 	struggle_presses = 0
+	melee_binding_invalidated = false
 	melee_weapon_id = ""
 	committed_melee_wear_scale = 1.0
+	reload_binding_invalidated = false
 	reload_weapon_id = ""
 	_clear_feedback()
 	_hide_impact()
@@ -634,7 +639,21 @@ func _weapon_id(kind: String) -> String:
 	return str(world.session.weapons[kind].get("id", ""))
 
 func _same_weapon(kind: String, expected: String) -> bool:
-	return not expected.is_empty() and _weapon_id(kind) == expected
+	var matches: bool = not expected.is_empty() and _weapon_id(kind) == expected
+	# Once observed, a weapon mismatch retires this committed binding.
+	# Returning the original item must not resurrect the pending action.
+	if kind == "melee":
+		melee_binding_invalidated = melee_binding_invalidated or not matches
+		return not melee_binding_invalidated
+	if kind == "firearm":
+		reload_binding_invalidated = reload_binding_invalidated or not matches
+		return not reload_binding_invalidated
+	return matches
+
+func _observe_equipment_bindings() -> void:
+	if reload_remaining > 0.0:
+		_same_weapon("firearm", reload_weapon_id)
+	_melee_binding_invalid()
 
 func _melee_binding_invalid() -> bool:
 	# A resolved impact and a live struggle no longer depend on the weapon.
@@ -687,6 +706,7 @@ func attack_pressed() -> void:
 			charge_light_refund = maxf(0.0, world.session.effort_cost("heavy") - world.session.effort_cost("attack"))
 			_clear_feedback()
 			mode = "charge"
+			melee_binding_invalidated = false
 			melee_weapon_id = _weapon_id("melee")
 			charge_elapsed = 0.0
 			world.player.attack_time = 0.6
@@ -711,6 +731,7 @@ func attack_released() -> void:
 
 func _start_swing(kind: String) -> void:
 	_discard_counter()
+	melee_binding_invalidated = false
 	melee_weapon_id = _weapon_id("melee")
 	swing_kind = kind
 	# Like recovery and effort, conservation is fixed when the swing commits.
@@ -952,6 +973,7 @@ func tick(delta: float) -> void:
 	if feedback_context_invalidated or _feedback_session_changed():
 		_clear_feedback()
 	_reconcile_effect_context()
+	_observe_equipment_bindings()
 	# Retirement is not ordinary simulation advancement: reconcile even
 	# during pause, preserving committed resource and recovery state.
 	if _observe_inactive_owner():
@@ -1018,6 +1040,7 @@ func tick(delta: float) -> void:
 				else:
 					_clear_voice(handling_audio)
 					_feedback("Carregador cheio" if magazine >= 4 else "Sem munição de reserva")
+				reload_binding_invalidated = false
 				reload_weapon_id = ""
 	if _melee_binding_invalid():
 		interrupt()
@@ -1078,6 +1101,7 @@ func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	_release_firearm_pose()
 	_clear_feedback()
 	mode = kind
+	melee_binding_invalidated = false
 	melee_weapon_id = _weapon_id("melee")
 	committed_melee_wear_scale = _wear_scale("other")
 	action_target = target
@@ -1103,6 +1127,7 @@ func _end_execution() -> void:
 	action_target = null
 	action_remaining = 0.0
 	struggle_presses = 0
+	melee_binding_invalidated = false
 	melee_weapon_id = ""
 	committed_melee_wear_scale = 1.0
 	world.player.attack_time = 0.0
@@ -1247,6 +1272,7 @@ func shoot() -> void:
 
 func _cancel_reload(message: String) -> void:
 	reload_remaining = 0.0
+	reload_binding_invalidated = false
 	reload_weapon_id = ""
 	_release_firearm_pose()
 	_clear_voice(handling_audio)
@@ -1268,6 +1294,7 @@ func reload() -> void:
 	_discard_counter()
 	_clear_feedback()
 	action_session_id = world.session.get_instance_id()
+	reload_binding_invalidated = false
 	reload_weapon_id = _weapon_id("firearm")
 	reload_remaining = world.session.reload_duration()
 	reload_pose_duration = reload_remaining
@@ -1435,7 +1462,9 @@ func interrupt() -> void:
 		_cancel_reload("Recarga cancelada • ação interrompida")
 	else:
 		reload_remaining = 0.0
+		reload_binding_invalidated = false
 		reload_weapon_id = ""
+	melee_binding_invalidated = false
 	melee_weapon_id = ""
 	committed_melee_wear_scale = 1.0
 	swing_pending = false
@@ -1579,6 +1608,8 @@ func prompt(detailed: bool = false) -> String:
 		return "Combate indisponível • sobrevivente incapacitado"
 	if inactive_action_invalidated:
 		return "Combate aguardando sincronização do sobrevivente"
+	if world.authoritative:
+		_observe_equipment_bindings()
 	if world.authoritative and world.player.stun_time > 0.0:
 		var stun_hint: String = "Atordoado • ações bloqueadas"
 		if mode == "struggle":

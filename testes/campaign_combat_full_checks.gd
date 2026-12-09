@@ -349,6 +349,7 @@ func _run() -> void:
 	await provisions_authority_checks()
 	await blocked_panel_hint_checks()
 	await equipment_hint_checks()
+	await temporary_equipment_checks()
 	await pending_target_hint_checks()
 	await dodge_notice_checks()
 	await recovery_hint_checks()
@@ -4605,6 +4606,79 @@ func blocked_panel_hint_checks() -> void:
 		game.paused = false
 		game.skills_open = false
 		check(not combat.prompt().contains("controles bloqueados") and not combat.prompt().contains("Combate pausado"), "closing panel restores ordinary combat hint: " + scenario)
+		game.enemies.erase(victim)
+		victim.queue_free()
+		await frames(2)
+	game.player.network_input = {}
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func temporary_equipment_checks() -> void:
+	var combat = game.combat
+	game.player.controlled_locally = false
+	for scenario: String in ["reload", "charge", "light", "heavy", "finish", "stealth", "paused_reload"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 1
+		game.player.position = Vector3.ZERO
+		game.player.aim_direction = Vector3.RIGHT
+		game.player.stun_time = 0.0
+		game.player.network_input = {"crouch": scenario == "stealth"}
+		var victim = enemy(Vector3.RIGHT, "runner")
+		victim.aim_direction = Vector3.RIGHT
+		await frames(2)
+		match scenario:
+			"reload", "paused_reload":
+				combat.reload()
+			"charge", "heavy":
+				game.session.skills.combat_heavy = true
+				combat.attack_pressed()
+				if scenario == "heavy":
+					combat.tick(0.4)
+					combat.attack_released()
+			"light":
+				combat.attack_pressed()
+			"finish":
+				victim.knock_down(3.5)
+				combat.contextual()
+			"stealth":
+				combat.contextual()
+		check(combat._has_pending_action(), "temporary equipment fixture has pending action: " + scenario)
+		var kind: String = "firearm" if scenario.contains("reload") else "melee"
+		var original: Dictionary = game.session.weapons[kind].duplicate(true)
+		var stamina: float = game.session.stamina
+		var health: int = victim.health
+		var mode_before: String = combat.mode
+		var reload_before: float = combat.reload_remaining
+		var swing_before: float = combat.swing_remaining
+		var action_before: float = combat.action_remaining
+		game.session.weapons[kind] = {}
+		game.paused = scenario == "paused_reload"
+		combat.prompt()
+		check(combat.mode == mode_before and combat.reload_remaining == reload_before and combat.swing_remaining == swing_before and combat.action_remaining == action_before, "temporary equipment observation never advances action: " + scenario)
+		game.session.weapons[kind] = original
+		game.paused = false
+		check(combat.prompt().contains("arma alterada") and combat.prompt(true).contains("arma alterada"), "restored weapon never revives invalidated action hint: " + scenario)
+		combat.attack_released()
+		# Charge release may already cancel synchronously. Inspect the notice
+		# at retirement, rather than advancing past its normal lifetime.
+		if combat._has_pending_action():
+			combat.tick(3.0)
+		check(not combat._has_pending_action() and combat.mode == "idle" and combat.feedback_text.to_lower().contains("arma alterada"), "temporary equipment retirement reports cause: " + scenario)
+		check(victim.health == health and victim.active and combat.magazine == 1 and game.session.inventory.ammo == 12 and game.session.stamina == stamina and game.session.weapon_durability(kind) == 100.0, "temporary equipment retirement never refunds or resolves: " + scenario)
+		combat.tick(1.0)
+		if kind == "firearm":
+			combat.reload()
+			combat.tick(3.0)
+			check(combat.magazine == 4 and game.session.inventory.ammo == 9, "fresh restored firearm reload succeeds")
+		else:
+			victim.knockdown_time = 0.0
+			game.session.skills.combat_heavy = false
+			combat.attack_pressed()
+			combat.tick(0.18)
+			check(victim.health == health - 25, "fresh restored melee swing succeeds: " + scenario)
+		combat.reset()
 		game.enemies.erase(victim)
 		victim.queue_free()
 		await frames(2)
