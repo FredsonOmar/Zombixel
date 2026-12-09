@@ -13,6 +13,12 @@ var sync_field_us:=0
 var sync_total_us:=0
 var bulk_fields:=true
 var fast_flow_pack:=true
+var fast_empty_aux_fields:=true
+var zero_aux_source:=PackedByteArray()
+var tracer_is_zero:=false
+var soil_is_zero:=false
+var tracer_uploads:=0
+var soil_uploads:=0
 var field_us:=0
 var field_calls:=0
 var contact_us:=0
@@ -341,6 +347,10 @@ func setup(model: RefCounted) -> void:
 	process_priority=100
 	dormant.clear()
 	dormant_bytes=0
+	tracer_is_zero=false
+	soil_is_zero=false
+	zero_aux_source.resize(model.water.size()*8)
+	zero_aux_source.fill(0)
 	super.setup(model)
 	position = Vector3(grid.origin.x, 0.0, grid.origin.y)
 	water_mat.shader = OPTICS
@@ -536,7 +546,10 @@ func refresh_field() -> void:
 	if profile_water: field_calls+=1
 	var highest := 0.0
 	if bulk_fields: highest=pack_fields()
-	else: super.refresh_field()
+	else:
+		tracer_is_zero=false
+		soil_is_zero=false
+		super.refresh_field()
 	water_mat.set_shader_parameter("rain_mm_h",grid.rain_rate if grid.weather_surface else 0.0)
 	water_mat.set_shader_parameter("wave_wind_m_s",grid.wind)
 	water_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
@@ -623,25 +636,46 @@ func pack_fields() -> float:
 		var suspended: PackedFloat64Array=grid.suspended
 		var foam: PackedFloat64Array=grid.foam_mass
 		var settled: PackedFloat64Array=grid.settled
-		var values:=PackedFloat32Array()
-		values.resize(n*4)
-		for i in n:
-			var k:=i*4
-			var denom:=maxf(water[i],0.000001)
-			values[k]=suspended[i]/denom
-			values[k+1]=clampf(foam[i]/denom,0.0,1.0)
-			values[k+2]=settled[i]/area
-		tracer_image.set_data(dims.x,dims.y,false,Image.FORMAT_RGBAF,values.to_byte_array())
-		tracer_texture.update(tracer_image)
+		# Compare raw float64 bytes: negative zero is not canonical positive zero.
+		var empty:=fast_empty_aux_fields and suspended.to_byte_array()==zero_aux_source and foam.to_byte_array()==zero_aux_source and settled.to_byte_array()==zero_aux_source
+		if empty:
+			if not tracer_is_zero:
+				tracer_image.fill(Color(0,0,0,0))
+				tracer_texture.update(tracer_image)
+				tracer_uploads+=1
+			tracer_is_zero=true
+		else:
+			var values:=PackedFloat32Array()
+			values.resize(n*4)
+			for i in n:
+				var k:=i*4
+				var denom:=maxf(water[i],0.000001)
+				values[k]=suspended[i]/denom
+				values[k+1]=clampf(foam[i]/denom,0.0,1.0)
+				values[k+2]=settled[i]/area
+			tracer_image.set_data(dims.x,dims.y,false,Image.FORMAT_RGBAF,values.to_byte_array())
+			tracer_texture.update(tracer_image)
+			tracer_uploads+=1
+			tracer_is_zero=false
 	if soil_texture!=null and grid.soil_weather:
 		var stored: PackedFloat64Array=grid.soil_water
 		var capacity: PackedFloat64Array=grid.soil_capacity
-		var values:=PackedFloat32Array()
-		values.resize(n)
-		for i in n:
-			values[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
-		soil_image.set_data(dims.x,dims.y,false,Image.FORMAT_RF,values.to_byte_array())
-		soil_texture.update(soil_image)
+		var empty:=fast_empty_aux_fields and stored.to_byte_array()==zero_aux_source
+		if empty:
+			if not soil_is_zero:
+				soil_image.fill(Color(0,0,0,0))
+				soil_texture.update(soil_image)
+				soil_uploads+=1
+			soil_is_zero=true
+		else:
+			var values:=PackedFloat32Array()
+			values.resize(n)
+			for i in n:
+				values[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
+			soil_image.set_data(dims.x,dims.y,false,Image.FORMAT_RF,values.to_byte_array())
+			soil_texture.update(soil_image)
+			soil_uploads+=1
+			soil_is_zero=false
 	return highest
 
 func _sync_rain() -> void:
