@@ -43,6 +43,7 @@ func _run() -> void:
 	await _test_world_interaction()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
+	await _test_melee_targets()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -281,6 +282,57 @@ func _test_melee_commitment() -> void:
 	world.player.stun_time = 0.0
 	world.player_attack(world.player, Vector2.RIGHT)
 	check(world.session.melee_durability == 96.0, "hit cancels stale melee impact")
+	world.queue_free()
+	await process_frame
+
+func _test_melee_targets() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	world.player.aim_at(Vector3(1, 0, 8))
+	var first = world.enemies[0]
+	var second = world.enemies[1]
+	var blocked = world.enemies[2]
+	var stale = world.enemies[3]
+	first.position = Vector3(1, 0, 8)
+	second.position = Vector3(1, 0, 8.4)
+	blocked.position = Vector3(1, 0, 7.5)
+	stale.position = Vector3(0.8, 0, 8.8)
+	stale.health = 0
+	stale.active = false
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.2, 1.2, 0.2)
+	shape.shape = box
+	wall.add_child(shape)
+	world.add_child(wall)
+	wall.position = Vector3(0.5, 0.4, 7.75)
+	await physics_frame
+	var hp1: int = first.health
+	var hp2: int = second.health
+	var hp3: int = blocked.health
+	var xp: int = world.session.xp
+	check(world.begin_melee_swing(), "multi-target swing starts")
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(first.health == hp1 - 25 and second.health == hp2 - 25, "one sweep hits both reachable targets")
+	check(blocked.health == hp3, "sweep does not hit through wall")
+	check(world.session.xp == xp and not world.dead_infected.has(str(stale.get_meta("id"))), "inactive dead target cannot award a new kill")
+	check(world.session.melee_durability == 96.0, "multi-target sweep pays one durability cost")
+	wall.position = world.player.position + Vector3(0, 0.4, 0)
+	await physics_frame
+	var hp_after: int = first.health
+	check(world.begin_melee_swing(), "second sweep starts")
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(first.health == hp_after, "sweep starting inside solid geometry cannot hit through it")
 	world.queue_free()
 	await process_frame
 

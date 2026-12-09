@@ -200,11 +200,12 @@ func player_attack(attacker: CharacterBody3D, _direction: Vector2) -> void:
 	session.melee_durability = maxf(0, session.melee_durability - weapon_wear(4))
 	emit_noise(attacker.global_position, 9)
 	for enemy in enemies.duplicate():
+		if not is_instance_valid(enemy) or not enemy.active or enemy.health <= 0:
+			continue
 		var offset: Vector3 = enemy.global_position - attacker.global_position
 		offset.y = 0
 		if offset.length() <= 1.45 and attacker.aim_direction.dot(offset.normalized()) > 0.25:
-			var query := PhysicsRayQueryParameters3D.create(attacker.global_position + Vector3(0, 0.4, 0), enemy.global_position + Vector3(0, 0.4, 0), 1)
-			if get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+			if _clear_combat_line(attacker.global_position, enemy.global_position):
 				enemy.receive_melee(30 if skill_active("combat_1") else 25)
 				_remove_if_dead(enemy)
 
