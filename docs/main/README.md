@@ -530,3 +530,120 @@ Avaliar encaminhamento ao bus Combate com perfil de ganho explícito: bus tem -5
 | AUC-06 | Importação fria com sidecars, formatos de samples e regressão integral em revisão estável. |
 
 Todas as cinco colisões textuais da rodada 19 agora têm propostas de resolução ensaiadas parcialmente (rodadas 21–24). Não foram aplicadas em branches produtivas nem fechadas. Próximo ciclo: reauditar as 24 refs e evidências mais recentes, investigar a falha residencial compartilhada e consolidar a fila de bloqueios com donos e critérios de aceite. Nenhuma alteração fora dos documentos desta task.
+
+
+## Reauditoria e fila de integração (TASK-024, rodada 25)
+
+Inventário de 09/12/2026 após fetch, base remota e HEAD local da main `5d41b19`. Os SHA abaixo são os observados durante a coleta, não promessa de HEAD imutável: outros agentes continuam trabalhando. Escopo comparado com os padrões dos cartões locais .cd-tasks, por caminhos alterados desde merge-base; não é julgamento de autorização prévia. Sujeira é quantidade de linhas de status porcelain, inclusive não rastreados, não necessariamente quantidade de arquivos. Nenhuma edição em cartões ou worktrees externos.
+
+| TASK | HEAD | Commits à frente | Remoto | Linhas locais | Caminhos alterados | Fora do cartão |
+|---|---|---:|---|---:|---:|---:|
+| 001 | 4b6fa93 | 0 | ausente | 99 | 0 | 0 |
+| 002 | 2298b62 | 129 | igual | 4 | 266 | 11 |
+| 003 | 8cbf5d9 | 1 | igual | 24 | 1 | 0 |
+| 004 | 151f4a1 | 138 | ausente | 1 | 44 | 32 |
+| 005 | e9baab9 | 163 | ausente | 6 | 185 | 0 |
+| 006 | af28713 | 8 | igual | 0 | 8 | 3 |
+| 007 | ac7229c | 7 | igual | 0 | 129 | 1 |
+| 008 | 80e78b2 | 8 | igual | 0 | 25 | 13 |
+| 009 | 76adc70 | 75 | igual | 0 | 15 | 0 |
+| 010 | 4b9fb97 | 7 | igual | 0 | 3 | 0 |
+| 011 | ba3ad0c | 13 | igual | 0 | 2 | 0 |
+| 012 | 2a64d85 | 4 | igual | 0 | 5 | 0 |
+| 013 | 3c5025f | 39 | igual | 0 | 2 | 0 |
+| 014 | 30d9775 | 2 | igual | 0 | 3 | 0 |
+| 015 | 648ce6b | 2 | igual | 0 | 3 | 0 |
+| 016 | 4133fc3 | 65 | igual | 0 | 5 | 0 |
+| 017 | 443cf4d | 12 | igual | 0 | 5 | 0 |
+| 018 | f8d55a8 | 11 | igual | 0 | 9 | 0 |
+| 019 | 12cda5d | 17 | igual | 0 | 34 | 0 |
+| 020 | 062795d | 10 | igual | 0 | 9 | 0 |
+| 021 | ab2a854 | 2 | igual | 0 | 3 | 0 |
+| 022 | 0f6f769 | 22 | igual | 0 | 4 | 0 |
+| 023 | 45885c4 | 14 | igual | 0 | 7 | 0 |
+| 024 | f3f98f7 | 24 | igual | 0 | 3 | 0 |
+
+23/24 branches com commits novos, 21/24 refs remotas iguais, 5 worktrees sujos (001/002/003/004/005), 5 cartões com 60 caminhos fora do escopo; main com 76 linhas locais. A 001 não tem commits novos desde seu ponto ancestral; 004 e 005 têm commits apenas locais. Não publicar outras branches nem limpar alterações. Os oito caminhos compartilhados da rodada 17 permanecem os mesmos. Evolução desde as provas focais: 002 V129 altera malha/renderer de contato e chuva, 004 altera levantamento diagonal em voxel_infected_visual.gd, 009 altera áudio seguindo ator e burst da esquiva. Revalidar provas contra os novos SHA; não transferir aprovação automaticamente.
+
+### Nova simulação dos pares críticos
+
+16 pares fixados nos SHA da tabela: 11 sem conflito textual, cinco com conflito (mesmos pares da rodada 19). Nenhum merge real, checkout ou movimentação de refs.
+
+| Par | Exit | Árvore |
+|---|---:|---|
+| 002/004 | 0 | b22774d1b2d7d2a2ba3c24ba635fc887e2a86a71 |
+| 002/005 | 0 | 67df327640f17d7a2942fbc4e0315714bc3a92ec |
+| 002/007 | 0 | 4b0cd0a815d1235ad62628ee6b9d82aa08da17fa |
+| 002/008 | 0 | 3799c063135760a53094bf9396d3127b4eeb896d |
+| 002/015 | 1 | 7becfe8e94402f09d16e14395d239ca501efc580 |
+| 002/017 | 1 | ad059f4cc6bed49590621d9cb70150ef03021910 |
+| 004/007 | 0 | e66ff8eaa6b3e9b9415a2693e8d09c25cfcc8b95 |
+| 004/008 | 1 | 540960ac8dea677b774a4260a0079a0df013cb8e |
+| 004/011 | 0 | 2c105279a385ec32d8c2760368bc3ef09c33c7df |
+| 004/017 | 0 | 1da1dc8fa996de05fbc7f4b0f4a0c59c5fa40b46 |
+| 004/022 | 1 | 51c5b7ba0917e5884824faf54b895792a9664f96 |
+| 004/023 | 0 | 7bd82e3745a6a70e17db610f2dee895e0ef518f1 |
+| 006/010 | 0 | 915abcdf2482a23cda884964f95421edf1149c95 |
+| 007/009 | 0 | c174d425e7708f8db1a8cf251fe978e6bef1fe5d |
+| 007/017 | 1 | 132c3e7d7e3c0227b58bfc2cf61725057d7c3def |
+| 021/022 | 0 | 41e3c5edea0e01041dff067224e7ead3fb1ff242 |
+
+Os cinco conflitos seguem em streamed_environment.gd (002/015), expedition_campaign.gd (002/017 e 007/017), campaign_actor.gd (004/008) e .regression/run.py (004/022). As rodadas 21–24 fornecem propostas parcialmente validadas; não resolveram o Git nas branches produtivas. Nenhum novo conflito nos pares inspecionados; não equivale a testar todas as 276 combinações ou composição conjunta.
+
+### Evidências centrais disponíveis
+
+Últimos summary.json por data de modificação encontrados em nove worktrees e na main; ausência de resumo não significa ausência de validações focais. A maior parte não registra SHA ou escopo; não atribuir a HEAD atual. Não repetir contagens como novos resultados.
+
+| Origem | Relatório UTC | Suites listadas / checks | Estado |
+|---|---|---|---|
+| main | 20261208T011254.198239Z | 94 / 3900 | Falhou ally_travel_perception_checks |
+| 007 | 20261209T181227.342874Z | 93 / 3811 | Falhou residential_mixed_leaf_profiles_checks |
+| 008 | 20261208T021419.070562Z | 99 / 3884 | Falhou residential_mixed_leaf_profiles_checks e urban_runtime_test |
+| 014 | 20261208T012346.110041Z | 93 / 0 | Godot indisponível/inválido |
+| 015 | 20261208T012057.617079Z | 93 / 0 | Godot indisponível/inválido |
+| 016 | 20261208T112455.665344Z | 93 / 0 | Godot indisponível/inválido |
+| 017 | 20261208T023328.523851Z | 93 / 0 | Godot indisponível/inválido |
+| 018 | 20261207T225821.587952Z | 93 / 0 | Godot indisponível/inválido |
+| 019 | 20261208T023208.290963Z | 93 / 0 | Godot indisponível/inválido |
+| 022 | 20261208T023332.068376Z | 2 / 0 | Seletivo bloqueado por recursos; c92154d, sujo |
+
+Godot 4.7.2 console confirmado no caminho C:/CommandDeck/tools/godot/Godot_v4.7.2-stable_win64_console.exe, usado nas provas focais anteriores. Configurar explicitamente o motor na execução, sem alterar configuração global. Telemetria do launcher console não deve ser tratada como pico total do processo do motor. Espaço livre C: observado 46.039.781.376 bytes no início, variável; não autoriza regressão integral simultânea. A falha antiga da main é desvio de aliado diante de infectado à frente, e a falha urbana da 008 é aplicação de dano por contato. São investigações distintas; a baseline local contém outras mudanças. Não presumir que a correção de folhas resolve esses casos.
+
+### Causa reproduzida da falha compartilhada de folhas
+
+Os logs de 007/008 têm exatamente a falha `exact reviewed profile and layout bytes`; os outros 16 checks da suite passaram em ambos. Nem 007 nem 008 modificam o teste, dados, cena ou recursos residenciais no diff desde a base. A asserção de FileAccess.get_sha256 exige bytes idênticos de duas fontes. Os blobs da base e os arquivos na main correspondem aos valores esperados:
+
+| Arquivo | SHA-256 esperado e blob LF | LF / bytes | SHA-256 checkout CRLF |
+|---|---|---|---|
+| dados/mundo/mixed_leaf_profiles.json | fde08a7207b57777973e061c1bb30d6e2f385ccbc08822c383cf8acd8949ac80 | 626 / 13153 | 83d49ea4809c939dde53adee50377e69e0b2f65ee355235d04a707ed0f36b3b2 |
+| dados/mundo/mixed_leaf_layout.json | 839654c6edae0d9cc3f834aa79005b01b3f950665c64e6b78a7ce3e1ed6838f6 | 78 / 2204 | fbb00c779d654fa68c108b827e1d225fdc4bfa1ad34c9d5bfa5e6203cdd32ba1 |
+
+core.autocrlf=true, base .gitattributes sem regra nesses dois JSON. Em 23/24 worktrees (todos exceto 004) ambos os arquivos têm CRLF, e substituir somente CRLF por LF em memória produz exatamente os blobs esperados. Nenhum conteúdo semântico diferente observado. A 004 já corrige a causa no commit `58eecbf` e seus dois arquivos estão byte a byte corretos. Não inventar outra correção nem enfraquecer a asserção; coordenar incorporação específica da regra já existente da 004 com integração/022:
+
+```gitattributes
+dados/mundo/mixed_leaf_profiles.json text eol=lf
+dados/mundo/mixed_leaf_layout.json text eol=lf
+```
+
+Reprodução em repositório Git descartável com os dois blobs reais, core.autocrlf=true: checkout sem regras converteu ambos para CRLF; adicionar regras equivalentes ancoradas na raiz, recriar os arquivos a partir do índice e verificar status produziu ambos exatos (i/lf w/lf attr/text eol=lf), sem diff de conteúdo. Em Godot 4.7.2 headless, probe mínimo com as duas chamadas FileAccess.get_sha256 retornou HASH_CONTRACT=true, exit 0, stderr vazio. Diretório temporário removido. Não foi executada a cena residencial completa; os relatórios históricos não têm cópia preservada de bytes/SHA da execução, então a reprodução demonstra a causa consistente com a falha, não a proveniência exata de cada log. Aplicar regra em integração acordada, recheckout somente desses arquivos em cópia limpa, verificar SHA e reexecutar a suite original sem alterar critérios.
+
+### Fila de bloqueios priorizada (proposta de coordenação)
+
+P0 bloqueia aceitação da integração; P1 bloqueia a frente/combinação indicada; P2 melhoria de cobertura ou experiência. Dono sugerido é coordenação, não atribuição ou mudança de issue.
+
+| ID | Prioridade | Donos sugeridos | Bloqueio / condição de saída |
+|---|---|---|---|
+| B25-01 | P0 | integração + 004/022 | Transportar regra LF de 58eecbf sem incorporar toda 004; ambos SHA corretos em checkout limpo e suite residencial real aprovada. |
+| B25-02 | P0 | 022 + 014–019 | Motor explícito, recursos e LFS suficientes; rerun de relatórios bloqueados com SHA, escopo e importação registrados. |
+| B25-03 | P0 | 001/002/003/004/005 + integração | Preservar estados locais, obter SHA estáveis; autorização de publicação 004/005; tratar 001 separadamente (nenhum commit novo). |
+| B25-04 | P0 | 002/004/006/007/008 + responsáveis | Acordar 60 caminhos fora de cartão, separar commits transversais ou obter aceite de escopo antes de merge. |
+| B25-05 | P0 | 004/022/021 | Integrar runner gráfico e resolver timeouts sem relaxar critérios; RGC-01–05. |
+| B25-06 | P1 | 002/015/017 | Reconciliar água/streaming/recuperação e envelope v3 protegido; WSC-01–06. |
+| B25-07 | P1 | 004/008 | Reconciliar ator e fixtures de combate; AVI-01–05 na revisão atual. |
+| B25-08 | P1 | 007/017/009 | Reconciliar áudio de retomada, passos e produtores; AUC-01–06, incluindo novas vozes ancoradas ao ator. |
+| B25-09 | P1 | 012/008 + integração | Reproduzir falha de percepção do aliado na baseline estável e identificar se já foi corrigida no trabalho local, sem presumir. |
+| B25-10 | P1 | 008 | Reproduzir urban_runtime_test de dano de contato contra baseline e revisão 008; preservar ataque comprometido. |
+| B25-11 | P2 | 002/005 | Adaptador somente leitura e orçamento de detalhe; WTR-01–07. |
+| B25-12 | P0 final | integração + usuário | Composição isolada de SHA acordados, regressão fria integral, inspeção gráfica/coop e aceite explícito; não fechar tasks automaticamente. |
+
+Próxima rodada: prova focal do caso urbano comparando base e 008 ou preparação de um pacote de integração reproduzível para a correção de hashes (somente documentação/ensaio isolado nesta frente). Reavaliar fila quando os agentes publicarem novas revisões. Nenhuma alteração em main ou nas outras branches; 24 frentes continuam abertas.

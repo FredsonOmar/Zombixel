@@ -766,3 +766,16 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] INT-07/08: regressão integral e aceite humano.
 
 [Conciliação de áudio na rodada 24](README.md#conciliação-de-áudio-retomada-e-combate-task-024-rodada-24).
+
+
+### Resultado da reauditoria (rodada 25)
+
+- [x] INT-01/02/03: inventário 24 worktrees, 21 refs remotas iguais, cinco sujos, 60 caminhos fora de cinco cartões; preservar main.
+- [x] INT-04/06: repetir 16 merges simulados, 11 limpos e cinco conflitos conhecidos ainda abertos.
+- [x] INT-05: inspecionar dez últimos relatórios (inclui main), separar falha real, falha de checkout e bloqueio de infraestrutura.
+- [x] INT-05: reproduzir divergência CRLF em 23/24 worktrees e confirmar regra existente da 004 em checkout descartável + Godot SHA (dois arquivos).
+- [x] INT-04: consolidar B25-01–12 com prioridade, donos sugeridos e critérios.
+- [ ] B25-01: incorporar regra de LF em integração acordada e reexecutar suite residencial real.
+- [ ] B25-02–12: resolver bloqueios, validar composição integral e obter aceite do usuário.
+
+[Reauditoria e fila da rodada 25](README.md#reauditoria-e-fila-de-integração-task-024-rodada-25).
