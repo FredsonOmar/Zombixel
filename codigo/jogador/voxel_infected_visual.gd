@@ -2081,7 +2081,11 @@ func _early_rise_chest_clearance() -> void:
 			if change.length()>0.45:
 				continue
 			torso.rotation=base+change
-			var score: float = _early_rise_chest_cost(boots)+change.length()*0.01+maxf(0.0,_early_rise_chest_cost(arms)-arm_cost)*0.25
+			var score: float = _early_rise_chest_cost(boots)+change.length()*0.01
+			# Arm penalty cannot reduce the cost: reject non-improving candidates.
+			if score>=cost:
+				continue
+			score+=maxf(0.0,_early_rise_chest_cost(arms)-arm_cost)*0.25
 			if score<cost and _lowest_mesh_y()>=global_position.y-0.006:
 				best=torso.rotation
 				cost=score
@@ -2098,11 +2102,35 @@ func _early_rise_chest_clearance() -> void:
 			for roll in [-0.45,-0.225,0.0,0.225,0.45]:
 				var change := Vector3(pitch,0.0,roll)
 				waist.rotation=waist_base+change
-				var score: float = _early_rise_chest_cost(boots)+change.length()*0.01+maxf(0.0,_early_rise_chest_cost(arms)-current_arms)*0.25
+				var score: float = _early_rise_chest_cost(boots)+change.length()*0.01
+				if score>=waist_cost:
+					continue
+				score+=maxf(0.0,_early_rise_chest_cost(arms)-current_arms)*0.25
 				if score<waist_cost and _lowest_mesh_y()>=global_position.y-0.006:
 					waist_best=waist.rotation
 					waist_cost=score
 		waist.rotation=waist_best
+		# Transfer a small portion of a large lumbar correction to the chest.
+		# Retain the accepted two-joint pose if no conservative alternative exists.
+		var original_waist := waist_best-waist_base
+		if original_waist.length()>0.50:
+			var chest_best := torso.rotation
+			var best_depth := _early_rise_chest_cost(boots)
+			var best_arm := _early_rise_chest_cost(arms)
+			var original_cost := original_waist.length()+(chest_best-base).length()
+			var chosen_waist := waist_best
+			var chosen_chest := chest_best
+			waist.rotation=waist_base+original_waist*0.85
+			for transfer in [0.75,1.0,1.25,1.5]:
+				torso.rotation=chest_best+original_waist*0.15*transfer
+				if (torso.rotation-base).length()>0.50 or (waist.rotation-waist_base).length()+(torso.rotation-base).length()>=original_cost:
+					continue
+				if _early_rise_chest_cost(boots)<=best_depth+0.001 and _early_rise_chest_cost(arms)<=best_arm+0.002 and _lowest_mesh_y()>=global_position.y-0.006:
+					chosen_waist=waist.rotation
+					chosen_chest=torso.rotation
+					break
+			waist.rotation=chosen_waist
+			torso.rotation=chosen_chest
 
 func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle",clock: float=-1.0,detail_update: bool=true,detail_ambient: bool=true) -> void:
 	var attacking := state == "attack" and not downed

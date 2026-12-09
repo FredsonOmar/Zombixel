@@ -606,8 +606,8 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 			arm_yaw -= side*0.30*(1.0-clearance_mix)*clearance_weight
 			elbow = minf(0.0,elbow+lerpf(0.15,-0.40,clearance_mix)*clearance_weight)
 			if uphill>0.0:
-				arm += 0.90*uphill*clearance_weight
-				elbow = clampf(elbow+0.50*uphill*clearance_weight,-1.8,0.0)
+				arm += 1.2*uphill*clearance_weight
+				elbow = clampf(elbow+0.5*uphill*clearance_weight,-1.8,0.0)
 				arm_roll -= side*0.15*uphill*clearance_weight
 			# Clear the near hand from the initial lateral head sweep.
 			if side==clearance_side:
