@@ -718,3 +718,14 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] INT-07/08: regressão integrada e aceite humano.
 
 [Delimitação e evidências da rodada 20](README.md#delimitação-da-água-e-dos-efeitos-superficiais-task-024-rodada-20).
+
+
+### Resultado da conciliação água/streaming/checkpoints (rodada 21)
+
+- [x] INT-04: confirmar dois conflitos textuais persistentes em 002/015/017 e identificar incompatibilidade semântica de proteção do envelope v3.
+- [x] INT-05: 18/18 checks focais de resolução proposta com codec real e stubs de cena, sem erro de motor; cópia removida.
+- [x] INT-04: documentar invalidação por identidade, seed e geração, e preservar instalação do grid e roteamento de recuperação.
+- [ ] WSC-01–06: implementar soluções nas frentes responsáveis e validar streaming, persistência, recuperação e coop na campanha real.
+- [ ] INT-07/08: regressão integrada e decisão do usuário.
+
+[Conciliação e ensaio focal da rodada 21](README.md#conciliação-de-água-streaming-e-checkpoints-task-024-rodada-21).

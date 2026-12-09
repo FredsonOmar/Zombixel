@@ -301,3 +301,70 @@ Medição focal única, não comparar microssegundos do tracer local com latênc
 | WTR-07 | Comparativo CPU/GPU e revisão humana no mesmo cenário, orçamento e resolução; incluir p95 e máximos. |
 
 Próximo ciclo: revisar conflito da água com streaming e checkpoint à luz deste contrato; preparar uma fixture de integração somente leitura ou investigar a falha compartilhada de folhas residenciais contra a baseline. A rodada não modificou as TASK-002/005, não publicou a branch local 005 e não implementou o adaptador.
+
+
+## Conciliação de água, streaming e checkpoints (TASK-024, rodada 21)
+
+Base remota `5d41b19`, em 09/12/2026. Revisões fixadas: água `c0cd995` (V127), mundo/streaming `648ce6b` e campanha/checkpoints `443cf4d`. Novas simulações por merge-tree, sem alteração de refs produtivas:
+
+| Par | Resultado Git | Árvore diagnóstica |
+|---|---|---|
+| 002/015 | Conflito em streamed_environment.gd, dois blocos | ca4c9069aacdbac1c5d78470032af6f41fddd22f |
+| 002/017 | Conflito em expedition_campaign.gd, um bloco | 6dd3860e6ddcb88947b2371b254643307d465a83 |
+| 015/017 | Limpo | 9ea30f963e98f48820266ed341bb5488f3a59d18 |
+
+### Ficha de resolução 002/015 — ciclo de vida da inundação
+
+A resolução candidata combina invalidação da inundação, invalidação do cache de terreno por seed/geração/identidade e, depois de construir os chunks necessários, sincronização do renderer da água seguida do agendamento de prefetch. A atualização de cutaways permanece no fim. O refresh forçado com layout inalterado não deve apagar o estado físico.
+
+A inspeção encontrou um caso que não é resolvido apenas unindo as duas versões: `world_layout.generate()` altera seed e generation_version do próprio objeto. Comparar somente `flood_grid.layout != layout` não detecta isso, pois a referência pode continuar igual. O grid guarda leito e máscara construídos anteriormente, mas exporta seed e geração a partir do objeto atual. Portanto existe risco de manter dados de terreno antigos sob identidade nova.
+
+Proposta testada em fixture: armazenar seed e geração no momento da instalação do grid, e verificar antes de reutilizá-lo. Usar campos locais derivados, não mudar formato do save nesta rodada.
+
+```gdscript
+if flood_grid != null and (flood_grid.layout != layout or flood_seed != int(layout.seed_value) or flood_generation != int(layout.generation_version)):
+    disable_local_flood()
+force = force or _seed != int(layout.seed_value) or _source != layout.get_instance_id() or _generation != int(layout.generation_version)
+```
+
+Depois da instalação válida, atualizar flood_seed/flood_generation; ao desabilitar, limpar o estado associado. O contrato ainda precisa cobrir alterações geométricas que mantenham seed, geração e identidade (por exemplo mudanças de topologia em runtime), e impedir export/tick de grid obsoleto antes de refresh. Nenhuma dessas extensões é presumida validada. Não criar segunda autoridade hidráulica.
+
+### Ficha de resolução 002/017 — recarga e recuperação
+
+A versão candidata mantém a validação do documento e do codec antes da troca de campanha. Preserva a sequência: desabilitar inundação antiga, trocar layout, atualizar objetos e streaming, instalar flood_candidate validado (ou vazio para legado) e só então aplicar o roteamento de checkpoint e reiniciar timers/aliados da 017.
+
+Para recuperação, conservar a criação de caminho com sufixo aleatório em vez de atribuir incondicionalmente checkpoint_path ao arquivo carregado. A recuperação por backup, histórico ou favorito não deve sobrescrever a origem; um carregamento normal mantém seu caminho. A política de autosave terminal diferencia recuperação de save normal.
+
+**Bloqueio semântico adicional:** na árvore de merge com conflito, `save_campaign` já emite envelope v3 quando há inundação, e `load_campaign` aceita v1–v3. Porém `_protect_checkpoint` (linhas 1782–1789 da árvore diagnóstica) ainda aceita apenas v1/v2 e valida aliados somente na v2. Assim, um save hidráulico v3 não pode ser protegido como favorito pelo fluxo atual. Isso é evidência de código, não falha reproduzida em campanha.
+
+Proposta para a 017 em coordenação com a 002: compartilhar a validação do envelope entre recarga e proteção, sem afrouxar critérios. Exigir contagens exatas de campos (v1=4, v2=5, v3=6), validar autoridade, aliados para v2/v3, codec de inundação para v3 contra o layout candidato, rejeitar payload inválido antes de gravar o favorito, preservar os bytes originais quando válido e manter a regra de não sobrescrever favorito. Verificar também o catálogo, histórico, backup, intent e caminhos proibidos. A extensão de `_protect_checkpoint` não foi implementada nem executada nesta rodada.
+
+### Ensaio focal da resolução candidata
+
+Executado Godot 4.7.2 headless em projeto mínimo temporário. Extraídos diretamente de c0cd995 três scripts reais: campaign_flood_checkpoint.gd, campaign_flood_grid.gd e campaign_rain_shelter.gd. A fixture temporária reutilizou o corpo de `_refresh_positions` da árvore diagnóstica com os dois blocos reconciliados, e o trecho final da recarga da campanha com instalação da água e política de recuperação combinadas. Campos de identidade foram adicionados à fixture.
+
+Limites: layout plano simulado, chunks representados por Node3D vazios, prefetch/renderer/roteamento de arquivos e outras operações de cena substituídos por stubs instrumentados. Codec, solver, serialização e rejeição de estados executados de verdade. Não houve instância da campanha, geração real de mundo, prefetch real, gravação de saves, teste de favorito, render gráfico, rede ou regressão central. A fixture não equivale ao patch completo dos arquivos produtivos.
+
+| Grupo | Verificações | Resultado |
+|---|---:|---|
+| Streaming inicial, injeção e roundtrip real do codec | 3 | 3/3 |
+| Refresh forçado, travessia e retorno com água preservada | 3 | 3/3 |
+| Troca de geração/seed/objeto e rejeição no codec | 5 | 5/5 |
+| Recarga normal, timers e recuperação de backup/favorito/histórico | 5 | 5/5 |
+| Legado sem flood e payload malformado | 2 | 2/2 |
+| Total | 18 | 18/18 |
+
+Marcador `TASK024_WATER_CONTRACT_CHECKS=18 FAILURES=0`, exit 0, stderr vazio. Diretório temporário removido. O caso de refresh forçado verificou preservação do grid e acionamento das duas operações, e a travessia/reentrada verificou export_state idêntico. Os testes de recuperação verificaram política de caminho e estado hidráulico, não proteção efetiva de arquivos no disco.
+
+### Portas restantes antes de aceitar
+
+| ID | Cenário na integração real |
+|---|---|
+| WSC-01 | Gerar mundo real e atravessar fronteiras com água ativa, cache/prefetch e render sincronizados; medir latência acumulada. |
+| WSC-02 | Trocar seed, geração e topologia; impedir tick ou export de estado obsoleto antes do refresh. |
+| WSC-03 | Validar checkpoints v1/v2/v3, inclusive payload inválido sem mutação da campanha. |
+| WSC-04 | Proteger v3 como favorito e rejeitar corrupção; recuperação a partir de backup, histórico e favorito com hashes dos originais inalterados. |
+| WSC-05 | Verificar intent e falha de publicação de save; retomada, autosave terminal, legacy e nova campanha. |
+| WSC-06 | Verificar que água experimental continua opt-in/solo, sem autoridade duplicada em coop. |
+
+Próxima rodada: conciliar 004/022 (runner gráfico) ou investigar falha compartilhada de folhas residenciais; encaminhar estas fichas aos responsáveis na integração. Nenhuma branch de água, streaming ou campanha foi editada. Os conflitos permanecem abertos para implementação e validação real.
