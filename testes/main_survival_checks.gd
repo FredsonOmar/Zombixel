@@ -26,6 +26,7 @@ func _run() -> void:
 	await _check_checkpoint_interruption(passed, failed)
 	await _check_compact_2d_terminal(passed, failed)
 	await _check_compact_2d_obstacles(passed, failed)
+	await _check_compact_2d_pursuit(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -131,6 +132,62 @@ func _check_compact_2d_obstacles(passed: Array[String], failed: Array[String]) -
 	await physics_frame
 	world.interact_nearest()
 	_check(world.finished and world.hud.ending.contains("concluída"), "compact 2D reachable shelter completes expedition", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_pursuit(passed: Array[String], failed: Array[String]) -> void:
+	var world = load("res://cenas/principal/main.tscn").instantiate()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	for other in world.enemies:
+		other.set_physics_process(false)
+	var enemy = world.enemies[0]
+	world.player.position = Vector2(95, 200)
+	enemy.position = Vector2(-95, 200)
+	world._add_obstacle(Vector2(0, 200), Vector2(30, 110), Color.WHITE)
+	await physics_frame
+	enemy.set_physics_process(true)
+	var penetrated := false
+	var detoured := false
+	var attacked_behind_wall := false
+	for i in range(420):
+		await physics_frame
+		penetrated = penetrated or Rect2(-15, 145, 30, 110).grow(12.5).has_point(enemy.position)
+		detoured = detoured or absf(enemy.position.y - 200.0) > 65.0
+		if enemy.position.x < -15.0 and world.player.health < 100:
+			attacked_behind_wall = true
+		if world.player.health < 100:
+			break
+	_check(detoured, "compact 2D enemy goes around a rectangular obstacle", passed, failed)
+	_check(not penetrated, "compact 2D detour respects enemy collision radius", passed, failed)
+	_check(not attacked_behind_wall and world.player.health == 91, "compact 2D enemy resumes normal attack after reaching player", passed, failed)
+	_check(enemy.position.x > 15.0, "compact 2D pursuit reaches the opposite side of the wall", passed, failed)
+	enemy.set_physics_process(false)
+	world.player.position = Vector2(13.75, 340)
+	enemy.position = Vector2(-13.75, 340)
+	world.player.health = 100
+	enemy.attack_timer = 0.0
+	world._add_obstacle(Vector2(0, 340), Vector2(1, 90), Color.WHITE)
+	await physics_frame
+	enemy.set_physics_process(true)
+	for i in range(360):
+		await physics_frame
+		if world.player.health < 100:
+			break
+	_check(world.player.health == 91 and enemy.position.x > 2.0, "compact 2D close enemy detours instead of repeating blocked attacks", passed, failed)
+	enemy.set_physics_process(false)
+	world.player.position = Vector2(500, 400)
+	enemy.position = Vector2(0, 400)
+	await physics_frame
+	enemy.set_physics_process(true)
+	for i in range(12):
+		await physics_frame
+	_check(enemy.position.is_equal_approx(Vector2(0, 400)) and enemy.velocity == Vector2.ZERO, "compact 2D enemy stops outside existing notice radius", passed, failed)
+	world.player.position = Vector2(90, 400)
+	for i in range(30):
+		await physics_frame
+	_check(enemy.position.x > 20.0 and absf(enemy.position.y - 400.0) < 1.0, "compact 2D clear pursuit preserves straight movement", passed, failed)
 	world.queue_free()
 	await process_frame
 

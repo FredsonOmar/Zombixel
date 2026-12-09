@@ -8,6 +8,56 @@ const HUD_SCRIPT = preload("res://codigo/interface/hud.gd")
 
 const SUPPLIES_REQUIRED := 3
 const INTERACTION_RANGE := 64.0
+# Match the compact enemy's circular collision shape.
+const ENEMY_RADIUS := 13.0
+const CORNER_MARGIN := 2.0
+
+# Only this prototype changes pursuit; the shared enemy script stays untouched.
+class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
+	var replan_time := 0.0
+	var waypoint := Vector2.ZERO
+	var planned_target := Vector2.ZERO
+	var has_waypoint := false
+
+	func _physics_process(delta: float) -> void:
+		if is_dead or not is_instance_valid(target):
+			velocity = Vector2.ZERO
+			return
+		var world = get_parent()
+		var goal := target.global_position
+		var distance := global_position.distance_to(goal)
+		if distance > NOTICE_RANGE or (distance <= STRIKE_RANGE and world._clear_scenery_path(global_position, goal)):
+			has_waypoint = false
+			replan_time = 0.0
+			velocity = Vector2.ZERO
+			super._physics_process(delta)
+			return
+		if distance > STRIKE_RANGE and world._navigation_segment_clear(global_position, goal):
+			has_waypoint = false
+			replan_time = 0.0
+			super._physics_process(delta)
+			return
+		attack_timer = maxf(0.0, attack_timer - delta)
+		wobble += delta * 4.0
+		replan_time -= delta
+		if replan_time <= 0.0 or planned_target.distance_to(goal) > 16.0 or (has_waypoint and (global_position.distance_to(waypoint) <= 1.0 or not world._navigation_segment_clear(global_position, waypoint))):
+			var next_point: Variant = world._next_detour_waypoint(global_position, goal)
+			has_waypoint = next_point is Vector2
+			if has_waypoint:
+				waypoint = next_point
+			planned_target = goal
+			replan_time = 0.25
+		velocity = Vector2.ZERO
+		if has_waypoint:
+			var offset := waypoint - global_position
+			if offset.length() > 0.01:
+				velocity = offset.normalized() * minf(WALK_SPEED, offset.length() / maxf(delta, 0.001))
+				move_and_slide()
+		queue_redraw()
+
+var navigation_obstacles: Array[Rect2] = []
+var navigation_graph := AStar2D.new()
+var navigation_dirty := true
 
 var player: CharacterBody2D
 var shelter: Node2D
@@ -70,6 +120,8 @@ func _build_obstacles() -> void:
 	_add_obstacle(Vector2(700, 0), Vector2(70, 1400), Color("#53634e"))
 
 func _add_obstacle(at: Vector2, dimensions: Vector2, color: Color) -> void:
+	navigation_obstacles.append(Rect2(at - dimensions * 0.5, dimensions).grow(ENEMY_RADIUS))
+	navigation_dirty = true
 	var body := StaticBody2D.new()
 	body.position = at
 	body.collision_layer = 1
@@ -124,7 +176,7 @@ func _build_enemies() -> void:
 	_add_enemy(Vector2(-350, 70))
 
 func _add_enemy(at: Vector2) -> void:
-	var enemy: CharacterBody2D = ENEMY_SCRIPT.new()
+	var enemy: CharacterBody2D = CompactEnemy.new()
 	enemy.position = at
 	enemy.target = player
 	enemy.attacked_player.connect(_on_enemy_attack)
@@ -158,6 +210,90 @@ func _clear_scenery_path(from: Vector2, to: Vector2) -> bool:
 	var query := PhysicsRayQueryParameters2D.create(from, to, 1, [player.get_rid()])
 	query.hit_from_inside = true
 	return get_world_2d().direct_space_state.intersect_ray(query).is_empty()
+
+# Slab intersection includes tangencies, so graph edges keep the full radius
+# clear of the rectangular scenery rather than merely clearing its centerline.
+func _segment_hits_rect(from: Vector2, to: Vector2, rect: Rect2) -> bool:
+	var enter := 0.0
+	var leave := 1.0
+	var offset := to - from
+	for axis in range(2):
+		if is_zero_approx(offset[axis]):
+			if from[axis] < rect.position[axis] or from[axis] > rect.end[axis]:
+				return false
+		else:
+			var a: float = (rect.position[axis] - from[axis]) / offset[axis]
+			var b: float = (rect.end[axis] - from[axis]) / offset[axis]
+			enter = maxf(enter, minf(a, b))
+			leave = minf(leave, maxf(a, b))
+			if enter > leave:
+				return false
+	return true
+
+func _local_navigation_clear(from: Vector2, to: Vector2) -> bool:
+	for rect in navigation_obstacles:
+		if _segment_hits_rect(from, to, rect):
+			return false
+	return true
+
+func _navigation_segment_clear(from: Vector2, to: Vector2) -> bool:
+	return _local_navigation_clear(to_local(from), to_local(to))
+
+func _rebuild_navigation_graph() -> void:
+	navigation_graph.clear()
+	for rect in navigation_obstacles:
+		var corners := rect.grow(CORNER_MARGIN)
+		for point in [corners.position, Vector2(corners.end.x, corners.position.y), corners.end, Vector2(corners.position.x, corners.end.y)]:
+			if _local_navigation_clear(point, point):
+				navigation_graph.add_point(navigation_graph.get_point_count(), point)
+	var count := navigation_graph.get_point_count()
+	for a in range(count):
+		for b in range(a + 1, count):
+			if _local_navigation_clear(navigation_graph.get_point_position(a), navigation_graph.get_point_position(b)):
+				navigation_graph.connect_points(a, b)
+	navigation_dirty = false
+
+# The player is slightly smaller than an infected. Approach the closest
+# reachable edge when its center lies inside the enemy's clearance margin.
+func _navigation_goal(goal: Vector2) -> Variant:
+	if _local_navigation_clear(goal, goal):
+		return goal
+	var best: Variant = null
+	var distance := INF
+	for rect in navigation_obstacles:
+		if not _segment_hits_rect(goal, goal, rect):
+			continue
+		var edge := rect.grow(0.5)
+		for candidate in [Vector2(edge.position.x, goal.y), Vector2(edge.end.x, goal.y), Vector2(goal.x, edge.position.y), Vector2(goal.x, edge.end.y)]:
+			var d: float = goal.distance_to(candidate)
+			if d < distance and _local_navigation_clear(candidate, candidate):
+				best = candidate
+				distance = d
+	return best
+
+func _next_detour_waypoint(from: Vector2, to: Vector2) -> Variant:
+	var origin := to_local(from)
+	var goal: Variant = _navigation_goal(to_local(to))
+	if goal == null or not _local_navigation_clear(origin, origin):
+		return null
+	if _local_navigation_clear(origin, goal):
+		return to_global(goal)
+	if navigation_dirty:
+		_rebuild_navigation_graph()
+	var start_id := navigation_graph.get_point_count()
+	var goal_id := start_id + 1
+	navigation_graph.add_point(start_id, origin)
+	navigation_graph.add_point(goal_id, goal)
+	for id in range(start_id):
+		var point := navigation_graph.get_point_position(id)
+		if _local_navigation_clear(origin, point):
+			navigation_graph.connect_points(start_id, id)
+		if _local_navigation_clear(goal, point):
+			navigation_graph.connect_points(goal_id, id)
+	var route := navigation_graph.get_point_path(start_id, goal_id)
+	navigation_graph.remove_point(start_id)
+	navigation_graph.remove_point(goal_id)
+	return to_global(route[1]) if route.size() > 1 else null
 
 func _nearest_interactable() -> Node2D:
 	var nearest: Node2D = null
