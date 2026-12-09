@@ -104,6 +104,7 @@ func _run_travel_checks(c) -> void:
 	_test_contingency_withdrawal(c)
 	_test_contingency_itinerary(c)
 	_test_contingency_replan(c)
+	_test_contingency_resupply(c)
 
 func _run_persistence_checks(c) -> void:
 	if c.to_dict().version != 6:
@@ -2952,6 +2953,88 @@ func _test_contingency_replan(c) -> void:
 	restored.threat_at = func(_pos: Vector3) -> bool: return false
 	restored.building_threat = func(_site: String) -> bool: return false
 	check(restored.shelter_contingency_replan_status(["a", "b"], sid, index, options, 0, 30) == c.shelter_contingency_replan_status(["a", "b"], sid, index, options, 0, 30), "refuge replan reconstructs from actual checkpoint")
+
+func _test_contingency_resupply(c) -> void:
+	c.setup(812)
+	var a: Dictionary = c.add_player("a")
+	var b: Dictionary = c.add_player("b")
+	_empty(a.session)
+	_empty(b.session)
+	a.session.inventory.bed = 1
+	var primary: Dictionary = c.layout.buildings[0]
+	var pid: String = primary.id
+	var p: Vector3 = c.layout.room_position(primary, primary.rooms[0])
+	var box_id := ""
+	for id: String in c.layout.containers:
+		var box: Dictionary = c.layout.containers[id]
+		if box.building != pid and not str(box.building).is_empty() and box.kind == "pantry" and int(box.contents.get("food", 0)) > 0 and int(box.contents.get("water", 0)) > 0:
+			box_id = id
+			break
+	check(not box_id.is_empty(), "refuge resupply fixture finds authored pantry")
+	if box_id.is_empty():
+		return
+	var box: Dictionary = c.layout.containers[box_id]
+	var aid: String = box.building
+	var point: Vector3 = box.position
+	var threats := {"inside": false, "local": false}
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
+	c.entry_under_attack = func(_id: String) -> bool: return false
+	c.threat_at = func(_pos: Vector3) -> bool: return threats.local
+	check(not c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30).valid, "refuge resupply requires primary context")
+	_inspect(c, "a", primary)
+	c.set_position("a", p)
+	c.place_bed("a", p)
+	c.activate_shelter("a", pid)
+	for record: Dictionary in [a, b]:
+		record.session.hunger = 20.0
+		record.session.thirst = 20.0
+	c.shelter.stash.water = 10
+	c.shelter.stash.food = 10
+	var remote: Dictionary = c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30)
+	check(remote.valid and not remote.can_collect_now and remote.candidates[0].reason == "out_of_reach" and remote.candidates[0].taken.is_empty() and not remote.candidates[0].assessed, "refuge resupply does not reveal remote personal stock")
+	c.set_position("a", point)
+	c.set_position("b", point)
+	var before: Dictionary = c.to_dict()
+	var other_before: Dictionary = c.container_for("b", box_id)
+	var plan: Dictionary = c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30)
+	check(plan.valid and plan.can_collect_now and plan.recommended_id == box_id and plan.candidates[0].covered, "refuge resupply forecasts local pantry resolving needs")
+	check(plan.baseline.shortfall == {"food": 1, "water": 1} and plan.candidates[0].projected_shortfall == {"food": 0, "water": 0}, "refuge resupply separates carried baseline from projected collection")
+	check(c.to_dict() == before and c.container_for("b", box_id) == other_before and c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30) == plan, "refuge resupply preview is deterministic and read-only")
+	threats.inside = true
+	check(c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30).candidates[0].reason == "security_infected", "refuge resupply rejects infected site")
+	threats.inside = false
+	threats.local = true
+	check(c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30).candidates[0].reason == "local_threat", "refuge resupply rejects local threat")
+	threats.local = false
+	c.threat_at = Callable()
+	check(c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30).candidates[0].reason == "threat_unknown", "refuge resupply requires live observation")
+	c.threat_at = func(_pos: Vector3) -> bool: return false
+	c.set_position("a", point + Vector3(0, 3.2, 0))
+	check(c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30).candidates[0].reason == "out_of_reach", "refuge resupply rejects different floor")
+	c.set_position("a", point)
+	check(not c.shelter_contingency_resupply_status("a", aid, [box_id, box_id], 120, 30).valid and not c.shelter_contingency_resupply_status("a", aid, ["missing"], 120, 30).valid and not c.shelter_contingency_resupply_status("a", aid, [box_id], NAN, 30).valid, "refuge resupply rejects malformed selections")
+	var taken: Dictionary = c.loot("a", box_id).taken
+	check(taken == plan.candidates[0].taken and c.container_for("b", box_id) == other_before, "refuge resupply projection agrees with actual personal loot")
+	var actual: Dictionary = c.shelter_contingency_provision_status(["a"], aid, 0, 120, 0, 30)
+	check(actual.covered and actual.shortfall == plan.candidates[0].projected_shortfall and is_equal_approx(actual.max_stay_minutes - 120.0, plan.candidates[0].projected_margin_minutes), "refuge resupply projected autonomy matches actual provisions")
+	_empty(a.session)
+	var depleted: Dictionary = c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30)
+	check(not depleted.can_collect_now and depleted.candidates[0].taken.is_empty() and depleted.reason == "no_local_resupply", "refuge resupply does not invent depleted stock or future refill")
+	b.session.inventory.scrap = b.session.capacity
+	var full: Dictionary = c.shelter_contingency_resupply_status("b", aid, [box_id], 120, 30)
+	check(full.candidates[0].assessed and full.candidates[0].taken.is_empty() and not full.can_collect_now, "refuge resupply respects full backpack")
+	b.session.inventory.scrap -= 3
+	var limited: Dictionary = c.shelter_contingency_resupply_status("b", aid, [box_id], 120, 30)
+	check(limited.candidates[0].taken == c.loot("b", box_id).taken and b.session.bag_count() <= b.session.capacity, "refuge resupply respects competing items and first map priority")
+	c.set_connected("b", false)
+	check(not c.shelter_contingency_resupply_status("b", aid, [box_id], 120, 30).valid, "refuge resupply rejects disconnected actor")
+	c.set_connected("b", true)
+	check(c.shelter.stash.water == 10 and c.shelter.stash.food == 10 and c.shelter.position == p, "refuge resupply never uses primary depot")
+	var restored = c.get_script().new()
+	check(restored.apply_dict(c.to_dict()) == OK and not restored.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30).can_collect_now, "refuge resupply restores personal depletion without live clearance")
+	restored.threat_at = func(_pos: Vector3) -> bool: return false
+	restored.building_threat = func(_site: String) -> bool: return false
+	check(restored.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30) == c.shelter_contingency_resupply_status("a", aid, [box_id], 120, 30), "refuge resupply reconstructs from existing save")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

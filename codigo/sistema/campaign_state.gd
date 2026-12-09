@@ -2731,6 +2731,101 @@ func shelter_contingency_replan_status(identities: Array, building_id: String, c
 		result.reason = "ready_to_plan_departure" if result.can_plan_departure else best.plan.reason
 	return result
 
+## Personal, local resupply alternatives. Never expose another survivor's
+## loot ledger, remote contents, future refills or the primary depot.
+## Each candidate is an independent preview of ONE existing loot action,
+## including first-map priority and competing non-provision items.
+func shelter_contingency_resupply_status(identity: String, building_id: String, container_ids: Array, horizon_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "baseline": {}, "candidates": [], "recommended_id": "", "can_collect_now": false}
+	var building: Dictionary = _contingency_emergency_building(building_id)
+	if building.is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if not _actor_ready(identity):
+		result.reason = "invalid_actor"
+		return result
+	if container_ids.is_empty() or container_ids.size() > 8:
+		return result
+	var seen: Dictionary = {}
+	for id: Variant in container_ids:
+		if not id is String or seen.has(id) or not layout.containers.has(id) or layout.containers[id].building != building_id:
+			return result
+		seen[id] = true
+	var baseline: Dictionary = shelter_contingency_provision_status([identity], building_id, 0.0, horizon_minutes, 0.0, buffer_minutes)
+	result.baseline = baseline
+	if not baseline.valid:
+		result.reason = baseline.reason
+		return result
+	result.valid = true
+	var record: Dictionary = players[identity]
+	var session = record.session
+	var security: Dictionary = baseline.security
+	var origin: Vector3 = building.position
+	var current: Vector3 = record.position
+	var required: Dictionary = baseline.required
+	for id: String in container_ids:
+		var report := {"id": id, "reason": "out_of_reach", "assessed": false, "taken": {}, "projected_shortfall": {}, "projected_margin_minutes": 0.0, "covered": false, "recommended": false}
+		result.candidates.append(report)
+		var point: Vector3 = layout.containers[id].position
+		if not _building_contains(building, current) or not _near(current, point) or absf(current.y - point.y) > 0.25:
+			continue
+		var local: Vector3 = current - origin
+		var target: Vector3 = point - origin
+		if not _egress_segment_clear(building, roundi(local.y / 3.2), Vector2(local.x, local.z), Vector2(target.x, target.z)):
+			report.reason = "approach_obstructed"
+			continue
+		if security.alert != "clear":
+			report.reason = "security_" + str(security.alert)
+			continue
+		var at_actor: Variant = threat_at.call(current) if threat_at.is_valid() else null
+		var at_box: Variant = threat_at.call(point) if threat_at.is_valid() else null
+		if not at_actor is bool or not at_box is bool or at_actor or at_box:
+			report.reason = "local_threat" if (at_actor is bool and at_actor) or (at_box is bool and at_box) else "threat_unknown"
+			continue
+		if not record.loot.has(id):
+			report.reason = "stock_unknown"
+			continue
+		var stock: Dictionary = record.loot[id].remaining.duplicate(true)
+		var priority: Array[String] = session.first_map_loot_priority(stock)
+		var order: Array = priority + stock.keys()
+		var free: int = maxi(0, session.capacity - session.bag_count())
+		report.assessed = true
+		for index: int in range(order.size()):
+			var kind: String = order[index]
+			var count: int = mini(free, mini(int(stock.get(kind, 0)), 1 if index < priority.size() else int(stock.get(kind, 0))))
+			if count <= 0:
+				continue
+			report.taken[kind] = int(report.taken.get(kind, 0)) + count
+			stock[kind] -= count
+			free -= count
+		var margin: float = PROVISION_MAX_HORIZON - baseline.total_minutes
+		for kind: String in PROVISION_DRAIN:
+			var forecast: Dictionary = baseline.members[identity][kind]
+			var carried: int = int(forecast.carried) + int(report.taken.get(kind, 0))
+			report.projected_shortfall[kind] = maxi(0, int(required[kind]) - carried)
+			var rate: float = float(PROVISION_DRAIN[kind]) * session.needs_drain_scale() / session.GAME_MINUTES_PER_SECOND
+			margin = minf(margin, (float(forecast.current) + carried * float(PROVISION_GAIN[kind]) - PROVISION_RESERVE) / rate - baseline.total_minutes)
+		report.projected_margin_minutes = maxf(0.0, margin)
+		report.covered = report.projected_shortfall.food == 0 and report.projected_shortfall.water == 0
+		var helps: bool = report.projected_shortfall.food < baseline.shortfall.food or report.projected_shortfall.water < baseline.shortfall.water
+		report.recommended = helps
+		report.reason = "ready" if helps else "no_provision_gain"
+	result.candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.recommended != b.recommended:
+			return a.recommended
+		if a.covered != b.covered:
+			return a.covered
+		if a.recommended and a.projected_shortfall.water + a.projected_shortfall.food != b.projected_shortfall.water + b.projected_shortfall.food:
+			return a.projected_shortfall.water + a.projected_shortfall.food < b.projected_shortfall.water + b.projected_shortfall.food
+		if a.projected_margin_minutes != b.projected_margin_minutes:
+			return a.projected_margin_minutes > b.projected_margin_minutes
+		return a.id < b.id)
+	if result.candidates[0].recommended:
+		result.recommended_id = result.candidates[0].id
+		result.can_collect_now = true
+	result.reason = "ready" if result.can_collect_now else "already_covered" if baseline.covered else "no_local_resupply"
+	return result
+
 ## Revalidate a proposed load at execution; stale plans cannot reserve items.
 ## One survivor takes only actual available units, never another player's load.
 func withdraw_shelter_supplies(identity: String, selection: Dictionary) -> Dictionary:
