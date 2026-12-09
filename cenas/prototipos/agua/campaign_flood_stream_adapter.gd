@@ -27,6 +27,8 @@ var skip_equal_field_uploads:=false
 var fast_dry_field_reuse:=true
 var fast_dry_deposit_reuse:=true
 var fast_residual_soil_reuse:=false
+var fast_sparse_soil_pack:=true
+var sparse_soil_packs:=0
 var residual_soil_water_key:=PackedByteArray()
 var residual_soil_capacity_key:=PackedByteArray()
 var residual_soil_skips:=0
@@ -895,8 +897,21 @@ func pack_fields() -> float:
 			else:
 				var values:=PackedFloat32Array()
 				values.resize(n)
-				for i in n:
-					values[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
+				# Compare raw blocks: negative zero must take the original formula.
+				# Skip only canonical zero blocks, without a persistent sparse index.
+				if fast_sparse_soil_pack and n>=1024 and grid.rain_rate<=0.0 and stored.count(0.0)*2>=n:
+					if stored_key.is_empty(): stored_key=stored.to_byte_array()
+					var zero_block:=PackedByteArray()
+					zero_block.resize(16*8)
+					for first in range(0,n,16):
+						var end:=mini(first+16,n)
+						if end-first==16 and stored_key.slice(first*8,end*8)==zero_block: continue
+						for i in range(first,end):
+							values[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
+					sparse_soil_packs+=1
+				else:
+					for i in n:
+						values[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
 				if upload_packed_field(soil_image,soil_texture,dims,Image.FORMAT_RF,values.to_byte_array()): soil_uploads+=1
 				if eligible:
 					residual_soil_water_key=stored_key
