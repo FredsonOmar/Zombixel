@@ -67,7 +67,7 @@ var handling_audio: AudioStreamPlayer3D
 ## Separate reusable voices keep the shot, contact and reload handling from cutting each other off.
 ## Cosmetic sound is independent of the AI's authoritative noise radius.
 func _play_cue(voice: AudioStreamPlayer3D, node_name: String, stream: AudioStream, point: Vector3, volume: float) -> AudioStreamPlayer3D:
-	if not world.authoritative:
+	if not _owner_present() or not world.authoritative or not world.player.active:
 		return voice
 	if not is_instance_valid(voice):
 		voice = AudioStreamPlayer3D.new()
@@ -110,9 +110,14 @@ func _stop_sound() -> void:
 func _ready() -> void:
 	set_process(false)
 
+func _exit_tree() -> void:
+	# The sprite belongs to the actor, not this node. Restore it even when
+	# removal prevents another presentation frame from running.
+	_clear_presentation()
+
 ## One reusable, cosmetic burst per combat owner. No physics or global hit-stop.
 func _show_impact(point: Vector3, color: Color, size_value: float, duration: float) -> void:
-	if not world.authoritative:
+	if not _owner_present() or not world.authoritative or not world.player.active:
 		return
 	if not is_instance_valid(impact_fx):
 		impact_fx = MeshInstance3D.new()
@@ -158,7 +163,7 @@ func _hide_impact() -> void:
 
 ## A cosmetic trace of the resolved ray, never a second projectile or collision query.
 func _show_shot_trail(origin: Vector3, endpoint: Vector3) -> void:
-	if not world.authoritative:
+	if not _owner_present() or not world.authoritative or not world.player.active:
 		return
 	var length_value: float = origin.distance_to(endpoint)
 	if length_value <= 0.001:
@@ -387,7 +392,7 @@ func _feedback(message: String) -> void:
 	feedback_remaining = 0.75
 
 func _owner_present() -> bool:
-	return is_instance_valid(world) and world.is_inside_tree() and not world.is_queued_for_deletion() and is_instance_valid(world.player) and world.player.is_inside_tree() and not world.player.is_queued_for_deletion()
+	return is_inside_tree() and not is_queued_for_deletion() and is_instance_valid(world) and world.is_inside_tree() and not world.is_queued_for_deletion() and is_instance_valid(world.player) and world.player.is_inside_tree() and not world.player.is_queued_for_deletion()
 
 func _available() -> bool:
 	return _owner_present() and world.player.active and world.authoritative and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0

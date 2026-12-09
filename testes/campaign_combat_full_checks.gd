@@ -322,6 +322,7 @@ func _run() -> void:
 	await directional_pose_checks()
 	await firearm_sprite_lifecycle_checks()
 	await melee_sprite_lifecycle_checks()
+	await combat_exit_checks()
 	await queued_target_checks()
 	queued_owner_checks()
 	await done()
@@ -2888,6 +2889,56 @@ func melee_sprite_lifecycle_checks() -> void:
 	game.paused = false
 	game.player.sprite = sprite
 	game.combat.reset()
+
+func combat_exit_checks() -> void:
+	game.session = SessionFixture.new()
+	game.combat.reset()
+	game.player.aim_at(Vector3.RIGHT)
+	var sprite: AnimatedSprite3D = game.player.sprite
+	var combat = game.combat
+	game.session.skills.combat_heavy = true
+	combat.attack_pressed()
+	combat.tick(0.45)
+	combat._show_impact(Vector3.RIGHT, Color.WHITE, 0.3, 0.2)
+	combat._show_shot_trail(Vector3.ZERO, Vector3.RIGHT)
+	combat._play_sound(combat.SFX_LIGHT, Vector3.ZERO)
+	check(not sprite.is_playing() and combat.impact_fx.visible and combat.shot_trail.visible and sound_is("melee_light"), "exit fixture holds pose burst trail and sound")
+	game.paused = true
+	game.remove_child(combat)
+	check(sprite.is_playing() and not combat.melee_pose_owned, "removing combat node restores external actor pose without another frame")
+	check(not combat.impact_fx.visible and combat.impact_fx_remaining == 0.0 and not combat.shot_trail.visible and combat.shot_trail_remaining == 0.0, "tree exit hides and clears active cosmetic meshes")
+	check(combat.combat_audio.stream == null and not combat.combat_audio.playing and not combat.is_processing(), "tree exit releases sound resource and presentation processing")
+	check(not combat._available() and combat.provisions_blocked(), "detached combat is unavailable even while owner remains in tree")
+	game.paused = false
+	combat.reset()
+	game.add_child(combat)
+	combat.magazine = 4
+	combat.shoot()
+	combat.tick(0.03)
+	var origin: Vector3 = combat.firearm_pose_origin
+	check(sprite.position != origin and combat.shot_pose_remaining > 0.0, "reattached combat can present a fresh recoil")
+	game.remove_child(combat)
+	check(sprite.position.is_equal_approx(origin) and combat.shot_pose_remaining == 0.0 and not is_instance_valid(combat.firearm_pose_sprite), "tree exit restores recoil origin immediately")
+	combat.reset()
+	game.add_child(combat)
+	# A separate queued node must not act even before the engine frees it.
+	var retiring = load("res://codigo/combate/campaign_combat.gd").new()
+	retiring.world = game
+	game.add_child(retiring)
+	retiring.queue_free()
+	var wear: float = game.session.weapon_durability("firearm")
+	var stamina: float = game.session.stamina
+	game.last_noise_radius = 0.0
+	retiring.shoot()
+	retiring.attack_pressed()
+	check(retiring.magazine == 4 and game.session.weapon_durability("firearm") == wear and game.session.stamina == stamina and game.last_noise_radius == 0.0, "queued combat node rejects stale gameplay inputs")
+	retiring._show_impact(Vector3.RIGHT, Color.WHITE, 0.3, 0.2)
+	retiring._show_shot_trail(Vector3.ZERO, Vector3.RIGHT)
+	retiring._play_sound(retiring.SFX_LIGHT, Vector3.ZERO)
+	check(not is_instance_valid(retiring.impact_fx) and not is_instance_valid(retiring.shot_trail) and not is_instance_valid(retiring.combat_audio), "queued combat node cannot allocate new presentation effects")
+	await frames(2)
+	check(not is_instance_valid(retiring), "retiring combat node is freed normally")
+	combat.reset()
 
 func queued_target_checks() -> void:
 	for old in game.get_node("Actors").get_children():
