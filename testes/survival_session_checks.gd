@@ -48,6 +48,7 @@ func _run() -> void:
 	await _test_checkpoint_roundtrip()
 	await _test_terminal_restart()
 	await _test_recovery_input()
+	await _test_modal_combat()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -535,6 +536,60 @@ func _test_recovery_input() -> void:
 	world.session.hunger = 20.0
 	world._unhandled_input(food)
 	check(world.session.inventory.food == 0 and world.session.hunger > 50.0, "physical provision key works after recovery")
+	world.queue_free()
+	await process_frame
+
+func _test_modal_combat() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.player.position = Vector3(0, 0, 8)
+	var enemy = world.enemies[0]
+	enemy.position = Vector3(1, 0, 8)
+	world.player.aim_at(enemy.position)
+	await physics_frame
+	var escape := InputEventKey.new()
+	escape.keycode = KEY_ESCAPE
+	escape.pressed = true
+	var hp: int = enemy.health
+	check(world.begin_melee_swing(), "modal fixture commits melee")
+	world._unhandled_input(escape)
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(world._melee_impact_armed and enemy.health == hp and world.session.melee_durability == 100, "paused impact callback preserves committed swing")
+	world._unhandled_input(escape)
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(enemy.health == hp - 25 and world.session.melee_durability == 96, "resumed impact resolves exactly once")
+	world.magazine = 1
+	world.session.inventory.ammo = 2
+	world.begin_reload()
+	var remaining: float = world.reload_remaining
+	world.toggle_skills()
+	world._physics_process(remaining + 0.01)
+	check(world.skills_open and world.reload_remaining == remaining and world.magazine == 1, "skills freezes committed reload")
+	world.toggle_skills()
+	world.toggle_map()
+	world._physics_process(remaining + 0.01)
+	check(world.map_open and world.magazine == 3 and world.session.inventory.ammo == 0, "live map allows existing reload to finish")
+	world.toggle_map()
+	world._unhandled_input(escape)
+	world.player.immunity = 0.0
+	world.player.take_damage(1000)
+	check(world.finished and not world.paused and not world.hud.pause_panel.visible and world.ending_panel.visible, "ordinary defeat supersedes pause overlay")
+	var enter := InputEventKey.new()
+	enter.keycode = KEY_ENTER
+	enter.pressed = true
+	world._unhandled_input(enter)
+	check(not world.finished and world.is_home() and world.player.active, "rescue command remains available after paused defeat")
+	world._unhandled_input(escape)
+	world.session.permadead = true
+	world.session.health = 0.0
+	world.permanent_end()
+	check(world.finished and not world.paused and not world.hud.pause_panel.visible and world.ending_panel.visible, "terminal defeat supersedes pause overlay")
 	world.queue_free()
 	await process_frame
 

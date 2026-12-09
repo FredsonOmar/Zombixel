@@ -191,6 +191,9 @@ func emit_noise(origin: Vector3, radius: float) -> void:
 		enemy.hear_noise(origin, audible)
 
 func player_attack(attacker: CharacterBody3D, _direction: Vector2) -> void:
+	# Frozen simulation must not consume the paid impact.
+	if simulation_paused():
+		return
 	# The paid swing owns exactly one impact, regardless of callback timing.
 	if not _melee_impact_armed or attacker != player or not is_instance_valid(attacker) or player.attack_pending:
 		return
@@ -339,6 +342,7 @@ func _clear_enemy_actions() -> void:
 func player_died() -> void:
 	if finished:
 		return
+	paused = false
 	finished = true
 	player.active = false
 	player.health = 0
@@ -356,6 +360,7 @@ func player_died() -> void:
 	ending_panel.visible = true
 	ending_panel.get_node("EndingText").text = "VOCÊ MORREU\nCarga perdida. Depósito seguro.\n[Enter] Voltar ao abrigo"
 	_show_notice("Itens carregados perdidos. XP, habilidades e infecção preservados.")
+	_update_hud()
 
 func recover_at_home() -> void:
 	if not finished or session.permadead or not is_home():
@@ -656,6 +661,7 @@ func study_manual(kind: String) -> void:
 	skills_panel.refresh()
 
 func permanent_end() -> void:
+	paused = false
 	finished = true
 	player.active = false
 	player.health = 0
@@ -668,6 +674,7 @@ func permanent_end() -> void:
 	ending_panel.visible = true
 	ending_panel.get_node("EndingText").text = "MORTE DEFINITIVA\nA infecção encerrou esta partida.\n[N] Nova partida (confirmar duas vezes)"
 	_show_notice("A infecção encerrou esta partida; descanso e retorno não podem revivê-la.")
+	_update_hud()
 
 func request_dodge() -> void:
 	if player_action_locked() or stamina < 25 or dodge_remaining > 0 or player.stun_time > 0:
