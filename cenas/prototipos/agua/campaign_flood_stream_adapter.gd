@@ -18,6 +18,10 @@ var static_pack_bed:=PackedByteArray()
 var static_pack_solid:=PackedByteArray()
 var static_pack_template:=PackedFloat32Array()
 var fast_empty_aux_fields:=true
+var fast_deposit_pack:=false
+var profile_tracer_pack:=false
+var tracer_pack_us:=0
+var deposit_pack_calls:=0
 var zero_aux_source:=PackedByteArray()
 var tracer_is_zero:=false
 var soil_is_zero:=false
@@ -662,11 +666,13 @@ func pack_fields() -> float:
 		flow_texture.update(flow_image)
 
 	if tracer_texture!=null and grid.sediment_enabled:
+		var tracer_start:=Time.get_ticks_usec() if profile_tracer_pack else 0
 		var suspended: PackedFloat64Array=grid.suspended
 		var foam: PackedFloat64Array=grid.foam_mass
 		var settled: PackedFloat64Array=grid.settled
 		# Compare raw float64 bytes: negative zero is not canonical positive zero.
-		var empty:=fast_empty_aux_fields and suspended.to_byte_array()==zero_aux_source and foam.to_byte_array()==zero_aux_source and settled.to_byte_array()==zero_aux_source
+		var mobile_empty:=(fast_empty_aux_fields or fast_deposit_pack) and suspended.to_byte_array()==zero_aux_source and foam.to_byte_array()==zero_aux_source
+		var empty:=fast_empty_aux_fields and mobile_empty and settled.to_byte_array()==zero_aux_source
 		if empty:
 			if not tracer_is_zero:
 				tracer_image.fill(Color(0,0,0,0))
@@ -676,16 +682,24 @@ func pack_fields() -> float:
 		else:
 			var values:=PackedFloat32Array()
 			values.resize(n*4)
-			for i in n:
-				var k:=i*4
-				var denom:=maxf(water[i],0.000001)
-				values[k]=suspended[i]/denom
-				values[k+1]=clampf(foam[i]/denom,0.0,1.0)
-				values[k+2]=settled[i]/area
+			if fast_deposit_pack and mobile_empty:
+				# Canonical zero mobile channels need neither division nor clamp.
+				# The deposited channel retains the original float64 arithmetic.
+				for i in n:
+					values[i*4+2]=settled[i]/area
+				deposit_pack_calls+=1
+			else:
+				for i in n:
+					var k:=i*4
+					var denom:=maxf(water[i],0.000001)
+					values[k]=suspended[i]/denom
+					values[k+1]=clampf(foam[i]/denom,0.0,1.0)
+					values[k+2]=settled[i]/area
 			tracer_image.set_data(dims.x,dims.y,false,Image.FORMAT_RGBAF,values.to_byte_array())
 			tracer_texture.update(tracer_image)
 			tracer_uploads+=1
 			tracer_is_zero=false
+		if profile_tracer_pack: tracer_pack_us=Time.get_ticks_usec()-tracer_start
 	if soil_texture!=null and grid.soil_weather:
 		var stored: PackedFloat64Array=grid.soil_water
 		var capacity: PackedFloat64Array=grid.soil_capacity
