@@ -113,6 +113,7 @@ func _run() -> void:
 	await _check_compact_2d_search_budget(passed, failed)
 	await _check_compact_2d_sustained_budget(passed, failed)
 	await _check_compact_2d_adaptive_budget(passed, failed)
+	await _check_compact_2d_navigation_frontier(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -1117,6 +1118,42 @@ func _check_compact_2d_adaptive_budget(passed: Array[String], failed: Array[Stri
 		world.queue_free()
 		await process_frame
 	_check(work_peaks[1] < work_peaks[0] and total_searches[0] == total_searches[1], "compact 2D adaptive budget reduces peak estimated work without dropping searches", passed, failed)
+
+func _check_compact_2d_navigation_frontier(passed: Array[String], failed: Array[String]) -> void:
+	var count := 512
+	var frontier = preload("res://codigo/sistema/main.gd").NavigationFrontier.new(count)
+	var priorities := PackedFloat64Array()
+	priorities.resize(count)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 230919
+	for id in range(count):
+		priorities[id] = float(rng.randi_range(1, 128))
+		frontier.decrease(id, priorities[id])
+	for i in range(1024):
+		var id := rng.randi_range(0, count - 1)
+		priorities[id] -= float(rng.randi_range(0, 5))
+		frontier.decrease(id, priorities[id])
+	_check(frontier.ids.size() == count, "compact 2D priority frontier decreases keys without duplicate entries", passed, failed)
+	var exact := true
+	var linear_checks := 0
+	for i in range(count):
+		var best := -1
+		var score := INF
+		for id in range(count):
+			linear_checks += 1
+			if priorities[id] < score:
+				best = id
+				score = priorities[id]
+		var actual: int = frontier.pop_min()
+		exact = exact and actual == best
+		priorities[best] = INF
+	_check(exact and frontier.pop_min() == -1, "compact 2D indexed frontier matches linear selection including ties and exhaustion", passed, failed)
+	print("FRONTIER_METRICS vertices=", count, " linear_checks=", linear_checks, " heap_comparisons=", frontier.comparisons)
+	_check(frontier.comparisons * 10 < linear_checks, "compact 2D priority frontier reduces comparison count by at least tenfold", passed, failed)
+	frontier.decrease(9, 2.0)
+	frontier.decrease(3, 2.0)
+	frontier.decrease(9, 1.0)
+	_check(frontier.pop_min() == 9 and frontier.pop_min() == 3 and frontier.pop_min() == -1, "compact 2D frontier can reuse removed vertex indices", passed, failed)
 
 func _check_checkpoint_interruption(passed: Array[String], failed: Array[String]) -> void:
 	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()

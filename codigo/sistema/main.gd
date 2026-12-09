@@ -617,6 +617,71 @@ func _corner_goal_clear(id: int, point: Vector2, goal: Vector2) -> bool:
 		visibility[id] = _local_navigation_clear(point, goal)
 	return visibility[id]
 
+# Indexed binary min-heap. Keep one entry per open vertex and use its
+# original ID as the tie breaker, matching the previous linear scan.
+class NavigationFrontier:
+	var ids := PackedInt32Array()
+	var positions := PackedInt32Array()
+	var priorities := PackedFloat64Array()
+	var comparisons := 0
+
+	func _init(count: int) -> void:
+		positions.resize(count)
+		positions.fill(-1)
+		priorities.resize(count)
+		priorities.fill(INF)
+
+	func _less(a: int, b: int) -> bool:
+		comparisons += 1
+		return priorities[a] < priorities[b] or (priorities[a] == priorities[b] and a < b)
+
+	func _swap(a: int, b: int) -> void:
+		var first := ids[a]
+		ids[a] = ids[b]
+		ids[b] = first
+		positions[ids[a]] = a
+		positions[ids[b]] = b
+
+	func decrease(id: int, priority: float) -> void:
+		priorities[id] = priority
+		var index := positions[id]
+		if index < 0:
+			index = ids.size()
+			ids.append(id)
+			positions[id] = index
+		while index > 0:
+			var parent := (index - 1) >> 1
+			if not _less(ids[index], ids[parent]):
+				break
+			_swap(index, parent)
+			index = parent
+
+	func pop_min() -> int:
+		if ids.is_empty():
+			return -1
+		var result := ids[0]
+		positions[result] = -1
+		var last := ids[ids.size() - 1]
+		ids.resize(ids.size() - 1)
+		if ids.is_empty():
+			return result
+		ids[0] = last
+		positions[last] = 0
+		var index := 0
+		while true:
+			var left := index * 2 + 1
+			if left >= ids.size():
+				break
+			var best := left
+			var right := left + 1
+			if right < ids.size() and _less(ids[right], ids[left]):
+				best = right
+			if not _less(ids[best], ids[index]):
+				break
+			_swap(index, best)
+			index = best
+		return result
+
 # A* on the implicit complete visibility graph. Euclidean distance is a
 # consistent heuristic, so a popped vertex with a clear edge to the goal
 # completes an optimal graph path. No speculative edge can become a route.
@@ -629,9 +694,7 @@ func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array
 	var costs := PackedFloat64Array()
 	costs.resize(count + 1)
 	costs.fill(INF)
-	var estimates := PackedFloat64Array()
-	estimates.resize(count + 1)
-	estimates.fill(INF)
+	var frontier := NavigationFrontier.new(count + 1)
 	var parents := PackedInt32Array()
 	parents.resize(count + 1)
 	parents.fill(-1)
@@ -639,18 +702,12 @@ func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array
 	closed.resize(count + 1)
 	closed.fill(0)
 	costs[count] = 0.0
-	estimates[count] = origin.distance_to(goal)
+	frontier.decrease(count, origin.distance_to(goal))
 	while true:
+		var before := frontier.comparisons
+		var current := frontier.pop_min()
 		if navigation_measuring_search:
-			# The implicit graph scans vertices for the next candidate and
-			# for outgoing edges. Charge both scans, even with warm caches.
-			navigation_work_this_frame += 2 * (count + 1)
-		var current := -1
-		var lowest := INF
-		for id in range(count + 1):
-			if closed[id] == 0 and estimates[id] < lowest:
-				current = id
-				lowest = estimates[id]
+			navigation_work_this_frame += 1 + frontier.comparisons - before
 		if current < 0:
 			return PackedVector2Array()
 		if current != count and _corner_goal_clear(current, points[current], goal):
@@ -662,6 +719,11 @@ func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array
 			route.reverse()
 			return route
 		closed[current] = 1
+		var before_relax := frontier.comparisons
+		if navigation_measuring_search:
+			# The implicit visibility graph still considers every outgoing
+			# candidate. Include this work independently of heap selection.
+			navigation_work_this_frame += count
 		for id in range(count):
 			if closed[id] != 0:
 				continue
@@ -671,8 +733,10 @@ func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array
 			var visible := _local_navigation_clear(points[current], points[id]) if current == count else _cached_corner_visibility(current, id, points)
 			if visible:
 				costs[id] = tentative
-				estimates[id] = tentative + points[id].distance_to(goal)
+				frontier.decrease(id, tentative + points[id].distance_to(goal))
 				parents[id] = current
+		if navigation_measuring_search:
+			navigation_work_this_frame += frontier.comparisons - before_relax
 	return PackedVector2Array()
 
 # The player is slightly smaller than an infected. Approach the closest
