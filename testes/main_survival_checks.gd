@@ -8,9 +8,20 @@ class HudProbe extends "res://codigo/mundo/survival_world_3d.gd":
 
 class CompactRouteProbe extends "res://codigo/sistema/main.gd":
 	var route_queries := 0
+	var clearance_queries := 0
+	func _navigation_segment_clear(from: Vector2, to: Vector2) -> bool:
+		clearance_queries += 1
+		return super._navigation_segment_clear(from, to)
 	func _next_detour_waypoint(from: Vector2, to: Vector2) -> Variant:
 		route_queries += 1
 		return super._next_detour_waypoint(from, to)
+
+class CompactArenaProbe extends CompactRouteProbe:
+	func _build_obstacles() -> void:
+		# The open arena isolates crowd behavior from the normal map geometry.
+		_add_obstacle(Vector2(450, 450), Vector2(100, 100), Color.WHITE)
+	func _build_enemies() -> void:
+		pass
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -37,6 +48,7 @@ func _run() -> void:
 	await _check_compact_2d_corner_clearance(passed, failed)
 	await _check_compact_2d_group_pursuit(passed, failed)
 	await _check_compact_2d_horde_queue(passed, failed)
+	await _check_compact_2d_open_hordes(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -472,6 +484,70 @@ func _check_compact_2d_horde_queue(passed: Array[String], failed: Array[String])
 	_check(stopped, "compact 2D queued horde stops when player leaves perception range", passed, failed)
 	world.queue_free()
 	await process_frame
+
+func _check_compact_2d_open_hordes(passed: Array[String], failed: Array[String]) -> void:
+	for count: int in [16, 32]:
+		var world := CompactArenaProbe.new()
+		root.add_child(world)
+		world.set_process(false)
+		world.player.set_physics_process(false)
+		world.player.position = Vector2.ZERO
+		var hits: Dictionary = {}
+		for i in range(count):
+			var ring := i / 16
+			var angle := TAU * float(i % 16) / 16.0 + float(ring) * 0.15
+			world._add_enemy(Vector2.from_angle(angle) * (90.0 + 45.0 * float(ring)))
+			var enemy = world.enemies.back()
+			enemy.attacked_player.disconnect(world._on_enemy_attack)
+			enemy.attacked_player.connect(func(_amount: int, _at: Vector2): hits[enemy.get_instance_id()] = true)
+		var separated := true
+		await physics_frame
+		for frame in range(240):
+			await physics_frame
+			for a in range(count):
+				for b in range(a + 1, count):
+					separated = separated and world.enemies[a].position.distance_squared_to(world.enemies[b].position) >= 25.5 * 25.5
+		var quadrants: Dictionary = {}
+		var nearby := 0
+		for enemy in world.enemies:
+			if enemy.position.length() <= 28.0:
+				quadrants[Vector2i(1 if enemy.position.x >= 0 else -1, 1 if enemy.position.y >= 0 else -1)] = true
+				nearby += 1
+		_check(separated, "compact 2D %d infected remain physically separated in open arena" % count, passed, failed)
+		_check(nearby >= 4 and quadrants.size() >= 3 and hits.size() >= 4, "compact 2D %d infected occupy multiple attack flanks" % count, passed, failed)
+		var before := world.clearance_queries
+		var moving_frames := 0
+		for frame in range(120):
+			await physics_frame
+			for enemy in world.enemies:
+				if enemy.velocity.length_squared() > 0.01:
+					moving_frames += 1
+		var queries := world.clearance_queries - before
+		print("HORDE_METRICS ", count, " clearance_queries=", queries, " moving_frames=", moving_frames, " attackers=", hits.size())
+		_check(queries < (count - nearby) * 90, "compact 2D %d infected reduce clearance queries after settling" % count, passed, failed)
+		_check(world.route_queries == 0, "compact 2D %d infected avoid AStar in open arena" % count, passed, failed)
+		# Remove an actual attacker and ensure the formation releases its reservation.
+		for enemy in world.enemies:
+			if enemy.position.length() <= 28.0:
+				var removed_id: int = enemy.get_instance_id()
+				enemy.take_damage(100)
+				await physics_frame
+				await physics_frame
+				_check(not world.horde_slots.has(removed_id) and world.horde_slots.size() == count - 1, "compact 2D %d infected release removed attack slot" % count, passed, failed)
+				break
+		world.player.position = Vector2(180, 0)
+		hits.clear()
+		for frame in range(240):
+			await physics_frame
+			if hits.size() >= 2:
+				break
+		_check(hits.size() >= 2, "compact 2D %d infected attack relocated target" % count, passed, failed)
+		world._add_obstacle(Vector2(240, 60), Vector2(20, 20), Color.WHITE)
+		await physics_frame
+		await physics_frame
+		_check(world.horde_slots.is_empty(), "compact 2D %d infected disable formation near new obstacle" % count, passed, failed)
+		world.queue_free()
+		await process_frame
 
 func _check_checkpoint_interruption(passed: Array[String], failed: Array[String]) -> void:
 	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()

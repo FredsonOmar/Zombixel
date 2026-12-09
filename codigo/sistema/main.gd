@@ -115,7 +115,23 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 			velocity = Vector2.ZERO
 			super._physics_process(delta)
 			return
-		if distance > STRIKE_RANGE and world._navigation_segment_clear(global_position, goal):
+		# Dense crowds in open space can use stable, separated approach slots.
+		# Attack eligibility and perception still use the actual player.
+		var slot: Variant = world._open_horde_goal(self, goal)
+		if slot is Vector2:
+			goal = slot
+			if global_position.distance_to(goal) <= 1.0:
+				attack_timer = maxf(0.0, attack_timer - delta)
+				wobble += delta * 4.0
+				velocity = Vector2.ZERO
+				passing_blocker = null
+				crowd_blocker = null
+				crowd_wait_time = 0.0
+				has_waypoint = false
+				planned_revision = -1
+				queue_redraw()
+				return
+		if (slot is Vector2 or distance > STRIKE_RANGE) and world._navigation_segment_clear(global_position, goal):
 			has_waypoint = false
 			planned_revision = -1
 			replan_time = 0.0
@@ -157,6 +173,11 @@ var navigation_obstacles: Array[Rect2] = []
 var navigation_graph := AStar2D.new()
 var navigation_dirty := true
 var navigation_revision := 0
+var horde_slots: Dictionary = {}
+var horde_slot_origin := Vector2(INF, INF)
+var horde_slot_revision := -1
+var horde_slot_count := -1
+var horde_next_scan_frame := 0
 
 var player: CharacterBody2D
 var shelter: Node2D
@@ -285,6 +306,7 @@ func _add_enemy(at: Vector2) -> void:
 	enemy.attacked_player.connect(_on_enemy_attack)
 	enemy.removed.connect(_on_enemy_removed)
 	enemies.append(enemy)
+	horde_slot_count = -1
 	add_child(enemy)
 
 func _build_hud() -> void:
@@ -418,6 +440,79 @@ func _next_detour_waypoint(from: Vector2, to: Vector2) -> Variant:
 	navigation_graph.remove_point(goal_id)
 	return to_global(route[1]) if route.size() > 1 else null
 
+# Only use formation steering in genuinely open space. The normal obstacle
+# planner and local queue avoidance remain responsible for confined terrain.
+func _open_horde_goal(enemy: CharacterBody2D, goal: Vector2) -> Variant:
+	if enemies.size() < 12:
+		horde_slot_count = -1
+		horde_slots.clear()
+		return null
+	if horde_slot_count != enemies.size() or horde_slot_revision != navigation_revision or not horde_slot_origin.is_equal_approx(goal) or Engine.get_physics_frames() >= horde_next_scan_frame:
+		_rebuild_horde_slots(goal)
+	if horde_slots.has(enemy.get_instance_id()):
+		return goal + horde_slots[enemy.get_instance_id()]
+	return null
+
+func _rebuild_horde_slots(goal: Vector2) -> void:
+	var old_origin := horde_slot_origin
+	var old_count := horde_slot_count
+	var old_revision := horde_slot_revision
+	horde_slot_origin = goal
+	horde_slot_count = enemies.size()
+	horde_slot_revision = navigation_revision
+	horde_next_scan_frame = Engine.get_physics_frames() + 30
+	# Rings of 6, 12, 18, ... need only the radius of the final ring.
+	var capacity := 0
+	var radius := 27.0
+	var ring := 1
+	while capacity < enemies.size():
+		capacity += 6 * ring
+		if capacity < enemies.size():
+			ring += 1
+			radius += 30.0
+	var local_goal := to_local(goal)
+	for rect in navigation_obstacles:
+		if local_goal.distance_to(local_goal.clamp(rect.position, rect.end)) <= radius + 4.0:
+			horde_slots.clear()
+			return
+	var available: Array[CharacterBody2D] = []
+	for infected in enemies:
+		if is_instance_valid(infected) and not infected.is_queued_for_deletion() and infected.global_position.distance_to(goal) <= ENEMY_SCRIPT.NOTICE_RANGE:
+			available.append(infected)
+	if available.size() < 12:
+		horde_slots.clear()
+		return
+	# Keep ownership stable while the player moves through open space, but
+	# rescan for arrivals and departures even when the player stands still.
+	if old_count == horde_slot_count and old_revision == horde_slot_revision and horde_slots.size() == available.size() and old_origin.distance_to(goal) < 32.0:
+		var same_members := true
+		for infected in available:
+			if not horde_slots.has(infected.get_instance_id()):
+				same_members = false
+				break
+		if same_members:
+			return
+	horde_slots.clear()
+	var slot_ring := 1
+	while not available.is_empty():
+		var slot_radius := 27.0 + 30.0 * float(slot_ring - 1)
+		var slot_count := 6 * slot_ring
+		for index in range(slot_count):
+			if available.is_empty():
+				break
+			var offset := Vector2.from_angle(TAU * float(index) / float(slot_count)) * slot_radius
+			var point := goal + offset
+			var best_index := 0
+			var best_distance := INF
+			for i in range(available.size()):
+				var distance := available[i].global_position.distance_squared_to(point)
+				if distance < best_distance:
+					best_distance = distance
+					best_index = i
+			horde_slots[available[best_index].get_instance_id()] = offset
+			available.remove_at(best_index)
+		slot_ring += 1
+
 func _nearest_interactable() -> Node2D:
 	var nearest: Node2D = null
 	var origin := player.global_position
@@ -516,3 +611,5 @@ func _finish(message: String) -> void:
 
 func _on_enemy_removed(enemy: Node2D) -> void:
 	enemies.erase(enemy)
+	horde_slots.erase(enemy.get_instance_id())
+	horde_slot_count = -1
