@@ -142,6 +142,8 @@ var item_icons: Dictionary = {}
 var inventory_open_button: Button
 var map_settings_button: Button
 var minimap_orientation: OptionButton
+var resource_reset_button: Button
+var resource_reset_status: Label
 var _map_access_denied := false
 var details_visible := false
 var details_button: Button
@@ -447,7 +449,7 @@ func _visible_action_buttons() -> Array[Button]:
 		"network":
 			candidates = [host_button, join_button, invite_button, disconnect_button, microphone_button, radio_button]
 		"settings":
-			candidates = [minimap_orientation]
+			candidates = [minimap_orientation, resource_reset_button]
 	var result: Array[Button] = []
 	for button in candidates:
 		if button.is_visible_in_tree() and button.has_meta("action_description"):
@@ -679,13 +681,16 @@ func _build_resource_filter(page_key: String, list: VBoxContainer) -> void:
 	resource_empty_labels[page_key] = empty_label
 	_update_resource_filter(page_key)
 
-func _load_resource_preferences() -> void:
-	resource_preferences_warning = ""
-	resource_preferences_read_only = false
+func _default_resource_preferences() -> void:
 	for page_key in ["inventory", "stock"]:
 		resource_filters[page_key] = "all"
 		resource_hide_empty[page_key] = false
 		resource_sort[page_key] = "default"
+
+func _load_resource_preferences() -> void:
+	resource_preferences_warning = ""
+	resource_preferences_read_only = false
+	_default_resource_preferences()
 	if resource_preferences_path.is_empty() or not FileAccess.file_exists(resource_preferences_path):
 		return
 	var file := FileAccess.open(resource_preferences_path, FileAccess.READ)
@@ -742,6 +747,32 @@ func _save_resource_preferences() -> void:
 		push_warning(resource_preferences_warning)
 		return
 	resource_preferences_warning = ""
+
+func _reset_resource_preferences() -> void:
+	if not _built or not modal.visible or active_tab != "settings":
+		return
+	_default_resource_preferences()
+	_save_resource_preferences()
+	for page_key in ["inventory", "stock"]:
+		_update_resource_filter(page_key)
+		resource_filter_scrolls[page_key].scroll_vertical = 0
+	resource_reset_status.text = "Padrões restaurados e salvos." if resource_preferences_warning.is_empty() and not resource_preferences_path.is_empty() else "Padrões restaurados nesta sessão."
+	resource_reset_status.tooltip_text = resource_preferences_warning if not resource_preferences_warning.is_empty() else resource_reset_status.text
+	_refresh_action_help()
+
+func _resource_reset_input(event: InputEvent, from_orientation: bool) -> void:
+	if active_tab != "settings" or not modal.visible:
+		return
+	var source: Control = minimap_orientation if from_orientation else resource_reset_button
+	if not source.has_focus():
+		return
+	if from_orientation and (event.is_action_pressed("ui_right") or event.is_action_pressed("ui_down")):
+		resource_reset_button.grab_focus()
+	elif not from_orientation and (event.is_action_pressed("ui_left") or event.is_action_pressed("ui_up")):
+		minimap_orientation.grab_focus()
+	else:
+		return
+	source.accept_event()
 
 func _resource_category(kind: String) -> String:
 	for category in Copy.RESOURCE_CATEGORIES:
@@ -1009,19 +1040,33 @@ func _build_map_settings() -> void:
 	page.size = body.size
 	page.visible = false
 	pages.settings = page
-	_label(page, Vector2(12, 10), Vector2(550, 23), "CONFIGURAÇÕES  /  minimapa", 13)
-	_label(page, Vector2(12, 43), Vector2(550, 20), "Orientação pessoal · salva com o personagem", 11)
+	_label(page, Vector2(12, 10), Vector2(280, 23), "MINIMAPA", 13)
+	_label(page, Vector2(12, 43), Vector2(280, 20), "Orientação pessoal · salva com o personagem", 11)
 	minimap_orientation = OptionButton.new()
 	page.add_child(minimap_orientation)
 	minimap_orientation.position = Vector2(12, 75)
-	minimap_orientation.size = Vector2(300, 30)
+	minimap_orientation.size = Vector2(270, 30)
 	minimap_orientation.add_theme_font_size_override("font_size", 12)
 	minimap_orientation.add_theme_stylebox_override("focus", _focus_style())
 	minimap_orientation.add_item("Girar com o personagem")
 	minimap_orientation.add_item("Norte para cima")
 	_action_feedback(minimap_orientation, "Orientação do minimapa: girar com o personagem ou manter o norte para cima. O mapa-múndi não muda.")
 	minimap_orientation.item_selected.connect(func(index: int): _invoke("set_minimap_orientation", [index == 0]))
-	_label(page, Vector2(12, 113), Vector2(550, 22), "O mapa-múndi permanece sempre com o norte para cima.", 11)
+	var help := _label(page, Vector2(12, 113), Vector2(270, 36), "O mapa-múndi permanece sempre com o norte para cima.", 11)
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_build_resource_reset(page, Vector2(310, 10))
+
+func _build_resource_reset(parent: Control, at: Vector2) -> void:
+	_label(parent, at, Vector2(256, 23), "Filtros e ordenação", 14)
+	_label(parent, at + Vector2(0, 28), Vector2(256, 14), "Mochila e depósito: todos os recursos.", 10)
+	_label(parent, at + Vector2(0, 43), Vector2(256, 14), "Com vazios e ordem padrão.", 10)
+	resource_reset_button = _button(parent, at + Vector2(0, 62), Vector2(256, 26), "Restaurar filtros e ordem", _reset_resource_preferences)
+	_action_feedback(resource_reset_button, "Restaura os filtros e a ordem da mochila e do depósito. Não altera recursos, minimapa ou saves.")
+	resource_reset_status = _label(parent, at + Vector2(0, 94), Vector2(256, 28), "Apenas preferências locais.", 10)
+	resource_reset_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	resource_reset_status.add_theme_color_override("font_color", MUTED)
+	minimap_orientation.gui_input.connect(_resource_reset_input.bind(true))
+	resource_reset_button.gui_input.connect(_resource_reset_input.bind(false))
 
 func _refresh_craft() -> void:
 	var s = world.session
@@ -1461,7 +1506,9 @@ func _focus_modal(enter_page: bool = true) -> void:
 	# Prefer the active tab. On recovery, never focus a different gameplay action.
 	var target: Control = nav_buttons.get(active_tab)
 	if enter_page and active_tab == "settings":
-		# The settings page has no tab button and only one non-destructive option.
+		resource_reset_status.text = "Apenas preferências locais."
+		resource_reset_status.tooltip_text = resource_preferences_warning
+		# The settings page has no tab button; start on the minimap option.
 		target = minimap_orientation
 	if not Navigation.can_focus(target):
 		target = close_button
