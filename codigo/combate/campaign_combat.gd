@@ -44,6 +44,7 @@ var impact_fx_size: float = 0.0
 var shot_trail: MeshInstance3D
 var shot_trail_remaining: float = 0.0
 const TIMER_EPSILON: float = 0.0000001
+const HEAVY_CHARGE_DURATION: float = 0.4
 const DURABILITY_EPSILON: float = 0.0000001
 const CRITICAL_DURABILITY: float = 15.0
 const CROUCHED_SPREAD_SCALE: float = 0.75
@@ -781,7 +782,15 @@ func _display_seconds(remaining: float) -> float:
 	return maxf(0.1, ceilf(remaining * 10.0 - TIMER_EPSILON) / 10.0) if remaining > 0.0 else 0.0
 
 func _heavy_ready() -> bool:
-	return charge_elapsed >= 0.4 - TIMER_EPSILON
+	return charge_elapsed >= HEAVY_CHARGE_DURATION - TIMER_EPSILON
+
+func _charge_hint() -> String:
+	if _heavy_ready():
+		return "golpe pesado pronto"
+	return "preparando golpe pesado %.1fs" % _display_seconds(HEAVY_CHARGE_DURATION - charge_elapsed)
+
+func _counter_window_hint() -> String:
+	return "Janela %.1fs" % _display_seconds(counter_remaining)
 
 func tick(delta: float) -> void:
 	if _observe_replica():
@@ -1414,6 +1423,10 @@ func prompt(detailed: bool = false) -> String:
 			elif mode in ["finish", "stealth"]:
 				var action_label: String = "Finalização pendente" if mode == "finish" else "Execução furtiva pendente"
 				pending_hint = "%s • %.1fs" % [action_label, _display_seconds(action_remaining)]
+			elif mode == "charge" and not _melee_binding_invalid():
+				pending_hint = _charge_hint()
+			elif counter_remaining > 0.0 and _counter_target_present(counter_target):
+				pending_hint = "Contra-ataque • " + _counter_window_hint()
 		var outcome: String = feedback_text if feedback_remaining > 0.0 else ""
 		if detailed:
 			return blocked_hint + (" • " + pending_hint if not pending_hint.is_empty() else "") + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
@@ -1433,7 +1446,8 @@ func prompt(detailed: bool = false) -> String:
 			return target_hint + _vigor_suffix() if detailed else _compact_line([target_hint, _compact_vigor_hint()])
 	match mode:
 		"charge":
-			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if _heavy_ready() else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
+			var release_hint: String = "Solte [Espaço]" if _heavy_ready() else "Solte [Espaço] para golpe leve"
+			return release_hint + " • " + _charge_hint() + " • vulnerável"
 		"finish": return "Finalizando • %.1fs • dano interrompe" % _display_seconds(action_remaining)
 		"stealth": return "Execução furtiva • %.1fs • não faça barulho" % _display_seconds(action_remaining)
 		"struggle": return "Disputa • pressione [E] repetidamente (%d/5) • %.1fs" % [struggle_presses, _display_seconds(action_remaining)]
@@ -1446,24 +1460,30 @@ func prompt(detailed: bool = false) -> String:
 		return _compact_line([reload_status, _ammo_hint(), _condition_hint(), _compact_vigor_hint()])
 	if dodge_remaining > 0.0:
 		if counter_remaining > 0.0 and _counter_target_present(counter_target):
+			var window: String = " • " + _counter_window_hint()
 			if not world.session.has_weapon("melee"):
-				return "Esquiva perfeita • sem arma corpo a corpo"
+				return "Esquiva perfeita • sem arma corpo a corpo" + window
 			if world.session.stamina < world.session.effort_cost("attack"):
-				return "Esquiva perfeita • contra-ataque sem vigor" + _effort_hint("attack")
+				return "Esquiva perfeita • contra-ataque sem vigor" + _effort_hint("attack") + window
 			if not _can_counter(counter_target):
-				return "Esquiva perfeita • aproxime-se e mire no atacante"
-			return "Esquiva perfeita • prepare o contra-ataque"
+				return "Esquiva perfeita • aproxime-se e mire no atacante" + window
+			return "Esquiva perfeita • prepare o contra-ataque" + window
 		return feedback_text if feedback_remaining > 0.0 else "Esquivando"
 	if counter_remaining > 0.0 and _counter_target_present(counter_target):
+		var window: String = " • " + _counter_window_hint()
 		if not world.session.has_weapon("melee"):
-			return "Contra-ataque indisponível • sem arma corpo a corpo"
+			return "Contra-ataque indisponível • sem arma corpo a corpo" + window
 		if not _available():
 			return "Contra-ataque indisponível • controles bloqueados"
 		if melee_cooldown > 0.0 or swing_remaining > 0.0:
-			return "Recuperando esquiva"
+			return "Recuperando esquiva %.1fs" % _display_seconds(maxf(melee_cooldown, swing_remaining)) + window
 		if world.session.stamina < world.session.effort_cost("attack"):
-			return "Contra-ataque indisponível • sem vigor" + _effort_hint("attack") + _vigor_suffix()
-		return ("[Espaço] Contra-atacar • janela breve" + _effort_hint("attack") + _vigor_suffix()) if _can_counter(counter_target) else "Contra-ataque • aproxime-se e mire no atacante"
+			var insufficient: String = "Contra-ataque indisponível • sem vigor" + _effort_hint("attack") + window
+			return insufficient + _vigor_suffix() if detailed else _compact_line([insufficient, _compact_vigor_hint()])
+		if not _can_counter(counter_target):
+			return "Contra-ataque • aproxime-se e mire no atacante" + window
+		var ready: String = "[Espaço] Contra-atacar" + _effort_hint("attack") + window
+		return ready + _vigor_suffix() if detailed else _compact_line([ready, _compact_vigor_hint()])
 	if swing_pending:
 		var label: String = "Golpe pesado" if swing_kind == "heavy" else ("Contra-ataque" if swing_kind == "counter" else "Golpe")
 		return label + " • preparando impacto"

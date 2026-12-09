@@ -351,6 +351,7 @@ func _run() -> void:
 	await dodge_notice_checks()
 	await recovery_hint_checks()
 	await action_countdown_checks()
+	await charge_counter_countdown_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4817,6 +4818,83 @@ func action_countdown_checks() -> void:
 		await frames(2)
 	game.session = SessionFixture.new()
 	game.player.network_input = {}
+	combat.reset()
+	combat.magazine = 4
+
+func charge_counter_countdown_checks() -> void:
+	var combat = game.combat
+	game.session = SessionFixture.new()
+	game.session.skills.combat_heavy = true
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.network_input = {}
+	combat.reset()
+	combat.attack_pressed()
+	var paid: float = game.session.stamina
+	check(combat.prompt().contains("para golpe leve") and combat.prompt(true).contains("preparando golpe pesado 0.4s"), "charge displays initial remaining time and early release type")
+	combat.tick(0.26)
+	check(combat.prompt().contains("preparando golpe pesado 0.2s"), "charge rounds up remaining preparation")
+	combat.tick(0.13)
+	check(combat.prompt().contains("preparando golpe pesado 0.1s") and not combat.prompt().contains("golpe pesado pronto"), "charge remains unready at last positive interval")
+	game.paused = true
+	combat.tick(1.0)
+	check(combat.prompt().contains("Combate pausado") and combat.prompt().contains("0.1s") and not combat.prompt().contains("Solte [Espaço]") and is_equal_approx(combat.charge_elapsed, 0.39) and game.session.stamina == paid, "paused charge displays frozen preparation without release command")
+	game.paused = false
+	combat.tick(0.01)
+	check(combat.prompt().contains("golpe pesado pronto") and not combat.prompt().contains("0.0s") and not combat.prompt().contains("para golpe leve"), "charge readiness matches exact threshold")
+	combat.tick(1.0)
+	check(combat.prompt().contains("golpe pesado pronto") and game.session.stamina == paid, "holding ready charge does not add cost")
+	combat.attack_released()
+	check(combat.swing_kind == "heavy" and combat.swing_pending and game.session.stamina == paid, "ready charge commits heavy attack without extra cost")
+	combat.reset()
+	game.session.stamina = 100.0
+	combat.attack_pressed()
+	combat.tick(0.39)
+	combat.attack_released()
+	check(combat.swing_kind == "normal" and game.session.stamina == 100.0 - game.session.effort_cost("attack"), "early release still settles light attack cost")
+	game.session = SessionFixture.new()
+	game.session.skills.combat_counter = true
+	combat.reset()
+	var attacker = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	combat.dodge()
+	combat.receive_attack(attacker, 12)
+	paid = game.session.stamina
+	check(combat.prompt().contains("prepare o contra-ataque") and combat.prompt().contains("Janela 0.7s") and not combat.prompt().contains("[Espaço]"), "earned window shows full duration without premature shortcut")
+	combat.tick(0.28)
+	check(combat.prompt().contains("Recuperando esquiva 0.1s") and combat.prompt().contains("Janela 0.5s") and not combat.prompt().contains("[Espaço]"), "window and remaining recovery are distinct clocks")
+	combat.tick(0.02)
+	check(combat.prompt().contains("[Espaço] Contra-atacar") and combat.prompt().contains("Janela 0.4s"), "counter shortcut exposes usable remaining time")
+	game.player.aim_direction = Vector3.LEFT
+	check(combat.prompt().contains("mire no atacante") and combat.prompt().contains("Janela 0.4s"), "window persists while facing is invalid")
+	game.player.aim_direction = Vector3.RIGHT
+	game.session.stamina = 0.0
+	check(combat.prompt().contains("sem vigor") and combat.prompt().contains("Janela 0.4s"), "window persists while vigor is insufficient")
+	game.session.stamina = paid
+	var weapon: Dictionary = game.session.weapons.melee.duplicate(true)
+	game.session.weapons.melee = {}
+	check(combat.prompt().contains("sem arma corpo a corpo") and combat.prompt().contains("Janela 0.4s"), "window persists while weapon is absent")
+	game.session.weapons.melee = weapon
+	combat.tick(0.39)
+	check(combat.prompt().contains("Janela 0.1s") and combat.prompt(true).contains("Janela 0.1s") and not combat.prompt().contains("0.0s"), "counter last positive interval remains visible")
+	game.skills_open = true
+	combat.tick(1.0)
+	check(combat.prompt().contains("Combate pausado") and combat.prompt().contains("Janela 0.1s") and not combat.prompt().contains("[Espaço]") and is_equal_approx(combat.counter_remaining, 0.01), "paused window retains deadline without shortcut")
+	game.skills_open = false
+	check(ThemeDB.fallback_font.get_string_size(combat.prompt(), HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x <= 590.0 and game.session.stamina == paid and combat.counter_target == attacker, "window hint fits HUD and never consumes opportunity")
+	combat.attack_pressed()
+	check(combat.swing_kind == "counter" and combat.swing_target == attacker and combat.counter_remaining == 0.0 and not combat.prompt().contains("Janela"), "committed counter consumes window once")
+	combat.reset()
+	game.session.stamina = 100.0
+	combat.dodge()
+	combat.receive_attack(attacker, 12)
+	combat.tick(0.7)
+	check(combat.counter_remaining == 0.0 and not combat.prompt().contains("Janela") and not combat.prompt().contains("[Espaço] Contra-atacar"), "expired window no longer advertises countdown")
+	game.enemies.erase(attacker)
+	attacker.queue_free()
+	await frames(2)
+	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
 
