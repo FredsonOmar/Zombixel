@@ -802,3 +802,15 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] B25-01: executar suite residencial real com checkout LF corrigido.
 
 [Diagnóstico de aliados na rodada 27](README.md#diagnóstico-de-percepção-e-desvio-dos-aliados-task-024-rodada-27).
+
+
+### Resultado da validação residencial (rodada 28)
+
+- [x] B25-01: extrair blobs canônicos, confirmar hashes e preservar sidecars.
+- [x] B25-01: suite residencial original 17/17, importação e execução exit 0 sem erros; avisos SSIL/SDFGI no headless Compatibility registrados.
+- [x] INT-05: registrar tentativas descartadas por CRLF e referência à cena principal não extraída; nenhuma asserção alterada.
+- [x] INT-02: remover três cópias temporárias; nenhum arquivo de outra frente editado.
+- [ ] B25-01: adotar regra LF em integração acordada e reexecutar via runner integrado.
+- [ ] B25-02/05: roteiro de infraestrutura, configuração de motor e runner gráfico.
+
+[Validação residencial na rodada 28](README.md#validação-integral-da-suíte-residencial-e-hashes-task-024-rodada-28).

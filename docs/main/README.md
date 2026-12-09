@@ -740,3 +740,58 @@ A composição é de métodos, não merge integral do runtime. Antes de incorpor
 - [ ] Validar barreiras reais, alturas, todos os tipos de infectado, alvos múltiplos, expiração de memória e pausa/reload.
 
 B25-09 passa de investigação para composição acordada e validação completa. Próxima rodada: reexecutar o contrato residencial completo numa cópia isolada com a regra LF existente da 004, ou avançar no pacote de integração de infraestrutura caso o conjunto de assets não esteja disponível. Nenhuma branch alheia alterada.
+
+
+## Validação integral da suíte residencial e hashes (TASK-024, rodada 28)
+
+Bloqueio B25-01, 09/12/2026. Base `5d41b196`; regra de preservação LF já existente no commit `58eecbf` da 004, cujo HEAD observado no início desta rodada era `a606b962`. A prova usa a cena e o teste originais da base, não todas as mudanças da 004. As rodadas 25–27 permanecem registradas.
+
+### Preparação reproduzível
+
+Projeto descartável em output/validation da 024. Extração dos recursos residenciais versionados, incluindo glTF, binários, mapas de materiais, sidecars de importação, scripts e dados necessários. Resolvidas dependências literais recursivamente, mais a árvore completa de assets/residential_quality para os carregamentos dinâmicos das cinco espécies. A cena principal da campanha não foi carregada nem extraída com suas dependências LFS; o teste residencial apenas verifica o caminho configurado dela. Total de 225 arquivos antes da importação, 79 dependências literais (inclui a entrada do teste). Godot 4.7.2, perfil APPDATA/LOCALAPPDATA isolado, Dummy, headless, Compatibility e física fixa a 60 Hz.
+
+Primeira tentativa: git archive com configuração padrão de autocrlf produziu JSON CRLF. A verificação de hash anterior ao teste interrompeu a preparação, sem iniciar Godot. Segunda: archive com core.autocrlf=false somente no comando, extração byte a byte dos dois blobs e regra LF no .gitattributes da cópia; importação tentou abrir a cena principal não extraída e emitiu erros apesar do exit 0. Essa importação não foi considerada válida. Terceira: mesmos recursos, cena residencial como main_scene somente durante importação; antes da execução da suite original, restaurado o caminho de campanha no project.godot. Nenhuma cena fictícia, nenhuma alteração no teste ou nas regras da vegetação.
+
+Verificados os hashes exatos antes da importação final:
+
+| Arquivo | SHA-256 |
+|---|---|
+| dados/mundo/mixed_leaf_profiles.json | fde08a7207b57777973e061c1bb30d6e2f385ccbc08822c383cf8acd8949ac80 |
+| dados/mundo/mixed_leaf_layout.json | 839654c6edae0d9cc3f834aa79005b01b3f950665c64e6b78a7ce3e1ed6838f6 |
+
+### Resultado da suíte original
+
+`testes/residential_mixed_leaf_profiles_checks.gd`, sem editar as asserções. Importação 13,69 s, suite 19,99 s, exit 0 em ambas; RESULT kind=resource com 17 passed e failed vazio. Nenhum ERROR, SCRIPT ERROR ou Parse Error. Houve avisos de SSIL e SDFGI indisponíveis no renderer Compatibility, esperados para a execução headless; não são aprovação de iluminação gráfica.
+
+| Verificação | Resultado |
+|---|---|
+| Jardim Mixed visível por padrão | PASS |
+| Marcador canônico de conclusão | PASS |
+| Quatro perfis e seis colônias | PASS |
+| SHA-256 exatos dos dois JSONs | PASS |
+| Geometria dos quatro perfis revisados | PASS |
+| Batches, poses, mapas, UVs, materiais e limites | PASS |
+| Sprays originais mantidos ocultos | PASS |
+| Vinte copas originais mantidas ocultas | PASS |
+| Seis batches originais de grama, 90.000 instâncias, mantidos ocultos | PASS |
+| Helper canônico disponível | PASS |
+| Reaplicação preserva identidade e conteúdo | PASS |
+| Preparação inválida não muta cena | PASS |
+| Caminho de campanha, input, câmera, casa, terreno, poste e ambiente | PASS |
+| Reconstrução independente reproduz conteúdo exato | PASS |
+| Variante Original selecionável | PASS |
+| Variante Layered selecionável | PASS |
+| Variante Sprays selecionável | PASS |
+| **Total** | **17/17** |
+
+Os três diretórios descartáveis foram removidos. O resultado complementa a reprodução de checkout da rodada 25 (regra LF sob core.autocrlf=true). Agora há evidência da suíte original inteira com os bytes corrigidos, não apenas do probe de hash. No headless, o contrato de buffers usa os metadados de upload CPU; não é leitura GPU, captura ou validação visual Forward+. Não prova regressão integral da campanha ou nova execução dos relatórios 007/008.
+
+### Encaminhamento B25-01
+
+- [x] Causa CRLF reproduzida e regra existente da 004 identificada (rodada 25).
+- [x] Arquivos canônicos restaurados em cópia isolada; importação sem erros e suíte residencial original 17/17.
+- [ ] Incorporar as duas regras específicas de LF de 58eecbf ao candidato de integração acordado, sem transportar alterações alheias à correção.
+- [ ] Confirmar SHA após checkout real do candidato e repetir a suíte no runner integrado, com escopo e SHA registrados.
+- [ ] Reexecutar relatórios 007/008 e regressão fria integral; manter falhas independentes B25-09/10 separadas.
+
+B25-01 passa de prova focal para correção demonstrada em suíte de recurso completa, ainda pendente de adoção nas branches produtivas. Próxima rodada: preparar roteiro reproduzível de integração de infraestrutura B25-02/05 (motor explícito, importação fria, recursos e runner gráfico), com verificações leves em cópia isolada. Nenhuma alteração na main, nas outras branches ou nos cartões.
