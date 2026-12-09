@@ -150,6 +150,7 @@ func run() -> void:
 	await _test_map(hud, world)
 	await _test_input_and_restart(hud, world)
 	await _test_action_help(hud, world)
+	await _test_menu_continuity(hud, world)
 	await capture_panels(hud)
 	world.queue_free()
 	hud.queue_free()
@@ -455,6 +456,42 @@ func _test_action_help(hud, world) -> void:
 	world.session.inventory.food = food
 	hud.refresh()
 	check(world.calls == calls_before, "reading action help never invokes root actions")
+
+func _test_menu_continuity(hud, world) -> void:
+	var calls_before: Array = world.calls.duplicate()
+	hud.show_tab("inventory")
+	await process_frame
+	var scroll: ScrollContainer = hud.inventory_counts.food.get_parent().get_parent().get_parent()
+	scroll.scroll_vertical = 90
+	await process_frame
+	var saved: int = scroll.scroll_vertical
+	check(saved > 0, "inventory has real scrollable content")
+	hud.show_tab("stock")
+	await process_frame
+	hud.show_tab("inventory")
+	await process_frame
+	check(scroll.scroll_vertical == saved, "returning to inventory preserves its scroll position")
+	var food: int = world.session.inventory.food
+	world.session.inventory.food = maxi(1, food)
+	hud.refresh()
+	hud.consume_buttons.food.grab_focus()
+	await process_frame
+	hud.show_tab("inventory")
+	check(root.gui_get_focus_owner() == hud.consume_buttons.food, "reopening current tab preserves valid action focus")
+	world.session.inventory.food = food
+	hud.show_tab("skills")
+	await process_frame
+	var combat_scroll: ScrollContainer = hud.skill_lists.combat.get_parent()
+	combat_scroll.scroll_vertical = 100
+	await process_frame
+	var combat_saved: int = combat_scroll.scroll_vertical
+	hud.show_skill_tree("stealth")
+	await process_frame
+	hud.show_skill_tree("combat")
+	await process_frame
+	check(combat_saved > 0 and combat_scroll.scroll_vertical == combat_saved, "each skill tree preserves its own scroll position")
+	hud.close_panels()
+	check(world.calls == calls_before and root.gui_get_focus_owner() == null, "menu continuity never executes actions or captures world focus")
 
 func _test_input_and_restart(hud, world) -> void:
 	hud.show_tab("stock")

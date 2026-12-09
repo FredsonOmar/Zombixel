@@ -284,6 +284,8 @@ func _visible_action_buttons() -> Array[Button]:
 			candidates = consume_buttons.values() + transfer_buttons.values()
 		"stock":
 			candidates = withdraw_buttons.values() + [confirm_button]
+		"craft":
+			candidates = [craft_map_button]
 		"workshop":
 			candidates = repair_buttons.values() + upgrade_buttons.values() + [expand_button]
 		"skills":
@@ -530,13 +532,37 @@ func _build_map_settings() -> void:
 func _refresh_craft() -> void:
 	var s = world.session
 	craft_materials.text = "NA MOCHILA  /  Papel ×%d • Lápis ×%d • Caneta ×%d • Mapa ×%d" % [s.inventory.get("paper", 0), s.inventory.get("pencil", 0), s.inventory.get("pen", 0), s.inventory.get("map", 0)]
-	# Legacy fixtures are denied, never given an implicit map or free recipe.
-	craft_map_button.disabled = not s.has_method("can_craft_map") or not s.can_craft_map()
+	# Keep session authority for the normal recipe; reasons only explain a denial.
+	var reason := ""
 	if _is_developer_mode():
-		craft_map_button.disabled = s.permadead or s.health <= 0 or s.bag_count() >= s.capacity or _has_carried_map()
 		craft_map_button.text = "Mapa disponível ✓" if _has_carried_map() else "Fabricar mapa · DEV"
+		if s.permadead or s.health <= 0:
+			reason = "Sobrevivente indisponível."
+		elif _has_carried_map():
+			reason = "Já existe um mapa na mochila."
+		elif s.bag_count() >= s.capacity:
+			reason = "Mochila cheia."
 	else:
 		craft_map_button.text = Copy.CRAFT_MAP_ACTION
+		if not s.has_method("can_craft_map") or not s.can_craft_map():
+			if s.permadead or s.health <= 0:
+				reason = "Sobrevivente indisponível."
+			elif not s.has_method("can_craft_map"):
+				reason = "Receita indisponível nesta sessão."
+			else:
+				var missing: Array[String] = []
+				if int(s.inventory.get("paper", 0)) <= 0:
+					missing.append("papel")
+				if int(s.inventory.get("pencil", 0)) <= 0 and int(s.inventory.get("pen", 0)) <= 0:
+					missing.append("lápis ou caneta")
+				if not missing.is_empty():
+					reason = "Falta: " + " + ".join(missing) + "."
+				elif s.bag_count() - 1 > s.capacity:
+					reason = "Sem espaço para o resultado."
+				else:
+					reason = "Receita bloqueada pela sessão."
+	var description := craft_map_button.text + (" • criação grátis" if _is_developer_mode() else " • " + Copy.CRAFT_MAP_RECIPE)
+	_action_feedback(craft_map_button, description, reason)
 
 func _build_workshop() -> void:
 	var page: Control = pages.workshop
@@ -853,6 +879,7 @@ func show_tab(tab: String) -> void:
 	_map_access_denied = false
 	if tab != "shelter":
 		_shelter_abandon_confirmation.clear()
+	var same_tab := active_tab == tab and modal.visible
 	if active_tab != tab:
 		_blocked_action = null
 	active_tab = tab
@@ -866,7 +893,10 @@ func show_tab(tab: String) -> void:
 	panels_changed.emit(tab)
 	refresh()
 	if modal.visible:
-		_focus_modal()
+		var current_focus := get_viewport().gui_get_focus_owner()
+		# Repeated requests for the same page must not interrupt a valid action.
+		if not same_tab or not Navigation.can_focus(current_focus) or not modal.is_ancestor_of(current_focus):
+			_focus_modal()
 
 func _focus_modal(enter_page: bool = true) -> void:
 	# Prefer the active tab. On recovery, never focus a different gameplay action.

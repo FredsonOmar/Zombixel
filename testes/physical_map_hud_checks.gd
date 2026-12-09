@@ -78,10 +78,13 @@ func run() -> void:
 	check(bounds_ok, "six complete navigation tabs fit within existing 604px modal")
 	check(hud.get("craft_map_button") is Button, "map recipe has explicit craft control")
 	check(hud.craft_map_button.disabled and world.calls.is_empty(), "missing recipe disables action and opening creates no free map")
+	check(hud.action_help_panel.visible and hud.action_help_label.text.contains("papel") and hud.action_help_label.text.contains("lápis"), "crafting explains missing recipe without mouse hover")
 	world.session.inventory.paper = 1
 	world.session.inventory.pencil = 1
 	hud.refresh()
 	check(not hud.craft_map_button.disabled and not world.session.in_shelter, "paper and pencil allow crafting anywhere without workshop")
+	hud.craft_map_button.grab_focus()
+	check(hud.action_help_label.text.contains("Fabricar mapa") and not hud.action_help_label.text.contains("Indisponível"), "crafting help updates when materials become available")
 	var before: Dictionary = world.session.inventory.duplicate(true)
 	await click_control(hud.craft_map_button)
 	check(world.calls == [["craft_map"]] and world.session.inventory == before and not world.session.has_map(), "real craft click forwards authority exactly once without HUD consumption or free craft")
@@ -102,6 +105,7 @@ func run() -> void:
 	world.session.permadead = true
 	hud.refresh()
 	check(hud.craft_map_button.disabled, "dead survivor cannot craft")
+	check(hud.craft_map_button.tooltip_text.contains("Sobrevivente indisponível"), "crafting feedback explains survivor restriction")
 	world.session.permadead = false
 	_test_carried_map(hud, world, changes)
 	await _test_compass(hud, world)
