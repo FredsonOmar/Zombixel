@@ -202,7 +202,7 @@ func player_attack(attacker: CharacterBody3D, _direction: Vector2) -> void:
 		return
 	if mouse_aiming:
 		_update_pointer_aim()
-	session.melee_durability = maxf(0, session.melee_durability - weapon_wear(4))
+	session.melee_durability = _subtract_to_zero(session.melee_durability, weapon_wear(4))
 	emit_noise(attacker.global_position, 9)
 	for enemy in enemies.duplicate():
 		if not is_instance_valid(enemy) or not enemy.active or enemy.health <= 0:
@@ -281,7 +281,7 @@ func shoot() -> void:
 		_show_notice("Carregador vazio. [R] Recarregar")
 		return
 	magazine -= 1
-	session.firearm_durability = maxf(0, session.firearm_durability - weapon_wear(5))
+	session.firearm_durability = _subtract_to_zero(session.firearm_durability, weapon_wear(5))
 	shot_cooldown = 0.45
 	emit_noise(player.global_position, 25)
 	var origin := player.global_position + Vector3(0, 0.43, 0)
@@ -449,7 +449,7 @@ func _physics_process(delta: float) -> void:
 	if tracer_time <= 0 and is_instance_valid(tracer):
 		tracer.queue_free()
 	if reload_remaining > 0:
-		reload_remaining = maxf(0, reload_remaining - delta)
+		reload_remaining = _subtract_to_zero(reload_remaining, delta)
 		if reload_remaining == 0:
 			var rounds := mini(4 - magazine, ammo_count())
 			session.inventory.ammo -= rounds
@@ -636,6 +636,11 @@ func _request_new_run() -> void:
 
 func skill_active(id: String) -> bool:
 	return session.has_skill(id) if session.has_method("has_skill") else false
+
+# Suppress floating-point residue at an exhausted resource or expired timer.
+func _subtract_to_zero(value: float, amount: float) -> float:
+	var remaining := value - amount
+	return remaining if remaining > 0.000000001 else 0.0
 
 func weapon_wear(amount: float) -> float:
 	return amount * (0.8 if skill_active("workshop_1") else 1.0)

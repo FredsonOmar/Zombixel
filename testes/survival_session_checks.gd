@@ -49,6 +49,7 @@ func _run() -> void:
 	await _test_special_damage()
 	await _test_consumable_feedback()
 	await _test_workshop_world()
+	await _test_workshop_precision()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -567,6 +568,55 @@ func _test_workshop_world() -> void:
 	world.session.inventory.ammo = 2
 	world.begin_reload()
 	check(world.reload_remaining == 0.0 and world.session.inventory.ammo == 2 and world.hint_label.text.contains("quebrada"), "broken firearm refuses reload with accurate reason")
+	world.queue_free()
+	await process_frame
+
+func _test_workshop_precision() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.session.xp = 30
+	check(world.session.buy_skill("workshop_1") and world.session.buy_skill("workshop_2"), "workshop precision fixture acquires both skills")
+	world.session.stash.scrap = 4
+	world.upgrade()
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	await physics_frame
+	await physics_frame
+	world.session.melee_durability = 32.0
+	var swings := 0
+	for i in range(10):
+		world.stamina = 100.0
+		if world.begin_melee_swing():
+			swings += 1
+			world.player_attack(world.player, Vector2.RIGHT)
+	check(swings == 10 and world.session.melee_durability == 0.0 and not world.can_melee(), "ten discounted 3.2 wear swings exhaust exactly 32 durability")
+	world.stamina = 100.0
+	check(not world.begin_melee_swing() and world.stamina == 100.0, "roundoff residue cannot fund an extra melee swing")
+	world.session.firearm_durability = 4.0
+	world.magazine = 2
+	world.shoot()
+	check(world.session.firearm_durability == 0.0 and world.magazine == 1, "discounted firearm wear exhausts four durability exactly")
+	world.shot_cooldown = 0.0
+	world.shoot()
+	check(world.magazine == 1, "broken discounted firearm cannot shoot again")
+	world.session.firearm_durability = 100.0
+	world.magazine = 0
+	world.session.inventory.ammo = 3
+	world.begin_reload()
+	check(is_equal_approx(world.reload_remaining, 1.275), "handling and workshop reload multipliers stack to 1.275 seconds")
+	for i in range(50):
+		world._physics_process(0.025)
+	check(world.magazine == 0 and world.session.inventory.ammo == 3 and world.reload_remaining > 0.0, "fractional reload never transfers ammunition early")
+	world._physics_process(0.025)
+	check(world.reload_remaining == 0.0 and world.magazine == 3 and world.session.inventory.ammo == 0, "fractional reload completes on exact interval despite roundoff")
+	world._physics_process(0.025)
+	check(world.magazine == 3 and world.session.inventory.ammo == 0, "completed fractional reload cannot transfer twice")
 	world.queue_free()
 	await process_frame
 
