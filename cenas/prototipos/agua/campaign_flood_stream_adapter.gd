@@ -87,6 +87,7 @@ var rain_detail_region:=Rect2i()
 var detail_builds:=0
 var detail_cache_hits:=0
 var canonical_detail_cache:=true
+var fast_dense_detail_points:=true
 # Only immutable render resources, not nodes or hydraulic state.
 const DORMANT_LIMIT:=2
 const DORMANT_BYTES:=4*1024*1024
@@ -198,7 +199,7 @@ func detail_mesh(water: MeshInstance3D,patch: Rect2,region: Rect2i) -> ArrayMesh
 		detail_cache_hits+=1
 		return cache[cache_key]
 	var start:=Time.get_ticks_usec() if profile_water else 0
-	var mesh:=CONTACT_MESH.build(base,patch,grid.origin,Vector2(grid.size)*grid.DX,region)
+	var mesh:=CONTACT_MESH.build(base,patch,grid.origin,Vector2(grid.size)*grid.DX,region,true,fast_dense_detail_points)
 	if profile_water: detail_mesh_us+=Time.get_ticks_usec()-start
 	if mesh!=base:
 		detail_builds+=1
