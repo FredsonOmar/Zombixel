@@ -637,6 +637,11 @@ func _target(max_distance: float = 1.45, facing: bool = true, context_only: bool
 func _down_at_least(target: CharacterBody3D, duration: float) -> void:
 	if target.knockdown_time < duration:
 		target.knock_down(duration)
+	# Campaign infected already receive 0.3s of attack recovery after a fall.
+	# When a longer stun overlaps that fall, preserve the same recovery after
+	# the final disabling effect ends. Never shorten a committed cooldown.
+	if target.knockdown_time > 0.0 and target.infected_type in ["walker", "runner", "crawler", "special"]:
+		target.cooldown = maxf(target.cooldown, maxf(target.knockdown_time, target.stun_time) + 0.3)
 
 ## A short swept displacement at contact, not an ongoing velocity or teleport.
 ## Only ordinary infected yield; specials retain their existing interruption rules.

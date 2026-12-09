@@ -337,6 +337,7 @@ func _run() -> void:
 	await compact_prompt_checks()
 	await melee_contact_balance_checks()
 	await firearm_contact_balance_checks()
+	await overlapping_control_recovery_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3907,6 +3908,82 @@ func firearm_contact_balance_checks() -> void:
 	wall.queue_free()
 	blocked.queue_free()
 	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func overlapping_control_recovery_checks() -> void:
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	combat.reset()
+	combat.magazine = 4
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	var victim = enemy(Vector3(0.1, 0, 0), "runner")
+	victim.max_health = 200
+	victim.health = 200
+	victim.stun_time = 1.4
+	await frames(2)
+	combat.push()
+	check(is_equal_approx(victim.knockdown_time, 0.7) and is_equal_approx(victim.stun_time, 1.4) and is_equal_approx(victim.cooldown, 1.7), "push retains attack recovery after overlapping longer stun")
+	combat.reset()
+	victim.position = Vector3(0.1, 0, 0)
+	victim.stun_time = 1.2
+	victim.knock_down(0.5)
+	victim.cooldown = 0.8
+	await frames(2)
+	combat.shoot()
+	check(is_equal_approx(victim.cooldown, 1.5) and is_equal_approx(victim.knockdown_time, 0.5) and is_equal_approx(victim.stun_time, 1.2), "shot preserves recovery after longer stun on downed runner")
+	combat.reset()
+	victim.position = Vector3.RIGHT
+	victim.knockdown_time = 0.0
+	victim.stun_time = 1.1
+	victim.cooldown = 0.0
+	game.session.stamina = 100.0
+	combat.attack_pressed()
+	victim.knock_down(0.4)
+	combat.tick(0.18)
+	check(is_equal_approx(victim.cooldown, 1.4) and is_equal_approx(victim.stun_time, 1.1), "melee contact retains post-control recovery when enemy falls during swing")
+	combat.reset()
+	game.session.stamina = 100.0
+	victim.position = Vector3.RIGHT
+	victim.stun_time = 0.1
+	victim.knock_down(2.0)
+	victim.cooldown = 4.0
+	combat.push()
+	check(is_equal_approx(victim.knockdown_time, 2.0) and is_equal_approx(victim.cooldown, 4.0), "shorter push never shortens existing knockdown or attack cooldown")
+	combat.reset()
+	victim.position = Vector3(0.1, 0, 0)
+	victim.knockdown_time = 0.0
+	victim.stun_time = 0.9
+	victim.cooldown = 0.1
+	await frames(2)
+	combat.shoot()
+	check(is_equal_approx(victim.cooldown, 0.1) and is_equal_approx(victim.stun_time, 0.9), "standing stun does not gain new attack recovery penalty")
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
+	var special = enemy(Vector3.RIGHT, "special")
+	special.stun_time = 0.6
+	special.attack_pending = true
+	special.attack_time = 0.5
+	await frames(2)
+	combat.reset()
+	game.session.stamina = 100.0
+	combat.push()
+	check(is_equal_approx(special.knockdown_time, 0.3) and is_equal_approx(special.cooldown, 0.9) and not special.attack_pending, "early special interruption keeps original fall cap and overlapping recovery")
+	combat.reset()
+	special.knockdown_time = 0.0
+	special.stun_time = 0.0
+	special.cooldown = 0.1
+	special.attack_pending = true
+	special.attack_time = 0.2
+	combat.push()
+	check(special.knockdown_time == 0.0 and is_equal_approx(special.cooldown, 0.1) and special.attack_pending, "resisted late special push adds no recovery")
+	game.enemies.erase(special)
+	special.queue_free()
 	await frames(2)
 	game.session = SessionFixture.new()
 	combat.reset()
