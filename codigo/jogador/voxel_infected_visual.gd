@@ -2194,6 +2194,9 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	if rising and not crawler and is_instance_valid(actor) and actor.has_method("voxel_rise_clearance_direction"):
 		var away: Vector3 = waist.global_basis.inverse()*actor.voxel_rise_clearance_direction()
 		var amount := 0.50*sin(PI*rise_phase)
+		if absf(rise_clearance_turn)>0.01:
+			# Lead the lateral roll with the chest to clear the near hand.
+			amount = 0.65*sqrt(maxf(0.0,sin(PI*rise_phase)))
 		clearance_torso = Vector3(away.z,0,-away.x)*amount
 	torso.rotation = torso.rotation.lerp(Vector3(torso_pitch,0.10*stagger+twist+0.12*brace+0.5*weight_shift,0.06*stagger-0.10*brace+weight_shift+recoil_roll-load_balance*0.055)+inertial+ambient_torso+terrain_lean+chest_counter+clearance_torso,blend)
 	var expression := Vector3.ZERO

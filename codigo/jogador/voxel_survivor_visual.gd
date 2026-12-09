@@ -596,6 +596,11 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 			arm_roll -= side*lerpf(0.10,0.20,clearance_mix)*clearance_weight
 			arm_yaw -= side*0.30*(1.0-clearance_mix)*clearance_weight
 			elbow = minf(0.0,elbow+lerpf(0.15,-0.40,clearance_mix)*clearance_weight)
+			# Clear the near hand from the initial lateral head sweep.
+			if i==0:
+				var close_weight := clearance_weight*clearance_mix
+				arm += 0.50*close_weight
+				elbow = clampf(elbow+0.50*close_weight,-1.8,0.0)
 		shoulders[i].rotation = shoulders[i].rotation.lerp(Vector3(arm,arm_yaw,arm_roll),upper_blend)
 		forearms[i].rotation.x = lerpf(forearms[i].rotation.x,elbow,upper_blend)
 		# The contextual arm solve can rotate all three axes. The authored
