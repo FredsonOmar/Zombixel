@@ -329,6 +329,7 @@ func _run() -> void:
 	await session_handoff_checks()
 	await committed_skill_checks()
 	await counter_skill_commitment_checks()
+	crouched_aim_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -1594,6 +1595,8 @@ func firearm_pose_checks() -> void:
 func aim_stability_checks() -> void:
 	game.session = load("res://codigo/sistema/full_session.gd").new()
 	game.combat.reset()
+	game.player.network_input = {}
+	game.player.crouching = false
 	game.combat.magazine = 4
 	game.player.velocity = Vector3.ZERO
 	game.player.sprinting = false
@@ -2456,6 +2459,8 @@ func repeated_dodge_checks() -> void:
 func dodge_aim_checks() -> void:
 	game.session = load("res://codigo/sistema/full_session.gd").new()
 	game.combat.reset()
+	game.player.network_input = {}
+	game.player.crouching = false
 	game.combat.magazine = 4
 	game.player.velocity = Vector3.ZERO
 	game.player.sprinting = false
@@ -2494,14 +2499,17 @@ func dodge_aim_checks() -> void:
 	check(is_equal_approx(game.combat.spread, 0.4275), "stationary and walking perks do not bypass rapid motion floor")
 	game.combat.tick(0.38)
 	check(is_equal_approx(game.combat.spread, 0.3795), "stability recovery perk applies after dodge")
+	game.player.controlled_locally = false
 	game.player.network_input = {"crouch": true}
+	game.player._player_motion()
 	game.player.velocity = Vector3.RIGHT * 0.5
 	game.combat.tick(2.0)
-	check(is_equal_approx(game.combat.spread, 0.08075), "crouched movement settles to existing walking skill floor")
+	check(is_equal_approx(game.combat.spread, 0.0605625), "crouched movement settles to reduced walking skill floor")
 	game.player.velocity = Vector3.ZERO
 	game.combat.tick(1.0)
-	check(is_equal_approx(game.combat.spread, 0.01375), "stationary crouch retains existing stationary skill floor")
+	check(is_equal_approx(game.combat.spread, 0.0103125), "stationary crouch reduces stationary skill floor")
 	game.player.network_input = {}
+	game.player._player_motion()
 	game.combat.reset()
 	reload_interrupt_checks()
 
@@ -3418,6 +3426,69 @@ func counter_skill_commitment_checks() -> void:
 	game.enemies.clear()
 	attacker.queue_free()
 	await frames(2)
+
+func crouched_aim_checks() -> void:
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	var combat = game.combat
+	combat.reset()
+	combat.magazine = 4
+	game.player.controlled_locally = false
+	game.player.network_input = {"crouch": true}
+	game.player.crouching = false
+	game.player.sprinting = false
+	game.player.velocity = Vector3.ZERO
+	combat.tick(0.1)
+	check(is_equal_approx(combat.spread, 0.025), "requested crouch alone does not change aim before actor applies posture")
+	game.player._player_motion()
+	combat.tick(0.1)
+	check(game.player.crouching and is_equal_approx(combat.spread, 0.01875), "applied crouch lowers settled stationary dispersion")
+	game.player.velocity = Vector3.RIGHT
+	combat.tick(0.016)
+	check(is_equal_approx(combat.spread, 0.106875), "crouched walking uses reduced movement dispersion immediately")
+	game.session.skills.combat_move = true
+	combat.tick(1.0)
+	check(is_equal_approx(combat.spread, 0.0605625), "crouched movement combines with real movement accuracy skill")
+	game.player.velocity = Vector3.ZERO
+	game.session.skills.combat_still = true
+	combat.tick(1.0)
+	check(is_equal_approx(combat.spread, 0.0103125), "crouched stationary accuracy combines with stillness skill")
+	combat.shoot()
+	check(combat.magazine == 3 and is_equal_approx(combat.spread, 0.1903125), "crouched shot uses lower floor but full recoil and ammunition cost")
+	game.paused = true
+	combat.tick(0.5)
+	check(is_equal_approx(combat.spread, 0.1903125), "crouched recoil does not settle during pause")
+	game.paused = false
+	combat.tick(0.1)
+	check(is_equal_approx(combat.spread, 0.1603125), "crouched recoil settles at unchanged recovery rate")
+	game.player.network_input = {}
+	game.player._player_motion()
+	combat.tick(1.0)
+	check(is_equal_approx(combat.spread, 0.01375), "standing again restores stationary skill floor")
+	game.session.skills.clear()
+	game.player.network_input = {"crouch": true}
+	game.player._player_motion()
+	game.player.sprinting = true
+	combat.tick(0.016)
+	check(is_equal_approx(combat.spread, 0.4275), "rapid motion takes priority over crouched precision")
+	game.player.sprinting = false
+	combat.tick(0.1)
+	check(is_equal_approx(combat.spread, 0.3975), "crouching after sprint does not erase accumulated instability")
+	combat.tick(2.0)
+	check(is_equal_approx(combat.spread, 0.01875), "settled aim eventually reaches crouched floor")
+	combat.dodge()
+	check(is_equal_approx(combat.spread, 0.4275), "crouched dodge retains full rapid motion penalty")
+	combat.tick(0.28)
+	check(is_equal_approx(combat.spread, 0.4275), "crouched dodge cannot settle before exact expiry")
+	combat.tick(0.1)
+	check(is_equal_approx(combat.spread, 0.3975), "crouched aim recovers only after dodge ends")
+	combat.reset()
+	game.session = SessionFixture.new()
+	combat.tick(0.1)
+	check(is_equal_approx(combat.spread, 0.01875), "fallback session uses same crouched precision scale")
+	game.player.network_input = {}
+	game.player._player_motion()
+	combat.reset()
+	combat.magazine = 4
 
 func queued_group_checks() -> void:
 	for old in game.get_node("Actors").get_children():

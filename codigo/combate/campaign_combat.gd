@@ -45,6 +45,7 @@ var shot_trail: MeshInstance3D
 var shot_trail_remaining: float = 0.0
 const TIMER_EPSILON: float = 0.0000001
 const DURABILITY_EPSILON: float = 0.0000001
+const CROUCHED_SPREAD_SCALE: float = 0.75
 const SHOT_TRAIL_DURATION: float = 0.10
 const SHOT_POSE_DURATION: float = 0.12
 var shot_pose_remaining: float = 0.0
@@ -729,13 +730,18 @@ func _base_spread() -> float:
 	var moving: bool = Vector2(world.player.velocity.x, world.player.velocity.z).length() > 0.1
 	# Dodging is rapid movement even before the actor updates its velocity.
 	var rapid_motion: bool = world.player.sprinting or dodge_remaining > 0.0
+	var floor_spread: float
 	if world.session.has_method("aim_spread_scale"):
-		return (0.095 if moving or rapid_motion else 0.025) * world.session.aim_spread_scale(moving or rapid_motion, rapid_motion)
-	if rapid_motion:
-		return 0.42
-	if moving:
-		return 0.065 if world.session.has_skill("combat_move") else 0.13
-	return 0.012 if world.session.has_skill("combat_still") else 0.025
+		floor_spread = (0.095 if moving or rapid_motion else 0.025) * world.session.aim_spread_scale(moving or rapid_motion, rapid_motion)
+	elif rapid_motion:
+		floor_spread = 0.42
+	elif moving:
+		floor_spread = 0.065 if world.session.has_skill("combat_move") else 0.13
+	else:
+		floor_spread = 0.012 if world.session.has_skill("combat_still") else 0.025
+	# Use the applied actor posture, not a request that may not have reached physics.
+	# A crouch lowers the settling floor, never the rapid-motion penalty or accumulated recoil.
+	return floor_spread * CROUCHED_SPREAD_SCALE if world.player.crouching and not rapid_motion else floor_spread
 
 ## Normalize sub-microsecond rounding residue without changing gameplay durations.
 func _timer_after(remaining: float, delta: float) -> float:
