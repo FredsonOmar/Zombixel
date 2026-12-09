@@ -200,6 +200,8 @@ func player_attack(attacker: CharacterBody3D, _direction: Vector2) -> void:
 	_melee_impact_armed = false
 	if player_action_locked() or not player.active or player.stun_time > 0.0 or dodge_remaining > 0.0 or reload_remaining > 0.0 or session.melee_durability <= 0.0:
 		return
+	if mouse_aiming:
+		_update_pointer_aim()
 	session.melee_durability = maxf(0, session.melee_durability - weapon_wear(4))
 	emit_noise(attacker.global_position, 9)
 	for enemy in enemies.duplicate():
@@ -469,13 +471,12 @@ func _physics_process(delta: float) -> void:
 			warned_dusk = false
 	damage_time = maxf(0, damage_time - delta)
 	damage_overlay.color.a = damage_time * 0.8
-	if not player_action_locked():
-		if mouse_aiming:
-			_update_pointer_aim()
-		if interact_requested:
-			interact_nearest()
-	_update_hud()
+	if not player_action_locked() and interact_requested:
+		interact_nearest()
 	_follow_camera(delta)
+	if not player_action_locked() and mouse_aiming:
+		_update_pointer_aim()
+	_update_hud()
 
 ## Use the shared lighting rig without changing its profile or rebuilding sky radiance every frame.
 func _sync_environment() -> void:

@@ -43,6 +43,7 @@ func _run() -> void:
 	await _test_world_interaction()
 	await _test_buffered_interaction()
 	await _test_buffered_combat()
+	await _test_camera_aim()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -303,6 +304,41 @@ func _test_buffered_combat() -> void:
 	world.toggle_map()
 	world._physics_process(0.016)
 	check(world.magazine == 3, "mouse click blocked by map cannot leak into next physics frame")
+	world.queue_free()
+	await process_frame
+
+func _test_camera_aim() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	world._follow_camera(0.016)
+	var east = world.enemies[0]
+	var north = world.enemies[1]
+	east.position = Vector3(2, 0, 8)
+	north.position = Vector3(1, 0, 7)
+	await physics_frame
+	await physics_frame
+	world.mouse_aiming = true
+	world.aim_screen = world.camera.unproject_position(Vector3(1, 0, 8))
+	world._update_pointer_aim()
+	world.player.position = Vector3(1, 0, 8)
+	world._physics_process(0.016)
+	var projected: Vector2 = world.camera.unproject_position(world.aim_marker.position - Vector3(0, 0.025, 0))
+	check(projected.distance_to(world.aim_screen) < 0.1, "aim marker remains under pointer after camera follows player")
+	check(world.player.aim_direction.dot(Vector3.RIGHT) > 0.98, "camera tracking preserves relative pointer direction")
+	var hp_east: int = east.health
+	var hp_north: int = north.health
+	world.aim_screen = world.camera.unproject_position(north.position)
+	check(world.begin_melee_swing(), "pointer melee fixture starts swing")
+	world.player_attack(world.player, Vector2.RIGHT)
+	check(north.health == hp_north - 25 and east.health == hp_east, "melee impact uses latest pointer even before next world tick")
 	world.queue_free()
 	await process_frame
 
