@@ -967,6 +967,12 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 							next = body_basis.inverse()*(_finish_safe_ankle(i,at,finish_bounds,shift,finish_rising and not moving)-at)
 					else:
 						next = desired
+				# A large reactive correction can cross the entire stance in one tick.
+				# Prefer a supported short step during recovery; retain the original
+				# escape when the local workspace has no ground support.
+				var recovery_step := 3.3*maxf(delta,0.0)
+				if finish_rising and not moving and next.distance_to(shift)>recovery_step+0.005:
+					next = _finish_bounded_recovery(i,at,shift,next,finish_bounds,recovery_step)
 				shift = next
 			else:
 				shift = shift.move_toward(Vector3.ZERO,return_speed*maxf(delta,0.0))
@@ -1068,6 +1074,28 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 	pelvis.position.y = clampf(desired_pelvis,nominal_pelvis-CONTACT_RANGE,nominal_pelvis+CONTACT_RANGE)
 	for i in range(2):
 		_solve_leg(i,targets[i],target_bases[i],i==pivot_index or finish_adjusted[i])
+
+func _finish_bounded_recovery(index: int,at: Vector3,previous: Vector3,desired: Vector3,bounds: Array[AABB],step: float) -> Vector3:
+	# Search the previous support's local neighborhood, minimizing remaining
+	# overlap first and distance to the original escape second. The bounded
+	# step may retain transient overlap if no reachable clear candidate exists.
+	var basis := body.global_basis
+	var best := desired
+	var best_cost := INF
+	var side := -1.0 if index==0 else 1.0
+	var candidates: Array[Vector3] = [previous.move_toward(desired,step),previous]
+	for angle in range(32):
+		for fraction in [0.5,1.0]:
+			candidates.append(previous+Vector3(cos(TAU*angle/32.0),0,sin(TAU*angle/32.0))*step*fraction)
+	for candidate in candidates:
+		if candidate.length()>0.34 or candidate.x*side< -0.001 or candidate.z>0.001:
+			continue
+		var point := at+basis*candidate
+		var score := _finish_boot_overlap(index,point,bounds)+0.001*candidate.distance_to(desired)
+		if score<best_cost and not _ground_probe(point+basis.z*SOLE_CENTER).is_empty():
+			best=candidate
+			best_cost=score
+	return best
 
 func _finish_reach_height(index: int,point: Vector3) -> float:
 	# Match the lateral reach cap in the final leg solve. This is an
