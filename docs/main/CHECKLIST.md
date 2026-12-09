@@ -705,3 +705,16 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] INT-08: aceite humano e decisão de integração.
 
 [Composição e fichas da rodada 19](README.md#integração-cumulativa-e-contratos-cruzados-task-024-rodada-19).
+
+
+### Resultado da delimitação de água (rodada 20)
+
+- [x] INT-04: comparar responsabilidade, unidades, domínio, persistência e integração de 002/005.
+- [x] INT-06 (par): merge-tree 408aa79/e9baab9 limpo, sem sobreposição textual.
+- [x] INT-05: seis logs V126 e dois logs do preview irregular inspecionados, limitações de proveniência registradas.
+- [x] INT-05: 13/13 verificações focais de espuma reproduzidas em Godot 4.7.2 headless, cinco scripts extraídos e temporário limpo.
+- [ ] WTR-01–07: contrato somente leitura, compatibilidade visual, física, checkpoint, coop e orçamento integrado (ainda propostos).
+- [ ] INT-03/04: obter acordo de escopo e publicação de 005; resolver conflitos com streaming e campanha.
+- [ ] INT-07/08: regressão integrada e aceite humano.
+
+[Delimitação e evidências da rodada 20](README.md#delimitação-da-água-e-dos-efeitos-superficiais-task-024-rodada-20).

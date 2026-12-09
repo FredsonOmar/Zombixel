@@ -241,3 +241,63 @@ Repetido o teste Python da 021 em dois conjuntos: árvore cumulativa de seis can
 - O wrapper MCP retornou timeout após imprimir os dois resultados completos e `TEMP_CLEANED True` para ambas as cópias. A inspeção posterior confirmou ausência dos diretórios task024-r19-* e worktree documental limpo antes da edição.
 
 As validações não executaram Godot, não demonstram os novos contratos gráficos da 004 nem a integração total do runner. Próximo ciclo: verificar cruzamento funcional 002/005, reproduzir falhas de folhas residenciais contra a baseline e/ou preparar validação focal em árvore própria com orçamento de recursos. Nenhum merge definitivo, fechamento de task ou mudança de prioridade de outra IA.
+
+
+## Delimitação da água e dos efeitos superficiais (TASK-024, rodada 20)
+
+Base `5d41b19`, 09/12/2026. Inspeção fixada em TASK-002 `408aa79` (V126, ref remota igual) e TASK-005 `e9baab9` (ref remota ausente após fetch). Respectivamente 262 e 185 caminhos alterados desde a base, interseção vazia. `git merge-tree --write-tree 408aa79 e9baab9` retornou 0 e árvore `97d8a7fc7b0e61f58fe1f5e0c8ee59f310749457`. Busca Git de referências cruzadas pelos prefixos de scripts de água/ondulações não encontrou ligação direta entre os dois conjuntos. Não implica ausência de dependências indiretas.
+
+### Responsabilidades observadas
+
+| Aspecto | TASK-002 | TASK-005 |
+|---|---|---|
+| Estado de água | campaign_flood_grid.gd: volumes, leito, faces, água/solo, sedimentos, drenagem e chuva | colecao_vila_ripple_compartments.gd: perturbações lineares locais sobre superfície certificada, sem autoridade de gameplay |
+| Domínio e passo | DX=0,5 m, STEP=0,1 s, janela de até 16.384 células | MAX_SIDE=15, STEP=1/120 s, até 24 passos; profundidade de 0,005 a 0,25 m |
+| Espuma | foam_mass é escalar visual vezes volume de água, não massa física; advecção e decaimento no modelo hidráulico | tracer cosmético limitado, retenção, maturidade, anisotropia, compactação e transporte por faces |
+| Superfície | campaign_flood_stream_adapter.gd, campos de textura, chuva, umidade e reflexos; local_water_sim.gd também mantém protótipo de ondas local | colecao_vila_ripple_irregular_stream.gd, circulação, ondas, malha, espuma e prioridades de publicação; opcional, até dois trabalhos irregulares |
+| Gameplay | sample_contact e contact_speed alimentam mobilidade quando habilitados; a chuva experimental avança apenas em solo sem rede ativa | declara explicitamente não escrever água ou colisão de gameplay |
+| Persistência | campaign_flood_checkpoint.gd, envelope v1 limitado a 1 MiB, integrado ao save solo | colecao_vila_stream_save.gd, formato de preview v14 limitado a 64 KiB, identidade por seed, geração e manifesto; não substituir checkpoint de campanha |
+| Integração atual | hooks em streamed_environment, expedition_campaign e campaign_avatar_context | streamer de demonstração de assets e validadores em ferramentas/assets_mapa |
+
+A distinção é funcional: não são dois solvers intercambiáveis, mas existe concorrência de ondas/espuma e custo de apresentação. A 002 já exclui da janela hidráulica interseção com corpos de água nativos. Sua simulação não representa toda a rede hídrica do mapa. A 005 depende de uma superfície quase plana certificada: diagonal da região até 1,4 m, 2–15 células por lado, profundidade mínima 5 mm, mesmo chunk residente e diferença entre superfície local e plano de referência de no máximo 5 mm. A amostragem de profundidade não pode simplesmente ser interpolada de uma malha de 0,5 m e considerada certificação de obstáculos de escala menor.
+
+### Evidência existente, lida nesta rodada
+
+- TASK-002: os seis logs em `output/agua_preview_project/v126_review/` registram 18/18 (headless), 128/128 (perfil headless), 130/130 (Forward+), 18/18 (V125), 18/18 (V124) e 19/19 (V40): 331/331 verificações, sem marcadores de erro do motor encontrados. O README do commit V126 registra que a otimização permaneceu opt-in pela variabilidade de latência; ainda não garante prazo de 100 ms na janela máxima. Não são testes novos da TASK-024.
+- TASK-005: últimos logs de teste headless e Forward+ encontrados em `output/validation/ripple-irregular-stream-v80/` mostram 128/128 e 130/130, zero falhas e sem marcadores de erro. Sem SHA registrado nesses logs; não atribuir automaticamente ao HEAD e9baab9. Incluem preservação de save/collision query, descarte no unload e teste do streamer de preview, não a campanha integrada.
+
+### Reprodução focal independente da TASK-005
+
+Extraídos diretamente de e9baab9 apenas cinco scripts: `colecao_vila_ripple_compartments.gd`, `colecao_vila_ripple_compartment_foam.gd`, `colecao_vila_ripple_compartment_circulation.gd`, `colecao_vila_ripple_compartment_particles.gd` e `validar_ripple_foam_adjacency.gd`. Projeto mínimo temporário com renderer Compatibility, executado no Godot 4.7.2 headless com `--script res://ferramentas/assets_mapa/validar_ripple_foam_adjacency.gd`. Não modifica o teste, não importa assets, não executa gameplay nem a regressão central.
+
+Marcador FOAM_ADJACENCY_CHECKS=13 FAILURES=0, exit 0, sem erros de motor. Verificadas equivalência do transporte esparso, reutilização do cache, invalidação após alteração de topologia com mesma contagem, fluxos assinados, massas pequenas, conservação sem decaimento e fallback denso/não certificado. Cópia temporária removida.
+
+| Densidade do tracer | BASE_US | INDEXED_US | Visitas indexadas | Visitas evitadas |
+|---|---:|---:|---:|---:|
+| 1% | 237 | 80 | 800 | 73000 |
+| 10% | 244 | 114 | 7800 | 66000 |
+| 25% | 259 | 173 | 19200 | 54600 |
+| 100% | 327 | 330 | 0 | 0 |
+
+Medição focal única, não comparar microssegundos do tracer local com latência do ciclo hidráulico V126. A 005 seleciona faces incidentes a células ativas, usa o índice apenas com topologia certificada e suporte de até 25%, e cai no caminho denso caso contrário. A 002 transporta água e tracers acoplados; não portar o índice sem preservar a ordem de transferência, fontes, infiltração, drenagem e ressuspensão. A equivalência em um modelo não prova equivalência no outro.
+
+### Proposta de contrato de integração (ainda não implementado)
+
+1. A 002 é candidata a autoridade única da água dinâmica da campanha; o terreno/mundo mantém corpos nativos e colisão. A 005 mantém responsabilidade por assets e efeitos locais opcionais. Não mover arquivos nem encerrar a frente 005; isolar a interface antes de portar componentes.
+2. Adaptador somente leitura: oferecer identificador de região, revisão de topologia, limites XZ, superfície, profundidade em metros, fluxo quando disponível e máscara/apertura certificada de faces. Diferenciar estado seco, ausente, não residente e não certificado. Reutilizar sample_contact/render_snapshot quando adequados sem depender de nós de render para estado físico.
+3. Respeitar os limites de certificação da 005 e o ciclo de vida dos chunks. Não ativar detalhe irregular em superfície inclinada, cruzando chunk, ou abaixo da profundidade mínima sem nova validação. Invalidar por alteração de layout, geometria, porta/obstáculo, secagem e mudança real de topologia; não só por contagem de faces.
+4. Um produtor de espuma base por região. Se a 005 for habilitada, deve representar detalhe de alta frequência ou uma alternativa de render, sem somar massa física ou segunda espuma base. Não duplicar impactos, reflexos, instâncias ou timers; medir com recurso ligado/desligado.
+5. Persistência do estado hidráulico na campanha; efeitos cosméticos transitórios reconstruíveis. Não misturar formato de save de preview com campanha. Coop: manter desligado o estado hidráulico não replicado; não introduzir física independente no cliente.
+6. Comparar orçamento total de solver + atualização de campos + publicação local, com mediana/p95/máximo e custo de primeira construção. Ativação gradual sob orçamento, sem reduzir critérios de correção ou assumir que uma região pequena resolve o custo da janela grande.
+
+| ID | Ensaio de integração proposto |
+|---|---|
+| WTR-01 | Desabilitado: mesmo estado hidráulico, save, mobilidade e aparência de referência. |
+| WTR-02 | Região plana certificada: detalhe local único, sem dupla emissão de espuma/impacto. |
+| WTR-03 | Secagem, superfície inclinada, obstáculo e alteração de topologia com mesma contagem: fallback ou reconstrução correta. |
+| WTR-04 | Unload/reload, troca de geração e checkpoint: estado físico preservado, detalhe descartado/recriado sem vazamento. |
+| WTR-05 | Chuva, sedimentos, drenagem e interação do ator/carrinho: sem escrita da camada visual em água ou colisão. |
+| WTR-06 | Coop, pausa e encerramento: nenhum solver autoritativo adicional no cliente. |
+| WTR-07 | Comparativo CPU/GPU e revisão humana no mesmo cenário, orçamento e resolução; incluir p95 e máximos. |
+
+Próximo ciclo: revisar conflito da água com streaming e checkpoint à luz deste contrato; preparar uma fixture de integração somente leitura ou investigar a falha compartilhada de folhas residenciais contra a baseline. A rodada não modificou as TASK-002/005, não publicou a branch local 005 e não implementou o adaptador.
