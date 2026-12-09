@@ -898,10 +898,11 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		var world_step := global_basis*(next_root-current_root)
 		for i in range(2):
 			# A supported sole center can still leave the heel over the ledge.
-			# Reserve the rear portion of the sole before moving the visual root.
+			# Reserve the rear portion plus a recovery margin before retreating.
+			# This lets the staggered support engage before exhausting the root budget.
 			var next_ankle := feet[i].global_position+world_step
 			var forward := body.global_basis.z
-			if _ground_probe(next_ankle+forward*SOLE_CENTER).is_empty() or _ground_probe(next_ankle+forward*(SOLE_CENTER-0.08)).is_empty():
+			if _ground_probe(next_ankle+forward*SOLE_CENTER).is_empty() or _ground_probe(next_ankle+forward*(SOLE_CENTER-0.14)).is_empty():
 				finish_edge_blocked = true
 				next_root = current_root
 				break
