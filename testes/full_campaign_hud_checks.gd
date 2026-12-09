@@ -125,6 +125,7 @@ func run() -> void:
 	await _test_resource_readability(hud, world)
 	await _test_deposit_summary(hud, world)
 	await _test_review_navigation(hud, world)
+	await _test_quantity_controller(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -943,6 +944,76 @@ func _test_review_navigation(hud, world) -> void:
 	await tap_controller(JOY_BUTTON_DPAD_DOWN)
 	await tap_controller(JOY_BUTTON_B)
 	check(hud.active_tab.is_empty() and root.gui_get_focus_owner() == null and world.calls == calls, "back closes focused review and releases focus without commands")
+	s.inventory = inventory
+	s.stash = stash
+	s.shelter_built = built
+	s.in_shelter = inside
+	hud._transfer_prepared = false
+	hud.refresh()
+
+func _test_quantity_controller(hud, world) -> void:
+	var s = world.session
+	var inventory: Dictionary = s.inventory.duplicate(true)
+	var stash: Dictionary = s.stash.duplicate(true)
+	var built: bool = s.shelter_built
+	var inside: bool = s.in_shelter
+	var calls: Array = world.calls.duplicate(true)
+	s.shelter_built = true
+	s.in_shelter = true
+	hud.show_tab("stock")
+	await process_frame
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	var food: SpinBox = hud.quantity_inputs.food
+	var field: LineEdit = food.get_line_edit()
+	check(root.gui_get_focus_owner() == field and hud.action_help_label.text.contains("X zera"), "quantity field advertises controller editing without virtual keyboard")
+	var initial: float = food.value
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	check(food.value == initial - 1 and root.gui_get_focus_owner() == field, "controller left decreases selected quantity by one without leaving field")
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(food.value == initial, "controller right increases selected quantity by one")
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(food.value == food.max_value, "controller increase clamps to carried quantity")
+	await tap_controller(JOY_BUTTON_X)
+	check(food.value == 0 and not hud.selected_quantities().has("food") and not hud.deposit_preview.accepted.has("food"), "X clears selection and immediately recomputes deposit preview")
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	check(food.value == 0, "controller decrease clamps at zero")
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(food.value == 1 and hud.selected_quantities().food == 1 and field.text == "1", "controller increment updates displayed value and batch")
+	await _capture_resource_state("deposit-quantity-focus")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == hud.quantity_inputs.water.get_line_edit() and food.value == 1, "down moves to next resource without changing selection")
+	await tap_controller(JOY_BUTTON_DPAD_UP)
+	check(root.gui_get_focus_owner() == field, "up returns to previous resource")
+	await tap_controller(JOY_BUTTON_DPAD_UP)
+	check(root.gui_get_focus_owner() == hud.nav_buttons.stock, "up from first quantity returns to tab")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	await tap_controller(JOY_BUTTON_A)
+	check(root.gui_get_focus_owner() == hud.review_scroll and world.calls == calls, "A enters read-only review instead of virtual keyboard or deposit confirmation")
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	s.inventory.food = 0
+	hud.refresh()
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(food.value == 0 and food.max_value == 0 and root.gui_get_focus_owner() == field, "live inventory depletion clamps selection while preserving safe focus")
+	s.inventory = inventory.duplicate(true)
+	hud.refresh()
+	await tap_controller(JOY_BUTTON_DPAD_RIGHT)
+	check(food.value == 1, "restored inventory can be selected again")
+	var last: SpinBox = hud.quantity_inputs.values().back()
+	last.get_line_edit().grab_focus()
+	await process_frame
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	check(root.gui_get_focus_owner() == hud.review_scroll, "down from last quantity reaches review")
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	await tap_controller(JOY_BUTTON_RIGHT_SHOULDER)
+	check(hud.active_tab == "craft" and world.calls == calls, "shoulder navigation remains available during quantity editing")
+	hud.show_tab("stock")
+	await tap_controller(JOY_BUTTON_DPAD_DOWN)
+	await tap_controller(JOY_BUTTON_DPAD_LEFT)
+	await tap_controller(JOY_BUTTON_B)
+	check(hud.active_tab.is_empty() and root.gui_get_focus_owner() == null and s.inventory == inventory and s.stash == stash and world.calls == calls, "back exits quantity editing without gameplay commands or resource changes")
 	s.inventory = inventory
 	s.stash = stash
 	s.shelter_built = built

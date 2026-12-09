@@ -143,6 +143,42 @@ func _process(_delta: float) -> void:
 	if _built and world != null:
 		_refresh_notice()
 
+## Handle pad quantity editing before LineEdit can request a virtual keyboard.
+func _input(event: InputEvent) -> void:
+	if not _built or active_tab != "stock" or not modal.visible or not event is InputEventJoypadButton:
+		return
+	var focused := get_viewport().gui_get_focus_owner()
+	var kinds := quantity_inputs.keys()
+	for index in kinds.size():
+		var spin: SpinBox = quantity_inputs[kinds[index]]
+		if focused != spin.get_line_edit():
+			continue
+		if event.button_index not in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_X, JOY_BUTTON_A]:
+			return
+		get_viewport().set_input_as_handled()
+		if not event.pressed:
+			return
+		match event.button_index:
+			JOY_BUTTON_DPAD_LEFT:
+				spin.value = maxf(spin.min_value, spin.value - spin.step)
+			JOY_BUTTON_DPAD_RIGHT:
+				spin.value = minf(spin.max_value, spin.value + spin.step)
+			JOY_BUTTON_X:
+				spin.value = 0
+			JOY_BUTTON_DPAD_UP:
+				if index == 0:
+					nav_buttons.stock.grab_focus()
+				else:
+					quantity_inputs[kinds[index - 1]].get_line_edit().grab_focus()
+			JOY_BUTTON_DPAD_DOWN:
+				if index == kinds.size() - 1:
+					review_scroll.grab_focus()
+				else:
+					quantity_inputs[kinds[index + 1]].get_line_edit().grab_focus()
+			JOY_BUTTON_A:
+				review_scroll.grab_focus()
+		return
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not _built or world == null or not event is InputEventJoypadButton:
 		return
@@ -406,7 +442,9 @@ func _refresh_action_help() -> void:
 	action_help_button.disabled = blocked.is_empty()
 	action_help_button.text = "Motivos %d/%d ›" % [blocked.find(_blocked_action) + 1, blocked.size()] if not blocked.is_empty() else "Sem bloqueios"
 	var focused := get_viewport().gui_get_focus_owner()
-	if active_tab == "stock" and focused == review_scroll:
+	if active_tab == "stock" and focused is LineEdit and quantity_inputs.values().any(func(spin): return spin.get_line_edit() == focused):
+		action_help_label.text = "Controle: esquerda/direita ajustam; X zera.\nCima/baixo: itens. A: revisar."
+	elif active_tab == "stock" and focused == review_scroll:
 		action_help_label.text = "Ler detalhes: cima/baixo rolam.\nEsquerda: itens. Direita: sair da revisão."
 	elif focused is Button and actions.has(focused) and not focused.disabled:
 		action_help_label.text = String(focused.get_meta("action_description"))
@@ -1302,6 +1340,8 @@ func _build_stock() -> void:
 		row.add_child(spin)
 		spin.position = Vector2(145, 5)
 		spin.get_line_edit().add_theme_font_size_override("font_size", 11)
+		spin.get_line_edit().add_theme_stylebox_override("focus", _focus_style())
+		spin.get_line_edit().tooltip_text = "Controle: esquerda/direita ajustam; X zera; A abre a revisão."
 		spin.size = Vector2(76, 25)
 		spin.step = 1
 		spin.min_value = 0
