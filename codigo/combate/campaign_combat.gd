@@ -122,8 +122,10 @@ func _play_cue(voice: AudioStreamPlayer3D, node_name: String, stream: AudioStrea
 		voice = AudioStreamPlayer3D.new()
 		voice.name = node_name
 		voice.top_level = true
-		voice.unit_size = 4.0
-		voice.max_distance = 32.0
+		# Match the elevated isometric camera without changing the world listener.
+		# Keep inverse-distance attenuation and panning for resolved contact points.
+		voice.unit_size = 20.0
+		voice.max_distance = 64.0
 		voice.volume_db = volume
 		add_child(voice)
 	voice.stop()

@@ -6124,6 +6124,7 @@ func spatial_audio_checks() -> void:
 		var voice = combat.combat_audio
 		var expected: String = {"reload": "firearm_shot", "miss": "melee_miss", "dodge": "dodge_evade", "perfect": "dodge_perfect", "melee": "melee_light", "push": "push_contact"}[scenario]
 		check(sound_is(expected), "spatial test starts actual cue: " + scenario)
+		check(is_equal_approx(voice.unit_size, 20.0) and is_equal_approx(voice.max_distance, 64.0) and voice.attenuation_model == AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE and voice.panning_strength > 0.0 and is_equal_approx(voice.volume_db, -8.0), "combat voice uses isometric attenuation without losing spatial direction: " + scenario)
 		var original: Vector3 = voice.global_position
 		var burst = combat.impact_fx
 		var burst_origin: Vector3 = burst.global_position if is_instance_valid(burst) else Vector3.ZERO
@@ -6152,6 +6153,9 @@ func spatial_audio_checks() -> void:
 			game.paused = false
 		if scenario == "reload":
 			var handling = combat.handling_audio
+			check(is_equal_approx(handling.unit_size, 20.0) and is_equal_approx(handling.max_distance, 64.0) and handling.attenuation_model == AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE and handling.panning_strength > 0.0 and is_equal_approx(handling.volume_db, -12.0), "reload voice uses same spatial calibration with original handling gain")
+			var contact_voice = combat.contact_audio
+			check(is_instance_valid(contact_voice) and is_equal_approx(contact_voice.unit_size, 20.0) and is_equal_approx(contact_voice.max_distance, 64.0) and contact_voice.attenuation_model == AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE and contact_voice.panning_strength > 0.0 and is_equal_approx(contact_voice.volume_db, -12.0), "contact voice uses same spatial calibration with original impact gain")
 			check(sound_is("reload_open", "ReloadHandlingAudio") and handling.global_position.is_equal_approx(player.global_position + Vector3.UP * 0.4), "opening follows survivor while shot stays fixed")
 			check(sound_is("shot_impact_flesh", "ShotContactAudio") and combat.contact_audio.global_position.is_equal_approx(contact_origin), "shot contact stays at resolved ray point")
 			combat.tick(combat.reload_remaining)
