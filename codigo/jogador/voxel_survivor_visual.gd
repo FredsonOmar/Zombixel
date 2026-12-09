@@ -518,7 +518,9 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
 	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing-dodge_local.x*0.38*dodge_load-0.60*clearance.x)+inertial,upper_blend)
 	var head_yaw_compensation := 0.70 if moving else 0.40
-	head.rotation = head.rotation.lerp(Vector3(-lean*0.55,-twist*head_yaw_compensation,0)-inertial*0.55,blend)
+	# Preserve head clearance when the target pose is sampled in this tick.
+	var head_clearance := Vector3(clearance.z,0,-clearance.x)*0.16*clearance_mix
+	head.rotation = head.rotation.lerp(Vector3(-lean*0.55,-twist*head_yaw_compensation,0)-inertial*0.55+head_clearance,blend)
 	backpack.rotation = pack_angles
 	backpack.position = Vector3(0,0.35,-0.10)+pack_offset
 	for i in range(2):

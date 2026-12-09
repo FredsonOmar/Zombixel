@@ -266,6 +266,9 @@ func _ready() -> void:
 		_build_materials()
 	_build_worn_materials()
 	super._ready()
+	# Resolve infected poses before the survivor samples their support bounds.
+	# Actor physics runs earlier; only visual evaluation order changes.
+	process_physics_priority = 9
 	# Infected are civilians, not copies of the equipped survivor.
 	for node: Node3D in [backpack,torso.get_node("Harness"),crowbar,head.get_node("FaceAndCap")]:
 		node.get_parent().remove_child(node)
