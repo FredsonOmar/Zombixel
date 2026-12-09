@@ -328,6 +328,7 @@ func _run() -> void:
 	await authority_handoff_checks()
 	await session_handoff_checks()
 	await committed_skill_checks()
+	await counter_skill_commitment_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3350,6 +3351,72 @@ func committed_skill_checks() -> void:
 	check(game.session.weapon_durability("melee") == 96.0, "interrupted conservation does not leak into later swing")
 	combat.reset()
 	combat.magazine = 4
+	await frames(2)
+
+func counter_skill_commitment_checks() -> void:
+	for old in game.get_node("Actors").get_children():
+		if old != game.player:
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = load("res://codigo/sistema/full_session.gd").new()
+	var combat = game.combat
+	combat.reset()
+	game.player.position = Vector3.ZERO
+	game.player.velocity = Vector3.ZERO
+	game.player.aim_at(Vector3.RIGHT)
+	var attacker = enemy(Vector3.RIGHT)
+	await frames(2)
+	game.session.skills = {"combat_counter": true}
+	combat.dodge()
+	var duration: float = game.session.counter_window_duration()
+	game.session.skills.clear()
+	check(combat.receive_attack(attacker, 12) and is_equal_approx(combat.counter_remaining, duration) and sound_is("dodge_perfect"), "trained dodge retains committed counter duration after skill removal")
+	combat.tick(0.31)
+	check(combat.counter_target == attacker and is_equal_approx(combat.counter_remaining, duration - 0.31), "earned counter survives recovery without rechecking training")
+	combat.reset()
+	game.session.stamina = 100.0
+	combat.dodge()
+	game.session.skills.combat_counter = true
+	check(combat.receive_attack(attacker, 12) and combat.counter_remaining == 0.0 and sound_is("dodge_evade"), "new training cannot upgrade an already committed untrained dodge")
+	combat.tick(0.31)
+	game.session.stamina = 100.0
+	combat.dodge()
+	check(combat.receive_attack(attacker, 12) and combat.counter_target == attacker and is_equal_approx(combat.counter_remaining, duration), "next dodge uses newly acquired counter training")
+	combat.reset()
+	game.session = SessionFixture.new()
+	game.session.skills.combat_counter = true
+	var weapon: Dictionary = game.session.weapons.melee.duplicate(true)
+	game.session.weapons.melee = {}
+	combat.dodge()
+	combat.receive_attack(attacker, 12)
+	check(combat.counter_target == attacker and combat.prompt().contains("sem arma corpo a corpo") and not game.notice.contains("[Espaço]"), "unarmed perfect dodge explains missing weapon instead of promising attack")
+	combat.tick(0.31)
+	var remaining: float = combat.counter_remaining
+	var stamina: float = game.session.stamina
+	combat.attack_pressed()
+	check(not combat.swing_pending and combat.counter_remaining == remaining and game.session.stamina == stamina, "unarmed counter attempt preserves opportunity and stamina")
+	game.session.weapons.melee = weapon
+	check(combat.prompt().contains("[Espaço] Contra-atacar"), "equipping melee before commitment enables earned counter")
+	combat.attack_pressed()
+	check(combat.swing_pending and combat.swing_target == attacker and combat.prompt() == "Contra-ataque • preparando impacto", "committed counter has distinct anticipation hint")
+	game.session.weapons.melee = {"id": "replacement-counter", "durability": 100.0, "handling": 0}
+	combat.tick(0.2)
+	check(attacker.health == attacker.max_health and game.session.weapon_durability("melee") == 100.0 and combat.counter_remaining == 0.0 and not combat.swing_pending, "equipment change after counter commitment cancels impact without restoring opportunity")
+	combat.reset()
+	game.session.stamina = 100.0
+	combat.dodge()
+	combat.interrupt()
+	game.session.skills.clear()
+	combat.dodge()
+	check(not combat.receive_attack(attacker, 12) and combat.counter_remaining == 0.0, "interrupted dodge cannot grant stale counter during recovery")
+	combat.tick(0.31)
+	combat.dodge()
+	check(combat.receive_attack(attacker, 12) and combat.counter_remaining == 0.0, "new untrained dodge cannot inherit interrupted training bonus")
+	combat.reset()
+	combat.magazine = 4
+	game.enemies.clear()
+	attacker.queue_free()
 	await frames(2)
 
 func queued_group_checks() -> void:

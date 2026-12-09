@@ -28,6 +28,7 @@ var swing_target: CharacterBody3D
 var dodge_elapsed: float = 0.0
 var dodge_feedback_shown: bool = false
 var dodge_counter_granted: bool = false
+var dodge_counter_window: float = 0.0
 var action_target: CharacterBody3D
 var action_remaining: float = 0.0
 var struggle_presses: int = 0
@@ -445,6 +446,7 @@ func reset(clear_actor: bool = true) -> void:
 	dodge_elapsed = 0.0
 	dodge_feedback_shown = false
 	dodge_counter_granted = false
+	dodge_counter_window = 0.0
 	counter_target = null
 	swing_target = null
 	action_target = null
@@ -786,6 +788,8 @@ func tick(delta: float) -> void:
 	var dodge_delta: float = minf(dodge_remaining, delta)
 	var dodge_floor: float = _base_spread() if dodge_delta > 0.0 else 0.0
 	dodge_remaining = _timer_after(dodge_remaining, delta)
+	if dodge_remaining == 0.0:
+		dodge_counter_window = 0.0
 	dodge_elapsed += delta
 	if mode == "charge":
 		charge_elapsed += delta
@@ -1035,6 +1039,8 @@ func dodge() -> void:
 	dodge_elapsed = 0.0
 	dodge_feedback_shown = false
 	dodge_counter_granted = false
+	# The accepted dodge fixes its training bonus; later skill changes affect the next dodge.
+	dodge_counter_window = world.session.counter_window_duration() if world.session.has_method("counter_window_duration") else (0.7 if world.session.has_skill("combat_counter") else 0.0)
 	dodge_remaining = 0.28
 	spread = maxf(spread, _base_spread())
 	var moving: Vector3 = Vector3(world.player.velocity.x, 0.0, world.player.velocity.z)
@@ -1047,16 +1053,15 @@ func receive_attack(enemy: CharacterBody3D, _amount: int) -> bool:
 		return false
 	if dodge_remaining <= 0.0:
 		return false
-	var window: float = world.session.counter_window_duration() if world.session.has_method("counter_window_duration") else (0.7 if world.session.has_skill("combat_counter") else 0.0)
-	if dodge_elapsed <= 0.14 + TIMER_EPSILON and window > 0.0 and _live_target(enemy) and enemy in world.enemies:
+	if dodge_elapsed <= 0.14 + TIMER_EPSILON and dodge_counter_window > 0.0 and _live_target(enemy) and enemy in world.enemies:
 		# Even if the first attacker disappears, this dodge cannot grant another window.
 		if counter_remaining <= 0.0 and not dodge_counter_granted:
 			dodge_counter_granted = true
-			counter_remaining = window
+			counter_remaining = dodge_counter_window
 			counter_target = enemy
 			_clear_feedback()
 			_confirm_dodge(true)
-			world._show_notice("Esquiva perfeita • [Espaço] Contra-atacar")
+			world._show_notice("Esquiva perfeita • [Espaço] Contra-atacar" if world.session.has_weapon("melee") else "Esquiva perfeita • sem arma corpo a corpo")
 	elif not dodge_feedback_shown:
 		_confirm_dodge(false)
 		_feedback("Esquiva • Ataque evitado")
@@ -1153,6 +1158,7 @@ func interrupt() -> void:
 	counter_remaining = 0.0
 	counter_target = null
 	dodge_remaining = 0.0
+	dodge_counter_window = 0.0
 	dodge_direction = Vector3.ZERO
 	dodge_elapsed = 0.0
 	if interrupted_reload:
@@ -1187,7 +1193,7 @@ func prompt() -> String:
 		return "Recarregando • %.1fs • vulnerável" % reload_remaining
 	if dodge_remaining > 0.0:
 		if counter_remaining > 0.0 and _live_target(counter_target) and counter_target in world.enemies:
-			return "Esquiva perfeita • prepare o contra-ataque"
+			return "Esquiva perfeita • prepare o contra-ataque" if world.session.has_weapon("melee") else "Esquiva perfeita • sem arma corpo a corpo"
 		return feedback_text if feedback_remaining > 0.0 else "Esquivando"
 	if counter_remaining > 0.0 and _live_target(counter_target) and counter_target in world.enemies:
 		if not world.session.has_weapon("melee"):
@@ -1200,7 +1206,8 @@ func prompt() -> String:
 			return "Contra-ataque indisponível • sem vigor"
 		return "[Espaço] Contra-atacar • janela breve" if _can_counter(counter_target) else "Contra-ataque • aproxime-se e mire no atacante"
 	if swing_pending:
-		return "Golpe pesado • preparando impacto" if swing_kind == "heavy" else "Golpe • preparando impacto"
+		var label: String = "Golpe pesado" if swing_kind == "heavy" else ("Contra-ataque" if swing_kind == "counter" else "Golpe")
+		return label + " • preparando impacto"
 	if heavy_recovery:
 		return (feedback_text + " • " if feedback_remaining > 0.0 else "") + "Recuperando golpe pesado"
 	if is_instance_valid(world) and is_instance_valid(world.player) and world.authoritative:
