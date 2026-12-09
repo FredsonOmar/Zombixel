@@ -795,3 +795,70 @@ Os três diretórios descartáveis foram removidos. O resultado complementa a re
 - [ ] Reexecutar relatórios 007/008 e regressão fria integral; manter falhas independentes B25-09/10 separadas.
 
 B25-01 passa de prova focal para correção demonstrada em suíte de recurso completa, ainda pendente de adoção nas branches produtivas. Próxima rodada: preparar roteiro reproduzível de integração de infraestrutura B25-02/05 (motor explícito, importação fria, recursos e runner gráfico), com verificações leves em cópia isolada. Nenhuma alteração na main, nas outras branches ou nos cartões.
+
+
+## Preflight de infraestrutura e protocolo de regressão (TASK-024, rodada 29)
+
+Bloqueios B25-02/05, 09/12/2026. Base `5d41b196`, runner 022 `0f6f7690`, personagem 004 `a606b962`, pipeline 021 `ab2a8546`. A prova não substitui regressão integral, não modifica o runner produtivo e não inicia tarefas em worktrees alheios.
+
+### Procedimento proposto para uma execução de integração
+
+1. Escolher um SHA de integração estável e checkout isolado, com árvore limpa. Verificar git status --porcelain, git rev-parse HEAD, sparse checkout, arquivos necessários, recursos LFS materializados e sidecars versionados. Não completar sparse checkout, baixar LFS ou trocar configuração global de outras frentes sem acordo. Conferir os dois hashes botânicos (rodada 25/28); não confiar apenas em git status para a igualdade de bytes.
+2. Validar caminho e versão do Godot 4.7.2 instalado em C:/CommandDeck/tools/godot. O fallback da Steam em .regression/run.py não corresponde a essa instalação. Usar --godot explicitamente; GODOT_EXE ou GODOT_BIN são alternativas. Não mudar ambiente global. Há executável principal e launcher console; o relatório de telemetria distingue o launcher, não mede a árvore inteira.
+3. Reservar perfil APPDATA/LOCALAPPDATA temporário exclusivo para a execução, inclusive sequencial. O caminho customizado de user:// é compartilhado por padrão entre projetos se o perfil não for separado. Preservar perfis e saves existentes; remover apenas o perfil criado para a própria execução, após encerrar todos os filhos.
+4. Estimar tamanho da cópia com estimar_copia do runner, confirmar RAM/disco/CPU e margem para importação fria. O tamanho lógico não inclui cache de importação nem overhead. A amostra inicial desta rodada mostrou 47.246.872.576 bytes livres em C: e 13.658.184 KiB de RAM física livre, variáveis. Não usar esses números como autorização para jobs paralelos. O modo sequencial verifica espaço lógico, não a mesma reserva adaptativa dos lotes; verificar recursos antes de iniciar. Não reduzir reservas/timeouts para obter aprovação.
+5. Começar por seleção focal sequencial; só usar jobs > 1 para suítes Godot headless com nomes únicos, depois de conciliar classificação gráfica. Não misturar Blender nem GPU em lotes headless. Importação deve finalizar sem erro de motor, mesmo que exit seja zero. Não reaproveitar .godot ou antigos resultados.
+6. Ler summary.json: status, código, escopo, completo, suites_descobertas/selecionadas, git.commit/sujo/sparse/estavel, motor_versao, importação, logs, contagens e diagnósticos. Exit 0 aprovado, 1 falhou, 2 bloqueado. Repetição diagnóstica não apaga a falha inicial. Execução seletiva não equivale à integral. Guardar relatório em local acordado, associando SHA e configuração.
+
+Exemplo PowerShell, **somente dentro do candidato isolado** que já contém runner e recursos acordados:
+
+```powershell
+$engine = 'C:/CommandDeck/tools/godot/Godot_v4.7.2-stable_win64_console.exe'
+if (-not (Test-Path -LiteralPath $engine -PathType Leaf)) { throw 'Godot ausente' }
+& $engine --version
+if ($LASTEXITCODE -ne 0) { throw 'Godot invalido' }
+git status --porcelain
+git rev-parse HEAD
+python .regression/run.py --list-suites
+# Antes das chamadas seguintes, preparar perfil temporario exclusivo e preflight de recursos.
+python .regression/run.py --godot $engine --jobs 1 --suite residential_mixed_leaf_profiles_checks
+# Apos reconciliar 004/022, em etapa grafica separada:
+python .regression/run.py --godot $engine --jobs 1 --suite voxel_crowd_batch_checks
+# Somente apos os gates anteriores e com recursos acordados:
+python .regression/run.py --godot $engine --jobs 1
+```
+
+O perfil externo deve ser fornecido aos subprocessos sem substituir variáveis persistentes do usuário; a prova abaixo usa env local no Python. O comando integral é plano, não execução desta rodada. A seleção gráfica precisa ser incorporada conforme rodada 22; não executar o comando gráfico no runner 022 original esperando Forward+.
+
+### Prova real do runner em fixture Git limpa
+
+Criado projeto mínimo descartável com cena válida, SVG importável, JSON de hash conhecido e duas suítes de teste. Runner real 0f6f769 com as duas alterações candidatas da rodada 22 (classificação voxel_crowd_batch_checks e argumentos Forward+ 640x360 no caminho sequencial). Commit sintético da fixture `bdc83594c6c0d42001f1678d87596a3da04d60e6`, não commit do jogo. Perfil externo isolado, arquivos de relatório e estado ignorados no Git da fixture.
+
+| Prova | Resultado |
+|---|---|
+| Executável inexistente, --suite smoke_checks | Exit 2, bloqueado, 0 checks, relatório seletivo final |
+| --suite voxel_crowd_batch_checks --jobs 2 | Exit 2, erro explícito de seleção gráfica, sem execução |
+| Godot explícito, --jobs 1 --suite smoke_checks | Exit 0, 1/1, relatório seletivo aprovado |
+| Importação fria da fixture | Exit 0, 6,286 s, nenhum erro |
+| Proveniência | SHA estável, origem limpa, sparse=false |
+| Isolamento de user:// | Um marcador smoke.txt dentro do perfil exclusivo; origem sem mudanças |
+
+A telemetria registrou 7.331.840 bytes de pico no launcher console, tanto na importação quanto na suíte. Esse valor **não** é pico de RAM do motor; não usar como custo real de importação nem como justificativa para elevar jobs. A prova confirma caminho do motor, importação e contrato de relatório, não desempenho/recursos de Zombixel. Projeto e perfil descartáveis removidos. Não repetidos os seis relatórios bloqueados 014–019.
+
+### Lacuna adicional no protocolo JSON da 004/022
+
+Inspeção de a606b962 confirmou três suítes: voxel_infected_checks, voxel_crowd_batch_checks e voxel_secondary_motion_checks imprimem um PASS/FAIL por check e RESULT com checks (contagem inteira) e failed (lista), sem passed. O runner 022 aceita normalmente lista passed/failed ou o legado ANIMATION RESULT. O formato da 004 não é ANIMATION e, mesmo com contagem exata e zero falhas, a conclusão é recusada. A implementação 004 anterior aceita o JSON com menos garantias; não substituí-la integralmente no lugar do validador estrito da 022.
+
+Proposta de compatibilidade no ramo json de validar_saida: preservar igualdade exata de failed com os marcadores emitidos, aceitar checks somente se type(checks) is int e checks == quantidade de marcadores, exigir essa mesma consistência se checks vier junto de passed. Preservar lista passed quando presente e compatibilidade ANIMATION. A condição final já exige quantidade > 0, ausência de erros, zero falhas e código 0. Alternativa acordável: adaptar as três suítes para emitir listas completas, preservando os checks atuais. Não permitir RESULT apenas com failed vazio em teste comum, não aceitar bool como int, não ocultar erros ou contagens.
+
+Prova por extração AST do método real 022 e extensão em memória: 16/16 casos de contrato (resultado esperado, não 16 logs aprovados). Casos: contagem válida, incorreta, bool, float, negativa, falha omitida, falha explícita, marcador duplicado, erro de motor, marcador ausente, lista legada, ANIMATION legado, lista com contagem inconsistente, zero checks, exit não zero e JSON sem contagem/lista. O runner original recusou a contagem válida; candidato aceitou somente os três formatos válidos e recusou todos os negativos. A lista com contagem incorreta antes passava; extensão exige consistência. Prova de parser, não GPU nem execução das suítes voxel atuais. As provas 853/853 da rodada 23 foram lidas diretamente, não validadas por esse runner.
+
+### Próximas portas
+
+- [x] B25-02: verificar motor real e demonstrar execução seletiva fria do runner em fixture limpa, com bloqueio explícito em motor ausente.
+- [x] B25-05: demonstrar barreira gráfica em CLI e identificar/ensaiar compatibilidade de protocolo JSON da 004.
+- [ ] B25-05: integrar classificação, argumentos e protocolo acordados em 022/004/021; repetir suíte Python integral e testes gráficos reais.
+- [ ] B25-02: reproduzir preflight de cópia/LFS e reexecutar 014–019 em SHA estável, sem reservas relaxadas.
+- [ ] B25-12: executar candidato conjunto, relatório integral e aceite humano.
+
+Próxima rodada: preparar uma composição simulada mais ampla com as revisões atuais, verificando a aplicação das cinco soluções propostas e das regras transversais, sem mover refs de outras frentes. Caso não seja possível compor com segurança, registrar os conflitos cumulativos adicionais e preservar os estados locais.

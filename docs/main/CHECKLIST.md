@@ -814,3 +814,16 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] B25-02/05: roteiro de infraestrutura, configuração de motor e runner gráfico.
 
 [Validação residencial na rodada 28](README.md#validação-integral-da-suíte-residencial-e-hashes-task-024-rodada-28).
+
+
+### Resultado do preflight de infraestrutura (rodada 29)
+
+- [x] B25-02: motor explícito, runner real em fixture Git limpa, importação fria 6,286 s, 1/1, perfil exclusivo e bloqueio de motor ausente.
+- [x] B25-05: rejeição de suite gráfica em jobs=2 no CLI candidato.
+- [x] B25-05: lacuna JSON checks/failed de três suítes voxel e extensão estrita com 16/16 casos de contrato.
+- [x] INT-02: projeto/perfil temporários removidos, sem alteração de outros worktrees.
+- [ ] B25-02: validar infraestrutura e relatórios integrais das frentes reais.
+- [ ] B25-05: incorporar os contratos acordados, testar runner completo e GPU.
+- [ ] B25-12: composição conjunta e regressão integral.
+
+[Preflight da rodada 29](README.md#preflight-de-infraestrutura-e-protocolo-de-regressão-task-024-rodada-29).
