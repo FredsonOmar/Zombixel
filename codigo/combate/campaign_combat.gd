@@ -1345,6 +1345,14 @@ func _condition_hint() -> String:
 func _compact_vigor_hint() -> String:
 	return _vigor_suffix().trim_prefix(" • ")
 
+func _melee_recovery_hint() -> String:
+	# Both clocks gate melee, push, dodge and contextual execution.
+	var remaining: float = maxf(melee_cooldown, swing_remaining)
+	if remaining <= 0.0:
+		return ""
+	var label: String = "Recuperando golpe pesado" if heavy_recovery else "Recuperação corpo a corpo"
+	return "%s %.1fs" % [label, ceilf(remaining * 10.0 - TIMER_EPSILON) / 10.0]
+
 # Detailed output remains available to consumers with more presentation space.
 # Read-only preview: the next authoritative tick/input owns resolution.
 func _pending_target_hint() -> String:
@@ -1446,7 +1454,7 @@ func prompt(detailed: bool = false) -> String:
 		var label: String = "Golpe pesado" if swing_kind == "heavy" else ("Contra-ataque" if swing_kind == "counter" else "Golpe")
 		return label + " • preparando impacto"
 	if heavy_recovery:
-		var recovery: String = (feedback_text + " • " if feedback_remaining > 0.0 else "") + "Recuperando golpe pesado"
+		var recovery: String = (feedback_text + " • " if feedback_remaining > 0.0 else "") + _melee_recovery_hint()
 		if not _available():
 			return recovery
 		return recovery + _durability_suffix() if detailed else _compact_line([recovery, _condition_hint(), _compact_vigor_hint()])
@@ -1462,7 +1470,12 @@ func prompt(detailed: bool = false) -> String:
 				if not world.session.has_weapon("melee"):
 					return prefix + action + " indisponível • sem arma corpo a corpo"
 				if melee_cooldown > 0.0 or swing_remaining > 0.0:
-					return prefix + action + " indisponível • recuperando golpe"
+					var blocked_context: String = action + " indisponível • recuperando golpe"
+					var recovery_hint: String = _melee_recovery_hint()
+					var firearm_hint: String = _shot_hint() if world.session.has_weapon("firearm") else ""
+					if detailed:
+						return prefix + blocked_context + " • " + recovery_hint + (" • " + firearm_hint if not firearm_hint.is_empty() else "") + _vigor_suffix()
+					return _compact_line([prefix + blocked_context, recovery_hint, firearm_hint, _compact_vigor_hint()])
 				var context_hint: String
 				if world.session.stamina < world.session.effort_cost("execution"):
 					context_hint = action + " indisponível • sem vigor"
@@ -1478,13 +1491,15 @@ func prompt(detailed: bool = false) -> String:
 	if feedback_remaining > 0.0:
 		# Keep contact feedback first, but expose recovery while the next shot settles.
 		if _available():
-			var firearm_ready_for_hint: bool = swing_remaining <= 0.0 and world.session.has_weapon("firearm")
+			var has_firearm: bool = world.session.has_weapon("firearm")
+			var recovery_hint: String = _melee_recovery_hint()
+			var outcome: String = feedback_text + (" • " + recovery_hint if not recovery_hint.is_empty() else "")
 			if detailed:
-				if firearm_ready_for_hint:
-					return feedback_text + " • " + _aim_hint() + " • " + _shot_hint() + _durability_suffix() + _vigor_suffix()
-				return feedback_text + _durability_suffix() + _vigor_suffix()
+				if has_firearm:
+					return outcome + " • " + _aim_hint() + " • " + _shot_hint() + _durability_suffix() + _vigor_suffix()
+				return outcome + _durability_suffix() + _vigor_suffix()
 			var critical: String = _durability_suffix(true).trim_prefix(" • ")
-			return _compact_line([feedback_text, _shot_hint() if firearm_ready_for_hint else "", critical, _aim_hint() if firearm_ready_for_hint else "", _compact_vigor_hint(), _condition_hint() if critical.is_empty() else ""])
+			return _compact_line([feedback_text, recovery_hint, _shot_hint() if has_firearm else "", critical, _aim_hint() if has_firearm and swing_remaining <= 0.0 else "", _compact_vigor_hint(), _condition_hint() if critical.is_empty() else ""])
 		return feedback_text
 	var controls: String = "[Espaço] Golpear • [E] Contexto • [Q] Esquiva • [R] Recarregar"
 	if world.authoritative:
@@ -1497,7 +1512,7 @@ func prompt(detailed: bool = false) -> String:
 		if melee_cooldown > 0.0 or swing_remaining > 0.0:
 			if world.session.has_weapon("melee"):
 				attack_hint = "Golpe em recuperação"
-			dodge_hint = "Esquiva em recuperação"
+			dodge_hint = "Esquiva em recuperação • " + _melee_recovery_hint()
 		var push_hint: String = "Empurrão" if world.session.stamina >= world.session.effort_cost("push") else "Empurrão • sem vigor"
 		if melee_cooldown > 0.0 or swing_remaining > 0.0:
 			push_hint = "Empurrão em recuperação"

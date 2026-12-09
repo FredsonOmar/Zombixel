@@ -349,6 +349,7 @@ func _run() -> void:
 	await equipment_hint_checks()
 	await pending_target_hint_checks()
 	await dodge_notice_checks()
+	await recovery_hint_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4683,6 +4684,64 @@ func dodge_notice_checks() -> void:
 	second.queue_free()
 	attacker.queue_free()
 	await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func recovery_hint_checks() -> void:
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.network_input = {}
+	for scenario: String in ["light_miss", "heavy_miss", "push_miss", "push_hit", "push_resisted"]:
+		game.session = SessionFixture.new()
+		combat.reset()
+		combat.magazine = 2
+		var victim = null
+		if scenario == "push_hit":
+			victim = enemy(Vector3.RIGHT * 0.7, "walker")
+		elif scenario == "push_resisted":
+			victim = enemy(Vector3.RIGHT, "special")
+		await frames(2)
+		if scenario.begins_with("push"):
+			combat.push()
+		else:
+			if scenario == "heavy_miss":
+				game.session.skills.combat_heavy = true
+			combat.attack_pressed()
+			if scenario == "heavy_miss":
+				combat.tick(0.4)
+				combat.attack_released()
+			combat.tick(0.18)
+		var label: String = "Recuperando golpe pesado" if scenario == "heavy_miss" else "Recuperação corpo a corpo"
+		var remaining: float = maxf(combat.melee_cooldown, combat.swing_remaining)
+		var expected: String = "%s %.1fs" % [label, ceilf(remaining * 10.0 - 0.0000001) / 10.0]
+		var outcome: String = combat.feedback_text
+		var hint: String = combat.prompt()
+		var detail: String = combat.prompt(true)
+		check(hint.contains(expected) and detail.contains(expected) and hint.contains(outcome), "recovery countdown coexists with confirmed outcome: " + scenario)
+		check(ThemeDB.fallback_font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x <= 590.0, "recovery hint fits existing HUD: " + scenario)
+		var stamina: float = game.session.stamina
+		combat.attack_pressed()
+		combat.push()
+		combat.dodge()
+		check(game.session.stamina == stamina and maxf(combat.melee_cooldown, combat.swing_remaining) == remaining, "recovery hint matches blocked melee inputs: " + scenario)
+		if scenario == "light_miss":
+			check(detail.contains("Tiro bloqueado durante golpe") and not detail.contains("Tiro pronto"), "follow-through explicitly reports blocked shot")
+			combat.tick(0.2)
+			check(combat.prompt(true).contains("Tiro pronto") and combat.prompt(true).contains(label), "light follow-through ends before melee recovery and permits firearm")
+		elif scenario.begins_with("push"):
+			check(detail.contains("Tiro pronto"), "push recovery does not block firearm: " + scenario)
+		remaining = maxf(combat.melee_cooldown, combat.swing_remaining)
+		combat.tick(remaining - 0.01)
+		check(combat.prompt(true).contains(label + " 0.1s") and not combat.prompt(true).contains(label + " 0.0s"), "positive recovery rounds up at boundary: " + scenario)
+		combat.tick(0.01)
+		check(not combat.prompt(true).contains(label) and combat.melee_cooldown == 0.0 and combat.swing_remaining == 0.0, "exact expiry removes recovery countdown: " + scenario)
+		if is_instance_valid(victim):
+			game.enemies.erase(victim)
+			victim.queue_free()
+			await frames(2)
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
