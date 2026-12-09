@@ -840,3 +840,15 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] INT-07/08: preflight real, importação/parse, regressão integral, GPU, coop e aceite humano.
 
 [Composição conjunta da rodada 30](README.md#composição-conjunta-simulada-das-24-frentes-task-024-rodada-30).
+
+
+### Resultado do preflight da composição (rodada 31)
+
+- [x] INT-05/06: confirmar objeto sintético V30 e inventariar 6.126 entradas, 1.839 referências literais em 764 arquivos; 77 destinos a classificar fora de codigo/cenas/dados.
+- [x] B25-02: 301/301 objetos LFS com tamanho e SHA-256 corretos; 26/26 URIs relativas dos seis glTF presentes.
+- [x] INT-05: importação limpa de 468 arquivos reais, quatro scripts reconciliados aceitos por check-only, suite urbana 23/23.
+- [x] INT-02: registrar extração inicial incompleta do glTF e prova inconclusiva de risco de importação de ferramenta; remover temporários.
+- [ ] INT-07: instanciar campanha real, resolver dependências dinâmicas e revalidar composição com SHA atualizados.
+- [ ] B25-12: regressão integral, GPU, coop e aceite explícito.
+
+[Preflight da composição na rodada 31](README.md#preflight-de-dependências-e-compilação-da-composição-task-024-rodada-31).

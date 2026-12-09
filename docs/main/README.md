@@ -940,3 +940,60 @@ Extraídos run.py/test_runner.py diretamente do commit intermediário em diretó
 - [ ] Regressão fria integral, GPU, coop, inspeção humana e aceite explícito B25-12.
 
 Próximo ciclo: preflight estático e focal da árvore conjunta (dependências, LFS, parse dos contratos cruzados e testes leves que possam ser extraídos sem carregar toda a campanha); registrar bloqueios adicionais antes de sugerir execução integral. A única entrega persistente publicada nesta rodada é a documentação no escopo da 024.
+
+
+## Preflight de dependências e compilação da composição (TASK-024, rodada 31)
+
+09/12/2026. Objeto sintético da rodada 30 `f490f1e4d7710078d616f79a1774f20b9dfac9cf` disponível localmente, árvore `77ea4aae66a82994b77ddaf0c9acd0739803de8f`. Base remota ainda `5d41b196`. Após fetch, 002 `5f4a2d0f`, 004 `763ad746` e 009 `bee7c7bb` já avançaram em relação à composição; não atribuir resultados desta prova a esses HEADs. Nenhuma alteração em branches produtivas.
+
+### Inventário estático
+
+Leitura de git ls-tree -r -l -z e git cat-file --batch, sem checkout. Total de 6.126 entradas, 277.012.332 bytes lógicos dos blobs (inclui ponteiros LFS, não payloads).
+
+| Verificação | Resultado |
+|---|---:|
+| Arquivos de texto examinados (.gd, .tscn, .tres, .gdshader, .gdshaderinc, .gltf, .godot) | 764 |
+| Ocorrências de referências literais res:// com extensões de recurso reconhecidas | 1.839 |
+| Destinos literais ausentes na árvore | 77 (114 ocorrências) |
+| Referências formatadas com %, chaves ou wildcard, separadas da contagem literal | 12 |
+| Destinos ausentes referenciados por codigo/, cenas/ ou dados/ | 0 |
+| Ponteiros LFS / objetos distintos | 301/301 |
+| Objetos LFS disponíveis com tamanho declarado | 301/301 |
+| Objetos LFS com SHA-256 correspondente ao OID | 301/301 |
+| glTF com URI relativa de buffers/imagens existente | 26/26 URIs em 6 arquivos |
+
+Os 301 payloads LFS totalizam 1.225.365.604 bytes declarados. Leitura e hash de cada objeto na cache compartilhada .git/lfs/objects, sem download, materialização global ou mudança de configuração. Disponibilidade local não garante disponibilidade em outro computador/clone. A soma de blobs Git e payloads não equivale ao espaço de checkout/importação.
+
+Dos 77 destinos ausentes, 58 são referenciados somente por testes (56 destinos da lista total ficam sob output/validation ou .regression/state; alguns são saídas de ferramentas/assets). Exemplos: checkpoints de fixtures, capturas, foreign.gd propositalmente inválido, diagnostic-house.png. Os outros 19 destinos têm referência em ferramentas/ ou assets/ (exemplos de projetos de inspeção: balcony_generator.gd, inspection.tscn, baseline05.glb, coating_install.gd e shaders históricos). Distribuição das 114 ocorrências: testes 63, ferramentas 46, assets 5. As quatro suítes que referenciam .regression/state criam seus diretórios. Não declarar 77 recursos produtivos faltantes nem criar placeholders. Classificar ferramentas por projeto de inspeção e entradas dinâmicas antes da regressão. A análise é lexical: não resolve UID, caminhos concatenados, dados carregados dinamicamente, dependências externas de GLB nem valida toda cena.
+
+Prova de risco de importação: extraído o script real ferramentas/soviet_housing/balcony_access_doors10/access_doors.gd, que estende res://balcony_generator.gd, ausente na raiz. Editor headless em fixture mínima importou exit 0 sem erros tanto sem quanto com .gdignore nesse subdiretório. Assim, não foi reproduzido bloqueio automático de importação por esse script isolado; ainda não prova carregamento bem-sucedido da ferramenta ou de todo o projeto. Não adicionar .gdignore indiscriminadamente.
+
+### Prova real dos scripts reconciliados e suite urbana
+
+A partir da árvore sintética, selecionar cenas/principal/expedition_campaign.tscn, testes/urban_runtime_test.gd e dependências literais recursivas, recursos de atores, UI, áudio/urbano e sidecars. Usar blobs exatos por cat-file --batch, profile exclusivo APPDATA/LOCALAPPDATA, Godot 4.7.2, headless Compatibility, Dummy. Não instanciar a campanha principal; manter o caminho configurado. Primeira extração de 407 arquivos (406 dependências mais project.godot) omitiu binário externo searsia_lucida.bin do glTF, causando erros de importação apesar de exit 0. Os marcadores positivos posteriores dessa tentativa não são a prova final.
+
+Repetição independente: 468 arquivos da composição, com toda a árvore de plantas residenciais, validação de 26/26 URIs relativas na cópia, importação fria e testes sem alteração do código ou das asserções do objeto sintético. A única alteração de configuração da cópia é Compatibility para a execução headless. Resultado final:
+
+| Etapa | Exit | Tempo observado | Resultado |
+|---|---:|---:|---|
+| Importação fria do subconjunto | 0 | 14,72 s | Sem erros |
+| --check-only expedition_campaign.gd | 0 | 0,97 s | Sem erros |
+| --check-only campaign_actor.gd | 0 | 0,59 s | Sem erros |
+| --check-only streamed_environment.gd | 0 | 0,85 s | Sem erros |
+| --check-only passos_campanha.gd | 0 | 0,40 s | Sem erros |
+| urban_runtime_test.gd --fixed-fps 60 | 0 | 0,49 s | 23/23, failed vazio, sem erros |
+
+O teste urbano da composição contém cinco critérios adicionais de outras frentes em relação à prova da rodada 26, além dos quatro novos critérios de windup/recuperação já incorporados ao candidato. Todos os 23 passaram, incluindo impedimento de retorno precoce, dano após preparação, cancelamento de melee ao concluir, proteção de estado terminal e restart após derrota. Não é prova de ataque 3D da campanha principal, coop ou GPU.
+
+A compilação check-only confirma que as quatro fontes conciliadas e dependências de parse disponíveis foram aceitas pelo Godot nessa cópia; não prova caminhos dinâmicos, inicialização da campanha, streaming/LFS completo, layout, runtime de checkpoint, execução de todos os scripts ou regressão fria integral. Todos os três projetos temporários foram removidos, e git diff --check da composição permanece exit 0.
+
+### Encaminhamento
+
+- [x] Confirmar existência e integridade de todos os 301 objetos LFS locais; verificar URIs de glTF versionados.
+- [x] Mapear referências literais e separar recursos gerados de projetos auxiliares; nenhuma ausência literal em codigo/cenas/dados detectada pelo scanner.
+- [x] Importar subconjunto com dependências reais e check-only dos quatro scripts reconciliados; urban_runtime 23/23 no SHA simulado.
+- [ ] Instanciar a campanha real em candidato isolado com assets dinâmicos, LFS, fontes e sidecars completos, perfil separado e orçamento de recursos; revalidar HEADs novos e preservar estados locais.
+- [ ] Executar suites cruzadas de áudio, água, checkpoint, ator e streaming sobre composição atualizada; não misturar resultados da V30 com os HEADs de hoje.
+- [ ] B25-03/04/12: acordo de escopo, publicação e regressão integral, GPU/coop e aceite.
+
+Próxima rodada: ensaiar a inicialização e os contratos cruzados de campanha na composição, começando pelo menor conjunto de dependências de runtime real que permita execução sem placeholders. Se o custo ou recursos impedirem, registrar os bloqueios e executar apenas as suites focais viáveis. A documentação é a única alteração persistente nesta branch.
