@@ -347,6 +347,7 @@ func _run() -> void:
 	await provisions_authority_checks()
 	await blocked_panel_hint_checks()
 	await equipment_hint_checks()
+	await pending_target_hint_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -4522,6 +4523,94 @@ func equipment_hint_checks() -> void:
 	victim.queue_free()
 	await frames(2)
 	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func pending_target_hint_checks() -> void:
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.controlled_locally = false
+	for scenario: String in ["finish", "stealth", "struggle", "counter_window", "counter_swing"]:
+		for change: String in ["removed", "inactive", "queued", "distant", "downed"]:
+			if change == "downed" and scenario.begins_with("counter"):
+				continue
+			game.session = SessionFixture.new()
+			combat.reset()
+			combat.magazine = 4
+			game.player.network_input = {}
+			var victim = enemy(Vector3.RIGHT, "runner")
+			victim.aim_direction = Vector3.RIGHT
+			await frames(2)
+			if scenario.begins_with("counter"):
+				game.session.skills.combat_counter = true
+				combat.dodge()
+				combat.receive_attack(victim, 12)
+				if scenario == "counter_swing":
+					combat.tick(0.31)
+					combat.attack_pressed()
+			else:
+				if scenario == "finish":
+					victim.knock_down(2.0)
+				else:
+					game.player.network_input = {"crouch": true}
+				combat.contextual()
+				if scenario == "struggle":
+					combat.interrupt()
+					combat.contextual()
+			var old_mode: String = combat.mode
+			var old_action: float = combat.action_remaining
+			var old_swing: float = combat.swing_remaining
+			var old_counter: float = combat.counter_remaining
+			var old_stamina: float = game.session.stamina
+			var old_noise: float = game.last_noise_radius
+			var old_presses: int = combat.struggle_presses
+			match change:
+				"removed": game.enemies.erase(victim)
+				"inactive": victim.active = false
+				"queued": victim.queue_free()
+				"distant": victim.position = Vector3.RIGHT * 3.0
+				"downed": victim.knock_down(3.0)
+			var expected: String = "atacante indisponível" if scenario.begins_with("counter") else "alvo indisponível"
+			if change == "downed":
+				expected = "Finalizando" if scenario == "finish" else "alvo já derrubado"
+			elif change == "distant" and scenario.begins_with("counter"):
+				expected = "aproxime-se e mire" if scenario == "counter_swing" else "prepare o contra-ataque"
+			var hint: String = combat.prompt()
+			check(hint.contains(expected) and combat.prompt(true).contains(expected), "pending target hint reflects current eligibility: " + scenario + "/" + change)
+			check(combat.mode == old_mode and combat.action_remaining == old_action and combat.swing_remaining == old_swing and combat.counter_remaining == old_counter and combat.struggle_presses == old_presses and game.session.stamina == old_stamina and game.last_noise_radius == old_noise, "target preview is read only: " + scenario + "/" + change)
+			if scenario == "counter_swing" and change == "distant":
+				victim.position = Vector3.RIGHT
+				check(combat.prompt() == "Contra-ataque • preparando impacto", "counter anticipation resumes when original attacker returns")
+			elif scenario == "counter_swing":
+				combat.tick(0.2)
+				check(victim.health == victim.max_health and combat.feedback_text.contains("Errou"), "committed counter retains miss and wear rules: " + change)
+			elif scenario == "counter_window" and change != "distant":
+				combat.tick(0.01)
+				check(combat.counter_remaining == 0.0 and combat.counter_target == null, "unavailable window is cleared by tick: " + change)
+			elif not scenario.begins_with("counter") and not (scenario == "finish" and change == "downed"):
+				combat.tick(3.1)
+				check(combat.mode == "idle" and combat.action_target == null and victim.health == victim.max_health, "execution preview does not alter cancellation outcome: " + scenario + "/" + change)
+			game.enemies.erase(victim)
+			if not victim.is_queued_for_deletion(): victim.queue_free()
+			await frames(2)
+	game.session = SessionFixture.new()
+	combat.reset()
+	game.player.network_input = {"crouch": true}
+	var victim = enemy(Vector3.RIGHT, "runner")
+	victim.aim_direction = Vector3.RIGHT
+	await frames(2)
+	combat.contextual()
+	victim.alert_state = "chase"
+	check(combat.prompt().contains("alvo alertado") and combat.mode == "stealth", "alerted victim preview does not prematurely start struggle")
+	combat.tick(0.01)
+	check(combat.mode == "struggle" and combat.prompt().contains("pressione [E]"), "alerted stealth still transitions to struggle on tick")
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
+	game.session = SessionFixture.new()
+	game.player.network_input = {}
 	combat.reset()
 	combat.magazine = 4
 

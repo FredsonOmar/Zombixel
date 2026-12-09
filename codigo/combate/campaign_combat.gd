@@ -620,8 +620,11 @@ func _within_reach(candidate, max_distance: float, facing: bool) -> bool:
 func _can_target(candidate, max_distance: float = 1.45, facing: bool = true) -> bool:
 	return _within_reach(candidate, max_distance, facing) and _clear_line(candidate)
 
+func _counter_target_present(candidate) -> bool:
+	return _live_target(candidate) and candidate in world.enemies
+
 func _can_counter(candidate) -> bool:
-	return is_instance_valid(candidate) and candidate in world.enemies and _can_target(candidate)
+	return _counter_target_present(candidate) and _can_target(candidate)
 
 func _target(max_distance: float = 1.45, facing: bool = true, context_only: bool = false):
 	var selected: CharacterBody3D = null
@@ -813,7 +816,7 @@ func tick(delta: float) -> void:
 	if melee_cooldown <= 0.0:
 		heavy_recovery = false
 	counter_remaining = _timer_after(counter_remaining, delta)
-	if counter_remaining <= 0.0 or not _live_target(counter_target) or not counter_target in world.enemies:
+	if counter_remaining <= 0.0 or not _counter_target_present(counter_target):
 		counter_remaining = 0.0
 		counter_target = null
 	# Preserve the rapid-motion floor for the portion of this tick spent dodging.
@@ -1339,6 +1342,25 @@ func _compact_vigor_hint() -> String:
 	return _vigor_suffix().trim_prefix(" • ")
 
 # Detailed output remains available to consumers with more presentation space.
+# Read-only preview: the next authoritative tick/input owns resolution.
+func _pending_target_hint() -> String:
+	if mode in ["finish", "stealth", "struggle"]:
+		var label: String = "Disputa" if mode == "struggle" else "Execução furtiva" if mode == "stealth" else "Finalização"
+		if not _execution_target_valid():
+			return label + " • alvo indisponível"
+		if mode != "finish" and action_target.knockdown_time > 0.0:
+			return label + " • alvo já derrubado"
+		if mode == "stealth" and action_target.alert_state in ["chase", "confirm"]:
+			return "Execução furtiva • alvo alertado"
+	if counter_remaining > 0.0 and not _counter_target_present(counter_target):
+		return "Contra-ataque indisponível • atacante indisponível"
+	if swing_pending and swing_kind == "counter":
+		if not _counter_target_present(swing_target):
+			return "Contra-ataque em andamento • atacante indisponível"
+		if not _can_counter(swing_target):
+			return "Contra-ataque em andamento • aproxime-se e mire no atacante"
+	return ""
+
 func prompt(detailed: bool = false) -> String:
 	_observe_replica()
 	if authority_action_invalidated:
@@ -1380,6 +1402,9 @@ func prompt(detailed: bool = false) -> String:
 			equipment_hint = ("Execução" if mode in ["finish", "stealth"] else "Golpe") + " indisponível • arma alterada"
 		if not equipment_hint.is_empty():
 			return equipment_hint + _vigor_suffix() if detailed else _compact_line([equipment_hint, _compact_vigor_hint()])
+		var target_hint: String = _pending_target_hint()
+		if not target_hint.is_empty():
+			return target_hint + _vigor_suffix() if detailed else _compact_line([target_hint, _compact_vigor_hint()])
 	match mode:
 		"charge":
 			return "Solte [Espaço] • golpe pesado pronto • vulnerável" if _heavy_ready() else "Solte [Espaço] para golpear • preparando golpe pesado • vulnerável"
