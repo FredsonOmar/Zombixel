@@ -117,6 +117,7 @@ func _run() -> void:
 	await _check_compact_2d_navigation_workspace(passed, failed)
 	await _check_compact_2d_region_cache(passed, failed)
 	await _check_compact_2d_geometry_equivalence(passed, failed)
+	await _check_compact_2d_origin_cache(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -1305,6 +1306,50 @@ func _check_compact_2d_geometry_equivalence(passed: Array[String], failed: Array
 	_check(world._swept_circle_hits_rect(Vector2(-40, -13), Vector2(80, -13), rect) and not world._swept_circle_hits_rect(Vector2(-40, -13.01), Vector2(80, -13.01), rect), "compact 2D tangent contact remains inclusive without false positives outside radius", passed, failed)
 	_check(not world._swept_circle_hits_rect(Vector2(-13, -13), Vector2(-13, -13), rect) and world._swept_circle_hits_rect(Vector2(-9, -9), Vector2(-9, -9), rect), "compact 2D stationary circular corner clearance remains exact", passed, failed)
 	print("GEOMETRY_EQUIVALENCE cases=12000 hits=", hits)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_origin_cache(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	for y in range(-3, 3):
+		for x in range(-3, 3):
+			world._add_obstacle(Vector2(x * 96, y * 96), Vector2(26, 38), Color.WHITE)
+	var origin := Vector2(-48, 0)
+	var goal := Vector2(48, 0)
+	var initial := world._navigation_path_local(origin, goal)
+	var vertices := world.navigation_points.size()
+	var before := world.visibility_queries
+	var row := world._origin_visibility(origin)
+	var warm := world.visibility_queries - before
+	world.navigation_origin_visibility.clear()
+	before = world.visibility_queries
+	var uncached := world._origin_visibility(origin)
+	var cold := world.visibility_queries - before
+	_check(vertices > 0 and row.size() == vertices and row == uncached and cold == vertices and warm == 0, "compact 2D exact origin cache avoids all repeated vertex geometry checks", passed, failed)
+	var same := world._navigation_path_local(origin, goal)
+	_check(initial.size() > 2 and same == initial, "compact 2D cached origin preserves full route", passed, failed)
+	var shifted := origin + Vector2(0, 0.125)
+	before = world.visibility_queries
+	var shifted_row := world._origin_visibility(shifted)
+	var matches := world.visibility_queries - before == vertices and world.navigation_origin_visibility.has(shifted)
+	for id in range(vertices):
+		matches = matches and (shifted_row[id] != 0) == world._local_navigation_clear(shifted, world.navigation_points[id])
+	_check(matches, "compact 2D subpixel origin movement performs independent exact visibility checks", passed, failed)
+	for i in range(40):
+		world._origin_visibility(origin + Vector2(0, float(i + 1) * 0.25))
+	_check(world.navigation_origin_visibility.size() == 32 and not world.navigation_origin_visibility.has(origin), "compact 2D origin rows have bounded capacity and evict oldest positions", passed, failed)
+	var path := world._navigation_path_local(origin, goal)
+	world._add_obstacle(path[0].lerp(path[1], 0.5), Vector2(4, 4), Color.WHITE)
+	var invalidated := world.navigation_origin_visibility.is_empty()
+	var changed := world._navigation_path_local(origin, goal)
+	var safe := changed.size() > 1 and changed != path
+	for i in range(1, changed.size()):
+		safe = safe and world._local_navigation_clear(changed[i - 1], changed[i])
+	_check(invalidated and safe and world.navigation_origin_visibility.has(origin), "compact 2D new obstacle invalidates origin row and recalculates safe route", passed, failed)
+	print("ORIGIN_CACHE_METRICS vertices=", vertices, " cold_checks=", cold, " warm_checks=", warm)
 	world.queue_free()
 	await process_frame
 

@@ -19,6 +19,8 @@ const NAV_REGION_CACHE_MAX_CANDIDATES := 128
 const NAV_LAZY_MIN_OBSTACLES := 32
 const NAV_VISIBILITY_CACHE_LIMIT := 65536
 const NAV_GOAL_CACHE_LIMIT := 8
+const NAV_ORIGIN_CACHE_LIMIT := 32
+const NAV_ORIGIN_CACHE_MAX_VERTICES := 4096
 const NAV_SEARCHES_PER_FRAME := 4
 const NAV_MIN_SEARCHES_PER_FRAME := 2
 const NAV_WORK_BUDGET := 24000
@@ -255,6 +257,7 @@ var navigation_points := PackedVector2Array()
 var navigation_workspace: NavigationWorkspace
 var navigation_visibility: Dictionary = {}
 var navigation_goal_visibility: Dictionary = {}
+var navigation_origin_visibility: Dictionary = {}
 var navigation_search_queue: Array[int] = []
 var navigation_search_frame := -1
 var navigation_searches_this_frame := 0
@@ -485,6 +488,7 @@ func _navigation_cell(point: Vector2) -> Vector2i:
 func _index_navigation_obstacle(id: int, rect: Rect2) -> void:
 	# Candidate lists depend on every registered obstacle, including large walls.
 	navigation_region_cache.clear()
+	navigation_origin_visibility.clear()
 	var first := _navigation_cell(rect.position)
 	var last := _navigation_cell(rect.end)
 	# Large walls remain in a small global list rather than flooding cells.
@@ -611,6 +615,7 @@ func _rebuild_navigation_graph() -> void:
 	navigation_points.clear()
 	navigation_visibility.clear()
 	navigation_goal_visibility.clear()
+	navigation_origin_visibility.clear()
 	for rect in navigation_obstacles:
 		var corners := rect.grow(CORNER_MARGIN)
 		for point in [corners.position, Vector2(corners.end.x, corners.position.y), corners.end, Vector2(corners.position.x, corners.end.y)]:
@@ -647,6 +652,23 @@ func _corner_goal_clear(id: int, point: Vector2, goal: Vector2) -> bool:
 	if not visibility.has(id):
 		visibility[id] = _local_navigation_clear(point, goal)
 	return visibility[id]
+
+# The initial expansion checks every permanent vertex. Reuse its exact
+# visibility row if another query starts at precisely the same position.
+# Never quantize actor positions: subpixel motion can change corner clearance.
+func _origin_visibility(origin: Vector2) -> PackedByteArray:
+	if navigation_origin_visibility.has(origin):
+		return navigation_origin_visibility[origin]
+	var count := navigation_points.size()
+	var visible := PackedByteArray()
+	visible.resize(count)
+	for id in range(count):
+		visible[id] = 1 if _local_navigation_clear(origin, navigation_points[id]) else 0
+	if count <= NAV_ORIGIN_CACHE_MAX_VERTICES:
+		if navigation_origin_visibility.size() >= NAV_ORIGIN_CACHE_LIMIT:
+			navigation_origin_visibility.erase(navigation_origin_visibility.keys()[0])
+		navigation_origin_visibility[origin] = visible
+	return visible
 
 # Indexed binary min-heap. Keep one entry per open vertex and use its
 # original ID as the tie breaker, matching the previous linear scan.
@@ -756,6 +778,7 @@ func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array
 	workspace.reset(count + 1)
 	var frontier := workspace.frontier
 	workspace.costs[count] = 0.0
+	var origin_visibility := _origin_visibility(origin)
 	frontier.decrease(count, origin.distance_to(goal))
 	while true:
 		var before := frontier.comparisons
@@ -786,7 +809,7 @@ func _lazy_navigation_path(origin: Vector2, goal: Vector2) -> PackedVector2Array
 			var tentative := workspace.costs[current] + current_point.distance_to(point)
 			if tentative >= workspace.costs[id]:
 				continue
-			var visible := _local_navigation_clear(origin, point) if current == count else _cached_corner_visibility(current, id, navigation_points)
+			var visible := origin_visibility[id] != 0 if current == count else _cached_corner_visibility(current, id, navigation_points)
 			if visible:
 				workspace.costs[id] = tentative
 				frontier.decrease(id, tentative + point.distance_to(goal))
