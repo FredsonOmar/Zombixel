@@ -710,7 +710,14 @@ func _impact() -> void:
 			"counter": _show_impact(contact, Color(0.55, 0.9, 1.0), 0.42, 0.20)
 			_: _show_impact(contact, Color(1.0, 0.92, 0.65), 0.32, 0.16)
 		var telegraphed: bool = target.attack_pending and (target.infected_type != "special" or target.attack_time > 0.24)
+		# The actor's base hit reaction may replace a longer existing stun or
+		# knockdown. A new contact must never help an enemy recover sooner.
+		var prior_stun: float = target.stun_time
+		var prior_down: float = target.knockdown_time
 		target.receive_melee(55 if swing_kind == "heavy" else 25)
+		if target.active:
+			target.stun_time = maxf(target.stun_time, prior_stun)
+			_down_at_least(target, prior_down)
 		if target.active and swing_kind == "counter":
 			_down_at_least(target, 0.3 if target.infected_type == "special" else 3.5 if target.infected_type == "walker" else 0.8)
 		elif target.active and swing_kind == "heavy":

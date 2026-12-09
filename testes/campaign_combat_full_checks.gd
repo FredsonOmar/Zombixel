@@ -335,6 +335,7 @@ func _run() -> void:
 	durability_hint_checks()
 	await vigor_hint_checks()
 	await compact_prompt_checks()
+	await melee_contact_balance_checks()
 	await queued_group_checks()
 	await queued_target_checks()
 	queued_owner_checks()
@@ -3742,6 +3743,102 @@ func compact_prompt_checks() -> void:
 	game.authoritative = false
 	check(not combat.prompt().contains("Munição") and not combat.prompt(true).contains("Vigor "), "both prompt modes avoid replica resource claims")
 	game.authoritative = true
+	game.session = SessionFixture.new()
+	combat.reset()
+	combat.magazine = 4
+
+func melee_contact_balance_checks() -> void:
+	for old in game.enemies.duplicate():
+		if is_instance_valid(old):
+			old.queue_free()
+	game.enemies.clear()
+	await frames(2)
+	game.session = SessionFixture.new()
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.active = true
+	var victim = enemy(Vector3.RIGHT, "runner")
+	await frames(2)
+	combat.reset()
+	combat.attack_pressed()
+	victim.stun_time = 0.9
+	combat.tick(0.18)
+	check(victim.health == victim.max_health - 25 and is_equal_approx(victim.stun_time, 0.9), "light contact preserves longer stun from another attack")
+	check(game.session.weapon_durability("melee") == 96.0 and game.session.stamina == 90.0, "preserved stun does not change light damage cost or wear")
+	combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills = {"combat_heavy": true}
+	victim.position = Vector3.RIGHT
+	victim.health = victim.max_health
+	victim.stun_time = 0.85
+	victim.balance_damage = 0
+	combat.attack_pressed()
+	combat.tick(0.4)
+	combat.attack_released()
+	combat.tick(0.18)
+	check(victim.health == victim.max_health - 55 and is_equal_approx(victim.stun_time, 0.85), "heavy contact preserves longer stun instead of reducing it to heavy minimum")
+	combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills = {"combat_counter": true}
+	victim.position = Vector3.RIGHT
+	victim.health = victim.max_health
+	victim.stun_time = 0.7
+	victim.balance_damage = 0
+	combat.dodge()
+	combat.receive_attack(victim, 12)
+	combat.tick(0.31)
+	combat.attack_pressed()
+	combat.tick(0.18)
+	check(victim.health == victim.max_health - 25 and is_equal_approx(victim.stun_time, 0.7) and victim.knockdown_time >= 0.8, "counter preserves prior stun and applies its own knockdown")
+	game.enemies.erase(victim)
+	victim.queue_free()
+	await frames(2)
+	var walker = enemy(Vector3.RIGHT)
+	await frames(2)
+	combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills.clear()
+	combat.attack_pressed()
+	# A second survivor may down the victim after the swing has committed.
+	walker.knock_down(5.0)
+	combat.tick(0.18)
+	check(walker.health == walker.max_health - 25 and is_equal_approx(walker.knockdown_time, 5.0), "light hit on newly downed walker never shortens existing knockdown")
+	check(walker.cooldown >= 5.3 - 0.0001, "preserved knockdown retains enemy recovery")
+	combat.reset()
+	game.session.stamina = 100.0
+	game.session.skills = {"combat_heavy": true}
+	walker.position = Vector3(1.4, 0, 0)
+	walker.knockdown_time = 0.0
+	walker.health = walker.max_health
+	combat.attack_pressed()
+	combat.tick(0.4)
+	combat.attack_released()
+	walker.position = Vector3(1.46, 0, 0)
+	var wear: float = game.session.weapon_durability("melee")
+	combat.tick(0.18)
+	check(walker.health == walker.max_health and game.session.weapon_durability("melee") == wear and combat.feedback_text.contains("Errou"), "heavy swing rechecks reach at contact and misses without wear")
+	check(combat.heavy_recovery and combat.melee_cooldown > 0.0 and game.session.stamina == 76.0, "heavy miss still commits effort and recovery")
+	combat.magazine = 4
+	combat.shoot()
+	combat.dodge()
+	check(combat.magazine == 4 and combat.dodge_remaining == 0.0, "heavy miss remains vulnerable during recovery")
+	combat.reset()
+	game.session.stamina = 100.0
+	walker.position = Vector3(1.44, 0, 0)
+	# Stock walkers die to heavy damage; keep this fixture alive to test control.
+	walker.max_health = 100
+	walker.health = 100
+	combat.attack_pressed()
+	combat.tick(0.4)
+	combat.attack_released()
+	walker.knock_down(5.0)
+	combat.tick(0.18)
+	check(walker.health == walker.max_health - 55 and is_equal_approx(walker.knockdown_time, 5.0), "heavy within reach damages newly downed walker without shortening control")
+	game.enemies.erase(walker)
+	walker.queue_free()
+	await frames(2)
 	game.session = SessionFixture.new()
 	combat.reset()
 	combat.magazine = 4
