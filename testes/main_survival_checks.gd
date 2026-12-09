@@ -116,6 +116,7 @@ func _run() -> void:
 	await _check_compact_2d_navigation_frontier(passed, failed)
 	await _check_compact_2d_navigation_workspace(passed, failed)
 	await _check_compact_2d_region_cache(passed, failed)
+	await _check_compact_2d_geometry_equivalence(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -1236,6 +1237,74 @@ func _check_compact_2d_region_cache(passed: Array[String], failed: Array[String]
 	_check(world._local_navigation_clear(far, far), "compact 2D distant point initially has clear cached region", passed, failed)
 	world._add_obstacle(Vector2(0, 4000), Vector2(150000, 20), Color.WHITE)
 	_check(world.navigation_region_cache.is_empty() and not world._local_navigation_clear(far, far), "compact 2D oversized wall invalidates cached empty region", passed, failed)
+	world.queue_free()
+	await process_frame
+
+# Independent reference from the pre-optimization implementation.
+func _reference_slab(from: Vector2, to: Vector2, rect: Rect2) -> bool:
+	var enter := 0.0
+	var leave := 1.0
+	var offset := to - from
+	for axis in range(2):
+		if is_zero_approx(offset[axis]):
+			if from[axis] < rect.position[axis] or from[axis] > rect.end[axis]:
+				return false
+		else:
+			var a: float = (rect.position[axis] - from[axis]) / offset[axis]
+			var b: float = (rect.end[axis] - from[axis]) / offset[axis]
+			enter = maxf(enter, minf(a, b))
+			leave = minf(leave, maxf(a, b))
+			if enter > leave:
+				return false
+	return true
+
+func _reference_circle(from: Vector2, to: Vector2, envelope: Rect2) -> bool:
+	if not _reference_slab(from, to, envelope):
+		return false
+	var rect := envelope.grow(-13.0)
+	if _reference_slab(from, to, rect):
+		return true
+	for endpoint: Vector2 in [from, to]:
+		if endpoint.distance_squared_to(endpoint.clamp(rect.position, rect.end)) <= 169.0:
+			return true
+	for corner: Vector2 in [rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]:
+		var nearest := from if from.is_equal_approx(to) else Geometry2D.get_closest_point_to_segment(corner, from, to)
+		if corner.distance_squared_to(nearest) <= 169.0:
+			return true
+	return false
+
+func _check_compact_2d_geometry_equivalence(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 230912
+	var slab_matches := true
+	var circle_matches := true
+	var hits := 0
+	for i in range(12000):
+		var rect := Rect2(Vector2(rng.randf_range(-500, 500), rng.randf_range(-500, 500)), Vector2(rng.randf_range(1, 160), rng.randf_range(1, 160)))
+		var envelope := rect.grow(13.0)
+		var from := rect.get_center() + Vector2(rng.randf_range(-180, 180), rng.randf_range(-180, 180))
+		var to := rect.get_center() + Vector2(rng.randf_range(-180, 180), rng.randf_range(-180, 180))
+		match i % 6:
+			0: to = from
+			1: to.x = from.x
+			2: to.y = from.y
+			3: to = from + Vector2(0.000001, 0.000001)
+		var expected := _reference_circle(from, to, envelope)
+		var actual := world._swept_circle_hits_rect(from, to, envelope)
+		if expected:
+			hits += 1
+		slab_matches = slab_matches and world._segment_hits_rect(from, to, envelope) == _reference_slab(from, to, envelope)
+		circle_matches = circle_matches and actual == expected
+	_check(slab_matches, "compact 2D optimized slab matches 12000 reference intersections", passed, failed)
+	_check(circle_matches and hits > 0 and hits < 12000, "compact 2D optimized swept circle matches 12000 reference intersections", passed, failed)
+	var rect := Rect2(0, 0, 40, 40).grow(13.0)
+	_check(world._swept_circle_hits_rect(Vector2(-40, -13), Vector2(80, -13), rect) and not world._swept_circle_hits_rect(Vector2(-40, -13.01), Vector2(80, -13.01), rect), "compact 2D tangent contact remains inclusive without false positives outside radius", passed, failed)
+	_check(not world._swept_circle_hits_rect(Vector2(-13, -13), Vector2(-13, -13), rect) and world._swept_circle_hits_rect(Vector2(-9, -9), Vector2(-9, -9), rect), "compact 2D stationary circular corner clearance remains exact", passed, failed)
+	print("GEOMETRY_EQUIVALENCE cases=12000 hits=", hits)
 	world.queue_free()
 	await process_frame
 

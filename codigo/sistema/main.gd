@@ -433,18 +433,25 @@ func _segment_hits_rect(from: Vector2, to: Vector2, rect: Rect2) -> bool:
 	var enter := 0.0
 	var leave := 1.0
 	var offset := to - from
-	for axis in range(2):
-		if is_zero_approx(offset[axis]):
-			if from[axis] < rect.position[axis] or from[axis] > rect.end[axis]:
-				return false
-		else:
-			var a: float = (rect.position[axis] - from[axis]) / offset[axis]
-			var b: float = (rect.end[axis] - from[axis]) / offset[axis]
-			enter = maxf(enter, minf(a, b))
-			leave = minf(leave, maxf(a, b))
-			if enter > leave:
-				return false
-	return true
+	var low := rect.position
+	var high := rect.end
+	# Keep the same inclusive slab arithmetic, without dynamic axis
+	# indexing or repeated Rect2 property evaluation in the hot loop.
+	if is_zero_approx(offset.x):
+		if from.x < low.x or from.x > high.x:
+			return false
+	else:
+		var a: float = (low.x - from.x) / offset.x
+		var b: float = (high.x - from.x) / offset.x
+		enter = maxf(enter, minf(a, b))
+		leave = minf(leave, maxf(a, b))
+		if enter > leave:
+			return false
+	if is_zero_approx(offset.y):
+		return from.y >= low.y and from.y <= high.y
+	var a: float = (low.y - from.y) / offset.y
+	var b: float = (high.y - from.y) / offset.y
+	return maxf(enter, minf(a, b)) <= minf(leave, maxf(a, b))
 
 # An expanded rectangle is a cheap broad phase, not the actual collision
 # envelope: the corners of a circle's Minkowski sum are rounded.
@@ -457,15 +464,20 @@ func _swept_circle_hits_rect(from: Vector2, to: Vector2, envelope: Rect2) -> boo
 	var radius_squared := ENEMY_RADIUS * ENEMY_RADIUS
 	# If the centerline misses the rectangle, the nearest pair includes
 	# either a path endpoint or one of the rectangle's four vertices.
-	for endpoint: Vector2 in [from, to]:
-		var nearest := endpoint.clamp(rect.position, rect.end)
-		if endpoint.distance_squared_to(nearest) <= radius_squared:
-			return true
-	for corner: Vector2 in [rect.position, Vector2(rect.end.x, rect.position.y), rect.end, Vector2(rect.position.x, rect.end.y)]:
-		var nearest := from if from.is_equal_approx(to) else Geometry2D.get_closest_point_to_segment(corner, from, to)
-		if corner.distance_squared_to(nearest) <= radius_squared:
-			return true
-	return false
+	var low := rect.position
+	var high := rect.end
+	if from.distance_squared_to(from.clamp(low, high)) <= radius_squared:
+		return true
+	if to.distance_squared_to(to.clamp(low, high)) <= radius_squared:
+		return true
+	# Retain Godot's exact projection and approximate-zero behavior;
+	# avoid building two temporary arrays on every narrow-phase check.
+	var stationary := from.is_equal_approx(to)
+	return _corner_hits_segment(low, from, to, stationary, radius_squared) or _corner_hits_segment(Vector2(high.x, low.y), from, to, stationary, radius_squared) or _corner_hits_segment(high, from, to, stationary, radius_squared) or _corner_hits_segment(Vector2(low.x, high.y), from, to, stationary, radius_squared)
+
+func _corner_hits_segment(corner: Vector2, from: Vector2, to: Vector2, stationary: bool, radius_squared: float) -> bool:
+	var nearest := from if stationary else Geometry2D.get_closest_point_to_segment(corner, from, to)
+	return corner.distance_squared_to(nearest) <= radius_squared
 
 func _navigation_cell(point: Vector2) -> Vector2i:
 	return Vector2i(floori(point.x / NAV_CELL_SIZE), floori(point.y / NAV_CELL_SIZE))
