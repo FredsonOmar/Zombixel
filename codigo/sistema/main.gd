@@ -34,6 +34,10 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 	var idle_phase := 0
 	var idle_elapsed := 0.0
 	var distant_idle := false
+	const CLEARANCE_CACHE_MARGIN := 8.0
+	var clearance_revision := -1
+	var clearance_from := Vector2.ZERO
+	var clearance_to := Vector2.ZERO
 
 	func _ready() -> void:
 		super._ready()
@@ -101,6 +105,23 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 		velocity = direction * speed
 		move_and_slide()
 
+	func _pursuit_segment_clear(from: Vector2, to: Vector2) -> bool:
+		var world = get_parent()
+		var local_from: Vector2 = world.to_local(from)
+		var local_to: Vector2 = world.to_local(to)
+		# A certified segment has an extra empty margin. If both endpoints
+		# remain within that margin, every point on the new segment does too.
+		# Never cache a blocked or merely tangent path.
+		if clearance_revision == int(world.navigation_revision) and local_from.distance_squared_to(clearance_from) <= CLEARANCE_CACHE_MARGIN * CLEARANCE_CACHE_MARGIN and local_to.distance_squared_to(clearance_to) <= CLEARANCE_CACHE_MARGIN * CLEARANCE_CACHE_MARGIN:
+			return true
+		clearance_revision = -1
+		var state: int = world._navigation_clearance_state(local_from, local_to, CLEARANCE_CACHE_MARGIN)
+		if state == 2:
+			clearance_revision = world.navigation_revision
+			clearance_from = local_from
+			clearance_to = local_to
+		return state != 0
+
 	func _update_distant_idle(delta: float) -> void:
 		# Perception and cooldown remain exact each physics step. Only the
 		# cosmetic update is batched; no pursuit/formation work is performed.
@@ -162,7 +183,7 @@ class CompactEnemy extends "res://codigo/inimigos/enemy.gd":
 				planned_revision = -1
 				queue_redraw()
 				return
-		if (slot is Vector2 or distance > STRIKE_RANGE) and world._navigation_segment_clear(global_position, goal):
+		if (slot is Vector2 or distance > STRIKE_RANGE) and _pursuit_segment_clear(global_position, goal):
 			has_waypoint = false
 			planned_revision = -1
 			replan_time = 0.0
@@ -415,6 +436,18 @@ func _local_navigation_clear(from: Vector2, to: Vector2) -> bool:
 
 func _navigation_segment_clear(from: Vector2, to: Vector2) -> bool:
 	return _local_navigation_clear(to_local(from), to_local(to))
+
+# 0: blocked; 1: exact clear; 2: clear with a conservative extra margin.
+# A miss against the expanded rectangle proves both exact clearance and
+# a bounded neighborhood of safe endpoint changes in a single broad phase.
+func _navigation_clearance_state(from: Vector2, to: Vector2, margin: float) -> int:
+	var certified := true
+	for rect in navigation_obstacles:
+		if _segment_hits_rect(from, to, rect.grow(margin)):
+			certified = false
+			if _swept_circle_hits_rect(from, to, rect):
+				return 0
+	return 2 if certified else 1
 
 func _rebuild_navigation_graph() -> void:
 	navigation_graph.clear()

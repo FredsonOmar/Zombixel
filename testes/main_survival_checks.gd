@@ -9,9 +9,16 @@ class HudProbe extends "res://codigo/mundo/survival_world_3d.gd":
 class CompactRouteProbe extends "res://codigo/sistema/main.gd":
 	var route_queries := 0
 	var clearance_queries := 0
+	var slab_queries := 0
+	func _segment_hits_rect(from: Vector2, to: Vector2, rect: Rect2) -> bool:
+		slab_queries += 1
+		return super._segment_hits_rect(from, to, rect)
 	func _navigation_segment_clear(from: Vector2, to: Vector2) -> bool:
 		clearance_queries += 1
 		return super._navigation_segment_clear(from, to)
+	func _navigation_clearance_state(from: Vector2, to: Vector2, margin: float) -> int:
+		clearance_queries += 1
+		return super._navigation_clearance_state(from, to, margin)
 	func _next_detour_waypoint(from: Vector2, to: Vector2) -> Variant:
 		route_queries += 1
 		return super._next_detour_waypoint(from, to)
@@ -51,6 +58,7 @@ func _run() -> void:
 	await _check_compact_2d_open_hordes(passed, failed)
 	await _check_compact_2d_horde_transitions(passed, failed)
 	await _check_compact_2d_distance_tiers(passed, failed)
+	await _check_compact_2d_moving_clearance(passed, failed)
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
 
@@ -652,6 +660,57 @@ func _check_compact_2d_distance_tiers(passed: Array[String], failed: Array[Strin
 	await physics_frame
 	await physics_frame
 	_check(other.velocity == Vector2.ZERO and not other.has_waypoint, "compact 2D perception exit clears active motion immediately", passed, failed)
+	world.queue_free()
+	await process_frame
+
+func _check_compact_2d_moving_clearance(passed: Array[String], failed: Array[String]) -> void:
+	var world := CompactArenaProbe.new()
+	root.add_child(world)
+	world.set_process(false)
+	world.player.set_physics_process(false)
+	world.player.position = Vector2.ZERO
+	world._add_enemy(Vector2(-180, 0))
+	var enemy = world.enemies[0]
+	await physics_frame
+	var before := world.slab_queries
+	var start: Vector2 = enemy.position
+	for i in range(90):
+		world.player.position.x += 0.45
+		await physics_frame
+	var queries := world.slab_queries - before
+	print("MOVING_CLEARANCE_METRICS frames=90 slab_queries=", queries, " travel=", enemy.position.distance_to(start))
+	_check(queries <= 25 and queries > 0, "compact 2D moving pursuit reuses safe clearance without per-frame obstacle scans", passed, failed)
+	_check(absf(enemy.position.x - start.x - 93.0) < 1.1 and absf(enemy.position.y) < 0.1 and world.route_queries == 0, "compact 2D cached clearance preserves exact open pursuit speed", passed, failed)
+	# Register a wall across the previously clear route.
+	world._add_obstacle(Vector2(-20, 0), Vector2(12, 110), Color.WHITE)
+	await physics_frame
+	await physics_frame
+	_check(world.route_queries > 0 and enemy.has_waypoint, "compact 2D newly registered wall invalidates clearance immediately", passed, failed)
+	var penetrated := false
+	for i in range(300):
+		await physics_frame
+		var nearest: Vector2 = enemy.position.clamp(Vector2(-26, -55), Vector2(-14, 55))
+		penetrated = penetrated or enemy.position.distance_to(nearest) < 12.5
+		if world.player.health < 100:
+			break
+	_check(not penetrated and world.player.health == 91, "compact 2D invalidated clearance detours safely and resumes attack", passed, failed)
+	enemy.set_physics_process(false)
+	# Compare the certified path with the exact circular geometry as both
+	# endpoints move along the wall, across tangencies and around corners.
+	var matches := true
+	for i in range(240):
+		var angle := TAU * float(i) / 240.0
+		var from := Vector2(-20, 0) + Vector2.from_angle(angle) * 85.0
+		var to := Vector2(-20, 0) + Vector2.from_angle(angle + 0.8) * 85.0
+		matches = matches and enemy._pursuit_segment_clear(from, to) == world._navigation_segment_clear(from, to)
+	_check(matches, "compact 2D clearance certificate matches exact geometry along 240 moving paths", passed, failed)
+	# A moved endpoint outside the certified margin must trigger an exact
+	# check even if the obstacle revision did not change.
+	var clear_from := Vector2(-60, -80)
+	var clear_to := Vector2(20, -80)
+	var initial_clear: bool = enemy._pursuit_segment_clear(clear_from, clear_to)
+	var blocked: bool = not enemy._pursuit_segment_clear(clear_from, Vector2(20, 20))
+	_check(initial_clear and blocked, "compact 2D abrupt target movement cannot reuse a stale clear path", passed, failed)
 	world.queue_free()
 	await process_frame
 
