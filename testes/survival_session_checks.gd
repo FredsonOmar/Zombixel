@@ -50,6 +50,7 @@ func _run() -> void:
 	await _test_recovery_input()
 	await _test_modal_combat()
 	await _test_contextual_combat()
+	await _test_loot_selection()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -656,6 +657,51 @@ func _test_contextual_combat() -> void:
 	check(world.melee.mode == "finish", "valid finisher resumes after dodge")
 	world._physics_process(1.2)
 	check(not world.enemies.has(target) and world.session.melee_durability == 92.0, "unobstructed finisher retains normal damage and wear")
+	world.queue_free()
+	await process_frame
+
+func _test_loot_selection() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	for item in world.pickups:
+		item.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	var first = world.pickups[0]
+	var second = world.pickups[1]
+	first.position = Vector3(0.4, 0, 8)
+	second.position = Vector3(0, 0, 9)
+	await physics_frame
+	check(world.nearest_loot() == first, "nearest accessible resource is selected")
+	first.hide()
+	check(world.nearest_loot() == second, "hidden resource cannot mask visible pickup")
+	first.show()
+	var id: String = str(first.get_meta("id"))
+	world.session.collected[id] = true
+	check(world.nearest_loot() == second, "session-depleted resource cannot mask fresh pickup")
+	world.session.collected.erase(id)
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var collision := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.1, 1.2, 0.2)
+	collision.shape = box
+	wall.add_child(collision)
+	world.add_child(wall)
+	wall.position = Vector3(0.2, 0.4, 8)
+	await physics_frame
+	check(world.nearest_loot() == second, "obstructed nearest resource does not mask accessible pickup")
+	wall.position = Vector3(-8, 0.4, 8)
+	await physics_frame
+	first.queue_free()
+	check(world.nearest_loot() == second, "queued deletion cannot mask fresh pickup")
+	world.interact_nearest()
+	check(not second.visible and world.session.collected.has(str(second.get_meta("id"))), "interaction collects fresh visible resource rather than stale candidate")
 	world.queue_free()
 	await process_frame
 

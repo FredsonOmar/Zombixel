@@ -373,11 +373,14 @@ func _physics_process(delta: float) -> void:
 	_update_hud()
 	_follow_camera(delta)
 
+func _loot_available(item: Node3D) -> bool:
+	return is_instance_valid(item) and not item.is_queued_for_deletion() and item.is_inside_tree() and item.is_visible_in_tree() and not bool(item.get_meta("collected", false))
+
 func nearest_loot() -> Node3D:
 	var nearest: Node3D
 	var best := 1.25
 	for item in pickups:
-		if not is_instance_valid(item) or bool(item.get_meta("collected", false)):
+		if not _loot_available(item):
 			continue
 		var dist := Vector2(player.global_position.x-item.global_position.x, player.global_position.z-item.global_position.z).length()
 		if dist < best:

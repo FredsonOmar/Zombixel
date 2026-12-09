@@ -387,6 +387,9 @@ func _sync_health_from_actor() -> void:
 	if player.health != _display_health():
 		session.health = player.health
 
+func _loot_available(item: Node3D) -> bool:
+	return super._loot_available(item) and item.has_meta("id") and item.has_meta("kind") and not session.collected.has(str(item.get_meta("id")))
+
 func interact_nearest() -> void:
 	if player_action_locked():
 		return
