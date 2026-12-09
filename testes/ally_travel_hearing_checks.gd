@@ -57,6 +57,23 @@ func run() -> void:
 	check(runtime._avoid_infected("dead", runtime.nodes.dead, toward) == toward, "dead ally does not perceive sound")
 	check(runtime._avoid_infected("lia", body, Vector3.LEFT) == Vector3.LEFT, "movement away from sound continues")
 	check(guard.noise_count == 2, "existing guard hearing is preserved")
+	age(runtime, 2.1)
+	var guard_count := guard.noise_count
+	if runtime.has_method("hear_ally_noise"):
+		runtime.hear_ally_noise(source, 32.0)
+	check(runtime._avoid_infected("lia", body, toward).is_equal_approx(toward * 0.5), "campaign ally-only hook creates caution")
+	check(guard.noise_count == guard_count, "ally-only hook never dispatches guard hearing twice")
+	age(runtime, 2.1)
+	if runtime.has_method("hear_ally_noise"):
+		world.authoritative = false
+		runtime.hear_ally_noise(source, 32.0)
+		world.authoritative = true
+	check(runtime._avoid_infected("lia", body, toward) == toward, "ally-only hook respects host authority")
+	if runtime.has_method("hear_ally_noise"):
+		runtime.hear_ally_noise(source, INF)
+		runtime.hear_ally_noise(Vector3(INF, 0, 0), 32.0)
+	check(runtime._avoid_infected("lia", body, toward) == toward, "ally-only hook rejects nonfinite events")
+	runtime.hear_noise(source, 32.0)
 	var enemy := TestBody.new()
 	world.add_child(enemy)
 	enemy.position = Vector3(-3, 0, 0)

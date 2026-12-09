@@ -614,6 +614,12 @@ func hear_noise(origin: Vector3, radius: float) -> void:
 	if not _running() or not origin.is_finite() or not is_finite(radius) or radius <= 0.0: return
 	for body in hostiles:
 		if is_instance_valid(body): body.hear_noise(origin, radius)
+	hear_ally_noise(origin, radius)
+
+# Campaign already dispatches noise to infected and guards. This entry
+# point lets it notify allies without changing or duplicating that dispatch.
+func hear_ally_noise(origin: Vector3, radius: float) -> void:
+	if not _running() or not origin.is_finite() or not is_finite(radius) or radius <= 0.0: return
 	# Current campaign noise events have no source/type. Ignore ordinary
 	# footsteps (even sprinting); a loud event is only a reason for caution.
 	if radius < LOUD_NOISE_RADIUS: return
