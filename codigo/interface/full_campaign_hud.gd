@@ -81,6 +81,10 @@ var stock_stored_quantities: Dictionary = {}
 var withdraw_buttons: Dictionary = {}
 var deposit_preview: Dictionary = {"accepted": {}, "excess": {}}
 var review_label: Label
+var review_selected: Label
+var review_accepted: Label
+var review_excess: Label
+var review_capacity: Label
 var stock_title: Label
 var _transfer_prepared := false
 var _sync_quantities := false
@@ -1302,7 +1306,11 @@ func _build_stock() -> void:
 				_refresh_stock())
 		quantity_inputs[kind] = spin
 		withdraw_buttons[kind] = _button(row, Vector2(225, 5), Vector2(47, 25), "Ret. 1", _invoke.bind("withdraw", [kind]))
-	var review_list := _scroll(page, Vector2(306, 25), Vector2(274, 119))
+	review_selected = _quantity_label(page, Vector2(306, 25), 91)
+	review_accepted = _quantity_label(page, Vector2(399, 25), 77)
+	review_excess = _quantity_label(page, Vector2(478, 25), 84)
+	review_capacity = _quantity_label(page, Vector2(306, 41), 256)
+	var review_list := _scroll(page, Vector2(306, 59), Vector2(256, 85))
 	review_label = _label(review_list, Vector2.ZERO, Vector2(250, 100), "", 11)
 	review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	review_label.custom_minimum_size = Vector2(250, 0)
@@ -1343,7 +1351,8 @@ func _refresh_stock() -> void:
 				reason = "Nenhuma unidade no depósito."
 		_action_feedback(withdraw_buttons[kind], "Retirar 1 " + String(ITEM_NAMES[kind]) + " do depósito", reason)
 	_sync_quantities = false
-	deposit_preview = s.preview_deposit(selected_quantities())
+	var selection := selected_quantities()
+	deposit_preview = s.preview_deposit(selection)
 	_show_capacity(stock_title, "DEPÓSITO", s.stash_count(), s.stash_capacity())
 	stock_title.text += "  /  escolha quantidades para depositar"
 	var lines: Array[String] = ["ENTRA NO DEPÓSITO"]
@@ -1352,7 +1361,30 @@ func _refresh_stock() -> void:
 		var count: int = deposit_preview.accepted[kind]
 		total += count
 		lines.append("%s ×%d" % [ITEM_NAMES.get(kind, kind), count])
-	if total == 0:
+	var selected_total := 0
+	for count in selection.values():
+		selected_total += int(count)
+	var excess_total := 0
+	for count in deposit_preview.excess.values():
+		excess_total += int(count)
+	_show_quantity(review_selected, "Selec. ", selected_total)
+	_show_quantity(review_accepted, "Aceitos ", total)
+	_show_quantity(review_excess, "Exced. ", excess_total)
+	if excess_total > 0:
+		review_excess.add_theme_color_override("font_color", GOLD)
+	var projected := int(s.stash_count()) + total
+	var capacity := int(s.stash_capacity())
+	var free := maxi(0, capacity - projected)
+	if capacity <= 0:
+		review_capacity.text = "Depósito indisponível"
+	elif not access_reason.is_empty():
+		review_capacity.text = "Sem transferência: %d/%d • %d livres" % [projected, capacity, free]
+	else:
+		review_capacity.text = "Após confirmar: %d/%d • %d livres" % [projected, capacity, free]
+	review_capacity.add_theme_color_override("font_color", MUTED if not access_reason.is_empty() else GOLD if free == 0 else INK)
+	if selected_total == 0:
+		lines.append("Selecione pelo menos um item.")
+	elif total == 0:
 		lines.append("Nenhum item cabe nesta seleção.")
 	if not deposit_preview.excess.is_empty():
 		lines.append("EXCEDENTE FICA NA MOCHILA:")
@@ -1366,7 +1398,7 @@ func _refresh_stock() -> void:
 	review_label.custom_minimum_size.y = maxf(100.0, lines.size() * 16.0)
 	var deposit_reason := access_reason
 	if deposit_reason.is_empty() and total == 0:
-		deposit_reason = "Nenhum item cabe nesta seleção." if not selected_quantities().is_empty() else "Selecione pelo menos um item."
+		deposit_reason = "Nenhum item cabe nesta seleção." if not selection.is_empty() else "Selecione pelo menos um item."
 	_action_feedback(confirm_button, "Confirmar depósito • %d unidades aceitas" % total, deposit_reason)
 	_refresh_action_help()
 

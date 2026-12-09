@@ -123,6 +123,7 @@ func run() -> void:
 	await _test_visual_states(hud, world)
 	await _test_action_hierarchy(hud, world)
 	await _test_resource_readability(hud, world)
+	await _test_deposit_summary(hud, world)
 	world.session.damage_weapon("melee", 85)
 	hud.refresh()
 	check(hud.warning_label.text.contains("Pé de cabra") and not hud.warning_label.text.contains("15%"), "near-break warning is discreet outside inventory")
@@ -816,3 +817,59 @@ func _capture_resource_state(name: String) -> void:
 	var directory := ProjectSettings.globalize_path("res://output/validation/task006-v41")
 	DirAccess.make_dir_recursive_absolute(directory)
 	check(root.get_texture().get_image().save_png(directory.path_join(name + ".png")) == OK, "resource state capture: " + name)
+
+func _test_deposit_summary(hud, world) -> void:
+	var s = world.session
+	var original_inventory: Dictionary = s.inventory.duplicate(true)
+	var original_stash: Dictionary = s.stash.duplicate(true)
+	var built: bool = s.shelter_built
+	var inside: bool = s.in_shelter
+	var dead: bool = s.permadead
+	var calls: Array = world.calls.duplicate(true)
+	s.shelter_built = true
+	s.in_shelter = true
+	hud.show_tab("stock")
+	await process_frame
+	for spin in hud.quantity_inputs.values():
+		spin.value = 0
+	hud.refresh()
+	check(hud.review_selected.text == "Selec. 0" and hud.review_accepted.text == "Aceitos 0" and hud.review_excess.text == "Exced. 0" and hud.review_label.text.contains("Selecione"), "empty selection shows zero totals and a clear next action")
+	hud.quantity_inputs.food.value = 2
+	hud.quantity_inputs.water.value = 2
+	check(hud.review_selected.text == "Selec. 4" and hud.review_accepted.text == "Aceitos 4" and hud.review_excess.text == "Exced. 0" and hud.review_capacity.text.contains("4/24") and hud.review_capacity.text.contains("20 livres"), "fully accepted batch projects exact future capacity")
+	await _capture_resource_state("deposit-accepted")
+	s.stash.ammo = s.stash_capacity() - 1
+	hud.refresh()
+	check(hud.review_selected.text == "Selec. 4" and hud.review_accepted.text == "Aceitos 1" and hud.review_excess.text == "Exced. 3" and hud.review_capacity.text.contains("24/24") and hud.review_capacity.text.contains("0 livres"), "partial batch shows accepted and excess totals with no remaining capacity")
+	check(hud.review_excess.get_theme_color("font_color") != hud.review_accepted.get_theme_color("font_color") and not hud.confirm_button.disabled, "overflow is highlighted without blocking a valid partial transfer")
+	await _capture_resource_state("deposit-partial")
+	var scroll: ScrollContainer = hud.review_label.get_parent().get_parent()
+	var fits := true
+	for label: Label in [hud.review_selected, hud.review_accepted, hud.review_excess, hud.review_capacity]:
+		fits = fits and _label_fits(label) and hud.pages.stock.get_global_rect().encloses(label.get_global_rect()) and not scroll.get_global_rect().intersects(label.get_global_rect())
+	check(fits and not hud.review_selected.get_rect().intersects(hud.review_accepted.get_rect()) and not hud.review_accepted.get_rect().intersects(hud.review_excess.get_rect()), "summary stays visible above independently scrolling details without overlap")
+	s.stash.ammo = s.stash_capacity()
+	hud.refresh()
+	check(hud.review_accepted.text == "Aceitos 0" and hud.review_excess.text == "Exced. 4" and hud.confirm_button.disabled, "live capacity loss recomputes totals and disables confirmation")
+	await _capture_resource_state("deposit-full")
+	s.stash.ammo = 0
+	s.in_shelter = false
+	hud.refresh()
+	check(hud.review_accepted.text == "Aceitos 0" and hud.review_excess.text == "Exced. 4" and hud.review_capacity.text.begins_with("Sem transfer") and hud.confirm_button.disabled, "leaving shelter shows no transfer rather than a successful projection")
+	s.in_shelter = true
+	s.permadead = true
+	hud.refresh()
+	check(hud.review_accepted.text == "Aceitos 0" and hud.review_capacity.text.begins_with("Sem transfer") and hud.confirm_button.disabled, "death invalidates preview without moving items")
+	s.permadead = dead
+	s.shelter_built = false
+	s.in_shelter = false
+	hud.refresh()
+	check(hud.review_capacity.text.begins_with("Dep") and not hud.review_capacity.text.contains("0/0") and hud.confirm_button.disabled, "unbuilt shelter has no misleading projected capacity")
+	check(s.inventory == original_inventory and world.calls == calls, "all summary changes are read-only")
+	s.inventory = original_inventory
+	s.stash = original_stash
+	s.shelter_built = built
+	s.in_shelter = inside
+	hud.close_panels()
+	hud._transfer_prepared = false
+	hud.refresh()
