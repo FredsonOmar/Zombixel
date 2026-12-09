@@ -509,14 +509,18 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		clearance = body.global_basis.inverse()*actor.voxel_finish_upper_clearance()
 	# Both rigs yield around the same recovery event, keeping leg IK independent.
 	lean += 0.60*clearance.z
+	var uphill := 0.0
+	if clearance.length_squared()>0.000001 and actor.has_method("voxel_finish_uphill_weight"):
+		uphill = actor.voxel_finish_uphill_weight()
 	var clearance_mix := 0.0
 	var clearance_side := 0.0
 	if clearance.length_squared()>0.000001 and actor.has_method("voxel_finish_arm_clearance_mix"):
 		clearance_mix = actor.voxel_finish_arm_clearance_mix()
 		if clearance_mix>0.0 and actor.has_method("voxel_finish_arm_clearance_side"):
 			clearance_side = actor.voxel_finish_arm_clearance_side()
+	lean += 0.30*clearance.z*uphill
 	var inertial := inertia_angles if state not in ["attack","hurt"] and alive else Vector3.ZERO
-	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing-dodge_local.x*0.38*dodge_load-0.60*clearance.x)+inertial,upper_blend)
+	torso.rotation = torso.rotation.lerp(Vector3(lean,twist,0.025*upper_swing-dodge_local.x*0.38*dodge_load-(0.60+0.30*uphill)*clearance.x)+inertial,upper_blend)
 	var head_yaw_compensation := 0.70 if moving else 0.40
 	# Preserve head clearance when the target pose is sampled in this tick.
 	var head_clearance := Vector3(clearance.z,0,-clearance.x)*0.16*clearance_mix
@@ -601,6 +605,10 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 			arm_roll -= side*lerpf(0.10,0.20,clearance_mix)*clearance_weight
 			arm_yaw -= side*0.30*(1.0-clearance_mix)*clearance_weight
 			elbow = minf(0.0,elbow+lerpf(0.15,-0.40,clearance_mix)*clearance_weight)
+			if uphill>0.0:
+				arm += 0.90*uphill*clearance_weight
+				elbow = clampf(elbow+0.50*uphill*clearance_weight,-1.8,0.0)
+				arm_roll -= side*0.15*uphill*clearance_weight
 			# Clear the near hand from the initial lateral head sweep.
 			if side==clearance_side:
 				var close_weight := clearance_weight*clearance_mix
@@ -1135,9 +1143,12 @@ func _finish_predict_ankle(index: int,at: Vector3,shift: Vector3,bounds: Array[A
 func _finish_boot_overlap(index: int,at: Vector3,bounds: Array[AABB]) -> float:
 	var boot: MeshInstance3D = feet[index].get_node("Boot")
 	var box := Transform3D(body.global_basis,at)*boot.get_aabb()
+	# Inclined soles and height correction make the flat boot estimate less
+	# conservative. Reserve extra clearance only on a physical slope.
+	var margin := 0.02 if actor.is_on_floor() and actor.get_floor_normal().y<0.999 else 0.004
 	var overlap := 0.0
 	for other in bounds:
-		var hit := box.intersection(other.grow(0.004))
+		var hit := box.intersection(other.grow(margin))
 		if hit.has_volume():
 			overlap = maxf(overlap,minf(hit.size.x,minf(hit.size.y,hit.size.z)))
 	return overlap

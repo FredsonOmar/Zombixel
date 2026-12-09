@@ -290,6 +290,15 @@ func voxel_finish_upper_clearance() -> Vector3:
 		weight *= smoothstep(0.0,0.22,target.voxel_visual.collapse_progress)
 	return away.normalized()*weight
 
+func voxel_finish_uphill_weight() -> float:
+	# Extra upper-body clearance only while sharing inclined ground.
+	if not is_on_floor() or get_floor_normal().y>=0.999:
+		return 0.0
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target):
+		return 0.0
+	return smoothstep(0.01,0.08,target.global_position.y-global_position.y)
+
 func voxel_finish_arm_clearance_mix() -> float:
 	# Close head-first recovery needs a tucked elbow rather than the
 	# extended retreat used for other recovery directions.
