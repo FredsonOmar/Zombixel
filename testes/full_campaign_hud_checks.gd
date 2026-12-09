@@ -157,6 +157,7 @@ func run() -> void:
 	await _test_action_help(hud, world)
 	await _test_menu_continuity(hud, world)
 	await capture_panels(hud)
+	await capture_matrix(hud)
 	world.queue_free()
 	hud.queue_free()
 	await process_frame
@@ -420,6 +421,7 @@ func _test_focus_recovery(hud, world) -> void:
 	await process_frame
 	check(root.gui_get_focus_owner() == hud.minimap_orientation, "minimap settings opens with focus on its actual option, not the close button")
 	check(hud.action_help_panel.visible and hud.action_help_label.text.contains("norte") and hud.action_help_label.text.contains("minimapa"), "settings orientation help is accessible without hover")
+	check(hud.footer.text.contains("Preferência pessoal"), "settings footer describes personal preference rather than consumption")
 	check(Rect2(Vector2.ZERO, Vector2(640, 360)).encloses(hud.action_help_panel.get_global_rect()) and hud.action_help_panel.get_global_rect().encloses(hud.action_help_button.get_global_rect()), "contextual strip and action fit logical canvas")
 	hud.show_tab("inventory")
 	hud.nav_buttons.stock.disabled = true
@@ -474,6 +476,7 @@ func _test_action_help(hud, world) -> void:
 	check(not hud.action_help_label.text.contains("Usar:"), "switching tabs removes stale action help")
 	hud.close_panels()
 	check(not hud.action_help_panel.visible and root.gui_get_focus_owner() == null, "closing menu hides action help and releases focus")
+	check(hud.action_help_label.tooltip_text.is_empty(), "closing menu clears contextual tooltip as well as visible text")
 	check(hud.help_panel.visible == hud.details_visible, "closing contextual help restores optional world controls")
 	world.session.inventory.food = food
 	hud.refresh()
@@ -569,6 +572,51 @@ func _test_input_and_restart(hud, world) -> void:
 	fresh.queue_free()
 	fresh_world.queue_free()
 	await process_frame
+
+func capture_matrix(hud) -> void:
+	if not OS.get_cmdline_user_args().has("--capture-matrix") or DisplayServer.get_name() == "headless":
+		return
+	var directory := ProjectSettings.globalize_path("res://output/validation/task006-v8")
+	DirAccess.make_dir_recursive_absolute(directory)
+	for resolution in [Vector2i(640, 360), Vector2i(1280, 720), Vector2i(1024, 768)]:
+		root.size = resolution
+		await process_frame
+		await process_frame
+		var prefix := "%dx%d" % [resolution.x, resolution.y]
+		check(root.size == resolution, "window reached requested size: " + prefix)
+		for tab in ["inventory", "stock", "craft", "workshop", "network", "skills", "settings", "shelter", "map", ""]:
+			if tab.is_empty():
+				hud.close_panels()
+			else:
+				hud.show_tab(tab)
+			await process_frame
+			var page_name: String = "play" if tab.is_empty() else tab
+			if hud.action_help_panel.visible:
+				var fits: bool = true
+				for action in hud._visible_action_buttons():
+					if action.disabled and not String(action.get_meta("action_reason", "")).is_empty():
+						hud._blocked_action = action
+						hud.nav_buttons.inventory.grab_focus()
+					elif not action.disabled:
+						action.grab_focus()
+					else:
+						continue
+					hud._refresh_action_help()
+					await process_frame
+					var label: Label = hud.action_help_label
+					if label.get_line_count() > label.get_visible_line_count() or not hud.action_help_panel.get_global_rect().encloses(label.get_global_rect()):
+						fits = false
+						print("HELP_OVERFLOW ", prefix, " ", page_name, " ", label.text)
+				check(fits, "all contextual text fits: " + prefix + " " + page_name)
+				# Restore normal page entry focus before recording the screenshot.
+				hud._focus_modal()
+				hud._refresh_action_help()
+			await process_frame
+			RenderingServer.force_draw()
+			var path := directory.path_join(prefix + "-" + page_name + ".png")
+			check(hud.active_tab == tab and root.get_texture().get_image().save_png(path) == OK, "graphical matrix capture: " + prefix + " " + page_name)
+			print("MATRIX_CAPTURE ", path)
+	root.size = Vector2i(640, 360)
 
 func capture_panels(hud) -> void:
 	if not OS.get_cmdline_user_args().has("--capture") or DisplayServer.get_name() == "headless":

@@ -327,6 +327,7 @@ func _refresh_action_help() -> void:
 	if not action_help_panel.visible:
 		_blocked_action = null
 		action_help_label.text = ""
+		action_help_label.tooltip_text = ""
 		return
 	var blocked := _blocked_actions()
 	if not blocked.has(_blocked_action):
@@ -438,11 +439,11 @@ func _ready() -> void:
 	_build_skills()
 	_build_map_settings()
 	# Separate contextual strip; preserves the modal footer and world notices.
-	action_help_panel = _panel(modal, Vector2(0, 240), Vector2(604, 40))
-	action_help_label = _label(action_help_panel, Vector2(8, 2), Vector2(466, 36), "", 10)
+	action_help_panel = _panel(modal, Layout.ACTION_HELP.position, Layout.ACTION_HELP.size)
+	action_help_label = _label(action_help_panel, Layout.ACTION_HELP_TEXT.position, Layout.ACTION_HELP_TEXT.size, "", 10)
 	action_help_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	action_help_label.add_theme_constant_override("line_spacing", 0)
-	action_help_button = _button(action_help_panel, Vector2(480, 7), Vector2(116, 26), "Motivos ›", _cycle_blocked_action)
+	action_help_button = _button(action_help_panel, Layout.ACTION_HELP_BUTTON.position, Layout.ACTION_HELP_BUTTON.size, "Motivos ›", _cycle_blocked_action)
 	action_help_button.tooltip_text = "Consultar o próximo motivo de bloqueio, sem executar ações."
 	action_help_panel.hide()
 	get_viewport().gui_focus_changed.connect(func(_control): _refresh_action_help())
@@ -1459,6 +1460,8 @@ func refresh() -> void:
 		_refresh_shelter()
 		modal_title.text = "ABRIGO  /  Compartilhado por toda a equipe"
 		footer.text = "Mundo ativo • você continua vulnerável. Role para ver todas as ações."
+	elif active_tab == "settings":
+		footer.text = "Preferência pessoal • não altera o mapa-múndi."
 	elif active_tab == "network":
 		_refresh_network()
 		footer.text = network_feedback if not network_feedback.is_empty() else "Rede confiável/LAN/VPN • sem relay/NAT • sem migração do anfitrião."
