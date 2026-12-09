@@ -20,6 +20,16 @@ var static_pack_template:=PackedFloat32Array()
 var fast_empty_aux_fields:=true
 var fast_deposit_pack:=false
 var profile_tracer_pack:=false
+var profile_refresh_phases:=false
+var skip_equal_field_uploads:=false
+var refresh_pack_us:=0
+var refresh_rain_us:=0
+var refresh_canopy_us:=0
+var refresh_tail_us:=0
+var packed_upload_us:=0
+var packed_upload_calls:=0
+var packed_upload_skips:=0
+var packed_upload_bytes:=0
 var tracer_pack_us:=0
 var deposit_pack_calls:=0
 var zero_aux_source:=PackedByteArray()
@@ -555,12 +565,20 @@ func _build_chunk(key: Vector2i) -> void:
 func refresh_field() -> void:
 	var profile_start:=Time.get_ticks_usec() if profile_water else 0
 	if profile_water: field_calls+=1
+	var phase_start:=Time.get_ticks_usec() if profile_refresh_phases else 0
+	if profile_refresh_phases:
+		packed_upload_us=0
+		packed_upload_calls=0
+		packed_upload_skips=0
+		packed_upload_bytes=0
 	var highest := 0.0
 	if bulk_fields: highest=pack_fields()
 	else:
 		tracer_is_zero=false
 		soil_is_zero=false
 		super.refresh_field()
+	if profile_refresh_phases:
+		refresh_pack_us=Time.get_ticks_usec()-phase_start
 	water_mat.set_shader_parameter("rain_mm_h",grid.rain_rate if grid.weather_surface else 0.0)
 	water_mat.set_shader_parameter("wave_wind_m_s",grid.wind)
 	water_mat.set_shader_parameter("natural_weather",grid.weather_surface and grid.natural_weather)
@@ -585,12 +603,20 @@ func refresh_field() -> void:
 			for i in grid.water.size():
 				soil_image.set_pixel(i%grid.size.x,i/grid.size.x,Color(grid.saturation(i),0,0))
 			soil_texture.update(soil_image)
+	if profile_refresh_phases: phase_start=Time.get_ticks_usec()
 	if rain_material!=null:
 		_sync_rain()
 		update_rain_detail()
+	if profile_refresh_phases:
+		refresh_rain_us=Time.get_ticks_usec()-phase_start
+		phase_start=Time.get_ticks_usec()
 	canopy_wetness.update(grid)
+	if profile_refresh_phases:
+		refresh_canopy_us=Time.get_ticks_usec()-phase_start
+		phase_start=Time.get_ticks_usec()
 	# A deep injected volume must not be clipped by the original dry mesh AABB.
 	if chunks.is_empty():
+		if profile_refresh_phases: refresh_tail_us=Time.get_ticks_usec()-phase_start
 		if profile_water: field_us=Time.get_ticks_usec()-profile_start
 		return
 	if not bulk_fields:
@@ -603,10 +629,27 @@ func refresh_field() -> void:
 		if needed>bounds.size.y:
 			bounds.size.y=needed
 			water.custom_aabb=bounds
+	if profile_refresh_phases: refresh_tail_us=Time.get_ticks_usec()-phase_start
 	if profile_water: field_us=Time.get_ticks_usec()-profile_start
 
 # Pack the identical float32 channels without per-pixel Image calls or
 # repeated dynamically typed model property lookups. No change in cadence.
+# Compare final float32 payload, not the mutable hydraulic source arrays.
+func upload_packed_field(image: Image, target: ImageTexture, dims: Vector2i, format: Image.Format, bytes: PackedByteArray) -> bool:
+	var started:=Time.get_ticks_usec() if profile_refresh_phases else 0
+	if skip_equal_field_uploads and image.get_data()==bytes:
+		if profile_refresh_phases:
+			packed_upload_skips+=1
+			packed_upload_us+=Time.get_ticks_usec()-started
+		return false
+	image.set_data(dims.x,dims.y,false,format,bytes)
+	target.update(image)
+	if profile_refresh_phases:
+		packed_upload_calls+=1
+		packed_upload_bytes+=bytes.size()
+		packed_upload_us+=Time.get_ticks_usec()-started
+	return true
+
 func pack_fields() -> float:
 	var water: PackedFloat64Array=grid.water
 	var wetness: PackedFloat32Array=grid.wetness
@@ -648,8 +691,7 @@ func pack_fields() -> float:
 			state[k+3]=float(solid[i])
 			highest=maxf(highest,bed[i]+depth)
 
-	field.set_data(dims.x,dims.y,false,Image.FORMAT_RGBAF,state.to_byte_array())
-	texture.update(field)
+	upload_packed_field(field,texture,dims,Image.FORMAT_RGBAF,state.to_byte_array())
 	if flow_texture!=null and (grid.contact_enabled or grid.sediment_enabled):
 		var flow: PackedVector2Array=grid.flow
 		var bytes:=flow.to_byte_array() if fast_flow_pack else PackedByteArray()
@@ -662,8 +704,7 @@ func pack_fields() -> float:
 				values[i*2]=flow[i].x
 				values[i*2+1]=flow[i].y
 			bytes=values.to_byte_array()
-		flow_image.set_data(dims.x,dims.y,false,Image.FORMAT_RGF,bytes)
-		flow_texture.update(flow_image)
+		upload_packed_field(flow_image,flow_texture,dims,Image.FORMAT_RGF,bytes)
 
 	if tracer_texture!=null and grid.sediment_enabled:
 		var tracer_start:=Time.get_ticks_usec() if profile_tracer_pack else 0
@@ -695,9 +736,7 @@ func pack_fields() -> float:
 					values[k]=suspended[i]/denom
 					values[k+1]=clampf(foam[i]/denom,0.0,1.0)
 					values[k+2]=settled[i]/area
-			tracer_image.set_data(dims.x,dims.y,false,Image.FORMAT_RGBAF,values.to_byte_array())
-			tracer_texture.update(tracer_image)
-			tracer_uploads+=1
+			if upload_packed_field(tracer_image,tracer_texture,dims,Image.FORMAT_RGBAF,values.to_byte_array()): tracer_uploads+=1
 			tracer_is_zero=false
 		if profile_tracer_pack: tracer_pack_us=Time.get_ticks_usec()-tracer_start
 	if soil_texture!=null and grid.soil_weather:
@@ -715,9 +754,7 @@ func pack_fields() -> float:
 			values.resize(n)
 			for i in n:
 				values[i]=clampf(stored[i]/capacity[i],0.0,1.0) if capacity[i]>0.0 else 0.0
-			soil_image.set_data(dims.x,dims.y,false,Image.FORMAT_RF,values.to_byte_array())
-			soil_texture.update(soil_image)
-			soil_uploads+=1
+			if upload_packed_field(soil_image,soil_texture,dims,Image.FORMAT_RF,values.to_byte_array()): soil_uploads+=1
 			soil_is_zero=false
 	return highest
 
