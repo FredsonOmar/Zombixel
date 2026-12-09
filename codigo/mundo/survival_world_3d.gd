@@ -42,6 +42,7 @@ var new_run_armed := false
 # Prompt sampling never caches actual interaction results.
 const LOOT_PROMPT_INTERVAL := 0.1
 var _loot_prompt_remaining := 0.0
+var _interact_requested := false
 var _district_signs: Array[Label3D] = []
 
 func _ready() -> void:
@@ -286,6 +287,7 @@ func shoot() -> void:
 
 ## Reset only transient actions; ammunition, stamina and progression stay owned by the session/world.
 func _clear_player_actions() -> void:
+	_interact_requested = false
 	_loot_prompt_remaining = 0.0
 	reload_remaining = 0.0
 	shot_cooldown = 0.0
@@ -392,6 +394,9 @@ func interact_nearest() -> void:
 		item.queue_free()
 
 func _physics_process(delta: float) -> void:
+	# Consume the event once in the physics step, even after a short press/release.
+	var interact_requested := _interact_requested
+	_interact_requested = false
 	if simulation_paused():
 		return
 	if finished and not session.permadead:
@@ -451,7 +456,7 @@ func _physics_process(delta: float) -> void:
 			if point != null:
 				player.aim_at(point)
 				aim_marker.position = point + Vector3(0, 0.025, 0)
-		if Input.is_action_just_pressed("interact"):
+		if interact_requested:
 			interact_nearest()
 	_update_hud()
 	_follow_camera(delta)
@@ -498,6 +503,10 @@ func _update_hud() -> void:
 		hint_label.text = melee.prompt()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("interact"):
+		if not player_action_locked():
+			_interact_requested = true
+		return
 	if event is InputEventMouseMotion:
 		aim_screen = event.position
 		mouse_aiming = true
@@ -537,6 +546,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_ESCAPE:
 			if not finished:
 				paused = not paused
+				_interact_requested = false
 				_update_hud()
 		elif event.keycode == KEY_1:
 			consume("food")
@@ -576,6 +586,7 @@ func toggle_map() -> void:
 		_show_notice("Conclua a ação de combate antes de abrir o mapa.")
 		return
 	map_open = not map_open
+	_interact_requested = false
 	_loot_prompt_remaining = 0.0
 	map_panel.visible = map_open
 	player.attack_pending = false
@@ -592,6 +603,7 @@ func toggle_skills() -> void:
 		_show_notice("Conclua a ação de combate antes de abrir habilidades.")
 		return
 	skills_open = not skills_open
+	_interact_requested = false
 	skills_panel.visible = skills_open
 	map_open = false
 	map_panel.visible = false

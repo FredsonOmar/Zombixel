@@ -40,6 +40,7 @@ func _run() -> void:
 	_test_persistence(script)
 	_test_dictionary_checkpoint(script)
 	await _test_world_reload()
+	await _test_world_interaction()
 	_finish()
 
 func _test_world_reload() -> void:
@@ -144,6 +145,58 @@ func _test_world_reload() -> void:
 	world.session.hunger = 0.0
 	world.regenerate_stamina(1.0)
 	check(world.stamina == 50.0, "depleted needs clamp recovery to current vigor limit")
+	world.queue_free()
+	await process_frame
+
+func _test_world_interaction() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var target = world.pickups[1]
+	world.player.position = target.position + Vector3(0, 0, 0.5)
+	await physics_frame
+	check(world.nearest_loot() == target, "interaction fixture has reachable resource")
+	world.session.inventory.water = world.session.capacity - world.session.bag_count()
+	var before: Dictionary = world.session.inventory.duplicate()
+	var press := InputEventKey.new()
+	press.physical_keycode = KEY_F
+	press.pressed = true
+	var release := press.duplicate() as InputEventKey
+	release.pressed = false
+	world._unhandled_input(press)
+	world._unhandled_input(release)
+	world._physics_process(0.016)
+	check(world.session.inventory == before and target.visible and not world.session.collected.has(target.get_meta("id"))
+		and world.hint_label.text.contains("cheia"), "short interaction press reaches full bag feedback")
+	world.session.inventory.water -= 1
+	world._physics_process(0.016)
+	check(target.visible, "full bag rejection does not retry automatically")
+	var echo := press.duplicate() as InputEventKey
+	echo.echo = true
+	world._unhandled_input(echo)
+	world._physics_process(0.016)
+	check(target.visible, "held interaction key does not retry automatically")
+	world._unhandled_input(press)
+	world.toggle_map()
+	world.toggle_map()
+	world._physics_process(0.016)
+	check(target.visible, "opening map cancels queued interaction")
+	world.paused = true
+	world._unhandled_input(press)
+	world.paused = false
+	world._physics_process(0.016)
+	check(target.visible, "paused interaction does not execute after resume")
+	world._unhandled_input(press)
+	world._unhandled_input(release)
+	world._physics_process(0.016)
+	check(not target.visible and world.session.bag_count() == world.session.capacity, "next short press collects once")
+	world._physics_process(0.016)
+	check(world.session.bag_count() == world.session.capacity, "consumed interaction cannot repeat next tick")
 	world.queue_free()
 	await process_frame
 
