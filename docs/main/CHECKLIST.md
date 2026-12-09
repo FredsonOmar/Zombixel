@@ -741,3 +741,15 @@ Ficha por rodada: TASK, HEAD/base/remoto, caminhos alterados e fora do escopo, a
 - [ ] INT-07/08: regressão integrada e aceite humano.
 
 [Conciliação do runner na rodada 22](README.md#conciliação-dos-contratos-gráficos-e-do-runner-task-024-rodada-22).
+
+
+### Resultado da conciliação voxel/IA (rodada 23)
+
+- [x] INT-04: localizar três blocos do conflito 004/008, preservar perfil de ataque da 008 e apresentação da 004.
+- [x] INT-05: 853/853 checks voxel originais aprovados em cópia mínima com assets reais.
+- [x] INT-05: 18/18 checks de combate e 3/3 checks adicionais de snapshot aprovados após adaptar somente TestWorld; primeira execução com erros invalidada.
+- [x] INT-02: remover os dois projetos temporários, sem tocar nas branches responsáveis.
+- [ ] AVI-01–05: aplicar solução acordada, validar demais suítes IA, GPU, coop real e regressão global.
+- [ ] INT-07/08: regressão integrada e aceite humano.
+
+[Conciliação de animação e IA na rodada 23](README.md#conciliação-de-animação-voxel-e-ia-de-infectados-task-024-rodada-23).

@@ -426,3 +426,49 @@ Extraída a função exata por AST para prova de comando, sem executar engine. A
 | RGC-05 | Usar executável Godot confirmado por variável de ambiente/argumento e comparar relatório com revisão e recursos registrados. |
 
 Próximo ciclo: conciliar 004/008 (visual voxel e ataque autoritativo dos infectados), ou investigar a falha residencial compartilhada. A rodada é documentação e prova focal de comandos; nenhum patch foi aplicado em 004, 021 ou 022.
+
+
+## Conciliação de animação voxel e IA de infectados (TASK-024, rodada 23)
+
+Base `5d41b19`, 09/12/2026. Revisões fixadas: personagem `92d532f` e infectados `80e78b2`. `git merge-tree --write-tree 92d532f 80e78b2` retornou 1, árvore diagnóstica `798b5f04ea3a46b502767731749f7b9eee50c7eb`. Conflito em codigo/jogador/campaign_actor.gd, três blocos. Não houve alteração de refs produtivas.
+
+### Resolução candidata testada
+
+| Bloco | Resolução em cópia temporária |
+|---|---|
+| Membros e auxiliares do ator | Preservar declarações de steering, combate, horda, intensidade e alvo da 008, seguidas de campos e auxiliares voxel da 004. |
+| Inicialização | Inicializar attack_profile no ramo de infectado antes de coletar sprites legados e criar apresentação voxel; preservar feedback e auxiliares da 004. |
+| Transição de ataque | Usar integralmente o bloco da 008: cooldown conforme perfil, alvo comprometido, direção normalizada com fallback de aim_direction, aim_at, lunge durante attack_pending e pausa de recuperação com steering resetado. Não manter um segundo caminho de ataque da 004. |
+
+A 004 atualiza apenas facing no início do ataque, para não alterar aim_direction usado na percepção. A 008 já usa aim_at para comprometer direção e facing em conjunto, conforme seu teste de combate. A resolução mantém esse comportamento autoritativo da 008, em vez de acrescentar uma rotação de IA controlada pelo visual. A fase, o feedback e o suporte dos pés não devem escrever dano, recuperação, alvo ou temporizadores de gameplay. O teste não prova equivalência da percepção em todos os ângulos; verificar especialmente alvo agachado, zero offset e interrupções.
+
+As durações ATTACK_DURATION do visual 004 coincidem com windup da 008 na revisão inspecionada: walker 0,70 s, runner 0,60 s, crawler 0,85 s, special 0,75 s. O impacto do runtime ocorre com attack_time <= 0,12 s. Evitar divergência futura entre constantes duplicadas; usar contrato de perfil somente leitura ou teste explícito de paridade. O codec de snapshot transmite facing, aim_direction, ataque pendente, relógio, estado e frame, mas não precisa transferir attack_target, steering ou fila de ataques para simulação local na réplica.
+
+### Prova focal Godot 4.7.2
+
+Extraídos 22 arquivos da árvore diagnóstica, incluindo os atlas reais, animações, scripts de ator/visual, IA, sessões e testes. Projeto temporário mínimo Compatibility, importação headless, `--fixed-fps 60 --audio-driver Dummy`. Apenas os três conflitos do ator foram resolvidos em memória e gravados no temporário; nenhum arquivo da branch foi alterado.
+
+1. `testes/voxel_infected_checks.gd` original da 004: 853/853, exit 0, stderr vazio, marcadores RESULT e INFECTED RESULT com 853 checks e nenhuma falha. Abrange, entre outros, rigs, apoio no terreno, transições de representação, VAT, colisão preservada e retorno ao rig articulado no ataque; não é comprovação de render GPU, pixels ou qualidade visual final.
+2. `testes/campaign_infected_combat_checks.gd` original da 008: 18 marcadores PASS, exit 0, mas SCRIPT ERROR por acesso a home.combat inexistente em TestWorld durante atualização do voxel do sobrevivente. **Execução inválida**, não contabilizada como aprovação. O código do jogo não foi alterado para mascarar os erros.
+3. Repetição em outro projeto temporário com 19 arquivos: mesma resolução do ator, mesmos 18 critérios de combate, TestWorld acrescido de stub IdleCombat (dodge_remaining, reload_remaining e swing_remaining zero, mode idle), mantendo o visual habilitado. Foram adicionados três checks com o codec real de snapshot. Importação e execução com exit 0, zero erros de motor e stderr vazio.
+
+| Grupo final | Verificações aprovadas |
+|---|---:|
+| Visual voxel, suporte, representação e transições (suíte original) | 853 |
+| Combate dos quatro tipos, recuperação, esquiva, parede, interrupção e troca de alvo (fixture adaptada) | 18 |
+| Snapshot, ausência de alvo/autoridade local e timer/dano não avançados na réplica (novos checks) | 3 |
+| Total de checks nas execuções válidas | 874 |
+
+A fixture de combate chama o callback enemy_attack e conta impactos; não mede dano real da campanha. Os três checks de snapshot executam o codec real, desativam física autoritativa na réplica e verificam pose/temporização, mas não simulam transporte de rede, latência ou reconexão. Ambas as cópias temporárias foram removidas após os testes. A execução inválida não foi contada novamente.
+
+### Portas antes da integração efetiva
+
+| ID | Critério |
+|---|---|
+| AVI-01 | Conciliar os três blocos nas frentes responsáveis e atualizar as fixtures da 008 para o contrato de apresentação 004, sem reduzir asserções ou ignorar erros. |
+| AVI-02 | Rodar combate, navegação, memória, horda, intensidade e stress contra o ator combinado; checar percepção agachada, alvo coincidente e direção após interrupção. |
+| AVI-03 | Conferir paridade entre perfil de ataque e fase visual, transições de dano/queda/levantamento e sprites de fallback; revisão gráfica Forward+. |
+| AVI-04 | Reexecutar coop real com snapshots, entradas atrasadas, troca de alvo e cancelamento; nenhuma réplica aplica dano ou fila de ataque. |
+| AVI-05 | Medir custo integrado de horda, steering, rigs e MultiMesh sem trocar os critérios de aprovação; regressão global isolada com runner conciliado. |
+
+Próximo ciclo: conciliar 007/017, ambiência na inicialização e retomada da campanha, incluindo a compatibilidade 007/009 registrada na rodada 19. A proposta 004/008 foi ensaiada em projeto mínimo, não aplicada nas branches. A main e os worktrees das outras tasks permanecem preservados.
