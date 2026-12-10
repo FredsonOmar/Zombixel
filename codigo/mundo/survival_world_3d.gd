@@ -44,6 +44,7 @@ var new_run_armed := false
 const LOOT_PROMPT_INTERVAL := 0.1
 var _loot_prompt_remaining := 0.0
 var _district_signs: Array[Label3D] = []
+var _map_draw_state: Array = []
 
 func _ready() -> void:
 	session = load("res://codigo/sistema/campaign_session.gd").new()
@@ -510,8 +511,9 @@ func _update_hud() -> void:
 	_sync_environment()
 	hud.refresh()
 	if map_panel != null and map_open:
-		map_panel.player_position = Vector2(player.position.x, player.position.z)
-		map_panel.refresh()
+		_refresh_exploration_map()
+	else:
+		_map_draw_state.clear()
 	if skills_panel != null and skills_open:
 		skills_panel.refresh()
 	for sign in _district_signs:
@@ -537,6 +539,20 @@ func _update_hud() -> void:
 	if melee != null and melee.mode != "idle":
 		_loot_prompt_remaining = 0.0
 		hint_label.text = melee.prompt()
+
+func _refresh_exploration_map() -> void:
+	var at := Vector2(player.position.x, player.position.z)
+	# Knowledge only grows during play; checkpoint loading replaces the model.
+	# Include the model identity, marker and waypoint so reopening or loading
+	# cannot retain an obsolete rendering even when knowledge counts match.
+	var state: Array = [exploration.get_instance_id(), at, exploration.cell_size,
+		exploration.visited.size(), exploration.discovered.size(),
+		exploration.has_waypoint, exploration.waypoint]
+	if state == _map_draw_state:
+		return
+	_map_draw_state = state
+	map_panel.player_position = at
+	map_panel.refresh()
 
 func _update_pointer_aim() -> void:
 	var origin := camera.project_ray_origin(aim_screen)

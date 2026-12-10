@@ -52,6 +52,7 @@ func _run() -> void:
 	await _test_workshop_precision()
 	await _test_combat_timers()
 	await _test_tracer_lifecycle()
+	await _test_map_redraw()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -704,6 +705,59 @@ func _test_tracer_lifecycle() -> void:
 	world.player.position = world.BASE + Vector3(0, 0, 0.6)
 	world.interact_nearest()
 	check(world.is_home() and not is_instance_valid(world.tracer) and not active.visible and active.is_queued_for_deletion(), "shelter transition hides and releases tracer immediately")
+	world.queue_free()
+	await process_frame
+
+func _test_map_redraw() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.player.position = Vector3(0, 0, 8)
+	var redraws := [0]
+	world.map_panel.draw.connect(func(): redraws[0] += 1)
+	world.toggle_map()
+	await process_frame
+	await process_frame
+	var initial: int = redraws[0]
+	check(initial > 0 and world.map_panel.player_position == Vector2(0, 8), "opening map draws current player marker")
+	for i in range(6):
+		world._update_hud()
+		await process_frame
+	check(redraws[0] == initial, "unchanged open map avoids redundant redraws")
+	world.player.position = Vector3(1, 0, 8)
+	world._update_hud()
+	await process_frame
+	await process_frame
+	check(redraws[0] > initial and world.map_panel.player_position == Vector2(1, 8), "player movement immediately invalidates map rendering")
+	initial = redraws[0]
+	world.exploration.visit(Vector3(3, 0, -3.5))
+	world._update_hud()
+	await process_frame
+	await process_frame
+	check(redraws[0] > initial, "new exploration knowledge invalidates map rendering")
+	initial = redraws[0]
+	world.exploration.set_waypoint(Vector2(2, 8))
+	world._update_hud()
+	await process_frame
+	await process_frame
+	check(redraws[0] > initial, "waypoint change invalidates map rendering")
+	initial = redraws[0]
+	world.exploration.clear_waypoint()
+	world._update_hud()
+	await process_frame
+	await process_frame
+	check(redraws[0] > initial, "waypoint removal invalidates map rendering")
+	world.toggle_map()
+	world.player.position = Vector3(2, 0, 8)
+	world.toggle_map()
+	await process_frame
+	await process_frame
+	check(world.map_panel.player_position == Vector2(2, 8), "reopened map immediately updates player position")
 	world.queue_free()
 	await process_frame
 
