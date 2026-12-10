@@ -76,6 +76,7 @@ func _run() -> void:
 	await _test_recovery_input()
 	await _test_shelter_camera_transition()
 	await _test_modal_combat()
+	await _test_modal_attack_edges()
 	await _test_contextual_combat()
 	await _test_contextual_lifecycle()
 	await _test_loot_selection()
@@ -1607,6 +1608,42 @@ func _test_modal_combat() -> void:
 	world.session.health = 0.0
 	world.permanent_end()
 	check(world.finished and not world.paused and not world.hud.pause_panel.visible and world.ending_panel.visible, "terminal defeat supersedes pause overlay")
+	world.queue_free()
+	await process_frame
+
+func _test_modal_attack_edges() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	await physics_frame
+	await physics_frame
+	for modal in [KEY_M, KEY_ESCAPE, KEY_K]:
+		world.stamina = 100.0
+		world.player.cooldown = 0.0
+		_deliver_physical_key(modal, true)
+		_deliver_physical_key(modal, false)
+		check(world.player_action_locked(), "modal locks attack before physics: %s" % modal)
+		_deliver_physical_key(KEY_SPACE, true)
+		_deliver_physical_key(modal, true)
+		_deliver_physical_key(modal, false)
+		await physics_frame
+		await physics_frame
+		_deliver_physical_key(KEY_SPACE, false)
+		check(not world.player.attack_pending and world.stamina == 100.0, "attack pressed in modal cannot leak after same-frame close: %s" % modal)
+		world._clear_player_actions()
+		await physics_frame
+		await physics_frame
+	world.stamina = 100.0
+	_deliver_physical_key(KEY_SPACE, true)
+	await physics_frame
+	await physics_frame
+	_deliver_physical_key(KEY_SPACE, false)
+	check(world.player.attack_pending and world.stamina == 88.0, "fresh gameplay attack works after modal transitions")
 	world.queue_free()
 	await process_frame
 

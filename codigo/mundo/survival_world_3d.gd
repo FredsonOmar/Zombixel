@@ -32,6 +32,7 @@ var dodge_remaining := 0.0
 var dodge_direction := Vector3.ZERO
 var melee: Node
 var _melee_impact_armed := false
+var _blocked_attack_frame := -2
 var special_rng := RandomNumberGenerator.new()
 var special_spawned := false
 var exploration
@@ -165,6 +166,9 @@ func regenerate_stamina(delta: float) -> void:
 	stamina = minf(stamina_limit(), stamina + recovery_seconds * (7.0 if moving else 14.0))
 
 func begin_melee_swing() -> bool:
+	# Actor polls the global edge even if a modal consumed its event.
+	if Input.is_action_just_pressed("attack") and Engine.get_physics_frames() <= _blocked_attack_frame + 1:
+		return false
 	if player_action_locked() or dodge_remaining > 0 or player.stun_time > 0 or player.attack_pending or player.attack_time > 0 or _melee_impact_armed or not can_melee():
 		return false
 	if stamina < 12.0:
@@ -578,6 +582,11 @@ func _update_pointer_aim() -> void:
 		player.aim_at(point)
 		aim_marker.position = point + Vector3(0, 0.025, 0)
 
+# Observe attack edges before GUI consumption, without consuming other input.
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("attack"):
+		_blocked_attack_frame = Engine.get_physics_frames() if player_action_locked() else -2
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("interact"):
 		if not player_action_locked():
@@ -623,6 +632,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif key == KEY_ESCAPE:
 			if not finished:
 				paused = not paused
+				if paused:
+					_blocked_attack_frame = Engine.get_physics_frames()
 				_interact_requested = false
 				_update_hud()
 		elif key == KEY_1:
@@ -698,6 +709,8 @@ func toggle_map() -> void:
 		_show_notice("Conclua a ação de combate antes de abrir o mapa.")
 		return
 	map_open = not map_open
+	if map_open:
+		_blocked_attack_frame = Engine.get_physics_frames()
 	_melee_impact_armed = false
 	_interact_requested = false
 	_loot_prompt_remaining = 0.0
@@ -717,6 +730,8 @@ func toggle_skills() -> void:
 		_show_notice("Conclua a ação de combate antes de abrir habilidades.")
 		return
 	skills_open = not skills_open
+	if skills_open:
+		_blocked_attack_frame = Engine.get_physics_frames()
 	_interact_requested = false
 	skills_panel.visible = skills_open
 	map_open = false
