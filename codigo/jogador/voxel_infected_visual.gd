@@ -1772,7 +1772,7 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 			reset_terrain_contact()
 			_reset_palm_contact()
 			return
-	var wall_handoff := infected_kind=="crawler" and (crawler_previous_chest.length_squared()>0.00000001 or crawler_previous_waist.length_squared()>0.00000001 or crawler_previous_retreat.length_squared()>0.00000001 or _crawler_near_wall())
+	var wall_handoff := infected_kind=="crawler" and (crawler_previous_chest.length_squared()>0.00000001 or crawler_previous_waist.length_squared()>0.00000001 or crawler_previous_retreat.length_squared()>0.00000001 or crawler_leg_bend[0].length_squared()>0.000001 or crawler_leg_bend[1].length_squared()>0.000001 or _crawler_near_wall())
 	if infected_kind == "crawler":
 		reset_terrain_contact()
 		if wall_handoff: _crawler_body_wall(delta)
@@ -1788,7 +1788,9 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 		for i in range(2): _crawler_wall_clearance(i)
 		_crawler_scan_support_arms()
 		_crawler_finish_body_wall()
-		_crawler_fold_trailing_legs()
+		_crawler_fold_trailing_legs(delta)
+		if crawler_leg_bend[0].length_squared()>0.000001 or crawler_leg_bend[1].length_squared()>0.000001:
+			_crawler_finish_body_wall()
 		# A wall-constrained arm may no longer reach the planted ground target.
 		# Keep the ground hit as a candidate, but release any suspended anchor.
 		for i in range(2):
@@ -2187,41 +2189,65 @@ func _crawler_scan_support_arms() -> void:
 					if crawler_body_plane.is_empty(): crawler_body_plane=hit
 
 # Fold trailing knees only when the bounded visual retreat cannot clear a rear wall.
-func _crawler_fold_trailing_legs() -> void:
-	if crawler_body_plane.is_empty(): return
+var crawler_leg_bend: Array[Vector2] = [Vector2.ZERO,Vector2.ZERO]
+func _crawler_fold_trailing_legs(delta: float) -> void:
+	if crawler_body_plane.is_empty():
+		for i in range(2):
+			if crawler_leg_bend[i].length_squared()<0.00000001: continue
+			crawler_leg_bend[i]=crawler_leg_bend[i].move_toward(Vector2.ZERO,maxf(delta,0.0)*9.0)
+			thighs[i].rotation.x+=crawler_leg_bend[i].x
+			shins[i].rotation.x+=crawler_leg_bend[i].y
+			if _lowest_mesh_y()<global_position.y-0.018:
+				thighs[i].rotation.x-=crawler_leg_bend[i].x
+				shins[i].rotation.x-=crawler_leg_bend[i].y
+				crawler_leg_bend[i]=Vector2.ZERO
+		return
 	var n:Vector3=crawler_body_plane.normal
-	if n.dot(body.global_basis.z.normalized())<0.35: return
+	if n.dot(body.global_basis.z.normalized())<0.35:
+		crawler_leg_bend=[Vector2.ZERO,Vector2.ZERO]
+		return
 	var plane:float=n.dot(crawler_body_plane.position)+0.004
 	for i in range(2):
 		var parts: Array[MeshInstance3D] = []
-		var initial_depth:=0.0
+		var initial_depth:=-INF
 		for part: MeshInstance3D in trailing_meshes:
 			if thighs[i].is_ancestor_of(part):
 				parts.append(part)
 				initial_depth=maxf(initial_depth,plane-_projected_minimum(part.mesh.get_aabb(),part.global_transform,n))
-		if initial_depth<=0.0: continue
+		if initial_depth< -0.13 and crawler_leg_bend[i].length_squared()<0.000001: continue
 		var hip_base:=thighs[i].rotation
 		var knee_base:=shins[i].rotation
 		var best_hip:=hip_base
 		var best_knee:=knee_base
 		var best_cost:=INF
+		var previous:=crawler_leg_bend[i]
+		var retreat:=maxf(0.0,(global_basis*body.position).dot(n))
+		var prepare:=smoothstep(0.015,0.15,retreat)
+		var preferred:=Vector2(0.75,0.90)*prepare
+		var remaining:=maxf(0.0,0.16-(global_basis*body.position).length())
+		var best_change:=Vector2.ZERO
 		for hip:float in [0.0,0.15,0.30,0.45,0.60,0.75]:
 			thighs[i].rotation=hip_base+Vector3(hip,0,0)
 			for bend:float in [0.0,0.15,0.30,0.45,0.60,0.75,0.90,1.05,1.20,1.35,1.50]:
+				var change:=Vector2(hip,bend)
+				var angular_cost:=change.length()*0.08+change.distance_to(preferred)*2.0+change.distance_to(previous)*0.30+maxf(0.0,change.distance_to(previous)-0.21)*5.0
+				if angular_cost>=best_cost: continue
 				shins[i].rotation=knee_base+Vector3(bend,0,0)
-				var depth:=0.0
+				var depth:=-INF
 				var lowest:=INF
 				for part in parts:
 					var bounds:=part.mesh.get_aabb()
 					depth=maxf(depth,plane-_projected_minimum(bounds,part.global_transform,n))
 					lowest=minf(lowest,_projected_minimum(bounds,part.global_transform,Vector3.UP))
-				var cost:=depth*20.0+Vector2(hip,bend).length()*0.025
+				var cost:=maxf(0.0,depth-remaining)*2000.0+maxf(0.0,depth)*0.5+angular_cost
 				if cost<best_cost and lowest>=global_position.y-0.018:
 					best_cost=cost
 					best_hip=thighs[i].rotation
 					best_knee=shins[i].rotation
+					best_change=change
 		thighs[i].rotation=best_hip
 		shins[i].rotation=best_knee
+		crawler_leg_bend[i]=best_change
 
 func _crawler_finish_body_wall() -> void:
 	if crawler_body_plane.is_empty(): return
@@ -2551,6 +2577,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		crawler_previous_bend=Vector3.ZERO
 		crawler_previous_chest=Vector3.ZERO
 		crawler_previous_waist=Vector3.ZERO
+	if state not in ["idle","walk","run","crouch_walk"] or downed or collapse_progress>0.0:
+		crawler_leg_bend=[Vector2.ZERO,Vector2.ZERO]
 	var attacking := state == "attack" and not downed
 	# Faster response during the strike keeps the silhouette close to the hit timer.
 	var blend := 1.0 if not enemy_initialized else 1.0-exp(-maxf(delta,0.0)*(28.0 if attacking else 13.0))
