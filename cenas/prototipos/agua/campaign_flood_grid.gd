@@ -94,6 +94,7 @@ var fast_solver:=true
 var fast_cell_updates:=true
 var fast_wet_updates:=true
 var fast_face_terms:=true
+var fast_face_guards:=true
 var fast_seam_filter:=false
 var fast_inline_infiltration:=true
 var fast_tracer_endpoints:=false
@@ -777,6 +778,8 @@ func _step(sub: float, weather: bool) -> void:
 				return
 	var has_seams:=not seam_faces.is_empty()
 	var filter_seams:=fast_seam_filter and has_seams
+	var check_seams:=not fast_wet_updates or has_seams
+	var regular_axis:=fast_solver and fast_face_terms and size.x>1
 	if filter_seams and (seam_key!=seam_faces or seam_origins.size()!=water.size()):
 		seam_key=seam_faces.duplicate()
 		seam_origins.resize(water.size())
@@ -802,7 +805,8 @@ func _step(sub: float, weather: bool) -> void:
 			var wb:=water[b]
 			if fast_solver and wa<=0.0 and wb<=0.0: continue
 			var h := floor_heights[a]+wa/AREA-floor_heights[b]-wb/AREA
-			if absf(h)<0.000000001:
+			var head_difference:=absf(h)
+			if head_difference<0.000000001:
 				continue
 			var donor := a if h>0 else b
 			var receiver := b if h>0 else a
@@ -817,7 +821,7 @@ func _step(sub: float, weather: bool) -> void:
 					face_power[donor]=power
 			else:
 				power=0.65*pow(donor_water/AREA,1.5)
-			var amount := minf(donor_water*0.25,power*sqrt(absf(h)/DX)*DX*sub)
+			var amount := minf(donor_water*0.25,power*sqrt((head_difference if fast_face_guards else absf(h))/DX)*DX*sub)
 			delta[donor]-=amount
 			delta[receiver]+=amount
 			if sediment_enabled and (not fast_wet_updates or suspended[donor]!=0.0 or foam_mass[donor]!=0.0):
@@ -830,7 +834,10 @@ func _step(sub: float, weather: bool) -> void:
 				foam_delta[receiver]+=bubbles
 			if track_flow:
 				var direction: Vector2
-				if fast_solver:
+				if fast_face_guards and regular_axis:
+					var axis:=Vector2.RIGHT if b-a==1 else Vector2.DOWN
+					direction=axis if donor==a else -axis
+				elif fast_solver:
 					# Faces are axis neighbours on a half-metre lattice.
 					var axis:=Vector2.RIGHT if b-a==1 and (size.x>1 if fast_face_terms else a/size.x==b/size.x) else Vector2.DOWN
 					direction=axis if donor==a else -axis
@@ -839,7 +846,7 @@ func _step(sub: float, weather: bool) -> void:
 				var transport:=direction*amount/sub
 				flow[donor]+=transport
 				flow[receiver]+=transport
-			if (not fast_wet_updates or has_seams) and (not filter_seams or seam_origins[a]!=0) and seam_faces.has(face):
+			if (check_seams if fast_face_guards else (not fast_wet_updates or has_seams)) and (not filter_seams or seam_origins[a]!=0) and seam_faces.has(face):
 				seam_transfer+=amount
 	if profile_step_phases:
 		phase_faces_us=Time.get_ticks_usec()-phase_start
