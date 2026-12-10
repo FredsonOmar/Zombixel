@@ -1772,8 +1772,10 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 			reset_terrain_contact()
 			_reset_palm_contact()
 			return
+	var wall_handoff := infected_kind=="crawler" and (crawler_previous_chest.length_squared()>0.00000001 or crawler_previous_waist.length_squared()>0.00000001 or crawler_previous_retreat.length_squared()>0.00000001)
 	if infected_kind == "crawler":
 		reset_terrain_contact()
+		if wall_handoff: _crawler_body_wall(delta)
 		palm_reentry_weight = move_toward(palm_reentry_weight,1.0,maxf(delta,0.0)/0.10)
 		_apply_crawler_contact(state)
 	else:
@@ -1782,6 +1784,27 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 				return
 			_clear_pivot()
 		_apply_terrain_contact(delta,state)
+	if wall_handoff:
+		for i in range(2): _crawler_wall_clearance(i)
+		_crawler_finish_body_wall()
+		# A wall-constrained arm may no longer reach the planted ground target.
+		# Keep the ground hit as a candidate, but release any suspended anchor.
+		for i in range(2):
+			if not palm_planted[i]: continue
+			var hit := _ground_probe(palm_anchors[i])
+			if hit.is_empty():
+				palm_planted[i]=false
+				continue
+			var normal: Vector3=hit.normal
+			var plane: float=normal.dot(hit.position)
+			var clearance:=INF
+			for part in [glove_meshes[i],finger_meshes[i]]:
+				clearance=minf(clearance,_projected_minimum(part.mesh.get_aabb(),part.global_transform,normal)-plane)
+			if clearance>0.06*scale.y or clearance< -0.018:
+				palm_planted[i]=false
+		crawler_previous_retreat=global_basis*body.position
+		crawler_previous_chest=torso.rotation-crawler_wall_torso_saved if crawler_wall_torso_active else Vector3.ZERO
+		crawler_previous_waist=waist.rotation-crawler_wall_waist_saved if crawler_wall_waist_active else Vector3.ZERO
 
 # Preserve the original survivor solver; infected use a longer support lock
 # in the sagittal plane and release before a short leg would overextend.
@@ -2442,7 +2465,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	elif crawler_previous_retreat.length_squared()>0.0:
 		body.position.x=0.0
 		body.position.z=0.0
-	if state not in ["attack","hurt"] or downed or collapse_progress>0.0:
+	if infected_kind!="crawler" or state not in ["attack","hurt","idle","walk","run","crouch_walk"] or downed or collapse_progress>0.0:
 		crawler_previous_retreat=Vector3.ZERO
 		crawler_previous_bend=Vector3.ZERO
 		crawler_previous_chest=Vector3.ZERO
