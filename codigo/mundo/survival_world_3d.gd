@@ -48,6 +48,8 @@ var _loot_prompt_remaining := 0.0
 var _district_signs: Array[Label3D] = []
 var _map_draw_state: Array = []
 var _hud_draw_state: Array = []
+var _hud_last_hunger := -1.0
+var _hud_last_thirst := -1.0
 var _lighting_rig_id := 0
 var _lighting_minute := -1.0
 
@@ -585,29 +587,35 @@ func _update_hud() -> void:
 	_refresh_hud_controls()
 
 func _refresh_hud_controls() -> void:
-	# Bars keep their original continuous values; text refreshes only when its
-	# displayed precision changes. Positive timers remain distinct from zero.
-	var infection_display := "%.1f" % session.infection if session.infection > 0.0 else ""
-	var immunity_display := "%.1f" % (session.immunity_minutes / 1440.0) if session.immunity_minutes > 0.0 else ""
+	# Compare source values rather than reading the UI Range's rounded values.
+	var s = session
+	var home: bool = s.in_shelter
+	var hunger: float = s.hunger
+	var thirst: float = s.thirst
+	var infection_display := "%.1f" % s.infection if s.infection > 0.0 else ""
+	var immunity_display := "%.1f" % (s.immunity_minutes / 1440.0) if s.immunity_minutes > 0.0 else ""
 	var reload_display := "%.1f" % reload_remaining if reload_remaining > 0.0 else ""
-	var state: Array = [hud.get_instance_id(), session.get_instance_id(),
-		player.health, int(session.hunger), int(session.thirst), int(stamina), int(stamina_limit()),
-		infection_display, immunity_display, session.xp, magazine, reload_display,
-		int(session.firearm_durability), int(session.melee_durability), int(session.minute),
-		int(session.minutes_until_dark()), session.condition_index, current_district(),
-		is_home(), finished, paused, skills_open, session.permadead, session.resting,
-		session.expedition, session.handling_level, session.capacity,
-		session.inventory.values(), session.stash.values(), skill_active("workshop_special"),
-		hint_label.text if is_home() or finished else ""]
-	if state == _hud_draw_state:
-		# Let Range apply its own step, exactly as the full HUD refresh does.
-		if hud.food_bar.value != session.hunger:
-			hud.food_bar.value = session.hunger
-		if hud.water_bar.value != session.thirst:
-			hud.water_bar.value = session.thirst
+	var state: Array = [hud.get_instance_id(), s.get_instance_id(),
+		player.health, int(hunger), int(thirst), int(stamina), int(stamina_limit()),
+		infection_display, immunity_display, s.xp, magazine, reload_display,
+		int(s.firearm_durability), int(s.melee_durability), int(s.minute),
+		int(s.minutes_until_dark()), s.condition_index, current_district() if not home else "",
+		home, finished, paused, skills_open, s.permadead, s.resting,
+		s.expedition, s.handling_level, s.capacity,
+		s.inventory.values(), s.stash.values(), skill_active("workshop_special"),
+		hint_label.text if home or finished else ""]
+	if state != _hud_draw_state:
+		_hud_draw_state = state
+		_hud_last_hunger = hunger
+		_hud_last_thirst = thirst
+		hud.refresh()
 		return
-	_hud_draw_state = state
-	hud.refresh()
+	if hunger != _hud_last_hunger:
+		_hud_last_hunger = hunger
+		hud.food_bar.value = hunger
+	if thirst != _hud_last_thirst:
+		_hud_last_thirst = thirst
+		hud.water_bar.value = thirst
 
 func _refresh_exploration_map() -> void:
 	var at := Vector2(player.position.x, player.position.z)
