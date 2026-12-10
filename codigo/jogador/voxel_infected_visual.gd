@@ -1747,6 +1747,13 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 		_clear_pivot()
 		reset_terrain_contact()
 		_reset_palm_contact()
+		if infected_kind=="crawler" and not downed and collapse_progress<=0.0 and state in ["attack","hurt"]:
+			var forward := body.global_basis.z.normalized()
+			for i in range(2):
+				var hand_transform := hands[i].global_transform
+				var lift := _crawler_obstacle_lift(i,hand_transform,forward)
+				if lift>0.0:
+					_solve_crawler_arm(i,hand_transform.origin+Vector3.UP*lift,hand_transform.basis.orthonormalized())
 		if not downed and rise_support>0.001 and state in ["idle","walk","run","crouch_walk"]:
 			_apply_rise_support()
 		return
@@ -1911,6 +1918,24 @@ func _reset_palm_contact() -> void:
 		palm_valid[i] = false
 		palm_planted[i] = false
 
+# Predict nearby elevated treads without changing support ownership. The
+# full correction is required at the mesh center; farther samples fade out.
+func _crawler_obstacle_lift(i: int,at: Transform3D,forward: Vector3) -> float:
+	var lift := 0.0
+	var base_y := actor.global_position.y
+	for part in [glove_meshes[i],finger_meshes[i]]:
+		var local_transform: Transform3D = part.transform if part==glove_meshes[i] else finger_pivots[i].transform*part.transform
+		var mesh_transform := at*local_transform
+		var bounds: AABB = part.mesh.get_aabb()
+		var center := mesh_transform*bounds.get_center()
+		for offset: float in [0.0,0.035,-0.035,0.07,-0.07]:
+			var hit := _ground_probe(center+forward*offset)
+			if hit.is_empty() or float(hit.position.y)-base_y<0.035 or hit.normal.y<0.999: continue
+			var clearance := _projected_minimum(bounds,mesh_transform,Vector3.UP)-float(hit.position.y)
+			var weight := 1.0-absf(offset)/0.10
+			lift = maxf(lift,maxf(0.0,0.004-clearance)*weight)
+	return lift
+
 func _apply_crawler_contact(state: String) -> void:
 	var wrist_targets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
 	var wrist_bases: Array[Basis] = [Basis.IDENTITY,Basis.IDENTITY]
@@ -1986,7 +2011,7 @@ func _apply_crawler_contact(state: String) -> void:
 			if (edge_point-Vector3(hit.position)).dot(normal)<=0.002 and edge_normal.dot(normal)>0.999: continue
 			var clearance := _projected_minimum(bounds,predicted,edge_normal)-edge_normal.dot(edge_point)
 			support_lift = maxf(support_lift,(clearance_target-clearance)/edge_normal.y)
-		target.y += support_lift
+		target.y += maxf(support_lift,_crawler_obstacle_lift(i,hand_transform,forward))
 		wrist_targets[i] = target
 		wrist_bases[i] = hand_basis
 		var offset := target-shoulders[i].global_position
