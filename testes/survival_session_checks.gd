@@ -48,6 +48,7 @@ func _run() -> void:
 	await _test_world_reload()
 	await _test_world_interaction()
 	await _test_buffered_interaction()
+	await _test_interaction_physics_delivery()
 	await _test_buffered_combat()
 	await _test_camera_aim()
 	await _test_enemy_impact_guards()
@@ -283,6 +284,69 @@ func _test_buffered_interaction() -> void:
 	Input.flush_buffered_events()
 	world._physics_process(0.016)
 	check(not second.visible and world.session.bag_count() == before + 2, "fresh buffered tap works after closing map")
+	world.queue_free()
+	await process_frame
+
+# Input.parse_input_event can defer delivery until an idle frame, while
+# physics_frame may run several times before that frame at low render FPS.
+func _test_interaction_physics_delivery() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var first = world.pickups[0]
+	var second = world.pickups[1]
+	var before: int = world.session.bag_count()
+	var press := InputEventKey.new()
+	press.keycode = KEY_F
+	press.physical_keycode = KEY_F
+	press.pressed = true
+	var release := press.duplicate() as InputEventKey
+	release.pressed = false
+	world.player.position = first.position + Vector3(0, 0, 0.5)
+	await physics_frame
+	await physics_frame
+	world.set_physics_process(true)
+	Input.parse_input_event(press)
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+	check(world._interact_requested, "flushed short tap reaches production event handler before physics")
+	await physics_frame
+	await physics_frame
+	check(not first.visible and world.session.bag_count() == before + 1, "actual physics step collects flushed short tap exactly once")
+	await physics_frame
+	await physics_frame
+	check(world.session.bag_count() == before + 1 and not world._interact_requested, "subsequent actual physics steps do not duplicate pickup")
+	world.player.position = second.position + Vector3(0, 0, 0.5)
+	await physics_frame
+	await physics_frame
+	world.toggle_map()
+	Input.parse_input_event(press)
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+	world.toggle_map()
+	await physics_frame
+	await physics_frame
+	check(second.visible and world.session.bag_count() == before + 1, "delivered map tap stays blocked across actual physics steps")
+	Input.parse_input_event(press)
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+	await physics_frame
+	await physics_frame
+	check(not second.visible and world.session.bag_count() == before + 2, "fresh tap after closing map reaches actual physics")
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	await physics_frame
+	await physics_frame
+	Input.parse_input_event(press)
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+	await physics_frame
+	await physics_frame
+	check(world.is_home() and world.session.bag_count() == 0, "flushed tap deposits cargo in actual physics step")
 	world.queue_free()
 	await process_frame
 
