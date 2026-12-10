@@ -511,7 +511,7 @@ func _physics_process(delta: float) -> void:
 				session.award_xp("discovery", (exploration.discovered.size() - discovered_before) * 8)
 		if not finished and (not is_home() or session.resting):
 			_advance_find_progress(delta)
-		if not session.is_night() and session.minutes_until_dark() <= 60 and not warned_dusk:
+		if not finished and damage_time <= 0.0 and melee.mode == "idle" and not session.is_night() and session.minutes_until_dark() <= 60 and not warned_dusk:
 			warned_dusk = true
 			_show_notice("Vai escurecer em menos de uma hora. À noite eles percebem você mais longe.")
 		if session.minutes_until_dark() > 60:
@@ -532,11 +532,14 @@ func _sync_environment() -> void:
 	# Keep the existing night danger cue separate from actual scene illumination.
 	night_overlay.color.a = 0.32 if session.is_night() and not is_home() else 0.0
 
+func _show_notice(message: String) -> void:
+	_loot_prompt_remaining = 0.0
+	super._show_notice(message)
+
 func _update_hud() -> void:
 	if hud == null:
 		return
 	_sync_environment()
-	hud.refresh()
 	if map_panel != null and map_open:
 		_refresh_exploration_map()
 	else:
@@ -550,7 +553,11 @@ func _update_hud() -> void:
 				sign.visible = discovered
 	aim_marker.visible = not controls_blocked() and not map_open and mouse_aiming
 	if notice_time <= 0 and not finished:
-		if is_home():
+		if session.hunger <= 0.0 or session.thirst <= 0.0:
+			_loot_prompt_remaining = 0.0
+			var critical := "FOME E SEDE CRÍTICAS" if session.hunger <= 0.0 and session.thirst <= 0.0 else "FOME CRÍTICA" if session.hunger <= 0.0 else "SEDE CRÍTICA"
+			hint_label.text = critical + (". [1/2] Consumir do depósito." if is_home() else ". [1/2] Consumir. [F] Interagir.")
+		elif is_home():
 			_loot_prompt_remaining = 0.0
 			hint_label.text = "Descanso gradual. [1/2/3] Consumir do depósito. [Enter] Sair no residencial."
 		elif player.position.distance_to(BASE) < 2:
@@ -566,6 +573,8 @@ func _update_hud() -> void:
 	if melee != null and melee.mode != "idle":
 		_loot_prompt_remaining = 0.0
 		hint_label.text = melee.prompt()
+	# Shelter help mirrors the current notice, not the previous frame.
+	hud.refresh()
 
 func _refresh_exploration_map() -> void:
 	var at := Vector2(player.position.x, player.position.z)

@@ -60,6 +60,7 @@ func _run() -> void:
 	await _test_special_spawn_lifecycle()
 	await _test_consumable_feedback()
 	await _test_provision_rest_integration()
+	await _test_notice_priority()
 	await _test_workshop_world()
 	await _test_workshop_precision()
 	await _test_combat_timers()
@@ -878,6 +879,54 @@ func _test_provision_rest_integration() -> void:
 	check(world.session.inventory.food == 1 and world.session.hunger == 20.0, "committed melee preserves blocked food")
 	world.consume("medicine")
 	check(world.session.inventory.medicine == 0 and is_equal_approx(world.session.health, 95.25) and world.player.health == 95, "portable medicine remains usable in combat with fractional health intact")
+	world.queue_free()
+	await process_frame
+
+func _test_notice_priority() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.notice_time = 0.0
+	world._update_hud()
+	check(world.hud.help_label.text.contains(world.hint_label.text), "shelter help mirrors current prompt in same refresh")
+	world.start_outing()
+	world.player.position = Vector3(0, 0, 8)
+	world.session.minute = 17 * 60 + 10
+	world.warned_dusk = false
+	world.player.immunity = 0.0
+	world.player.take_damage(10)
+	world._physics_process(0.016)
+	check(world.hint_label.text.contains("Ferido") and not world.warned_dusk, "dusk warning cannot overwrite active damage feedback")
+	world._physics_process(0.4)
+	world._physics_process(0.016)
+	check(world.warned_dusk and world.hint_label.text.contains("escurecer"), "deferred dusk warning appears after damage overlay expires")
+	world.session.minute = 16 * 60
+	world._physics_process(0.016)
+	check(not world.warned_dusk, "daytime resets dusk warning for next cycle")
+	world.session.hunger = 0.0
+	world.session.thirst = 0.0
+	world.notice_time = 0.0
+	world._update_hud()
+	check(world.hint_label.text.contains("FOME") and world.hint_label.text.contains("SEDE"), "critical needs display persistent combined warning")
+	world._show_notice("COMBAT PRIORITY")
+	world._update_hud()
+	check(world.hint_label.text == "COMBAT PRIORITY", "critical needs do not overwrite explicit combat notice")
+	world.session.hunger = 60.0
+	world.session.thirst = 60.0
+	world.notice_time = 0.0
+	world._update_hud()
+	check(not world.hint_label.text.contains("FOME") and not world.hint_label.text.contains("COMBAT PRIORITY"), "recovered needs clear expired warning immediately")
+	world.session.health = 0.001
+	world.player.health = 1
+	world.session.infection = 99.999
+	world.session.minute = 17 * 60 + 10
+	world.warned_dusk = false
+	world._physics_process(1.0)
+	check(world.finished and world.session.permadead and not world.warned_dusk and not world.hint_label.text.contains("escurecer"), "terminal infection notice outranks dusk in same tick")
 	world.queue_free()
 	await process_frame
 
