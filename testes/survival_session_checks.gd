@@ -50,6 +50,7 @@ func _run() -> void:
 	await _test_buffered_interaction()
 	await _test_interaction_physics_delivery()
 	await _test_buffered_combat()
+	await _test_combat_physics_delivery()
 	await _test_camera_aim()
 	await _test_enemy_impact_guards()
 	await _test_dodge_damage()
@@ -393,6 +394,71 @@ func _test_buffered_combat() -> void:
 	world.toggle_map()
 	world._physics_process(0.016)
 	check(world.magazine == 3, "mouse click blocked by map cannot leak into next physics frame")
+	world.queue_free()
+	await process_frame
+
+func _deliver_physical_key(code: Key, pressed: bool) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.physical_keycode = code
+	event.pressed = pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func _test_combat_physics_delivery() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	var origin := Vector3(-1, 0, 5)
+	world.player.position = origin
+	await physics_frame
+	await physics_frame
+	_deliver_physical_key(KEY_D, true)
+	for i in range(20):
+		await physics_frame
+	_deliver_physical_key(KEY_D, false)
+	await physics_frame
+	await physics_frame
+	var walked: float = world.player.position.distance_to(origin)
+	check(walked > 0.7 and world.player.sprite.animation == "idle_east", "delivered movement press and release update real physics and animation")
+	world.player.position = origin
+	world.stamina = 100.0
+	_deliver_physical_key(KEY_SHIFT, true)
+	_deliver_physical_key(KEY_D, true)
+	for i in range(20):
+		await physics_frame
+	_deliver_physical_key(KEY_D, false)
+	_deliver_physical_key(KEY_SHIFT, false)
+	await physics_frame
+	await physics_frame
+	check(world.player.position.distance_to(origin) > walked * 1.35 and world.stamina < 99.0 and world.last_noise_radius >= 5.0, "delivered sprint costs vigor and moves faster at actual physics cadence")
+	var stopped: Vector3 = world.player.position
+	for i in range(4):
+		await physics_frame
+	check(world.player.position.distance_to(stopped) < 0.01 and not world.player.sprinting, "delivered release leaves no stale movement or sprint")
+	world.player.position = Vector3(0, 0, 8)
+	var target = world.enemies[0]
+	target.position = Vector3(1, 0, 8)
+	world.player.aim_at(target.position)
+	world.stamina = 100.0
+	await physics_frame
+	await physics_frame
+	var hp: int = target.health
+	_deliver_physical_key(KEY_SPACE, true)
+	await physics_frame
+	await physics_frame
+	_deliver_physical_key(KEY_SPACE, false)
+	check(world.player.attack_pending and world.stamina == 88.0 and target.health == hp, "delivered melee press starts one paid windup with no instant damage")
+	for i in range(16):
+		await physics_frame
+	check(target.health == hp - 25 and world.session.melee_durability == 96.0, "real actor physics resolves exactly one melee impact")
+	for i in range(30):
+		await physics_frame
+	check(target.health == hp - 25 and world.session.melee_durability == 96.0 and not world.player.attack_pending, "released attack does not repeat after recovery")
 	world.queue_free()
 	await process_frame
 
