@@ -39,7 +39,10 @@ var passed: Array[String] = []
 var failed: Array[String] = []
 
 func _initialize() -> void:
-	call_deferred("_run")
+	if "--task23-benchmark" in OS.get_cmdline_user_args():
+		call_deferred("_run_prototype_benchmark")
+	else:
+		call_deferred("_run")
 
 func check(value: bool, label: String) -> void:
 	if value:
@@ -2959,3 +2962,76 @@ func _test_survival(script) -> void:
 		check(session.expedition == index and session.condition_index == (index - 1) % 3,
 			"expedition %d cycles conditions" % index)
 		session.return_home()
+
+# Optional headless microbenchmark: --script res://testes/survival_session_checks.gd -- --task23-benchmark
+# Seven batches per scenario; timings are descriptive, not CI thresholds.
+func _benchmark_measure(label: String, count: int, action: Callable) -> void:
+	for i in range(300):
+		action.call(i)
+	var samples: Array[float] = []
+	for sample in range(7):
+		var start := Time.get_ticks_usec()
+		for i in range(count):
+			action.call(i)
+		samples.append(float(Time.get_ticks_usec() - start) / count)
+	samples.sort()
+	print("BENCH ", label, " ", JSON.stringify(samples))
+
+func _run_prototype_benchmark() -> void:
+	var w = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(w)
+	w.set_physics_process(false)
+	w.player.set_physics_process(false)
+	w.special_rng.seed = 42
+	for e in w.enemies:
+		e.set_physics_process(false)
+	_benchmark_measure("hud_shelter_static", 15000, func(_i): w._update_hud())
+	_benchmark_measure("lighting_static", 20000, func(_i): w._sync_environment())
+	w.start_outing()
+	w.player.position = Vector3(0, 0, 8)
+	w._follow_camera(0.0)
+	w.mouse_aiming = true
+	w.aim_screen = w.camera.unproject_position(Vector3(2, 0, 8))
+	for e in w.enemies:
+		e.position = Vector3(12, 0, 10)
+	for p in w.pickups:
+		p.position = Vector3(12, 0, 10)
+	await physics_frame
+	await physics_frame
+	_benchmark_measure("hud_outing_changing", 10000, func(i):
+		w.session.hunger = 90.0 - float(i % 500) * 0.001
+		w.session.thirst = 90.0 - float(i % 500) * 0.002
+		w._update_hud())
+	_benchmark_measure("camera_static", 20000, func(_i): w._follow_camera(0.0))
+	_benchmark_measure("camera_moving", 20000, func(i):
+		w.player.position.x = float(i % 30) * 0.01
+		w._follow_camera(0.0))
+	w.player.position = Vector3(0, 0, 8)
+	w._follow_camera(0.0)
+	_benchmark_measure("pointer_static", 20000, func(_i): w._update_pointer_aim())
+	_benchmark_measure("pointer_moving", 20000, func(i):
+		w.aim_screen.x = 320.0 + float(i % 30)
+		w._update_pointer_aim())
+	_benchmark_measure("find_missing", 20000, func(_i): w.find_infected("missing"))
+	_benchmark_measure("sweep_empty", 20000, func(_i): w._sweep_targets(w.player.position, Vector3.RIGHT, 0.25, false))
+	_benchmark_measure("loot_empty", 10000, func(_i): w.nearest_loot())
+	w.pickups[0].position = Vector3(0.4, 0, 8)
+	w.pickups[1].position = Vector3(0.8, 0, 8)
+	w.pickups[2].position = Vector3(0, 0, 9)
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(0.1, 1.2, 0.2)
+	collider.shape = shape
+	wall.add_child(collider)
+	w.add_child(wall)
+	wall.position = Vector3(0.2, 0.4, 8)
+	await physics_frame
+	await physics_frame
+	check(w.nearest_loot() == w.pickups[2], "benchmark fixture selects third unobstructed resource")
+	_benchmark_measure("loot_blocked_two", 10000, func(_i): w.nearest_loot())
+	check(w.camera.unproject_position(w.aim_marker.position - Vector3(0, 0.025, 0)).distance_to(w.aim_screen) < 0.1, "benchmark fixture retains pointer alignment")
+	w.queue_free()
+	await process_frame
+	_finish()

@@ -472,7 +472,8 @@ func _sweep_targets(origin: Vector3, direction: Vector3, minimum_dot: float, inc
 			if prune_invalid:
 				enemies.erase(enemy)
 			continue
-		if not _live_enemy_actor(enemy):
+		# The validity check above already covered freed actors.
+		if enemy.is_queued_for_deletion() or enemy.get_parent() != actors or not enemy.active or enemy.health <= 0:
 			continue
 		var at: Vector3 = enemy.global_position
 		var flat := at - origin
