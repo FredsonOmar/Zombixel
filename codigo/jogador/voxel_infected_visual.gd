@@ -217,6 +217,7 @@ var lod_previous_downed := false
 var lod_started := false
 const PALM_CENTER := Vector3(0,-0.034,-0.0525)
 var palm_support: Array[float] = [1.0,1.0]
+var palm_reentry_weight := 1.0
 var palm_anchors: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
 var palm_planted: Array[bool] = [false,false]
 var palm_valid: Array[bool] = [false,false]
@@ -1740,6 +1741,8 @@ func _update_infected_inertia(sample: Vector3,yaw: float,delta: float) -> void:
 		inertia_velocity = result[1]
 
 func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
+	if infected_kind=="crawler" and (downed or collapse_progress>0.0 or state in ["attack","hurt"]):
+		palm_reentry_weight = 0.0
 	if downed or collapse_progress > 0.0 or state not in ["idle","walk","run","crouch_walk"]:
 		_clear_pivot()
 		reset_terrain_contact()
@@ -1758,6 +1761,7 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 			return
 	if infected_kind == "crawler":
 		reset_terrain_contact()
+		palm_reentry_weight = move_toward(palm_reentry_weight,1.0,maxf(delta,0.0)/0.10)
 		_apply_crawler_contact(state)
 	else:
 		if pivot_active:
@@ -1918,7 +1922,7 @@ func _apply_crawler_contact(state: String) -> void:
 	for i in range(2):
 		var wrist := hands[i].global_position
 		var at := wrist+forward*0.034*unit
-		var weight := palm_support[i]
+		var weight := palm_support[i]*palm_reentry_weight
 		if moving and weight>0.8:
 			if not palm_planted[i] or Vector2(at.x-palm_anchors[i].x,at.z-palm_anchors[i].z).length()>0.12:
 				palm_anchors[i] = at
