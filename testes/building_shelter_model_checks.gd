@@ -3525,6 +3525,37 @@ func _test_contingency_interleaved_collection(c) -> void:
 	check(c.to_dict() == optimizer_before and c.shelter_contingency_prepared_replan_status(["scout", "b", "a"], aid, rally_index, [alternatives[2], alternatives[1], alternatives[0]], [second, first], 30, 30) == comparison, "prepared replan deterministic and read-only")
 	var ties: Dictionary = c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, [{"id": "z", "stops": direct}, {"id": "a", "stops": direct}], boxes, 30, 30)
 	check(ties.recommended_option == "a", "prepared replan stable identifier tie break")
+	var start: Vector3 = rally.point
+	var target: Vector3 = primary.entrance
+	var waypoint: Vector3 = intermediate.entrance
+	var d0: float = Vector2(start.x, start.z).distance_to(Vector2(target.x, target.z))
+	var d1: float = Vector2(start.x, start.z).distance_to(Vector2(waypoint.x, waypoint.z))
+	var d2: float = Vector2(waypoint.x, waypoint.z).distance_to(Vector2(target.x, target.z))
+	var speed: float = maxf(1.0, (d1 + d2) / 60.0)
+	var limit: float = maxf(d0, maxf(d1, d2)) + 1.0
+	var via_id: String = "via:" + str(intermediate.id)
+	var generated: Dictionary = c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30)
+	check(generated.valid and generated.generated.size() == 2 and generated.excluded.is_empty() and generated.recommended_option == "direct" and generated.can_prepare and not generated.can_depart_now, "generated itinerary compares direct and one-stop preparation candidates")
+	check(generated.generated[0].legs[0].distance == d0 and generated.generated[0].stops[0].travel_minutes == maxf(1.0, ceilf(d0 / speed)), "generated itinerary estimates direct travel from actual rally point")
+	check(generated.generated[1].id == via_id and generated.generated[1].legs[0].distance == d1 and generated.generated[1].legs[1].distance == d2 and generated.generated[1].stops[0].rest_minutes == 10 and generated.generated[1].stops[1].rest_minutes == 0, "generated itinerary budgets each leg and intermediate rest")
+	check(generated.generated[1].estimated_minutes == maxf(1.0, ceilf(d1 / speed)) + maxf(1.0, ceilf(d2 / speed)) + 10, "generated itinerary rounds travel durations upward")
+	var explicit_options: Array = []
+	for item: Dictionary in generated.generated:
+		explicit_options.append({"id": item.id, "stops": item.stops})
+	check(generated.comparison == c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, explicit_options, boxes, 30, 30), "generated itinerary reuses authoritative prepared comparison")
+	check(generated.distance_basis == "planar_estimate" and not generated.journey_assessed and not generated.comparison.journey_assessed, "generated itinerary never claims navigable path or actual travel time")
+	check(c.to_dict() == optimizer_before and c.shelter_contingency_generated_itinerary_status(["scout", "b", "a"], aid, rally_index, pid, [intermediate.id], [second, first], speed, limit, 10, 30, 30) == generated, "generated itinerary deterministic and read-only")
+	var short_limit: Dictionary = c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, 0.01, 10, 30, 30)
+	check(short_limit.valid and short_limit.generated.is_empty() and short_limit.excluded.size() == 2 and short_limit.excluded[0].reason == "leg_limit" and short_limit.reason == "no_candidate_within_limits", "generated itinerary excludes legs exceeding explicit distance limit")
+	var long_duration: Dictionary = c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 10050, 30)
+	check(long_duration.valid and long_duration.generated.is_empty() and long_duration.excluded[1].reason == "duration_limit", "generated itinerary rejects combined duration above supported horizon")
+	check(not c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [intermediate.id, intermediate.id], boxes, speed, limit, 10, 30, 30).valid and not c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [pid], boxes, speed, limit, 10, 30, 30).valid and not c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [], boxes, NAN, limit, 10, 30, 30).valid, "generated itinerary rejects repeated stops and nonfinite speed")
+	var direct_only: Dictionary = c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [], boxes, speed, limit, 10, 30, 30)
+	check(direct_only.valid and direct_only.generated.size() == 1 and direct_only.recommended_option == "direct", "generated itinerary supports direct-only pool")
+	c.building_threat = func(site: String) -> bool: return site == intermediate.id
+	var unsafe_via: Dictionary = c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30)
+	check(unsafe_via.recommended_option == "direct" and unsafe_via.comparison.alternatives[1].id == via_id and not unsafe_via.comparison.alternatives[1].eligible, "generated itinerary excludes unsafe intermediate from recommendation")
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
 	check(not c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, [alternatives[0], alternatives[0]], boxes, 30, 30).valid and not c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, [first, first], 30, 30).valid and not c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, boxes, NAN, 30).valid, "prepared replan rejects invalid shared selection")
 	# Both allies are supplied for a short trip but not a longer rest.
 	b.session.inventory.food = 1
@@ -3709,6 +3740,8 @@ func _test_contingency_interleaved_collection(c) -> void:
 		var live_comparison: Dictionary = c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, boxes, 30, 30)
 		check(live_comparison.can_depart_now and not live_comparison.can_prepare and live_comparison.recommended_option == "direct" and live_comparison.alternatives[0].rank == 0 and live_comparison.alternatives[0].budget_minutes == 90.0, "prepared replan reclassifies actual departure after collection and regrouping")
 		check(live_comparison.requires_fresh_departure_check and not live_comparison.journey_assessed, "prepared replan does not claim journey clearance")
+		var live_generated: Dictionary = c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30)
+		check(live_generated.can_depart_now and not live_generated.can_prepare and live_generated.recommended_option == "direct", "generated itinerary updates actual readiness after regrouping")
 		var departure: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
 		check(departure.can_depart_now and departure.withdrawal.can_depart and not departure.can_prepare and departure.recommended_id == pid, "prepared withdrawal becomes actually ready only after execution and regrouping")
 		check(not departure.withdrawal.rally.can_return and departure.withdrawal.rally.return_reason == "refuge_not_ready" and not departure.withdrawal.rally.blocked_members.is_empty() and departure.withdrawal.departure_ready, "prepared withdrawal distinguishes missing source inspection from actual departure readiness")

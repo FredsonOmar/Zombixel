@@ -3518,6 +3518,84 @@ func shelter_contingency_prepared_replan_status(identities: Array, building_id: 
 		result.reason = best.reason
 	return result
 
+## Generate direct and single-stop alternatives from an explicit known
+## refuge pool. A leg limit models the caller's desired interval between
+## checkpoints, not physical reachability. Distances are planar; estimated
+## game minutes use a supplied effective speed and round upward.
+func shelter_contingency_generated_itinerary_status(identities: Array, building_id: String, candidate_index: int, destination_id: String, intermediate_ids: Array, container_ids: Array, meters_per_minute: float, max_leg_meters: float, rest_minutes: float, preparation_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "destination_id": destination_id, "generated": [], "excluded": [], "comparison": {}, "recommended_option": "", "can_prepare": false, "can_depart_now": false, "journey_assessed": false, "distance_basis": "planar_estimate", "meters_per_minute": meters_per_minute, "max_leg_meters": max_leg_meters}
+	var source: Dictionary = _contingency_emergency_building(building_id)
+	if source.is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	var destination: Dictionary = _building(destination_id)
+	if destination.is_empty() or destination_id == building_id or candidate_index < 0 or candidate_index >= 6 or intermediate_ids.size() > 3 or container_ids.is_empty() or container_ids.size() > 4:
+		return result
+	if not _number(meters_per_minute, 0.01, 1000000.0) or not _number(max_leg_meters, 0.01, 1000000000.0) or not _number(rest_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(preparation_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON) or preparation_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+		result.reason = "invalid_duration"
+		return result
+	var seen: Dictionary = {}
+	for id: Variant in intermediate_ids:
+		if not id is String or id == building_id or id == destination_id or id == shelter.get("building", "") or seen.has(id) or _building(id).is_empty():
+			return result
+		seen[id] = true
+	seen.clear()
+	for id: Variant in container_ids:
+		if not id is String or seen.has(id) or not layout.containers.has(id) or layout.containers[id].building != building_id:
+			return result
+		seen[id] = true
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, 0.0, 0.0, buffer_minutes)
+	if not baseline.valid:
+		result.reason = baseline.reason
+		return result
+	var rally: Dictionary = shelter_contingency_rally_status(identities, building_id, candidate_index)
+	if not rally.valid:
+		result.reason = rally.reason
+		return result
+	result.valid = true
+	var ids: Array = intermediate_ids.duplicate()
+	ids.sort()
+	var paths: Array = [[destination_id]]
+	for id: String in ids:
+		paths.append([id, destination_id])
+	var options: Array = []
+	for path: Array in paths:
+		var key: String = "direct" if path.size() == 1 else "via:" + str(path[0])
+		var previous: Vector3 = rally.point
+		var legs: Array = []
+		var stops: Array = []
+		var total: float = 0.0
+		var reason: String = "ready"
+		for i: int in range(path.size()):
+			var target: Vector3 = _building(path[i]).entrance
+			var distance: float = Vector2(previous.x, previous.z).distance_to(Vector2(target.x, target.z))
+			var minutes: float = maxf(1.0, ceilf(distance / meters_per_minute))
+			var rest: float = rest_minutes if i < path.size() - 1 else 0.0
+			legs.append({"id": path[i], "distance": distance, "travel_minutes": minutes})
+			stops.append({"id": path[i], "travel_minutes": minutes, "rest_minutes": rest})
+			total += minutes + rest
+			if distance > max_leg_meters:
+				reason = "leg_limit"
+			previous = target
+		if reason == "ready" and total + preparation_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+			reason = "duration_limit"
+		var candidate := {"id": key, "stops": stops, "legs": legs, "estimated_minutes": total, "reason": reason}
+		if reason == "ready":
+			result.generated.append(candidate)
+			options.append({"id": key, "stops": stops})
+		else:
+			result.excluded.append(candidate)
+	if options.is_empty():
+		result.reason = "no_candidate_within_limits"
+		return result
+	var comparison: Dictionary = shelter_contingency_prepared_replan_status(identities, building_id, candidate_index, options, container_ids, preparation_minutes, buffer_minutes)
+	result.comparison = comparison
+	result.reason = comparison.reason
+	result.recommended_option = comparison.recommended_option
+	result.can_prepare = comparison.can_prepare
+	result.can_depart_now = comparison.can_depart_now
+	return result
+
 ## Compare complete interleaved prefixes. A lower shortage wins; ties
 ## prefer fewer interactions and then greater remaining autonomy.
 func _better_interleaved_collection(a: Dictionary, b: Dictionary) -> bool:
