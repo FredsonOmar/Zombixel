@@ -2000,11 +2000,14 @@ func _crawler_multi_wall(delta: float) -> void:
 		for pitch:float in [0.0,-0.25,-0.50,-0.75,-1.0,-1.25,-1.50,-1.75]:
 			for roll:float in [0.0,-0.25,0.25,-0.50,0.50]:
 				var change:=Vector3(pitch,0,roll)
+				# All remaining cost terms are nonnegative; this lower bound is safe.
+				var angular_cost:float=change.length()*0.12+maxf((change*share).length(),(change*(1.0-share)).length())*0.30+change.distance_to(crawler_previous_bend)*0.15+(change.distance_to(crawler_previous_bend)*0.40+maxf(0.0,change.distance_to(crawler_previous_bend)-0.35)*3.0 if crawler_previous_bend.length_squared()>0.0001 else 0.0)
+				if angular_cost>=best_cost: continue
 				waist.rotation=waist_base+change*share
 				torso.rotation=original+change*(1.0-share)
 				var required:=_crawler_wall_translation(false,preferred)
 				var shift:=required.limit_length(0.16)
-				var cost:=maxf(0.0,required.length()-0.16)*30.0+shift.length()*4.0+shift.distance_to(crawler_previous_retreat)*5.0+change.length()*0.12+maxf((change*share).length(),(change*(1.0-share)).length())*0.30+change.distance_to(crawler_previous_bend)*0.15
+				var cost:=maxf(0.0,required.length()-0.16)*30.0+shift.length()*4.0+shift.distance_to(crawler_previous_retreat)*5.0+angular_cost
 				if cost<best_cost and _lowest_mesh_y()>=global_position.y-0.012:
 					best_cost=cost
 					best_required=required.length()
@@ -2038,17 +2041,15 @@ func _crawler_body_wall(delta: float) -> void:
 		crawler_wall_ray.to=center+direction*((part.global_transform*bounds).size.length()*0.5+0.004)
 		var hit:=world.intersect_ray(crawler_wall_ray)
 		_crawler_add_wall_plane(hit)
-		if hit.is_empty() or absf(hit.normal.y)>0.20:
+		if crawler_wall_planes.size()<2 or hit.is_empty() or absf(hit.normal.y)>0.20:
 			var envelope: AABB=part.global_transform*bounds
 			for x in [envelope.position.x,envelope.end.x]:
 				for z in [envelope.position.z,envelope.end.z]:
 					crawler_wall_ray.to=Vector3(x,center.y,z)
 					var edge:=world.intersect_ray(crawler_wall_ray)
 					_crawler_add_wall_plane(edge)
-					if not edge.is_empty() and absf(edge.normal.y)<=0.20:
+					if not edge.is_empty() and absf(edge.normal.y)<=0.20 and (hit.is_empty() or absf(hit.normal.y)>0.20):
 						hit=edge
-						break
-				if not hit.is_empty() and absf(hit.normal.y)<=0.20: break
 		if hit.is_empty() or absf(hit.normal.y)>0.20: continue
 		var n:Vector3=hit.normal
 		var depth:=0.004+n.dot(hit.position)-_projected_minimum(bounds,part.global_transform,n)
