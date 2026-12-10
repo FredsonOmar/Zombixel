@@ -1651,6 +1651,19 @@ func _pending_target_hint() -> String:
 			return "Contra-ataque em andamento • aproxime-se e mire no atacante"
 	return ""
 
+# The scene HUD uses this when its panel-specific navigation replaces prompt().
+# Observing a binding does not resolve combat or advance its clocks.
+func retired_target_hint() -> String:
+	if _observe_replica() or authority_action_invalidated or _observe_inactive_owner() or not _owner_context_ready() or _pending_session_changed():
+		return ""
+	_observe_target_bindings()
+	return _retired_target_hint()
+
+func _retired_target_hint() -> String:
+	if (mode in ["finish", "stealth", "struggle"] and action_target_retired) or (counter_remaining > 0.0 and counter_target_retired) or (swing_pending and swing_kind == "counter" and swing_target_retired):
+		return _pending_target_hint()
+	return ""
+
 func prompt(detailed: bool = false) -> String:
 	_observe_replica()
 	_observe_inactive_owner()
@@ -1673,8 +1686,7 @@ func prompt(detailed: bool = false) -> String:
 		_observe_target_bindings()
 		equipment_hint = _equipment_binding_hint()
 		# Blocked controls must not hide a known retired target or advertise its old progress.
-		if (mode in ["finish", "stealth", "struggle"] and action_target_retired) or (counter_remaining > 0.0 and counter_target_retired) or (swing_pending and swing_kind == "counter" and swing_target_retired):
-			retired_hint = _pending_target_hint()
+		retired_hint = _retired_target_hint()
 	if world.authoritative and world.player.stun_time > 0.0:
 		var stun_hint: String = "Atordoado • ações bloqueadas"
 		if mode == "struggle" and retired_hint.is_empty():

@@ -115,6 +115,7 @@ func _run() -> void:
 	await _mouse_and_melee()
 	await _reload()
 	await _actions()
+	await _retired_target_hud()
 	await _status_feedback()
 	await _awareness_and_panels()
 	await _checkpoint_and_restart()
@@ -226,6 +227,65 @@ func _actions() -> void:
 	await capture("counter")
 	await frames(60)
 	check(game.combat.counter_remaining == 0 and not game.hud.help_label.text.contains("Janela") and not game.hud.help_label.text.contains("Contra-atacar"), "expired counter opportunity leaves no stale HUD progress")
+
+func _retired_target_hud() -> void:
+	for block: String in ["pause", "skills", "inventory", "stun"]:
+		reset_combat()
+		spawn(Vector3(1.0, 0, 0))
+		enemy.cooldown = 20.0
+		enemy.knock_down(3.5)
+		await frames(2)
+		aim(enemy.position)
+		await tap(KEY_E)
+		check(game.combat.mode == "finish", "live retirement fixture starts a real finish: " + block)
+		var old_action: float = game.combat.action_remaining
+		var old_wear: float = game.session.weapon_durability("melee")
+		var old_health: int = enemy.health
+		# Freeze the observation within one simulation frame. Panel entry normally
+		# interrupts a finish; exercise a target retirement observed while the panel
+		# is already open, before its next authoritative reconciliation.
+		game.enemies.erase(enemy)
+		if block == "pause": game.paused = true
+		elif block == "skills":
+			game.skills_open = true
+			game.hud.active_tab = "skills"
+		elif block == "inventory": game.hud.active_tab = "inventory"
+		else: game.player.stun_time = 1.0
+		if block in ["skills", "inventory"]:
+			game.hud.modal.visible = true
+			for tab in game.hud.pages: game.hud.pages[tab].visible = tab == block
+		game.hud.refresh()
+		game.enemies.append(enemy)
+		game.hud.refresh()
+		var label: Label = game.hud.help_label
+		var reason: String = "PAUSADO" if block == "pause" else "HABILIDADES" if block == "skills" else "[Esc]" if block == "inventory" else "Atordoado"
+		check(label.text.contains("alvo indisponível") and label.text.contains(reason) and not label.text.contains("Finalizando"), "production HUD keeps retirement reason and blocked guidance: " + block)
+		var fits := true
+		for line: String in label.text.split("\n"):
+			fits = fits and label.get_theme_font("font").get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size("font_size")).x <= label.size.x
+		check(fits and label.text.split("\n").size() == 2, "retired target guidance fits two production HUD rows: " + block)
+		check(game.combat.action_remaining == old_action and game.session.weapon_durability("melee") == old_wear and enemy.health == old_health, "live HUD observation preserves pending action and resources: " + block)
+		# Capture the exact HUD state without advancing physics or presenting a fake kill.
+		if DisplayServer.get_name() != "headless" and OS.get_cmdline_user_args().has("--capture"):
+			var previous_mode: int = game.process_mode
+			game.process_mode = Node.PROCESS_MODE_DISABLED
+			await process_frame
+			await process_frame
+			RenderingServer.force_draw()
+			await RenderingServer.frame_post_draw
+			var path := "res://output/validation/playable-combat-retired-%s.png" % block
+			if root.get_texture().get_image().save_png(path) != OK: check(false, "capture failed " + path)
+			print("CAPTURE ", path)
+			game.process_mode = previous_mode
+			check(game.combat.action_remaining == old_action and label.text.contains("alvo indisponível"), "rendered HUD state remains frozen: " + block)
+		game.paused = false
+		game.skills_open = false
+		game.hud.close_panels()
+		game.player.stun_time = 0.0
+		await frames(2)
+		check(game.combat.mode == "idle" and enemy.health == old_health and game.session.weapon_durability("melee") == old_wear, "production tick cancels restored retired target without damage or wear: " + block)
+	clear_enemies()
+	reset_combat()
 
 func _status_feedback() -> void:
 	clear_enemies()

@@ -1091,12 +1091,15 @@ func _refresh_maps() -> void:
 
 func _refresh_help() -> void:
 	var record: Dictionary = world.local_record()
+	var retired_hint: String = ""
+	if not world.finished and record.get("status", "active") == "active" and not record.get("sleeping", false) and (world.paused or not active_tab.is_empty()) and world.combat != null and world.combat.has_method("retired_target_hint"):
+		retired_hint = world.combat.retired_target_hint()
 	if world.finished:
 		help_label.text = Copy.HELP_ENDED
 	elif world.paused:
-		help_label.text = Copy.HELP_PAUSED
+		help_label.text = Copy.HELP_PAUSED if retired_hint.is_empty() else Copy.HELP_PAUSED.get_slice("\n", 0) + "\n" + retired_hint
 	elif active_tab == "skills":
-		help_label.text = Copy.HELP_SKILLS
+		help_label.text = Copy.HELP_SKILLS if retired_hint.is_empty() else Copy.HELP_SKILLS.get_slice("\n", 0) + "\n" + retired_hint
 	elif record.get("status", "active") == "downed":
 		help_label.text = Copy.HELP_DOWNED
 	elif record.get("status", "active") == "waiting":
@@ -1107,6 +1110,8 @@ func _refresh_help() -> void:
 		help_label.text = Copy.HELP_SLEEPING
 	elif active_tab.is_empty() and world.combat != null and world.combat.has_method("prompt"):
 		help_label.text = world.combat.prompt() + Copy.HELP_WITH_COMBAT
+	elif not retired_hint.is_empty():
+		help_label.text = "Painel aberto • [Esc] voltar\n" + retired_hint
 	else:
 		help_label.text = Copy.HELP_PLAY
 
