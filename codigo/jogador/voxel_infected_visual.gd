@@ -1917,6 +1917,7 @@ func _apply_crawler_contact(state: String) -> void:
 	var unit := scale.y
 	var arm_length := 0.34*unit-0.001
 	var drop := 0.0
+	var edge_clearance: Array[bool] = [false,false]
 	var moving := state != "idle"
 	var forward := body.global_basis.z.normalized()
 	for i in range(2):
@@ -1937,6 +1938,21 @@ func _apply_crawler_contact(state: String) -> void:
 		palm_valid[i] = not hit.is_empty()
 		if not palm_valid[i]:
 			palm_planted[i] = false
+			# The palm anchor may be over empty space while a digit overlaps
+			# the next tread. Keep the hand unplanted; only lift its envelope.
+			var lift := 0.0
+			for part in [glove_meshes[i],finger_meshes[i]]:
+				var bounds: AABB = part.mesh.get_aabb()
+				var at_mesh: Transform3D = part.global_transform
+				var edge_hit := _ground_probe(at_mesh*bounds.get_center())
+				if edge_hit.is_empty(): continue
+				var edge_normal: Vector3 = edge_hit.normal
+				var clearance := _projected_minimum(bounds,at_mesh,edge_normal)-edge_normal.dot(edge_hit.position)
+				lift = maxf(lift,(0.004-clearance)/edge_normal.y)
+			if lift>0.0:
+				wrist_targets[i] = wrist+Vector3.UP*lift
+				wrist_bases[i] = hands[i].global_basis.orthonormalized()
+				edge_clearance[i] = true
 			continue
 		var normal: Vector3 = hit.normal
 		var along := (forward-normal*forward.dot(normal)).normalized()
@@ -1987,7 +2003,7 @@ func _apply_crawler_contact(state: String) -> void:
 			clearance = minf(clearance,(part.global_transform*part.mesh.get_aabb()).position.y-floor_y)
 		pelvis.position.y -= minf(drop,minf(0.075,maxf(0.0,clearance-0.003)))/unit
 	for i in range(2):
-		if palm_valid[i]:
+		if palm_valid[i] or edge_clearance[i]:
 			_solve_crawler_arm(i,wrist_targets[i],wrist_bases[i])
 
 # Exact support function of a transformed AABB. Select the extremal
