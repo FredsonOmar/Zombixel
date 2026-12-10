@@ -116,6 +116,7 @@ func _run_travel_checks(c) -> void:
 	_test_contingency_collection_redistribution(c)
 	_test_contingency_team_collection_optimization(c)
 	_test_contingency_interleaved_collection(c)
+	_test_refuge_graph_paths(c)
 
 func _run_persistence_checks(c) -> void:
 	if c.to_dict().version != 6:
@@ -3555,7 +3556,20 @@ func _test_contingency_interleaved_collection(c) -> void:
 	c.building_threat = func(site: String) -> bool: return site == intermediate.id
 	var unsafe_via: Dictionary = c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30)
 	check(unsafe_via.recommended_option == "direct" and unsafe_via.comparison.alternatives[1].id == via_id and not unsafe_via.comparison.alternatives[1].eligible, "generated itinerary excludes unsafe intermediate from recommendation")
+	var graph_unsafe: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30)
+	check(graph_unsafe.valid and graph_unsafe.rejected[intermediate.id] == "security_infected" and graph_unsafe.generated.size() == 1 and graph_unsafe.recommended_option == "direct", "refuge graph excludes infected node before enumerating routes")
 	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
+	var graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30)
+	check(graph.valid and graph.nodes.size() == 3 and graph.edge_count == 3 and graph.candidate_count == 2 and graph.generated.size() == 2 and graph.recommended_option == "direct" and graph.can_prepare and not graph.can_depart_now, "refuge graph connects surveyed refuge nodes and compares preparation")
+	check(graph.generated[0].stops == generated.generated[0].stops and graph.generated[1].stops == generated.generated[1].stops and not graph.search_truncated and not graph.journey_assessed, "refuge graph preserves planar estimates and exposes candidate bounds")
+	check(c.to_dict() == optimizer_before and c.shelter_contingency_graph_itinerary_status(["scout", "b", "a"], aid, rally_index, pid, [intermediate.id], [second, first], speed, limit, 10, 30, 30) == graph, "refuge graph deterministic and read-only")
+	var disconnected_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, 0.01, 10, 30, 30)
+	check(disconnected_graph.valid and disconnected_graph.reason == "no_candidate_within_limits" and disconnected_graph.generated.is_empty(), "refuge graph does not fabricate links across distance limit")
+	c.building_threat = func(site: String) -> bool: return site == pid
+	var graph_blocked: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30)
+	check(graph_blocked.valid and graph_blocked.reason == "destination_not_ready" and graph_blocked.rejected[pid] == "security_infected" and graph_blocked.comparison.is_empty(), "refuge graph rejects blocked terminal before expensive search")
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
+	check(not c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id, intermediate.id], boxes, speed, limit, 10, 30, 30).valid and not c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [pid], boxes, speed, limit, 10, 30, 30).valid and not c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [], boxes, NAN, limit, 10, 30, 30).valid, "refuge graph rejects repeated vertices and invalid speed")
 	check(not c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, [alternatives[0], alternatives[0]], boxes, 30, 30).valid and not c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, [first, first], 30, 30).valid and not c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, boxes, NAN, 30).valid, "prepared replan rejects invalid shared selection")
 	# Both allies are supplied for a short trip but not a longer rest.
 	b.session.inventory.food = 1
@@ -3742,6 +3756,8 @@ func _test_contingency_interleaved_collection(c) -> void:
 		check(live_comparison.requires_fresh_departure_check and not live_comparison.journey_assessed, "prepared replan does not claim journey clearance")
 		var live_generated: Dictionary = c.shelter_contingency_generated_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30)
 		check(live_generated.can_depart_now and not live_generated.can_prepare and live_generated.recommended_option == "direct", "generated itinerary updates actual readiness after regrouping")
+		var live_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30)
+		check(live_graph.can_depart_now and not live_graph.can_prepare and live_graph.recommended_option == "direct", "refuge graph updates actual departure after regrouping")
 		var departure: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
 		check(departure.can_depart_now and departure.withdrawal.can_depart and not departure.can_prepare and departure.recommended_id == pid, "prepared withdrawal becomes actually ready only after execution and regrouping")
 		check(not departure.withdrawal.rally.can_return and departure.withdrawal.rally.return_reason == "refuge_not_ready" and not departure.withdrawal.rally.blocked_members.is_empty() and departure.withdrawal.departure_ready, "prepared withdrawal distinguishes missing source inspection from actual departure readiness")
@@ -3761,6 +3777,37 @@ func _test_contingency_interleaved_collection(c) -> void:
 	restored.building_threat = func(_id: String) -> bool: return false
 	check(restored.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30) == c.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30), "interleaved collection reconstructs without persistent plan")
 	check(restored.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30) == c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30), "interleaved optimizer reconstructs without persistent state")
+
+func _test_refuge_graph_paths(c) -> void:
+	# Isolated geometry counterexample: two intermediate stops are
+	# mandatory; no direct or single-stop path can meet the leg limit.
+	var points := {"source": Vector2(0, 0), "a": Vector2(30, 0), "b": Vector2(60, 0), "destination": Vector2(90, 0)}
+	var graph: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 3.0, 35.0, 5.0, 40.0)
+	check(graph.paths.size() == 1 and graph.paths[0].stops.size() == 3 and graph.paths[0].stops[0].id == "a" and graph.paths[0].stops[1].id == "b" and graph.paths[0].stops[2].id == "destination", "refuge graph discovers mandatory two-intermediate route")
+	check(graph.paths[0].estimated_minutes == 40.0 and graph.paths[0].stops[0].rest_minutes == 5.0 and graph.paths[0].stops[1].rest_minutes == 5.0 and graph.paths[0].stops[2].rest_minutes == 0.0, "refuge graph charges each travel leg and intermediate rest")
+	check(c._refuge_graph_candidates(points, "source", "destination", 3.0, 35.0, 5.0, 39.0).paths.is_empty(), "refuge graph prunes accumulated budget overflow")
+	var broken: Dictionary = points.duplicate()
+	broken.erase("b")
+	check(c._refuge_graph_candidates(broken, "source", "destination", 3.0, 35.0, 5.0, 40.0).paths.is_empty(), "refuge graph cannot skip removed mandatory checkpoint")
+	var all_points := {"source": Vector2(0, 0), "destination": Vector2(7, 0)}
+	for i: int in range(6):
+		all_points[str(i)] = Vector2(i + 1, 0)
+	var dense: Dictionary = c._refuge_graph_candidates(all_points, "source", "destination", 1.0, 10.0, 1.0, 100.0)
+	check(dense.paths.size() == 1957 and dense.edge_count == 43 and dense.paths[0].id == "direct", "refuge graph exhausts bounded six-intermediate simple paths")
+	var unique: Dictionary = {}
+	var valid_paths: bool = true
+	var previous_time: float = -1.0
+	for path: Dictionary in dense.paths:
+		var visited: Dictionary = {}
+		for stop: Dictionary in path.stops:
+			if visited.has(stop.id) or stop.id == "source":
+				valid_paths = false
+			visited[stop.id] = true
+		if unique.has(path.id) or path.stops[-1].id != "destination" or path.estimated_minutes < previous_time:
+			valid_paths = false
+		unique[path.id] = true
+		previous_time = path.estimated_minutes
+	check(valid_paths and unique.size() == 1957, "refuge graph never repeats a vertex or emits duplicate routes")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

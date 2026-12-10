@@ -3596,6 +3596,127 @@ func shelter_contingency_generated_itinerary_status(identities: Array, building_
 	result.can_depart_now = comparison.can_depart_now
 	return result
 
+## Enumerate simple paths in a small explicit graph. At most six
+## intermediate vertices are admitted by the public caller (1957 possible
+## complete simple paths). Positive edge costs allow safe budget pruning.
+func _refuge_graph_visit(edges: Dictionary, current: String, destination: String, visited: Array, legs: Array, elapsed: float, budget: float, rest_minutes: float, paths: Array) -> void:
+	for edge: Dictionary in edges[current]:
+		if visited.has(edge.id):
+			continue
+		var rest: float = 0.0 if edge.id == destination else rest_minutes
+		var total: float = elapsed + edge.travel_minutes + rest
+		if total > budget:
+			continue
+		var next_visited: Array = visited + [edge.id]
+		var next_legs: Array = legs + [edge]
+		if edge.id == destination:
+			var stops: Array = []
+			for leg: Dictionary in next_legs:
+				stops.append({"id": leg.id, "travel_minutes": leg.travel_minutes, "rest_minutes": 0.0 if leg.id == destination else rest_minutes})
+			var path: Array = next_visited.slice(1)
+			var key: String = "direct" if path.size() == 1 else "graph:" + JSON.stringify(path)
+			paths.append({"id": key, "stops": stops, "legs": next_legs, "estimated_minutes": total})
+		else:
+			_refuge_graph_visit(edges, edge.id, destination, next_visited, next_legs, total, budget, rest_minutes, paths)
+
+func _refuge_graph_candidates(points: Dictionary, source: String, destination: String, speed: float, leg_limit: float, rest_minutes: float, budget: float) -> Dictionary:
+	var ids: Array = points.keys()
+	ids.sort()
+	var edges: Dictionary = {}
+	var edge_count: int = 0
+	for from: String in ids:
+		edges[from] = []
+		if from == destination:
+			continue
+		for to: String in ids:
+			if from == to or to == source:
+				continue
+			var distance: float = points[from].distance_to(points[to])
+			if distance > leg_limit:
+				continue
+			edges[from].append({"from": from, "id": to, "distance": distance, "travel_minutes": maxf(1.0, ceilf(distance / speed))})
+			edge_count += 1
+	var paths: Array = []
+	_refuge_graph_visit(edges, source, destination, [source], [], 0.0, budget, rest_minutes, paths)
+	paths.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.estimated_minutes != b.estimated_minutes:
+			return a.estimated_minutes < b.estimated_minutes
+		if a.stops.size() != b.stops.size():
+			return a.stops.size() < b.stops.size()
+		return a.id < b.id)
+	return {"paths": paths, "edge_count": edge_count}
+
+## Generate multi-stop itineraries over known, currently surveyed refuges.
+## Admission uses the existing withdrawal destination checks, not merely
+## a clear building flag. The shortest four budget-compatible simple
+## paths compete in V51; no exterior navigation or future loot assumed.
+func shelter_contingency_graph_itinerary_status(identities: Array, building_id: String, candidate_index: int, destination_id: String, intermediate_ids: Array, container_ids: Array, meters_per_minute: float, max_leg_meters: float, rest_minutes: float, preparation_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "destination_id": destination_id, "nodes": [], "rejected": {}, "edge_count": 0, "candidate_count": 0, "generated": [], "comparison": {}, "recommended_option": "", "can_prepare": false, "can_depart_now": false, "search_truncated": false, "journey_assessed": false, "distance_basis": "planar_estimate"}
+	if _contingency_emergency_building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if _building(destination_id).is_empty() or destination_id == building_id or candidate_index < 0 or candidate_index >= 6 or intermediate_ids.size() > 6 or container_ids.is_empty() or container_ids.size() > 4:
+		return result
+	if not _number(meters_per_minute, 0.01, 1000000.0) or not _number(max_leg_meters, 0.01, 1000000000.0) or not _number(rest_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(preparation_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON) or preparation_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+		result.reason = "invalid_duration"
+		return result
+	var seen: Dictionary = {}
+	for id: Variant in intermediate_ids:
+		if not id is String or id == building_id or id == destination_id or id == shelter.get("building", "") or seen.has(id) or _building(id).is_empty():
+			return result
+		seen[id] = true
+	seen.clear()
+	for id: Variant in container_ids:
+		if not id is String or seen.has(id) or not layout.containers.has(id) or layout.containers[id].building != building_id:
+			return result
+		seen[id] = true
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, 0.0, 0.0, buffer_minutes)
+	if not baseline.valid:
+		result.reason = baseline.reason
+		return result
+	var ids: Array = intermediate_ids.duplicate()
+	ids.append(destination_id)
+	ids.sort()
+	var survey_options: Array = []
+	for id: String in ids:
+		survey_options.append({"id": id, "travel_minutes": 1.0})
+	var survey: Dictionary = shelter_contingency_withdrawal_status(identities, building_id, candidate_index, survey_options)
+	if not survey.valid:
+		result.reason = survey.reason
+		return result
+	result.valid = true
+	var start: Vector3 = survey.rally.point
+	var points: Dictionary = {building_id: Vector2(start.x, start.z)}
+	for site: Dictionary in survey.destinations:
+		if not site.destination_ready:
+			result.rejected[site.id] = site.reason
+			continue
+		var point: Vector3 = _building(site.id).entrance
+		points[site.id] = Vector2(point.x, point.z)
+	result.nodes = points.keys()
+	result.nodes.sort()
+	if not points.has(destination_id):
+		result.reason = "destination_not_ready"
+		return result
+	var graph: Dictionary = _refuge_graph_candidates(points, building_id, destination_id, meters_per_minute, max_leg_meters, rest_minutes, PROVISION_MAX_HORIZON - preparation_minutes - buffer_minutes)
+	result.edge_count = graph.edge_count
+	result.candidate_count = graph.paths.size()
+	if graph.paths.is_empty():
+		result.reason = "no_candidate_within_limits"
+		return result
+	result.search_truncated = graph.paths.size() > 4
+	result.generated = graph.paths.slice(0, 4)
+	var options: Array = []
+	for path: Dictionary in result.generated:
+		options.append({"id": path.id, "stops": path.stops})
+	var comparison: Dictionary = shelter_contingency_prepared_replan_status(identities, building_id, candidate_index, options, container_ids, preparation_minutes, buffer_minutes)
+	result.comparison = comparison
+	result.reason = comparison.reason
+	result.recommended_option = comparison.recommended_option
+	result.can_prepare = comparison.can_prepare
+	result.can_depart_now = comparison.can_depart_now
+	return result
+
 ## Compare complete interleaved prefixes. A lower shortage wins; ties
 ## prefer fewer interactions and then greater remaining autonomy.
 func _better_interleaved_collection(a: Dictionary, b: Dictionary) -> bool:
