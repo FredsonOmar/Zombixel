@@ -65,6 +65,7 @@ func _run() -> void:
 	await _test_melee_retiring_targets()
 	await _test_shot_targets()
 	await _test_shot_retiring_targets()
+	await _test_action_state_guards()
 	await _test_checkpoint_roundtrip()
 	await _test_terminal_restart()
 	await _test_recovery_input()
@@ -1040,6 +1041,45 @@ func _test_shot_retiring_targets() -> void:
 	world.player.health = 0
 	world.shoot()
 	check(world.magazine == bullets and world.session.firearm_durability == durability, "zero-health survivor cannot fire before defeat transition")
+	world.queue_free()
+	await process_frame
+
+func _test_action_state_guards() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.magazine = 1
+	world.session.inventory.ammo = 2
+	world.stamina = 100.0
+	world.player.active = false
+	check(world.player_action_locked() and not world.can_sprint(), "inactive survivor locks movement actions")
+	check(not world.begin_melee_swing() and world.stamina == 100.0, "inactive survivor cannot commit melee")
+	world.begin_reload()
+	check(world.reload_remaining == 0.0, "inactive survivor cannot begin reload")
+	world.request_dodge()
+	check(world.dodge_remaining == 0.0 and world.stamina == 100.0, "inactive survivor cannot spend dodge stamina")
+	world.player.active = true
+	world.reload_remaining = 0.0
+	world.dodge_remaining = 0.0
+	world._melee_impact_armed = false
+	world.stamina = 100.0
+	check(world.begin_melee_swing(), "live survivor commits melee")
+	world.begin_reload()
+	check(world.reload_remaining == 0.0, "armed melee blocks reload before actor callback")
+	world.reload_remaining = 0.0
+	world.shoot()
+	check(world.magazine == 1 and world.shot_cooldown == 0.0, "armed melee blocks shot before actor callback")
+	check(not world.can_sprint() and world.provisions_blocked(), "armed melee blocks sprint and provisions before actor callback")
+	world.regenerate_stamina(0.5)
+	check(world.stamina == 88.0, "armed melee cannot regenerate stamina before impact")
+	world.request_dodge()
+	check(not world._melee_impact_armed and world.dodge_remaining > 0.0, "dodge deliberately cancels armed melee")
 	world.queue_free()
 	await process_frame
 

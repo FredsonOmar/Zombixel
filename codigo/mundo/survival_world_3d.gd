@@ -97,8 +97,11 @@ func find_infected(kind: String):
 func is_home() -> bool:
 	return session.in_shelter
 
+func _player_can_act() -> bool:
+	return is_instance_valid(player) and not player.is_queued_for_deletion() and player.active and player.health > 0 and not session.permadead
+
 func controls_blocked() -> bool:
-	return is_home() or finished or simulation_paused()
+	return is_home() or finished or simulation_paused() or not _player_can_act()
 
 func simulation_paused() -> bool:
 	return paused or skills_open
@@ -140,16 +143,16 @@ func sprint_requested() -> bool:
 	return Input.is_key_pressed(KEY_SHIFT) and not Input.is_key_pressed(KEY_CTRL) and Input.get_vector("move_left", "move_right", "move_up", "move_down").length_squared() > 0
 
 func can_sprint() -> bool:
-	return not player_action_locked() and not player.sprint_exhausted and stamina > 0 and player.attack_time <= 0 and player.stun_time <= 0 and reload_remaining <= 0 and dodge_remaining <= 0
+	return not player_action_locked() and not _melee_impact_armed and not player.sprint_exhausted and stamina > 0 and player.attack_time <= 0 and player.stun_time <= 0 and reload_remaining <= 0 and dodge_remaining <= 0
 
 func provisions_blocked() -> bool:
-	return (sprint_requested() and can_sprint()) or player.attack_time > 0 or player.attack_pending or Input.is_action_pressed("attack") or Input.is_action_just_pressed("attack") or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or reload_remaining > 0 or shot_cooldown > 0 or dodge_remaining > 0 or player.stun_time > 0 or melee.mode != "idle"
+	return _melee_impact_armed or (sprint_requested() and can_sprint()) or player.attack_time > 0 or player.attack_pending or Input.is_action_pressed("attack") or Input.is_action_just_pressed("attack") or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or reload_remaining > 0 or shot_cooldown > 0 or dodge_remaining > 0 or player.stun_time > 0 or melee.mode != "idle"
 
 func regenerate_stamina(delta: float) -> void:
-	if not is_finite(delta) or delta <= 0.0:
+	if not is_finite(delta) or delta <= 0.0 or not _player_can_act():
 		return
 	stamina = minf(stamina, stamina_limit())
-	if player.sprinting or player.attack_pending or player.attack_time > 0 or player.stun_time > 0 or melee.mode != "idle":
+	if _melee_impact_armed or player.sprinting or player.attack_pending or player.attack_time > 0 or player.stun_time > 0 or melee.mode != "idle":
 		return
 	# These timers have not advanced yet. Recover only after all have expired.
 	var recovery_seconds := maxf(0.0, delta - maxf(dodge_remaining, maxf(shot_cooldown, reload_remaining)))
@@ -266,7 +269,7 @@ func begin_reload() -> void:
 	if player_action_locked() or reload_remaining > 0 or magazine >= 4 or dodge_remaining > 0:
 		return
 	# Do not overlap a new reload with a committed melee action or hit stun.
-	if player.attack_pending or player.attack_time > 0 or player.stun_time > 0:
+	if _melee_impact_armed or player.attack_pending or player.attack_time > 0 or player.stun_time > 0:
 		return
 	if session.firearm_durability <= 0:
 		_show_notice("Pistola quebrada. Repare na oficina do abrigo.")
@@ -278,9 +281,7 @@ func begin_reload() -> void:
 	_show_notice("RECARREGANDO — você continua vulnerável")
 
 func shoot() -> void:
-	if not is_instance_valid(player) or not player.active or player.health <= 0 or session.permadead:
-		return
-	if player_action_locked() or reload_remaining > 0 or shot_cooldown > 0 or player.stun_time > 0 or dodge_remaining > 0 or player.attack_pending:
+	if player_action_locked() or reload_remaining > 0 or shot_cooldown > 0 or player.stun_time > 0 or dodge_remaining > 0 or player.attack_pending or _melee_impact_armed:
 		return
 	if session.firearm_durability <= 0:
 		_show_notice("Pistola quebrada. Repare na oficina do abrigo.")
@@ -924,7 +925,7 @@ func _spawn_find(index: int) -> void:
 	_add_resource("find_%d" % index, kinds[index % 3], _find_position(index))
 
 func consume(kind: String) -> void:
-	if finished or simulation_paused() or map_open or not is_instance_valid(player) or not player.active or player.health <= 0 or session.permadead:
+	if finished or simulation_paused() or map_open or not _player_can_act():
 		return
 	if kind in ["food", "water"] and not is_home() and provisions_blocked():
 		_show_notice("Comida/água: só caminhando ou parado, fora do combate.")
@@ -955,7 +956,7 @@ func toggle_rest() -> void:
 		_update_hud()
 
 func _workshop_available() -> bool:
-	return not finished and not simulation_paused() and not map_open and is_instance_valid(player) and player.active and player.health > 0 and not session.permadead
+	return not finished and not simulation_paused() and not map_open and _player_can_act()
 
 func repair(kind: String) -> void:
 	if not _workshop_available():
