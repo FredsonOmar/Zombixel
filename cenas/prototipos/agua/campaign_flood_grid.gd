@@ -99,6 +99,7 @@ var fast_inline_infiltration:=true
 var fast_tracer_endpoints:=false
 var fast_empty_entrainment:=false
 var fast_soil_locals:=true
+var fast_drain_guards:=true
 var fast_rain_scan:=false
 var fast_quiescent_window:=true
 var fast_dry_faces:=true
@@ -844,6 +845,8 @@ func _step(sub: float, weather: bool) -> void:
 		phase_faces_us=Time.get_ticks_usec()-phase_start
 		phase_start=Time.get_ticks_usec()
 	var soil_active:=weather and soil_weather
+	var manual_outlets:=weather and not drains.is_empty()
+	var automatic_outlets:=soil_active and not distributed_drains.is_empty()
 	var local_soil:=fast_soil_locals and soil_active and fast_wet_updates
 	var percolation:=SOIL_PERCOLATION_M_S*AREA*sub
 	var natural_seep:=INFILTRATION*AREA*sub
@@ -950,17 +953,30 @@ func _step(sub: float, weather: bool) -> void:
 				_remove_tracers(i,seep,false)
 		water[i]-=seep
 		infiltrated+=seep
-		if weather and drains.has(i):
-			var outflow := minf(maxf(0.0,water[i]-0.002*AREA),float(drains[i])*sub)
-			_remove_tracers(i,outflow,true)
-			water[i]-=outflow
-			drained_total+=outflow
-		if weather and soil_weather and distributed_drains.has(i) and not drains.has(i):
-			var outlet:=minf(maxf(0.0,water[i]-0.001*AREA),float(distributed_drains[i])*sub)
-			_remove_tracers(i,outlet,true)
-			water[i]-=outlet
-			drained_total+=outlet
-			distributed_out+=outlet
+		if fast_drain_guards:
+			if manual_outlets and drains.has(i):
+				var outflow := minf(maxf(0.0,water[i]-0.002*AREA),float(drains[i])*sub)
+				_remove_tracers(i,outflow,true)
+				water[i]-=outflow
+				drained_total+=outflow
+			elif automatic_outlets and distributed_drains.has(i):
+				var outlet:=minf(maxf(0.0,water[i]-0.001*AREA),float(distributed_drains[i])*sub)
+				_remove_tracers(i,outlet,true)
+				water[i]-=outlet
+				drained_total+=outlet
+				distributed_out+=outlet
+		else:
+			if weather and drains.has(i):
+				var outflow := minf(maxf(0.0,water[i]-0.002*AREA),float(drains[i])*sub)
+				_remove_tracers(i,outflow,true)
+				water[i]-=outflow
+				drained_total+=outflow
+			if weather and soil_weather and distributed_drains.has(i) and not drains.has(i):
+				var outlet:=minf(maxf(0.0,water[i]-0.001*AREA),float(distributed_drains[i])*sub)
+				_remove_tracers(i,outlet,true)
+				water[i]-=outlet
+				drained_total+=outlet
+				distributed_out+=outlet
 		wetness[i]=maxf(wetness[i]*wet_decay,smoothstep(0.001,0.018,water[i]/AREA))
 		if local_soil:
 			var sat:=clampf(stored/cap,0.0,1.0) if cap>0.0 else 0.0
