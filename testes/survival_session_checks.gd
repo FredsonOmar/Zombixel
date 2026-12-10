@@ -71,6 +71,7 @@ func _run() -> void:
 	await _test_recovery_input()
 	await _test_modal_combat()
 	await _test_contextual_combat()
+	await _test_contextual_lifecycle()
 	await _test_loot_selection()
 	await _test_loot_query_cost()
 	await _test_noise_guards()
@@ -1340,6 +1341,66 @@ func _test_contextual_combat() -> void:
 	check(world.melee.mode == "finish", "valid finisher resumes after dodge")
 	world._physics_process(1.2)
 	check(not world.enemies.has(target) and world.session.melee_durability == 92.0, "unobstructed finisher retains normal damage and wear")
+	world.queue_free()
+	await process_frame
+
+func _test_contextual_lifecycle() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	var target = world.enemies[0]
+	target.position = Vector3(1, 0, 8)
+	target.knock_down(4.0)
+	var press := InputEventKey.new()
+	press.keycode = KEY_E
+	press.pressed = true
+	await physics_frame
+	await physics_frame
+	var hp: int = target.health
+	check(world.begin_melee_swing(), "contextual lifecycle fixture commits ordinary swing")
+	world._unhandled_input(press)
+	check(world.melee.mode == "idle" and world._melee_impact_armed, "contextual action cannot replace committed ordinary impact")
+	world.melee.reset()
+	world._melee_impact_armed = false
+	world._unhandled_input(press)
+	check(world.melee.mode == "finish", "valid contextual action begins after ordinary commitment clears")
+	world.player.active = false
+	world._physics_process(1.2)
+	check(world.melee.mode == "idle" and target.health == hp and world.session.melee_durability == 100.0, "inactive survivor cannot complete contextual attack")
+	world.player.active = true
+	world.melee.reset()
+	var broken_target = world.find_infected("crawler")
+	broken_target.position = Vector3(1, 0, 8)
+	broken_target.knock_down(4.0)
+	var broken_hp: int = broken_target.health
+	await physics_frame
+	await physics_frame
+	world.melee.mode = "finish"
+	world.melee.target = broken_target
+	world.melee.remaining = 0.1
+	world.session.melee_durability = 0.0
+	world._physics_process(0.2)
+	check(world.melee.mode == "idle" and broken_target.health == broken_hp, "broken weapon cannot finish a committed execution")
+	world.session.melee_durability = 100.0
+	var retiring = world.find_infected("runner")
+	retiring.position = Vector3(1, 0, 8)
+	retiring.knockdown_time = 0.0
+	await physics_frame
+	await physics_frame
+	world.melee.mode = "struggle"
+	world.melee.target = retiring
+	world.melee.remaining = 3.0
+	world.melee.struggle_progress = 0.9
+	retiring.queue_free()
+	world._unhandled_input(press)
+	check(world.melee.mode == "idle" and retiring.knockdown_time == 0.0, "queued target cannot receive stale struggle victory")
 	world.queue_free()
 	await process_frame
 

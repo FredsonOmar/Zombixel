@@ -636,7 +636,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif key == KEY_Q:
 			request_dodge()
 		elif key == KEY_E:
-			if not controls_blocked() and dodge_remaining <= 0.0 and _validate_contextual_target():
+			if not controls_blocked() and not _melee_impact_armed and dodge_remaining <= 0.0 and _validate_contextual_target():
 				melee.press()
 				if melee.mode != "idle":
 					_melee_impact_armed = false
@@ -646,7 +646,7 @@ func _validate_contextual_target() -> bool:
 	if melee.mode == "idle":
 		return true
 	var target = melee.target
-	if not is_instance_valid(target) or target not in enemies or not target.active or target.health <= 0 or target.global_position.distance_to(player.global_position) > 1.65 or not _clear_combat_line(player.global_position, target.global_position):
+	if controls_blocked() or not _enemy_can_impact(target) or (melee.mode != "struggle" and session.melee_durability <= 0.0) or target.global_position.distance_to(player.global_position) > 1.65 or not _clear_combat_line(player.global_position, target.global_position):
 		melee.reset()
 		_show_notice("Combate interrompido: alvo indisponível ou obstruído.")
 		return false
