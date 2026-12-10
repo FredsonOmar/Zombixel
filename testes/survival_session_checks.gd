@@ -53,6 +53,7 @@ func _run() -> void:
 	await _test_enemy_impact_guards()
 	await _test_dodge_damage()
 	await _test_special_damage()
+	await _test_special_spawn_lifecycle()
 	await _test_consumable_feedback()
 	await _test_workshop_world()
 	await _test_workshop_precision()
@@ -509,6 +510,60 @@ func _test_special_damage() -> void:
 	check(world.finished and world.is_home() and not world.session.permadead and world.session.infection == 0.0 and world.special_rng.state == state, "fatal uninfected bite resolves ordinary death without posthumous infection roll")
 	world.recover_at_home()
 	check(world.player.active and world.player.health == 30 and world.session.health == 30.0, "ordinary special-hit death restores the established rescue health")
+	world.queue_free()
+	await process_frame
+
+func _test_special_spawn_lifecycle() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var original_count: int = world.enemies.size()
+	var rejected = world.spawn_special(Vector3(4, 0, 8))
+	check(rejected == null and not world.special_spawned and world.enemies.size() == original_count, "shelter cannot spawn special outside expedition")
+	if rejected != null:
+		world.enemies.erase(rejected)
+		rejected.free()
+		world.special_spawned = false
+	world.start_outing()
+	world.paused = true
+	rejected = world.spawn_special(Vector3(4, 0, 8))
+	check(rejected == null and not world.special_spawned, "paused simulation cannot spawn special")
+	if rejected != null:
+		world.enemies.erase(rejected)
+		rejected.free()
+		world.special_spawned = false
+	world.paused = false
+	for position in [Vector3(-4, 0, 8), Vector3(17, 0, 8), Vector3(4, 19, 8)]:
+		rejected = world.spawn_special(position)
+		check(rejected == null and not world.special_spawned and world.enemies.size() == original_count, "invalid spawn position rejected: %s" % position)
+		if rejected != null:
+			world.enemies.erase(rejected)
+			rejected.free()
+			world.special_spawned = false
+	var special = world.spawn_special(Vector3(4, 0, 8))
+	check(special != null and world.special_spawned and special.get_meta("id") == "special_rare" and world.enemies.size() == original_count + 1, "valid special spawn owns exactly one stable ID")
+	special.set_physics_process(false)
+	check(world.spawn_special(Vector3(13, 0, 2)) == null, "duplicate special spawn rejected")
+	special.health = 0
+	check(world.find_infected("special") == null, "infected lookup excludes zero-health actor before removal")
+	world._remove_if_dead(special)
+	check(world.special_spawned and world.dead_infected.count("special_rare") == 1 and world.spawn_special(Vector3(4, 0, 8)) == null, "special cannot respawn after death")
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.interact_nearest()
+	var path := "res://output/validation/task23-special-v52.json"
+	if not FileAccess.file_exists(path) and not FileAccess.file_exists(path + ".tmp"):
+		check(world.save_game(path) == OK and world.load_game(path) == OK and world.special_spawned and world.dead_infected.count("special_rare") == 1, "checkpoint preserves dead special singleton history")
+		world.special_rng.seed = 42
+		world.start_outing()
+		check(world.spawn_special(Vector3(4, 0, 8)) == null and world.find_infected("special") == null, "loaded dead special never respawns")
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+	else:
+		check(false, "special checkpoint test refuses existing fixture")
 	world.queue_free()
 	await process_frame
 

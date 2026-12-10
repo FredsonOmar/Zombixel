@@ -90,7 +90,7 @@ func _add_infected(at: Vector3, kind: String) -> void:
 
 func find_infected(kind: String):
 	for enemy in enemies:
-		if enemy.infected_type == kind:
+		if _enemy_can_impact(enemy) and enemy.infected_type == kind:
 			return enemy
 	return null
 
@@ -760,7 +760,8 @@ func request_dodge() -> void:
 	_show_notice("Esquiva • -25 vigor")
 
 func spawn_special(at: Vector3):
-	if at.x < -1 or not exploration.BOUNDS.has_point(Vector2(at.x, at.z)) or special_spawned:
+	# Spawns must be on the arena ground and belong to an active outing.
+	if controls_blocked() or special_spawned or not at.is_finite() or not is_zero_approx(at.y) or at.x < -1 or not exploration.BOUNDS.has_point(Vector2(at.x, at.z)):
 		return null
 	_add_infected(at, "special")
 	var enemy: CharacterBody3D = enemies.back()
@@ -769,7 +770,7 @@ func spawn_special(at: Vector3):
 	return enemy
 
 func _maybe_spawn_special() -> void:
-	if special_spawned or special_rng.randf() >= 0.04:
+	if controls_blocked() or special_spawned or special_rng.randf() >= 0.04:
 		return
 	var spawn := Vector3(5, 0, -3.8) if special_rng.randf() < 0.5 else Vector3(13, 0, 2)
 	if spawn.distance_to(player.position) >= 8:
