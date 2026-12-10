@@ -50,6 +50,8 @@ var _map_draw_state: Array = []
 var _hud_draw_state: Array = []
 var _lighting_rig_id := 0
 var _lighting_minute := -1.0
+var _pointer_projection_state: Array = []
+var _pointer_ground_point = null
 
 func _ready() -> void:
 	session = load("res://codigo/sistema/campaign_session.gd").new()
@@ -617,13 +619,25 @@ func _refresh_exploration_map() -> void:
 	map_panel.player_position = at
 	map_panel.refresh()
 
-func _update_pointer_aim() -> void:
+func _project_pointer_ground():
 	var origin := camera.project_ray_origin(aim_screen)
 	var ray := camera.project_ray_normal(aim_screen)
-	var point = Plane(Vector3.UP, 0).intersects_ray(origin, ray)
-	if point != null:
-		player.aim_at(point)
-		aim_marker.position = point + Vector3(0, 0.025, 0)
+	return Plane(Vector3.UP, 0).intersects_ray(origin, ray)
+
+func _update_pointer_aim() -> void:
+	# Cache only the camera-to-ground projection, never the actor's aim or a hit.
+	var state: Array = [camera.get_instance_id(), camera.get_camera_transform(),
+		camera.get_viewport().get_visible_rect(), aim_screen, camera.projection,
+		camera.keep_aspect, camera.size, camera.fov, camera.near, camera.frustum_offset,
+		camera.h_offset, camera.v_offset]
+	if state != _pointer_projection_state:
+		_pointer_projection_state = state
+		_pointer_ground_point = _project_pointer_ground()
+	if _pointer_ground_point != null:
+		player.aim_at(_pointer_ground_point)
+		var marker: Vector3 = _pointer_ground_point + Vector3(0, 0.025, 0)
+		if aim_marker.position != marker:
+			aim_marker.position = marker
 
 # Observe attack edges before GUI consumption, without consuming other input.
 func _input(event: InputEvent) -> void:

@@ -19,6 +19,12 @@ class LightProbe extends RefCounted:
 		updates += 1
 		last_minute = minute
 
+class PointerProbe extends "res://codigo/mundo/survival_world_3d.gd":
+	var projections := 0
+	func _project_pointer_ground():
+		projections += 1
+		return super._project_pointer_ground()
+
 var passed: Array[String] = []
 var failed: Array[String] = []
 
@@ -65,6 +71,7 @@ func _run() -> void:
 	await _test_buffered_combat()
 	await _test_combat_physics_delivery()
 	await _test_camera_aim()
+	await _test_pointer_projection_cache()
 	await _test_enemy_impact_guards()
 	await _test_dodge_damage()
 	await _test_combat_interruptions()
@@ -515,6 +522,49 @@ func _test_camera_aim() -> void:
 	check(world.begin_melee_swing(), "pointer melee fixture starts swing")
 	world.player_attack(world.player, Vector2.RIGHT)
 	check(north.health == hp_north - 25 and east.health == hp_east, "melee impact uses latest pointer even before next world tick")
+	world.queue_free()
+	await process_frame
+
+func _test_pointer_projection_cache() -> void:
+	var world := PointerProbe.new()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.player.position = Vector3(0, 0, 8)
+	world._follow_camera(0.0)
+	world.mouse_aiming = true
+	world.aim_screen = world.camera.unproject_position(Vector3(2, 0, 8))
+	world._update_pointer_aim()
+	var initial := world.projections
+	for i in range(120):
+		world._update_pointer_aim()
+	check(world.projections == initial, "120 unchanged pointer samples reuse ground projection")
+	world.player.aim_at(Vector3(-1, 0, 8))
+	world._update_pointer_aim()
+	check(world.projections == initial and world.player.aim_direction.dot(Vector3.RIGHT) > 0.98, "cached projection restores externally changed aim direction")
+	world.player.position += Vector3(0, 0, 0.5)
+	world._update_pointer_aim()
+	var expected: Vector3 = (Vector3(2, 0, 8) - world.player.global_position).normalized()
+	check(world.projections == initial and world.player.aim_direction.dot(expected) > 0.98, "cached ground point still tracks player movement before camera follows")
+	world._follow_camera(0.0)
+	world._update_pointer_aim()
+	check(world.projections == initial + 1 and world.camera.unproject_position(world.aim_marker.position - Vector3(0, 0.025, 0)).distance_to(world.aim_screen) < 0.1, "camera movement invalidates projection and preserves pointer alignment")
+	initial = world.projections
+	world.aim_screen += Vector2(20, 10)
+	world._update_pointer_aim()
+	check(world.projections == initial + 1, "pointer motion invalidates cached projection")
+	initial = world.projections
+	world.camera.size *= 0.8
+	world._update_pointer_aim()
+	check(world.projections == initial + 1 and world.camera.unproject_position(world.aim_marker.position - Vector3(0, 0.025, 0)).distance_to(world.aim_screen) < 0.1, "camera zoom invalidates cached projection")
+	initial = world.projections
+	world.camera.h_offset += 0.5
+	world._update_pointer_aim()
+	check(world.projections == initial + 1, "camera offset invalidates cached projection")
 	world.queue_free()
 	await process_frame
 
