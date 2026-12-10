@@ -117,6 +117,7 @@ func _run_travel_checks(c) -> void:
 	_test_contingency_team_collection_optimization(c)
 	_test_contingency_interleaved_collection(c)
 	_test_refuge_graph_paths(c)
+	_test_refuge_terrain_corridors(c)
 
 func _run_persistence_checks(c) -> void:
 	if c.to_dict().version != 6:
@@ -3563,6 +3564,9 @@ func _test_contingency_interleaved_collection(c) -> void:
 	check(graph.valid and graph.nodes.size() == 3 and graph.edge_count == 3 and graph.candidate_count == 2 and graph.generated.size() == 2 and graph.recommended_option == "direct" and graph.can_prepare and not graph.can_depart_now, "refuge graph connects surveyed refuge nodes and compares preparation")
 	check(graph.generated[0].stops == generated.generated[0].stops and graph.generated[1].stops == generated.generated[1].stops and not graph.search_truncated and not graph.journey_assessed, "refuge graph preserves planar estimates and exposes candidate bounds")
 	check(c.to_dict() == optimizer_before and c.shelter_contingency_graph_itinerary_status(["scout", "b", "a"], aid, rally_index, pid, [intermediate.id], [second, first], speed, limit, 10, 30, 30) == graph, "refuge graph deterministic and read-only")
+	var terrain_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30, true)
+	check(terrain_graph.valid and terrain_graph.distance_basis == "sampled_terrain_corridors" and terrain_graph.surveyed_corridors > 0 and terrain_graph.edge_count <= graph.edge_count and not terrain_graph.journey_assessed, "terrain corridor graph integrates real map without claiming journey clearance")
+	check(c.to_dict() == optimizer_before, "terrain corridor graph preserves campaign state")
 	var disconnected_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, 0.01, 10, 30, 30)
 	check(disconnected_graph.valid and disconnected_graph.reason == "no_candidate_within_limits" and disconnected_graph.generated.is_empty(), "refuge graph does not fabricate links across distance limit")
 	c.building_threat = func(site: String) -> bool: return site == pid
@@ -3808,6 +3812,55 @@ func _test_refuge_graph_paths(c) -> void:
 		unique[path.id] = true
 		previous_time = path.estimated_minutes
 	check(valid_paths and unique.size() == 1957, "refuge graph never repeats a vertex or emits duplicate routes")
+
+func _test_refuge_terrain_corridors(c) -> void:
+	c.setup(812)
+	# Find an unobstructed short corridor on the generated map before
+	# introducing temporary obstacles; no production map changes.
+	var start := Vector2.ZERO
+	var target := Vector2.ZERO
+	var clear: Dictionary = {}
+	for road: Vector2 in c.layout.roads:
+		for direction: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.UP]:
+			var end: Vector2 = road + direction * 16.0
+			var report: Dictionary = c._refuge_terrain_leg(road, end)
+			if report.ready and report.crossings.is_empty():
+				start = road
+				target = end
+				clear = report
+				break
+		if not clear.is_empty():
+			break
+	check(not clear.is_empty(), "terrain corridor fixture finds clear generated ground")
+	if clear.is_empty():
+		return
+	var middle: Vector2 = (start + target) * 0.5
+	check(clear.reason == "sampled_clear" and clear.samples == 47 and absf(clear.distance - 16.0) < 0.5 and clear.max_grade <= 0.5, "terrain corridor samples fine geometry and elevation")
+	var points := {"source": start, "destination": target}
+	var graph: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 20.0, 0.0, 30.0, true)
+	check(graph.paths.size() == 1 and graph.edge_count == 1 and graph.paths[0].legs[0].terrain.ready and graph.surveyed_corridors == 1 and graph.paths[0].estimated_minutes == ceilf(graph.paths[0].legs[0].distance / 2.0), "terrain corridor graph budgets measured terrain length")
+	var obstacle := Rect2(middle - Vector2(1.5, 1.5), Vector2(3, 3))
+	c.layout.cliffs.append(obstacle)
+	check(c._refuge_terrain_leg(start, target).reason == "cliff", "terrain corridor rejects cliff")
+	var blocked: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 20.0, 0.0, 30.0, true)
+	check(blocked.paths.is_empty() and blocked.edge_count == 0 and blocked.rejected_edges[0].reason == "cliff", "terrain corridor graph removes obstructed edge")
+	c.layout.cliffs.pop_back()
+	c.layout.water.append({"id": "test_water", "type": "river", "rect": obstacle})
+	check(c._refuge_terrain_leg(start, target).reason == "water_without_crossing", "terrain corridor rejects unbridged water")
+	c.layout.crossings.append({"id": "test_bridge", "water": "test_water", "type": "bridge", "rect": obstacle.grow(2.0)})
+	var bridge: Dictionary = c._refuge_terrain_leg(start, target)
+	check(bridge.ready and bridge.crossings == ["test_bridge"], "terrain corridor accepts authored crossing over water")
+	c.layout.crossings[-1].water = "different_water"
+	check(c._refuge_terrain_leg(start, target).reason == "water_without_crossing", "terrain corridor rejects unrelated crossing")
+	c.layout.crossings.pop_back()
+	c.layout.water.pop_back()
+	var building: Dictionary = c.layout.buildings[0]
+	var inside := Vector2(building.position.x, building.position.z)
+	check(c._refuge_terrain_leg(inside, inside).reason == "building_obstructed", "terrain corridor disallows indoor shortcuts")
+	var outside: Vector2 = c.layout.bounds.position - Vector2.ONE
+	check(c._refuge_terrain_leg(outside, outside).reason == "outside_map", "terrain corridor rejects outside map")
+	check(c._refuge_terrain_leg(start, start + Vector2(2000, 0)).reason == "sample_limit", "terrain corridor discloses bounded sample distance")
+	check(c._refuge_terrain_leg(start, target).ready, "terrain corridor restores original geometry after fixtures")
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)

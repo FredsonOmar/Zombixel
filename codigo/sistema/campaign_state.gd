@@ -3619,11 +3619,69 @@ func _refuge_graph_visit(edges: Dictionary, current: String, destination: String
 		else:
 			_refuge_graph_visit(edges, edge.id, destination, next_visited, next_legs, total, budget, rest_minutes, paths)
 
-func _refuge_graph_candidates(points: Dictionary, source: String, destination: String, speed: float, leg_limit: float, rest_minutes: float, budget: float) -> Dictionary:
+## Conservative exterior corridor survey using the existing world model.
+## Match the world's fine line sampling; do not permit crossing a building
+## interior as a shortcut. The terrain length includes sampled elevation.
+## This is not runtime collision clearance or a search for detours.
+func _refuge_terrain_leg(start: Vector2, target: Vector2) -> Dictionary:
+	var planar: float = start.distance_to(target)
+	var result := {"ready": false, "reason": "sample_limit", "planar_distance": planar, "distance": 0.0, "max_grade": 0.0, "crossings": [], "samples": 0}
+	if layout == null or not start.is_finite() or not target.is_finite() or planar > 4096.0 * 0.35:
+		return result
+	var segments: int = maxi(1, ceili(planar / 0.35))
+	var previous: Vector2 = start
+	var last_height: float = layout.height_at(start)
+	for i: int in range(segments + 1):
+		var point: Vector2 = start.lerp(target, float(i) / segments)
+		result.samples += 1
+		if not layout.bounds.grow(-0.5).has_point(point):
+			result.reason = "outside_map"
+			return result
+		for cliff: Rect2 in layout.cliffs:
+			if cliff.grow(0.35).has_point(point):
+				result.reason = "cliff"
+				return result
+		if not layout.building_at(point).is_empty():
+			result.reason = "building_obstructed"
+			return result
+		for body: Dictionary in layout.water:
+			if not body.rect.has_point(point):
+				continue
+			var crossed: bool = false
+			for crossing: Dictionary in layout.crossings:
+				if crossing.water == body.id and crossing.rect.grow(-0.4).has_point(point):
+					crossed = true
+					if not result.crossings.has(crossing.id):
+						result.crossings.append(crossing.id)
+			if not crossed:
+				result.reason = "water_without_crossing"
+				return result
+		if not layout.passable(point):
+			result.reason = "terrain_obstructed"
+			return result
+		var height: float = layout.height_at(point)
+		var horizontal: float = previous.distance_to(point)
+		var rise: float = absf(height - last_height)
+		if horizontal > 0.00001:
+			result.max_grade = maxf(result.max_grade, rise / horizontal)
+			if result.max_grade > 0.5:
+				result.reason = "slope_limit"
+				return result
+		result.distance += Vector2(horizontal, rise).length()
+		previous = point
+		last_height = height
+	result.crossings.sort()
+	result.ready = true
+	result.reason = "sampled_clear"
+	return result
+
+func _refuge_graph_candidates(points: Dictionary, source: String, destination: String, speed: float, leg_limit: float, rest_minutes: float, budget: float, terrain_checked: bool = false) -> Dictionary:
 	var ids: Array = points.keys()
 	ids.sort()
 	var edges: Dictionary = {}
 	var edge_count: int = 0
+	var rejected_edges: Array = []
+	var surveyed: Dictionary = {}
 	for from: String in ids:
 		edges[from] = []
 		if from == destination:
@@ -3634,7 +3692,20 @@ func _refuge_graph_candidates(points: Dictionary, source: String, destination: S
 			var distance: float = points[from].distance_to(points[to])
 			if distance > leg_limit:
 				continue
-			edges[from].append({"from": from, "id": to, "distance": distance, "travel_minutes": maxf(1.0, ceilf(distance / speed))})
+			var edge := {"from": from, "id": to, "distance": distance, "travel_minutes": maxf(1.0, ceilf(distance / speed))}
+			if terrain_checked:
+				# Geometry is symmetric; avoid sampling the reverse corridor twice.
+				var key: String = JSON.stringify([from, to] if from < to else [to, from])
+				if not surveyed.has(key):
+					surveyed[key] = _refuge_terrain_leg(points[from] if from < to else points[to], points[to] if from < to else points[from])
+				var report: Dictionary = surveyed[key]
+				if not report.ready or report.distance > leg_limit:
+					rejected_edges.append({"from": from, "id": to, "reason": report.reason if not report.ready else "terrain_leg_limit"})
+					continue
+				edge.distance = report.distance
+				edge.travel_minutes = maxf(1.0, ceilf(report.distance / speed))
+				edge.terrain = report
+			edges[from].append(edge)
 			edge_count += 1
 	var paths: Array = []
 	_refuge_graph_visit(edges, source, destination, [source], [], 0.0, budget, rest_minutes, paths)
@@ -3644,13 +3715,13 @@ func _refuge_graph_candidates(points: Dictionary, source: String, destination: S
 		if a.stops.size() != b.stops.size():
 			return a.stops.size() < b.stops.size()
 		return a.id < b.id)
-	return {"paths": paths, "edge_count": edge_count}
+	return {"paths": paths, "edge_count": edge_count, "rejected_edges": rejected_edges, "surveyed_corridors": surveyed.size()}
 
 ## Generate multi-stop itineraries over known, currently surveyed refuges.
 ## Admission uses the existing withdrawal destination checks, not merely
 ## a clear building flag. The shortest four budget-compatible simple
 ## paths compete in V51; no exterior navigation or future loot assumed.
-func shelter_contingency_graph_itinerary_status(identities: Array, building_id: String, candidate_index: int, destination_id: String, intermediate_ids: Array, container_ids: Array, meters_per_minute: float, max_leg_meters: float, rest_minutes: float, preparation_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+func shelter_contingency_graph_itinerary_status(identities: Array, building_id: String, candidate_index: int, destination_id: String, intermediate_ids: Array, container_ids: Array, meters_per_minute: float, max_leg_meters: float, rest_minutes: float, preparation_minutes: float, buffer_minutes: float = 0.0, terrain_checked: bool = false) -> Dictionary:
 	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "destination_id": destination_id, "nodes": [], "rejected": {}, "edge_count": 0, "candidate_count": 0, "generated": [], "comparison": {}, "recommended_option": "", "can_prepare": false, "can_depart_now": false, "search_truncated": false, "journey_assessed": false, "distance_basis": "planar_estimate"}
 	if _contingency_emergency_building(building_id).is_empty():
 		result.reason = "invalid_refuge"
@@ -3691,15 +3762,21 @@ func shelter_contingency_graph_itinerary_status(identities: Array, building_id: 
 		if not site.destination_ready:
 			result.rejected[site.id] = site.reason
 			continue
-		var point: Vector3 = _building(site.id).entrance
+		# Exterior-to-exterior corridors use the actual surveyed approach
+		# point rather than a door on the building footprint.
+		var point: Vector3 = site.arrival.candidates[site.arrival.selected_index].position if terrain_checked else _building(site.id).entrance
 		points[site.id] = Vector2(point.x, point.z)
 	result.nodes = points.keys()
 	result.nodes.sort()
 	if not points.has(destination_id):
 		result.reason = "destination_not_ready"
 		return result
-	var graph: Dictionary = _refuge_graph_candidates(points, building_id, destination_id, meters_per_minute, max_leg_meters, rest_minutes, PROVISION_MAX_HORIZON - preparation_minutes - buffer_minutes)
+	var graph: Dictionary = _refuge_graph_candidates(points, building_id, destination_id, meters_per_minute, max_leg_meters, rest_minutes, PROVISION_MAX_HORIZON - preparation_minutes - buffer_minutes, terrain_checked)
 	result.edge_count = graph.edge_count
+	if terrain_checked:
+		result.distance_basis = "sampled_terrain_corridors"
+		result.rejected_edges = graph.rejected_edges
+		result.surveyed_corridors = graph.surveyed_corridors
 	result.candidate_count = graph.paths.size()
 	if graph.paths.is_empty():
 		result.reason = "no_candidate_within_limits"
