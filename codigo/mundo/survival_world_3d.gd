@@ -1116,8 +1116,10 @@ func load_game(path: String) -> Error:
 	for index in range(generated_finds):
 		if not session.collected.has("find_%d" % index):
 			_spawn_find(index)
-	reload_remaining = 0
-	shot_cooldown = 0
+	# Vigor is transient, but must immediately respect the restored needs.
+	stamina = clampf(stamina, 0.0, stamina_limit())
+	last_noise_radius = 0.0
+	notice_time = 0.0
 	warned_dusk = false
 	if session.permadead:
 		permanent_end()

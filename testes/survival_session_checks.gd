@@ -69,6 +69,7 @@ func _run() -> void:
 	await _test_action_state_guards()
 	await _test_checkpoint_roundtrip()
 	await _test_checkpoint_orphan_actors()
+	await _test_checkpoint_repeated_load()
 	await _test_terminal_restart()
 	await _test_recovery_input()
 	await _test_modal_combat()
@@ -1247,6 +1248,56 @@ func _test_checkpoint_orphan_actors() -> void:
 	check(target.get_parent() == null and target.is_queued_for_deletion() and item.get_parent() == null and item.is_queued_for_deletion(), "orphan nodes detach before deferred deletion")
 	check(restored != null and restored != target and restored.health == 23 and restored.position == Vector3(1, 0, 8) and restored.alert_state == "idle" and not restored.attack_pending and restored.memory_time == 0.0, "restored infected retains health and position but no pursuit")
 	check(unrelated.get_parent() == world.actors and not unrelated.is_queued_for_deletion(), "unrelated child is preserved during checkpoint cleanup")
+	DirAccess.remove_absolute(path)
+	world.queue_free()
+	await process_frame
+
+func _test_checkpoint_repeated_load() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	var path := "res://output/validation/task23-repeated-load-v54.json"
+	if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".tmp"):
+		check(false, "repeated load fixture refuses existing checkpoint")
+		world.queue_free()
+		return
+	world.session.hunger = 20.0
+	world.session.thirst = 30.0
+	world.magazine = 2
+	var saved: bool = world.save_game(path) == OK
+	check(saved, "repeated load fixture saves depleted survivor")
+	if not saved:
+		world.queue_free()
+		return
+	var count: int = world.actors.get_child_count()
+	var retired: Array = []
+	var stable := true
+	for index in range(3):
+		retired.append_array(world.enemies)
+		retired.append_array(world.pickups)
+		world.session.hunger = 100.0
+		world.session.thirst = 100.0
+		world.stamina = 100.0
+		world.last_noise_radius = 25.0
+		world._show_notice("STALE COMBAT NOTICE")
+		world._show_tracer(Vector3.ZERO, Vector3.RIGHT)
+		world.magazine = 0
+		var result: int = world.load_game(path)
+		stable = stable and result == OK and world.actors.get_child_count() == count and world.magazine == 2
+	check(stable, "three same-frame loads preserve canonical child count and magazine")
+	var detached := true
+	for node in retired:
+		detached = detached and node.get_parent() == null and node.is_queued_for_deletion()
+	check(detached, "all superseded actor and resource nodes are detached immediately")
+	check(world.stamina == 70.0 and world.stamina <= world.stamina_limit(), "loaded needs clamp vigor before next physics tick")
+	check(world.last_noise_radius == 0.0 and world.notice_time == 0.0 and not world.hint_label.text.contains("STALE"), "loaded session clears previous encounter noise and notice")
+	check(not is_instance_valid(world.tracer) and world.tracer_time == 0.0, "repeated load releases active tracer")
+	await process_frame
+	var freed := true
+	for node in retired:
+		freed = freed and not is_instance_valid(node)
+	check(freed, "superseded nodes are freed after frame boundary")
 	DirAccess.remove_absolute(path)
 	world.queue_free()
 	await process_frame
