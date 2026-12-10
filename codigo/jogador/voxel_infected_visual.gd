@@ -2352,7 +2352,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 			# Trailing leg bends after the opposite arm pulls; a longer extension
 			# phase makes the feet drag rather than mimic upright walking.
 			var recovery := smoothstep(-0.15,0.75,cos(t+PI*i-0.65))*crawl_gain
-			crawl_drag[i] = lerpf(crawl_drag[i],recovery,blend) if crawl_gain>0.0 else 0.0
+			crawl_drag[i] = lerpf(crawl_drag[i],recovery,secondary_blend) if crawl_gain>0.0 or settle_secondary else 0.0
 			hip = -0.12+0.13*drag-0.075*crawl_drag[i]
 			knee = 0.18+0.15*maxf(0.0,-drag)+0.16*crawl_drag[i]
 			arm = -1.10-0.52*gait
@@ -2426,7 +2426,12 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		forearms[i].rotation = Vector3(authored_elbows[i],0,0)
 		hands[i].rotation = Vector3.ZERO
 		if crawler:
-			palm_support[i] = lerpf(1.0,smoothstep(-0.35,0.35,-cos(t+PI*i)),gait_gain) if moving else 1.0
+			if moving:
+				palm_support[i] = lerpf(1.0,smoothstep(-0.35,0.35,-cos(t+PI*i)),gait_gain)
+			elif state=="idle" and settle_secondary:
+				palm_support[i] = lerpf(palm_support[i],1.0,blend)
+			else:
+				palm_support[i] = 1.0
 		if detail_update:
 			# Open on reach, curl through the follow-through; no gameplay grab.
 			var curl := 0.20+0.04*float(appearance_variant)
