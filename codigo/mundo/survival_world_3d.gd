@@ -33,6 +33,7 @@ var dodge_direction := Vector3.ZERO
 var melee: Node
 var _melee_impact_armed := false
 var _blocked_attack_frame := -2
+var _last_shot_input_frame := -2
 var special_rng := RandomNumberGenerator.new()
 var special_spawned := false
 var exploration
@@ -167,7 +168,9 @@ func regenerate_stamina(delta: float) -> void:
 
 func begin_melee_swing() -> bool:
 	# Actor polls the global edge even if a modal consumed its event.
-	if Input.is_action_just_pressed("attack") and Engine.get_physics_frames() <= _blocked_attack_frame + 1:
+	# A successful immediate shot wins over an uncommitted melee edge in the
+	# same input window, without locking melee for the entire shot cooldown.
+	if Input.is_action_just_pressed("attack") and Engine.get_physics_frames() <= maxi(_blocked_attack_frame, _last_shot_input_frame) + 1:
 		return false
 	if player_action_locked() or dodge_remaining > 0 or player.stun_time > 0 or player.attack_pending or player.attack_time > 0 or _melee_impact_armed or not can_melee():
 		return false
@@ -600,7 +603,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			aim_screen = event.position
 			mouse_aiming = true
 			_update_pointer_aim()
+			var before := magazine
 			shoot()
+			if magazine < before:
+				_last_shot_input_frame = Engine.get_physics_frames()
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key: Key = event.keycode if event.keycode != 0 else event.physical_keycode
 		if key == KEY_M:

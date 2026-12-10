@@ -77,6 +77,7 @@ func _run() -> void:
 	await _test_shelter_camera_transition()
 	await _test_modal_combat()
 	await _test_modal_attack_edges()
+	await _test_simultaneous_combat_edges()
 	await _test_contextual_combat()
 	await _test_contextual_lifecycle()
 	await _test_loot_selection()
@@ -1644,6 +1645,79 @@ func _test_modal_attack_edges() -> void:
 	await physics_frame
 	_deliver_physical_key(KEY_SPACE, false)
 	check(world.player.attack_pending and world.stamina == 88.0, "fresh gameplay attack works after modal transitions")
+	world.queue_free()
+	await process_frame
+
+func _deliver_shot(at: Vector2) -> void:
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.position = at
+	click.pressed = true
+	Input.parse_input_event(click)
+	Input.flush_buffered_events()
+	var release := click.duplicate() as InputEventMouseButton
+	release.pressed = false
+	Input.parse_input_event(release)
+	Input.flush_buffered_events()
+
+func _test_simultaneous_combat_edges() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	await physics_frame
+	await physics_frame
+	var aim: Vector2 = world.camera.unproject_position(Vector3(1, 0, 8))
+	for melee_first in [true, false]:
+		world._clear_player_actions()
+		world.magazine = 4
+		world.session.firearm_durability = 100.0
+		world.session.melee_durability = 100.0
+		world.stamina = 100.0
+		if melee_first:
+			_deliver_physical_key(KEY_SPACE, true)
+		_deliver_shot(aim)
+		if not melee_first:
+			_deliver_physical_key(KEY_SPACE, true)
+		await physics_frame
+		await physics_frame
+		_deliver_physical_key(KEY_SPACE, false)
+		check(world.magazine == 3 and world.session.firearm_durability == 95.0 and world.stamina == 100.0 and not world.player.attack_pending, "same-step successful shot excludes new melee, melee first=%s" % melee_first)
+		world._melee_impact_armed = false
+		world.player.attack_pending = false
+		world.player.attack_time = 0.0
+		world.player.cooldown = 0.0
+		world.stamina = 100.0
+		await physics_frame
+		await physics_frame
+		_deliver_physical_key(KEY_SPACE, true)
+		await physics_frame
+		await physics_frame
+		_deliver_physical_key(KEY_SPACE, false)
+		check(world.player.attack_pending and world.stamina == 88.0 and world.shot_cooldown > 0.0, "fresh melee edge during shot recovery remains valid")
+		world._clear_player_actions()
+		await physics_frame
+		await physics_frame
+	world.magazine = 1
+	world.session.inventory.ammo = 2
+	world.stamina = 100.0
+	_deliver_physical_key(KEY_R, true)
+	_deliver_physical_key(KEY_R, false)
+	_deliver_shot(aim)
+	_deliver_physical_key(KEY_SPACE, true)
+	await physics_frame
+	await physics_frame
+	_deliver_physical_key(KEY_SPACE, false)
+	check(world.reload_remaining > 0.0 and world.magazine == 1 and world.stamina == 100.0 and not world.player.attack_pending, "committed reload excludes simultaneous shot and melee")
+	_deliver_physical_key(KEY_Q, true)
+	_deliver_physical_key(KEY_Q, false)
+	check(world.dodge_remaining > 0.0 and world.reload_remaining == 0.0 and world.session.inventory.ammo == 2 and world.stamina == 75.0, "dodge cancels reload without consuming reserve")
+	_deliver_shot(aim)
+	check(world.magazine == 1, "active dodge rejects immediate shot")
 	world.queue_free()
 	await process_frame
 
