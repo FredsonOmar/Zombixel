@@ -1952,8 +1952,60 @@ var crawler_wall_torso_active:=false
 var crawler_body_plane: Dictionary = {}
 var crawler_previous_retreat:=Vector3.ZERO
 var crawler_previous_bend:=Vector3.ZERO
+var crawler_wall_planes: Array[Dictionary] = []
+
+func _crawler_add_wall_plane(hit: Dictionary) -> void:
+	if hit.is_empty() or absf(hit.normal.y)>0.20: return
+	var n:Vector3=hit.normal
+	for plane in crawler_wall_planes:
+		if n.dot(plane.normal)>0.999 and absf(n.dot(hit.position-plane.position))<0.01: return
+	if crawler_wall_planes.size()<4: crawler_wall_planes.append(hit)
+
+# Project the preferred retreat onto every detected half-space. The vector
+# is world-space and horizontal; the actor's collision body never moves.
+func _crawler_wall_translation(include_hands: bool, current: Vector3) -> Vector3:
+	var normals: Array[Vector3] = []
+	var required: Array[float] = []
+	for plane in crawler_wall_planes:
+		var n:Vector3=plane.normal
+		var h:=Vector3(n.x,0,n.z).normalized()
+		var depth:float=-INF
+		for part: MeshInstance3D in enemy_meshes:
+			if not include_hands and part.name in ["Glove","Fingers"]: continue
+			depth=maxf(depth,n.dot(plane.position)+0.004-_projected_minimum(part.mesh.get_aabb(),part.global_transform,n))
+		normals.append(h)
+		required.append(depth/maxf(n.dot(h),0.001)+(global_basis*body.position).dot(h))
+	var shift:=current
+	for pass_index in range(8):
+		for i in range(normals.size()):
+			shift+=normals[i]*maxf(0.0,required[i]-shift.dot(normals[i]))
+	return shift
+
+func _crawler_multi_wall(delta: float) -> void:
+	var original:=torso.rotation
+	crawler_wall_torso_saved=original
+	crawler_wall_torso_active=true
+	var best:=original
+	var best_shift:=Vector3.ZERO
+	var best_cost:=INF
+	var preferred:=crawler_previous_retreat.move_toward(Vector3.ZERO,maxf(delta,0.0)*1.2)
+	for pitch:float in [0.0,-0.25,-0.50,-0.75,-1.0,-1.25,-1.50,-1.75]:
+		for roll:float in [0.0,-0.25,0.25,-0.50,0.50]:
+			torso.rotation=original+Vector3(pitch,0,roll)
+			var required:=_crawler_wall_translation(false,preferred)
+			var shift:=required.limit_length(0.16)
+			var cost:=maxf(0.0,required.length()-0.16)*30.0+shift.length()*4.0+shift.distance_to(crawler_previous_retreat)*5.0+Vector2(pitch,roll).length()*0.25+Vector3(pitch,0,roll).distance_to(crawler_previous_bend)*0.15
+			if cost<best_cost and _lowest_mesh_y()>=global_position.y-0.012:
+				best_cost=cost
+				best=torso.rotation
+				best_shift=shift
+	torso.rotation=best
+	crawler_previous_bend=best-original
+	body.position+=global_basis.inverse()*best_shift
+
 func _crawler_body_wall(delta: float) -> void:
 	crawler_body_plane = {}
+	crawler_wall_planes.clear()
 	if crawler_wall_ray==null:
 		crawler_wall_ray=PhysicsRayQueryParameters3D.new()
 		crawler_wall_ray.collision_mask=1
@@ -1970,12 +2022,14 @@ func _crawler_body_wall(delta: float) -> void:
 		crawler_wall_ray.from=start
 		crawler_wall_ray.to=center+direction*((part.global_transform*bounds).size.length()*0.5+0.004)
 		var hit:=world.intersect_ray(crawler_wall_ray)
+		_crawler_add_wall_plane(hit)
 		if hit.is_empty() or absf(hit.normal.y)>0.20:
 			var envelope: AABB=part.global_transform*bounds
 			for x in [envelope.position.x,envelope.end.x]:
 				for z in [envelope.position.z,envelope.end.z]:
 					crawler_wall_ray.to=Vector3(x,center.y,z)
 					var edge:=world.intersect_ray(crawler_wall_ray)
+					_crawler_add_wall_plane(edge)
 					if not edge.is_empty() and absf(edge.normal.y)<=0.20:
 						hit=edge
 						break
@@ -1993,6 +2047,9 @@ func _crawler_body_wall(delta: float) -> void:
 	var normal:Vector3=wall_hit.normal
 	var plane:float=normal.dot(wall_hit.position)+0.004
 	crawler_body_plane=wall_hit
+	if crawler_wall_planes.size()>1:
+		_crawler_multi_wall(delta)
+		return
 	var original:=torso.rotation
 	crawler_wall_torso_saved=original
 	crawler_wall_torso_active=true
@@ -2023,6 +2080,11 @@ func _crawler_body_wall(delta: float) -> void:
 
 func _crawler_finish_body_wall() -> void:
 	if crawler_body_plane.is_empty(): return
+	if crawler_wall_planes.size()>1:
+		var current:=global_basis*body.position
+		var correction:=_crawler_wall_translation(true,current)
+		body.position=global_basis.inverse()*correction.limit_length(0.16)
+		return
 	var normal:Vector3=crawler_body_plane.normal
 	var plane:float=normal.dot(crawler_body_plane.position)+0.004
 	var depth:=0.0
