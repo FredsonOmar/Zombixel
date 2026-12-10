@@ -1748,7 +1748,7 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 		reset_terrain_contact()
 		_reset_palm_contact()
 		if infected_kind=="crawler" and not downed and collapse_progress<=0.0 and state in ["attack","hurt"]:
-			_crawler_body_wall()
+			_crawler_body_wall(delta)
 			var forward := body.global_basis.z.normalized()
 			for i in range(2):
 				var hand_transform := hands[i].global_transform
@@ -1757,6 +1757,7 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 					_solve_crawler_arm(i,hand_transform.origin+Vector3.UP*lift,hand_transform.basis.orthonormalized())
 				_crawler_wall_clearance(i)
 			_crawler_finish_body_wall()
+			crawler_previous_retreat=global_basis*body.position
 		if not downed and rise_support>0.001 and state in ["idle","walk","run","crouch_walk"]:
 			_apply_rise_support()
 		return
@@ -1949,7 +1950,9 @@ var crawler_wall_ray: PhysicsRayQueryParameters3D
 var crawler_wall_torso_saved:=Vector3.ZERO
 var crawler_wall_torso_active:=false
 var crawler_body_plane: Dictionary = {}
-func _crawler_body_wall() -> void:
+var crawler_previous_retreat:=Vector3.ZERO
+var crawler_previous_bend:=Vector3.ZERO
+func _crawler_body_wall(delta: float) -> void:
 	crawler_body_plane = {}
 	if crawler_wall_ray==null:
 		crawler_wall_ray=PhysicsRayQueryParameters3D.new()
@@ -1983,7 +1986,10 @@ func _crawler_body_wall() -> void:
 		if depth>worst:
 			worst=depth
 			wall_hit=hit
-	if wall_hit.is_empty(): return
+	if wall_hit.is_empty():
+		body.position=global_basis.inverse()*crawler_previous_retreat.move_toward(Vector3.ZERO,maxf(delta,0.0)*1.2)
+		crawler_previous_bend=Vector3.ZERO
+		return
 	var normal:Vector3=wall_hit.normal
 	var plane:float=normal.dot(wall_hit.position)+0.004
 	crawler_body_plane=wall_hit
@@ -1993,21 +1999,26 @@ func _crawler_body_wall() -> void:
 	var best:=original
 	var best_shift:=Vector3.ZERO
 	var best_cost:=INF
+	var horizontal:=Vector3(normal.x,0,normal.z).normalized()
+	var retained:=maxf(0.0,crawler_previous_retreat.dot(horizontal)-maxf(delta,0.0)*1.2)
+	# Prefer the previous correction, allowing the retreat to release gradually.
 	# Preserve pelvis and legs; raise/reorient the chest around the lumbar joint.
 	for pitch:float in [0.0,-0.25,-0.50,-0.75,-1.0,-1.25]:
 		for roll:float in [0.0,-0.25,0.25,-0.50,0.50]:
 			torso.rotation=original+Vector3(pitch,0,roll)
 			var depth:=0.0
-			for part: MeshInstance3D in trailing_meshes:
+			for part: MeshInstance3D in enemy_meshes:
+				if part.name in ["Glove","Fingers"]: continue
 				depth=maxf(depth,plane-_projected_minimum(part.mesh.get_aabb(),part.global_transform,normal))
-			var horizontal:=Vector3(normal.x,0,normal.z).normalized()
-			var shift:=horizontal*minf(depth/maxf(normal.dot(horizontal),0.001),0.16)
-			var cost:=maxf(0.0,depth-0.16)*20.0+shift.length()*2.0+Vector2(pitch,roll).length()*0.25
+			var required:=depth/maxf(normal.dot(horizontal),0.001)
+			var shift:=horizontal*minf(maxf(required,retained),0.16)
+			var cost:=maxf(0.0,depth-0.16)*20.0+shift.length()*4.0+Vector2(pitch,roll).length()*0.25+shift.distance_to(crawler_previous_retreat)*3.0+Vector3(pitch,0,roll).distance_to(crawler_previous_bend)*0.15
 			if cost<best_cost and _lowest_mesh_y()>=global_position.y-0.012:
 				best_cost=cost
 				best=torso.rotation
 				best_shift=shift
 	torso.rotation=best
+	crawler_previous_bend=best-original
 	body.position+=global_basis.inverse()*best_shift
 
 func _crawler_finish_body_wall() -> void:
@@ -2322,6 +2333,12 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		crawler_wall_torso_active=false
 		body.position.x=0.0
 		body.position.z=0.0
+	elif crawler_previous_retreat.length_squared()>0.0:
+		body.position.x=0.0
+		body.position.z=0.0
+	if state not in ["attack","hurt"] or downed or collapse_progress>0.0:
+		crawler_previous_retreat=Vector3.ZERO
+		crawler_previous_bend=Vector3.ZERO
 	var attacking := state == "attack" and not downed
 	# Faster response during the strike keeps the silhouette close to the hit timer.
 	var blend := 1.0 if not enemy_initialized else 1.0-exp(-maxf(delta,0.0)*(28.0 if attacking else 13.0))
