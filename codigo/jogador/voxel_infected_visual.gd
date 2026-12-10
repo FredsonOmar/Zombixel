@@ -1748,6 +1748,7 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 		reset_terrain_contact()
 		_reset_palm_contact()
 		if infected_kind=="crawler" and not downed and collapse_progress<=0.0 and state in ["attack","hurt"]:
+			_crawler_body_wall()
 			var forward := body.global_basis.z.normalized()
 			for i in range(2):
 				var hand_transform := hands[i].global_transform
@@ -1755,6 +1756,7 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 				if lift>0.0:
 					_solve_crawler_arm(i,hand_transform.origin+Vector3.UP*lift,hand_transform.basis.orthonormalized())
 				_crawler_wall_clearance(i)
+			_crawler_finish_body_wall()
 		if not downed and rise_support>0.001 and state in ["idle","walk","run","crouch_walk"]:
 			_apply_rise_support()
 		return
@@ -1944,6 +1946,81 @@ func _crawler_obstacle_lift(i: int,at: Transform3D,forward: Vector3,center_hits:
 
 # Combat poses do not plant hands, but must not reach through world walls.
 var crawler_wall_ray: PhysicsRayQueryParameters3D
+var crawler_wall_torso_saved:=Vector3.ZERO
+var crawler_wall_torso_active:=false
+var crawler_body_plane: Dictionary = {}
+func _crawler_body_wall() -> void:
+	crawler_body_plane = {}
+	if crawler_wall_ray==null:
+		crawler_wall_ray=PhysicsRayQueryParameters3D.new()
+		crawler_wall_ray.collision_mask=1
+		crawler_wall_ray.exclude=[actor.get_rid()]
+	var world := actor.get_world_3d().direct_space_state
+	var wall_hit: Dictionary = {}
+	var worst := 0.0
+	for part: MeshInstance3D in trailing_meshes:
+		var bounds := part.mesh.get_aabb()
+		var center := part.global_transform*bounds.get_center()
+		var start:=Vector3(actor.global_position.x,center.y,actor.global_position.z)
+		var direction := (center-start).normalized()
+		if direction.length_squared()<0.001: continue
+		crawler_wall_ray.from=start
+		crawler_wall_ray.to=center+direction*((part.global_transform*bounds).size.length()*0.5+0.004)
+		var hit:=world.intersect_ray(crawler_wall_ray)
+		if hit.is_empty() or absf(hit.normal.y)>0.20:
+			var envelope: AABB=part.global_transform*bounds
+			for x in [envelope.position.x,envelope.end.x]:
+				for z in [envelope.position.z,envelope.end.z]:
+					crawler_wall_ray.to=Vector3(x,center.y,z)
+					var edge:=world.intersect_ray(crawler_wall_ray)
+					if not edge.is_empty() and absf(edge.normal.y)<=0.20:
+						hit=edge
+						break
+				if not hit.is_empty() and absf(hit.normal.y)<=0.20: break
+		if hit.is_empty() or absf(hit.normal.y)>0.20: continue
+		var n:Vector3=hit.normal
+		var depth:=0.004+n.dot(hit.position)-_projected_minimum(bounds,part.global_transform,n)
+		if depth>worst:
+			worst=depth
+			wall_hit=hit
+	if wall_hit.is_empty(): return
+	var normal:Vector3=wall_hit.normal
+	var plane:float=normal.dot(wall_hit.position)+0.004
+	crawler_body_plane=wall_hit
+	var original:=torso.rotation
+	crawler_wall_torso_saved=original
+	crawler_wall_torso_active=true
+	var best:=original
+	var best_shift:=Vector3.ZERO
+	var best_cost:=INF
+	# Preserve pelvis and legs; raise/reorient the chest around the lumbar joint.
+	for pitch:float in [0.0,-0.25,-0.50,-0.75,-1.0,-1.25]:
+		for roll:float in [0.0,-0.25,0.25,-0.50,0.50]:
+			torso.rotation=original+Vector3(pitch,0,roll)
+			var depth:=0.0
+			for part: MeshInstance3D in trailing_meshes:
+				depth=maxf(depth,plane-_projected_minimum(part.mesh.get_aabb(),part.global_transform,normal))
+			var horizontal:=Vector3(normal.x,0,normal.z).normalized()
+			var shift:=horizontal*minf(depth/maxf(normal.dot(horizontal),0.001),0.16)
+			var cost:=maxf(0.0,depth-0.16)*20.0+shift.length()*2.0+Vector2(pitch,roll).length()*0.25
+			if cost<best_cost and _lowest_mesh_y()>=global_position.y-0.012:
+				best_cost=cost
+				best=torso.rotation
+				best_shift=shift
+	torso.rotation=best
+	body.position+=global_basis.inverse()*best_shift
+
+func _crawler_finish_body_wall() -> void:
+	if crawler_body_plane.is_empty(): return
+	var normal:Vector3=crawler_body_plane.normal
+	var plane:float=normal.dot(crawler_body_plane.position)+0.004
+	var depth:=0.0
+	for part: MeshInstance3D in enemy_meshes:
+		depth=maxf(depth,plane-_projected_minimum(part.mesh.get_aabb(),part.global_transform,normal))
+	var remaining:=maxf(0.0,0.16-body.position.length()*scale.y)
+	var horizontal:=Vector3(normal.x,0,normal.z).normalized()
+	body.position+=global_basis.inverse()*(horizontal*minf(depth/maxf(normal.dot(horizontal),0.001),remaining))
+
 func _crawler_wall_clearance(i: int) -> void:
 	if crawler_wall_ray==null:
 		crawler_wall_ray=PhysicsRayQueryParameters3D.new()
@@ -2240,6 +2317,11 @@ func _early_rise_chest_clearance() -> void:
 			torso.rotation=chosen_chest
 
 func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle",clock: float=-1.0,detail_update: bool=true,detail_ambient: bool=true) -> void:
+	if crawler_wall_torso_active:
+		torso.rotation=crawler_wall_torso_saved
+		crawler_wall_torso_active=false
+		body.position.x=0.0
+		body.position.z=0.0
 	var attacking := state == "attack" and not downed
 	# Faster response during the strike keeps the silhouette close to the hit timer.
 	var blend := 1.0 if not enemy_initialized else 1.0-exp(-maxf(delta,0.0)*(28.0 if attacking else 13.0))
