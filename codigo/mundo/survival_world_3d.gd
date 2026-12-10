@@ -1085,6 +1085,14 @@ func load_game(path: String) -> Error:
 	dead_infected.assign(state.dead)
 	generated_finds = int(state.generated_finds)
 	find_progress = float(state.find_progress)
+	# Recover orphan scene children as well as indexed actors. Detach old
+	# colliders before rebuilding so a second load in this frame is safe.
+	for child in actors.get_children():
+		if child == player:
+			continue
+		if child is SURVIVOR or (child is Node3D and child.has_meta("id") and child.has_meta("kind")):
+			actors.remove_child(child)
+			child.queue_free()
 	for enemy in enemies:
 		if not is_instance_valid(enemy):
 			continue

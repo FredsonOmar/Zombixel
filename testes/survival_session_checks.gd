@@ -68,6 +68,7 @@ func _run() -> void:
 	await _test_shot_retiring_targets()
 	await _test_action_state_guards()
 	await _test_checkpoint_roundtrip()
+	await _test_checkpoint_orphan_actors()
 	await _test_terminal_restart()
 	await _test_recovery_input()
 	await _test_modal_combat()
@@ -1195,6 +1196,57 @@ func _test_checkpoint_roundtrip() -> void:
 	var stale_pickup = world.pickups[0]
 	stale_pickup.free()
 	check(world.load_game(path) == OK and world.session.to_dict() == before and world.enemies.size() + world.dead_infected.size() == 6 and world.pickups.size() == 16, "committed checkpoint repairs stale actor and pickup references after failed save")
+	DirAccess.remove_absolute(path)
+	world.queue_free()
+	await process_frame
+
+func _test_checkpoint_orphan_actors() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	var path := "res://output/validation/task23-orphan-actors-v53.json"
+	if FileAccess.file_exists(path) or FileAccess.file_exists(path + ".tmp"):
+		check(false, "orphan actor fixture refuses existing checkpoint")
+		world.queue_free()
+		return
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var target = world.enemies[0]
+	target.health = 23
+	target.position = Vector3(1, 0, 8)
+	var id: String = target.get_meta("id")
+	var item = world.pickups[0]
+	var item_id: String = item.get_meta("id")
+	var original_count: int = world.actors.get_child_count()
+	var saved: bool = world.save_game(path) == OK
+	check(saved, "orphan actor fixture saves canonical world")
+	if not saved:
+		world.queue_free()
+		return
+	target.alert_state = "chase"
+	target.attack_pending = true
+	target.attack_time = 0.4
+	target.memory_time = 4.0
+	target.velocity = Vector3.RIGHT
+	world.enemies.erase(target)
+	world.pickups.erase(item)
+	var unrelated := Node3D.new()
+	world.actors.add_child(unrelated)
+	check(world.load_game(path) == OK, "checkpoint recovers untracked actors and resources")
+	var matching := 0
+	var matching_pickups := 0
+	var restored: CharacterBody3D
+	for child in world.actors.get_children():
+		if child.get_meta("id", "") == id:
+			matching += 1
+			restored = child
+		if child.get_meta("id", "") == item_id:
+			matching_pickups += 1
+	check(matching == 1 and matching_pickups == 1 and world.actors.get_child_count() == original_count + 1, "load leaves one physical instance per saved ID")
+	check(target.get_parent() == null and target.is_queued_for_deletion() and item.get_parent() == null and item.is_queued_for_deletion(), "orphan nodes detach before deferred deletion")
+	check(restored != null and restored != target and restored.health == 23 and restored.position == Vector3(1, 0, 8) and restored.alert_state == "idle" and not restored.attack_pending and restored.memory_time == 0.0, "restored infected retains health and position but no pursuit")
+	check(unrelated.get_parent() == world.actors and not unrelated.is_queued_for_deletion(), "unrelated child is preserved during checkpoint cleanup")
 	DirAccess.remove_absolute(path)
 	world.queue_free()
 	await process_frame
