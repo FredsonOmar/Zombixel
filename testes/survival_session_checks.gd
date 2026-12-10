@@ -6,6 +6,12 @@ class LootProbe extends "res://codigo/mundo/survival_world_3d.gd":
 		availability_checks += 1
 		return super._loot_available(item)
 
+class HudProbe extends "res://codigo/interface/survival_hud.gd":
+	var refresh_count := 0
+	func refresh() -> void:
+		refresh_count += 1
+		super.refresh()
+
 var passed: Array[String] = []
 var failed: Array[String] = []
 
@@ -66,6 +72,7 @@ func _run() -> void:
 	await _test_combat_timers()
 	await _test_tracer_lifecycle()
 	await _test_map_redraw()
+	await _test_hud_refresh_cost()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -1157,6 +1164,57 @@ func _test_map_redraw() -> void:
 	await process_frame
 	await process_frame
 	check(world.map_panel.player_position == Vector2(2, 8), "reopened map immediately updates player position")
+	world.queue_free()
+	await process_frame
+
+func _test_hud_refresh_cost() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var original = world.hud
+	var probe := HudProbe.new()
+	probe.world = world
+	world.add_child(probe)
+	world.hud = probe
+	world.hint_label = probe.notice_label
+	original.queue_free()
+	world.notice_time = 0.0
+	world._update_hud()
+	var initial := probe.refresh_count
+	for i in range(120):
+		world._update_hud()
+	check(initial == 1 and probe.refresh_count == initial, "120 unchanged HUD samples do not repeat full refresh")
+	world.session.hunger = 99.25
+	world._update_hud()
+	check(probe.refresh_count == initial + 1 and probe.food_bar.value < 100.0, "fractional need change refreshes bar immediately")
+	initial = probe.refresh_count
+	world.session.stash.food += 1
+	world._update_hud()
+	check(probe.refresh_count == initial + 1 and probe.home_stock.text.contains("Comida 3"), "in-place stash mutation invalidates HUD")
+	initial = probe.refresh_count
+	world._show_notice("SHELTER NOTICE")
+	world._update_hud()
+	check(probe.refresh_count == initial + 1 and probe.help_label.text.contains("SHELTER NOTICE"), "shelter notice refreshes help immediately")
+	initial = probe.refresh_count
+	world.paused = true
+	world._update_hud()
+	check(probe.refresh_count == initial + 1 and probe.pause_panel.visible and not probe.home_panel.visible, "pause invalidates HUD visibility")
+	world.paused = false
+	world.special_rng.seed = 42
+	world.start_outing()
+	check(not probe.home_panel.visible and probe.bag_panel.visible, "outing refreshes visible panels")
+	initial = probe.refresh_count
+	world.session.inventory.water += 1
+	world._update_hud()
+	check(probe.refresh_count == initial + 1 and probe.bag_label.text.contains("1"), "inventory mutation refreshes backpack")
+	initial = probe.refresh_count
+	world.magazine = 1
+	world.reload_remaining = 1.5
+	world._update_hud()
+	check(probe.refresh_count == initial + 1 and probe.gear_label.text.contains("RECARGA 1.5s"), "reload changes refresh gear immediately")
 	world.queue_free()
 	await process_frame
 

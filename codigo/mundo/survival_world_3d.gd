@@ -47,6 +47,7 @@ const LOOT_PROMPT_INTERVAL := 0.1
 var _loot_prompt_remaining := 0.0
 var _district_signs: Array[Label3D] = []
 var _map_draw_state: Array = []
+var _hud_draw_state: Array = []
 
 func _ready() -> void:
 	session = load("res://codigo/sistema/campaign_session.gd").new()
@@ -574,6 +575,23 @@ func _update_hud() -> void:
 		_loot_prompt_remaining = 0.0
 		hint_label.text = melee.prompt()
 	# Shelter help mirrors the current notice, not the previous frame.
+	_refresh_hud_controls()
+
+func _refresh_hud_controls() -> void:
+	# Keep continuous bar values exact; only cache integer clock displays.
+	# Snapshot bag values rather than holding mutable dictionary references.
+	var state: Array = [hud.get_instance_id(), session.get_instance_id(),
+		player.health, session.hunger, session.thirst, stamina, session.infection,
+		session.immunity_minutes, session.xp, magazine, reload_remaining,
+		session.firearm_durability, session.melee_durability, int(session.minute),
+		int(session.minutes_until_dark()), session.condition_index, current_district(),
+		is_home(), finished, paused, skills_open, session.permadead, session.resting,
+		session.expedition, session.handling_level, session.capacity,
+		session.inventory.values(), session.stash.values(), skill_active("workshop_special"),
+		hint_label.text if is_home() or finished else ""]
+	if state == _hud_draw_state:
+		return
+	_hud_draw_state = state
 	hud.refresh()
 
 func _refresh_exploration_map() -> void:
