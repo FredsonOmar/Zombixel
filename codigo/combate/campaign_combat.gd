@@ -29,13 +29,25 @@ var charge_light_refund: float = 0.0
 var melee_pose_owned: bool = false
 var melee_pose_requested: bool = false
 var melee_pose_sprite: AnimatedSprite3D
-var counter_target: CharacterBody3D
-var swing_target: CharacterBody3D
+var counter_target_retired: bool = false
+var counter_target: CharacterBody3D:
+	set(value):
+		counter_target = value
+		counter_target_retired = false
+var swing_target_retired: bool = false
+var swing_target: CharacterBody3D:
+	set(value):
+		swing_target = value
+		swing_target_retired = false
 var dodge_elapsed: float = 0.0
 var dodge_feedback_shown: bool = false
 var dodge_counter_granted: bool = false
 var dodge_counter_window: float = 0.0
-var action_target: CharacterBody3D
+var action_target_retired: bool = false
+var action_target: CharacterBody3D:
+	set(value):
+		action_target = value
+		action_target_retired = false
 var action_remaining: float = 0.0
 var struggle_presses: int = 0
 var melee_weapon_id: String = ""
@@ -443,6 +455,7 @@ func _process(delta: float) -> void:
 		_clear_feedback()
 	_reconcile_effect_context()
 	_observe_equipment_bindings()
+	_observe_target_bindings()
 	_retire_invalid_equipment_presentation()
 	if _observe_inactive_owner() and world.player.active:
 		_clear_presentation()
@@ -636,6 +649,7 @@ func _available() -> bool:
 	if _observe_replica() or authority_action_invalidated or _observe_inactive_owner() or not _owner_context_ready() or _pending_session_changed():
 		return false
 	_observe_equipment_bindings()
+	_observe_target_bindings()
 	return world.player.active and not world.map_open and not world.controls_blocked() and not (world.has_method("player_action_locked") and world.player_action_locked()) and world.player.stun_time <= 0.0
 
 ## Pending actions belong to the equipped instance, not merely its weapon class.
@@ -712,7 +726,7 @@ func _discard_counter() -> void:
 func attack_pressed() -> void:
 	if not _available() or mode != "idle" or melee_cooldown > 0.0 or swing_remaining > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
 		return
-	if counter_remaining > 0.0 and _can_counter(counter_target):
+	if counter_remaining > 0.0 and _bound_counter_present() and _can_counter(counter_target):
 		if _pay("attack"):
 			swing_target = counter_target
 			_start_swing("counter")
@@ -803,6 +817,22 @@ func _can_target(candidate, max_distance: float = 1.45, facing: bool = true) -> 
 func _counter_target_present(candidate) -> bool:
 	return _live_target(candidate) and candidate in world.enemies
 
+# Observe only committed identities, not temporary distance, aim or occlusion.
+# An observed departure cannot be undone by returning the same actor before resolution.
+func _observe_target_bindings() -> void:
+	if counter_remaining > 0.0 and not _counter_target_present(counter_target):
+		counter_target_retired = true
+	if swing_pending and swing_kind == "counter" and not _counter_target_present(swing_target):
+		swing_target_retired = true
+	if mode in ["finish", "stealth", "struggle"] and not _counter_target_present(action_target):
+		action_target_retired = true
+
+func _bound_counter_present() -> bool:
+	return not counter_target_retired and _counter_target_present(counter_target)
+
+func _bound_swing_present() -> bool:
+	return not swing_target_retired and _counter_target_present(swing_target)
+
 func _can_counter(candidate) -> bool:
 	return _counter_target_present(candidate) and _can_target(candidate)
 
@@ -892,7 +922,7 @@ func _impact() -> void:
 	var target: CharacterBody3D
 	if swing_kind == "counter":
 		# The attacker that opened the window owns this swing, even in a crowd.
-		target = swing_target if _can_counter(swing_target) else null
+		target = swing_target if _bound_swing_present() and _can_counter(swing_target) else null
 	else:
 		target = _target()
 	var label: String = "Golpe pesado" if swing_kind == "heavy" else "Contra-ataque" if swing_kind == "counter" else "Golpe leve"
@@ -996,6 +1026,7 @@ func tick(delta: float) -> void:
 		_clear_feedback()
 	_reconcile_effect_context()
 	_observe_equipment_bindings()
+	_observe_target_bindings()
 	_retire_invalid_equipment_presentation()
 	# Retirement is not ordinary simulation advancement: reconcile even
 	# during pause, preserving committed resource and recovery state.
@@ -1019,7 +1050,7 @@ func tick(delta: float) -> void:
 		heavy_recovery = false
 	var had_counter: bool = counter_remaining > 0.0
 	counter_remaining = _timer_after(counter_remaining, delta)
-	if counter_remaining <= 0.0 or not _counter_target_present(counter_target):
+	if counter_remaining <= 0.0 or not _bound_counter_present():
 		if had_counter and feedback_remaining <= 0.0:
 			_feedback("Esquiva perfeita • janela de contra-ataque encerrada")
 		_discard_counter()
@@ -1138,7 +1169,7 @@ func _begin_execution(target: CharacterBody3D, kind: String) -> void:
 	target.stun_time = maxf(target.stun_time, action_remaining)
 
 func _execution_target_present() -> bool:
-	return _live_target(action_target) and action_target in world.enemies
+	return not action_target_retired and _counter_target_present(action_target)
 
 func _execution_target_valid() -> bool:
 	return _execution_target_present() and action_target.infected_type != "special" and _can_target(action_target, 1.7, false)
@@ -1433,6 +1464,7 @@ func interrupt() -> void:
 	if not world.player.active:
 		_clear_inactive_owner_presentation()
 		return
+	_observe_target_bindings()
 	if (mode == "struggle" and _resolve_struggle_target()) or _cancel_downed_stealth():
 		return
 	# A held charge still requires recovery if interrupted after the initial cost timer.
@@ -1610,10 +1642,10 @@ func _pending_target_hint() -> String:
 			return label + " • alvo já derrubado"
 		if mode == "stealth" and action_target.alert_state in ["chase", "confirm"]:
 			return "Execução furtiva • alvo alertado"
-	if counter_remaining > 0.0 and not _counter_target_present(counter_target):
+	if counter_remaining > 0.0 and not _bound_counter_present():
 		return "Contra-ataque indisponível • atacante indisponível"
 	if swing_pending and swing_kind == "counter":
-		if not _counter_target_present(swing_target):
+		if not _bound_swing_present():
 			return "Contra-ataque em andamento • atacante indisponível"
 		if not _can_counter(swing_target):
 			return "Contra-ataque em andamento • aproxime-se e mire no atacante"
@@ -1637,6 +1669,7 @@ func prompt(detailed: bool = false) -> String:
 	var equipment_hint: String = ""
 	if world.authoritative:
 		_observe_equipment_bindings()
+		_observe_target_bindings()
 		equipment_hint = _equipment_binding_hint()
 	if world.authoritative and world.player.stun_time > 0.0:
 		var stun_hint: String = "Atordoado • ações bloqueadas"
@@ -1671,7 +1704,7 @@ func prompt(detailed: bool = false) -> String:
 				pending_hint = "%s • %.1fs" % [action_label, _display_seconds(action_remaining)]
 			elif mode == "charge" and not _melee_binding_invalid():
 				pending_hint = _charge_hint()
-			elif counter_remaining > 0.0 and _counter_target_present(counter_target):
+			elif counter_remaining > 0.0 and _bound_counter_present():
 				pending_hint = "Contra-ataque • " + _counter_window_hint()
 		var outcome: String = feedback_text if _feedback_visible() else ""
 		if detailed:
@@ -1700,7 +1733,7 @@ func prompt(detailed: bool = false) -> String:
 			return reload_status + " • " + _ammo_hint() + _durability_suffix() + _vigor_suffix()
 		return _compact_line([reload_status, _ammo_hint(), _condition_hint(), _compact_vigor_hint()])
 	if dodge_remaining > 0.0:
-		if counter_remaining > 0.0 and _counter_target_present(counter_target):
+		if counter_remaining > 0.0 and _bound_counter_present():
 			var window: String = " • " + _counter_window_hint()
 			if not world.session.has_weapon("melee"):
 				return "Esquiva perfeita • sem arma corpo a corpo" + window
@@ -1710,7 +1743,7 @@ func prompt(detailed: bool = false) -> String:
 				return "Esquiva perfeita • aproxime-se e mire no atacante" + window
 			return "Esquiva perfeita • prepare o contra-ataque" + window
 		return feedback_text if _feedback_visible() else "Esquivando"
-	if counter_remaining > 0.0 and _counter_target_present(counter_target):
+	if counter_remaining > 0.0 and _bound_counter_present():
 		var window: String = " • " + _counter_window_hint()
 		if not world.session.has_weapon("melee"):
 			return "Contra-ataque indisponível • sem arma corpo a corpo" + window

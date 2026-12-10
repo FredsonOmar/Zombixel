@@ -353,6 +353,7 @@ func _run() -> void:
 	await invalid_equipment_presentation_checks()
 	reload_interruption_cause_checks()
 	await pending_target_hint_checks()
+	await temporary_target_retirement_checks()
 	await dodge_notice_checks()
 	await recovery_hint_checks()
 	await action_countdown_checks()
@@ -4987,6 +4988,65 @@ func pending_target_hint_checks() -> void:
 	game.enemies.erase(victim)
 	victim.queue_free()
 	await frames(2)
+	game.session = SessionFixture.new()
+	game.player.network_input = {}
+	combat.reset()
+	combat.magazine = 4
+
+func temporary_target_retirement_checks() -> void:
+	var combat = game.combat
+	game.player.position = Vector3.ZERO
+	game.player.aim_direction = Vector3.RIGHT
+	game.player.stun_time = 0.0
+	game.player.controlled_locally = false
+	for scenario: String in ["finish", "stealth", "struggle", "counter_window", "counter_swing"]:
+		for observer: String in ["hud", "paused_tick"]:
+			game.session = SessionFixture.new()
+			combat.reset()
+			game.player.network_input = {}
+			var victim = enemy(Vector3.RIGHT, "runner")
+			victim.aim_direction = Vector3.RIGHT
+			await frames(2)
+			if scenario.begins_with("counter"):
+				game.session.skills.combat_counter = true
+				combat.dodge()
+				combat.receive_attack(victim, 12)
+				combat.tick(0.31)
+				if scenario == "counter_swing": combat.attack_pressed()
+			else:
+				if scenario == "finish": victim.knock_down(2.0)
+				else: game.player.network_input = {"crouch": true}
+				combat.contextual()
+				if scenario == "struggle":
+					combat.interrupt()
+					for i in range(4): combat.contextual()
+			var label: String = scenario + "/" + observer
+			var old_mode: String = combat.mode
+			var old_action: float = combat.action_remaining
+			var old_swing: float = combat.swing_remaining
+			var old_counter: float = combat.counter_remaining
+			var old_stamina: float = game.session.stamina
+			var old_noise: float = game.last_noise_radius
+			var old_wear: float = game.session.weapon_durability("melee")
+			var old_down: float = victim.knockdown_time
+			check((combat.swing_pending and combat.swing_kind == "counter") if scenario == "counter_swing" else old_counter > 0.0 if scenario == "counter_window" else old_mode == scenario, "temporary target fixture commits expected action: " + label)
+			game.enemies.erase(victim)
+			if observer == "hud": combat.prompt()
+			else:
+				game.paused = true
+				combat.tick(0.1)
+				game.paused = false
+			check(combat.mode == old_mode and combat.action_remaining == old_action and combat.swing_remaining == old_swing and combat.counter_remaining == old_counter and game.session.stamina == old_stamina and game.last_noise_radius == old_noise, "observed retirement preserves clocks and costs until resolution: " + label)
+			game.enemies.append(victim)
+			check(combat.prompt().contains("indisponível") and combat.prompt(true).contains("indisponível"), "restored target cannot revive retired hint: " + label)
+			if scenario == "struggle": combat.contextual()
+			else: combat.tick(3.1 if not scenario.begins_with("counter") else 0.2)
+			check(victim.health == victim.max_health and victim.knockdown_time == old_down and not sound_is("execution_finish") and not sound_is("melee_counter") and not sound_is("push_contact"), "restored target receives no retired contact: " + label)
+			check(combat.mode == "idle" and combat.action_target == null and combat.counter_target == null and not combat.swing_pending and game.session.stamina == old_stamina and game.last_noise_radius == old_noise, "retired action resolves without new cost or noise: " + label)
+			check(game.session.weapon_durability("melee") == old_wear - (4.0 if scenario == "counter_swing" else 0.0), "retired target preserves committed miss wear only: " + label)
+			game.enemies.erase(victim)
+			victim.queue_free()
+			await frames(2)
 	game.session = SessionFixture.new()
 	game.player.network_input = {}
 	combat.reset()
