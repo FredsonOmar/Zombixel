@@ -59,6 +59,7 @@ func _run() -> void:
 	await _test_special_damage()
 	await _test_special_spawn_lifecycle()
 	await _test_consumable_feedback()
+	await _test_provision_rest_integration()
 	await _test_workshop_world()
 	await _test_workshop_precision()
 	await _test_combat_timers()
@@ -827,6 +828,56 @@ func _test_consumable_feedback() -> void:
 	world.consume("medicine")
 	world.consume("cure")
 	check(world.session.health == 0.0 and world.session.infection == 10.0 and world.session.stash.medicine == 1 and world.session.stash.cure == 1, "inactive zero-health actor cannot consume resources before defeat resolves")
+	world.queue_free()
+	await process_frame
+
+func _test_provision_rest_integration() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.player.active = false
+	world.toggle_rest()
+	check(not world.session.resting, "inactive shelter actor cannot start rest")
+	world.session.resting = false
+	world.player.active = true
+	world.session.health = 60.25
+	world.player.health = 60
+	world.session.infection = 2.0
+	world.toggle_rest()
+	check(world.session.resting and world.hint_label.text.to_lower().contains("infec"), "infected rest warns natural healing is unavailable")
+	world._physics_process(1.0)
+	check(is_equal_approx(world.session.health, 60.15) and world.player.health == 60, "infected rest preserves fractional health loss instead of healing")
+	world.session.stash.cure = 1
+	world.consume("cure")
+	world._physics_process(1.0)
+	check(world.session.resting and is_equal_approx(world.session.health, 62.15) and world.player.health == 62, "cure restores gradual shelter healing without resetting rest")
+	world.toggle_rest()
+	world.session.hunger = 20.0
+	world.session.thirst = 30.0
+	world.stamina = 40.0
+	world.session.stash.food = 1
+	world.session.stash.water = 1
+	world.consume("food")
+	check(world.session.hunger == 55.0 and world.stamina_limit() == 80.0 and world.stamina == 40.0 and world.session.stash.food == 0, "food raises effort capacity without instantly restoring vigor")
+	world.consume("water")
+	check(world.session.thirst == 70.0 and world.stamina_limit() == 100.0 and world.stamina == 40.0 and world.session.stash.water == 0, "water restores remaining capacity without free vigor")
+	world.regenerate_stamina(0.5)
+	check(world.stamina == 47.0, "restored capacity still requires ordinary recovery time")
+	world.start_outing()
+	world.session.hunger = 20.0
+	world.session.inventory.food = 1
+	world.session.inventory.medicine = 1
+	world.session.health = 60.25
+	world.player.health = 60
+	check(world.begin_melee_swing(), "provision integration commits melee")
+	world.consume("food")
+	check(world.session.inventory.food == 1 and world.session.hunger == 20.0, "committed melee preserves blocked food")
+	world.consume("medicine")
+	check(world.session.inventory.medicine == 0 and is_equal_approx(world.session.health, 95.25) and world.player.health == 95, "portable medicine remains usable in combat with fractional health intact")
 	world.queue_free()
 	await process_frame
 

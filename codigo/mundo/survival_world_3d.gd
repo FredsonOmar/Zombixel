@@ -986,10 +986,16 @@ func consume(kind: String) -> void:
 	_update_hud()
 
 func toggle_rest() -> void:
-	if is_home() and not finished and not simulation_paused():
-		session.resting = not session.resting
-		_show_notice("Descansando: saúde sobe aos poucos e o horário avança." if session.resting else "Descanso interrompido.")
-		_update_hud()
+	if not is_home() or not _workshop_available():
+		return
+	session.resting = not session.resting
+	if not session.resting:
+		_show_notice("Descanso interrompido.")
+	elif session.infection > 0.0:
+		_show_notice("Descansando: infecção impede a cura natural. Use a cura rara.")
+	else:
+		_show_notice("Descansando: saúde sobe aos poucos e o horário avança.")
+	_update_hud()
 
 func _workshop_available() -> bool:
 	return not finished and not simulation_paused() and not map_open and _player_can_act()
