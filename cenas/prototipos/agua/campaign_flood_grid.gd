@@ -69,7 +69,18 @@ var sediment_out := 0.0
 var wetness := PackedFloat32Array()
 var solid := PackedByteArray()
 var chunk_cells: Dictionary = {}
-var faces: Array[Vector2i] = []
+var _faces: Array[Vector2i] = []
+# Preserve the public mutable Array API. Once an alias escapes, even a
+# read-only use is conservatively treated as a possible future edit.
+var _native_faces_exposed:=false
+var _native_face_dimensions:=Vector2i.ZERO
+var faces: Array[Vector2i]:
+	get:
+		_native_faces_exposed=true
+		return _faces
+	set(value):
+		_native_faces_exposed=true
+		_faces=value
 var seam_faces: Dictionary = {}
 var resident: Dictionary = {}
 var input_total := 0.0
@@ -97,8 +108,12 @@ var fast_single_wetness_write:=true
 var fast_sparse_faces:=false
 var fast_block_faces:=false
 var fast_ordered_faces:=false
+var fast_native_face_proof:=false
+var native_face_proof_steps:=0
 var ordered_face_key: Array[Vector2i]=[]
 var ordered_face_valid:=false
+var ordered_face_dimensions:=Vector2i.ZERO
+var ordered_face_cell_count:=0
 var ordered_face_checks:=0
 var ordered_face_steps:=0
 var ordered_face_candidates:=0
@@ -254,6 +269,7 @@ func _init(world: RefCounted, at: Vector2, dimensions: Vector2i) -> void:
 				_add_face(i,i+1)
 			if z+1<size.y:
 				_add_face(i,i+size.x)
+	_native_face_dimensions=size
 
 # Approximate drainage toward the nearest rectangular eave, not an invented gutter.
 # A roof cell whose eave is outside the domain is accounted as an external outlet.
@@ -350,10 +366,11 @@ func center_at(i: int) -> Vector2:
 	return origin+Vector2(float(i%size.x)+0.5,float(i/size.x)+0.5)*DX
 
 func _add_face(a: int,b: int) -> void:
+	if _native_face_dimensions!=Vector2i.ZERO: _native_faces_exposed=true
 	if solid[a]!=0 or solid[b]!=0:
 		return
 	var face := Vector2i(a,b)
-	faces.append(face)
+	_faces.append(face)
 	if layout.chunk_key(center_at(a))!=layout.chunk_key(center_at(b)):
 		seam_faces[face]=true
 
@@ -518,24 +535,24 @@ func surface_bed(i: int) -> float:
 
 # Keep face indices in the original traversal order, even at chunk seams.
 # Cache the actual topology rather than deriving faces from the solid mask.
-func _sparse_faces() -> Array[Vector2i]:
+func _sparse_faces(internal: bool=false) -> Array[Vector2i]:
 	var n:=water.size()
-	if sparse_face_key!=faces or sparse_face_slots.size()!=n*4:
-		sparse_face_key=faces.duplicate()
+	if sparse_face_key!=_faces or sparse_face_slots.size()!=n*4:
+		sparse_face_key=_faces.duplicate()
 		sparse_face_slots.resize(n*4)
 		sparse_face_slots.fill(-1)
 		sparse_face_index_valid=true
-		for j in faces.size():
-			var face:=faces[j]
+		for j in _faces.size():
+			var face:=_faces[j]
 			for endpoint in [face.x,face.y]:
 				var slot: int=endpoint*4
 				var limit:=slot+4
 				while slot<limit and sparse_face_slots[slot]!=-1: slot+=1
 				if slot==limit:
 					sparse_face_index_valid=false
-					return faces
+					return _faces if internal else faces
 				sparse_face_slots[slot]=j
-	if not sparse_face_index_valid: return faces
+	if not sparse_face_index_valid: return _faces if internal else faces
 	var ids:=PackedInt32Array()
 	for i in n:
 		# NaN is not equal to zero and must take the reference path.
@@ -550,7 +567,7 @@ func _sparse_faces() -> Array[Vector2i]:
 	var last:=-1
 	for id in ids:
 		if id==last: continue
-		selected.append(faces[id])
+		selected.append(_faces[id])
 		last=id
 	sparse_face_steps+=1
 	sparse_face_candidates+=selected.size()
@@ -576,17 +593,17 @@ func _block_preflight() -> bool:
 			return false
 	return true
 
-func _block_faces() -> Array[Vector2i]:
+func _block_faces(internal: bool=false) -> Array[Vector2i]:
 	const BLOCK:=64
 	var n:=water.size()
-	if block_face_key!=faces:
-		block_face_key=faces.duplicate()
+	if block_face_key!=_faces:
+		block_face_key=_faces.duplicate()
 		block_face_bounds.clear()
-		for first in range(0,faces.size(),BLOCK):
+		for first in range(0,_faces.size(),BLOCK):
 			var lo:=n
 			var hi:=-1
-			for j in range(first,mini(first+BLOCK,faces.size())):
-				var face:=faces[j]
+			for j in range(first,mini(first+BLOCK,_faces.size())):
+				var face:=_faces[j]
 				lo=mini(lo,mini(face.x,face.y))
 				hi=maxi(hi,maxi(face.x,face.y))
 			block_face_bounds.append(Vector2i(lo,hi+1))
@@ -598,17 +615,17 @@ func _block_faces() -> Array[Vector2i]:
 		var span:=bounds.y-bounds.x
 		if water.slice(bounds.x,bounds.y).count(0.0)==span: continue
 		var first:=block*BLOCK
-		covered+=mini(BLOCK,faces.size()-first)
+		covered+=mini(BLOCK,_faces.size()-first)
 		# Widely scattered water can activate most intervals despite a
 		# low cell density. Avoid materializing a nearly complete face list.
-		if covered*2>faces.size():
+		if covered*2>_faces.size():
 			block_face_fallbacks+=1
-			return faces
+			return _faces if internal else faces
 		active_blocks.append(block)
 	var selected: Array[Vector2i]=[]
 	for block in active_blocks:
 		var first:=block*BLOCK
-		selected.append_array(faces.slice(first,mini(first+BLOCK,faces.size())))
+		selected.append_array(_faces.slice(first,mini(first+BLOCK,_faces.size())))
 	block_face_steps+=1
 	block_face_candidates+=selected.size()
 	return selected
@@ -616,14 +633,14 @@ func _block_faces() -> Array[Vector2i]:
 # Binary search by origin, preserving duplicates and the actual face order.
 func _face_lower_bound(origin_index: int) -> int:
 	var lo:=0
-	var hi:=faces.size()
+	var hi:=_faces.size()
 	while lo<hi:
 		var mid:=(lo+hi)/2
-		if faces[mid].x<origin_index: lo=mid+1
+		if _faces[mid].x<origin_index: lo=mid+1
 		else: hi=mid
 	return lo
 
-func _ordered_faces() -> Array[Vector2i]:
+func _ordered_faces(internal: bool=false) -> Array[Vector2i]:
 	const BAND:=128
 	var n:=water.size()
 	var width:=size.x
@@ -636,39 +653,44 @@ func _ordered_faces() -> Array[Vector2i]:
 		occupied+=1
 		if occupied>limit:
 			ordered_face_rejects+=1
-			return faces
+			return _faces if internal else faces
 		var lo:=maxi(0,first-width)
 		if not intervals.is_empty() and intervals[-1].y>=lo:
 			intervals[-1]=Vector2i(intervals[-1].x,end)
 		else: intervals.append(Vector2i(lo,end))
 	# Public topology can be edited in place: never trust only size or hash.
 	# Verify once per distinct list. No incidence table or interval cache.
-	if ordered_face_key!=faces:
-		ordered_face_key=faces.duplicate()
+	var native_proof:=fast_native_face_proof and not _native_faces_exposed and size==_native_face_dimensions and n==size.x*size.y
+	if native_proof:
+		native_face_proof_steps+=1
+	elif ordered_face_key!=_faces or ordered_face_dimensions!=size or ordered_face_cell_count!=n:
+		ordered_face_key=_faces.duplicate()
+		ordered_face_dimensions=size
+		ordered_face_cell_count=n
 		ordered_face_checks+=1
 		ordered_face_valid=true
 		var previous:=-1
-		for face in faces:
+		for face in _faces:
 			if face.x<previous or face.x<0 or face.y>=n or face.y<face.x or face.y-face.x>width:
 				ordered_face_valid=false
 				break
 			previous=face.x
-	if not ordered_face_valid:
+	if not native_proof and not ordered_face_valid:
 		ordered_face_rejects+=1
-		return faces
+		return _faces if internal else faces
 	var ranges: Array[Vector2i]=[]
 	var covered:=0
 	for interval in intervals:
 		var first:=_face_lower_bound(interval.x)
 		var end:=_face_lower_bound(interval.y)
 		covered+=end-first
-		if covered*2>faces.size():
+		if covered*2>_faces.size():
 			ordered_face_rejects+=1
-			return faces
+			return _faces if internal else faces
 		ranges.append(Vector2i(first,end))
 	var selected: Array[Vector2i]=[]
 	for span in ranges:
-		selected.append_array(faces.slice(span.x,span.y))
+		selected.append_array(_faces.slice(span.x,span.y))
 	ordered_face_steps+=1
 	ordered_face_candidates+=selected.size()
 	return selected
@@ -765,13 +787,13 @@ func _step(sub: float, weather: bool) -> void:
 	if dry_faces:
 		dry_face_steps+=1
 	else:
-		var active_faces: Array[Vector2i]=faces
+		var active_faces: Array[Vector2i]=_faces
 		if fast_ordered_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
-			active_faces=_ordered_faces()
+			active_faces=_ordered_faces(true)
 		elif fast_block_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
-			if not fast_block_preflight or _block_preflight(): active_faces=_block_faces()
+			if not fast_block_preflight or _block_preflight(): active_faces=_block_faces(true)
 		elif fast_sparse_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
-			active_faces=_sparse_faces()
+			active_faces=_sparse_faces(true)
 		for face in active_faces:
 			var a := face.x
 			var b := face.y
