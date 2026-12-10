@@ -3515,6 +3515,38 @@ func _test_contingency_interleaved_collection(c) -> void:
 	check(staged.stages[0].finish.carried == {"food": 3, "water": 3} and staged.stages[1].finish.carried == staged.stages[0].finish.carried and staged.stages[1].finish.shortfall == {"food": 0, "water": 0}, "prepared itinerary shares one hypothetical inventory across all cumulative budgets")
 	check(staged.stages[0].arrival_offset_minutes == 70.0 and staged.stages[1].finish_offset_minutes == 150.0 and staged.requires_fresh_departure_check and not staged.journey_assessed, "prepared itinerary distinguishes elapsed offsets from buffered budget")
 	check(c.to_dict() == optimizer_before and c.shelter_contingency_prepared_itinerary_status(["scout", "b", "a"], aid, rally_index, itinerary, [second, first], 30, 30) == staged, "prepared itinerary deterministic and read-only")
+	var direct: Array = [{"id": pid, "travel_minutes": 60.0, "rest_minutes": 0.0}]
+	var alternatives: Array = [{"id": "via", "stops": itinerary}, {"id": "direct", "stops": direct}, {"id": "invalid", "stops": []}]
+	var comparison: Dictionary = c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, boxes, 30, 30)
+	check(comparison.valid and comparison.can_prepare and not comparison.can_depart_now and comparison.recommended_option == "direct" and comparison.reason == "preparation_required", "prepared replan chooses shortest feasible preparation alternative")
+	check(comparison.alternatives[0].budget_minutes == 120.0 and comparison.alternatives[0].remaining_minutes == 90.0 and comparison.alternatives[1].budget_minutes == 180.0, "prepared replan includes preparation and single contingency reserve")
+	check(comparison.alternatives[0].rank == 1 and comparison.alternatives[0].preparation_actions == 5 and comparison.alternatives[0].additional_delay_margin > comparison.alternatives[1].additional_delay_margin, "prepared replan compares actual action counts and projected autonomy")
+	check(comparison.alternatives[1].plan == staged and not comparison.alternatives[2].eligible and not comparison.alternatives[2].plan.valid, "prepared replan isolates malformed alternative without sharing hypothetical stock")
+	check(c.to_dict() == optimizer_before and c.shelter_contingency_prepared_replan_status(["scout", "b", "a"], aid, rally_index, [alternatives[2], alternatives[1], alternatives[0]], [second, first], 30, 30) == comparison, "prepared replan deterministic and read-only")
+	var ties: Dictionary = c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, [{"id": "z", "stops": direct}, {"id": "a", "stops": direct}], boxes, 30, 30)
+	check(ties.recommended_option == "a", "prepared replan stable identifier tie break")
+	check(not c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, [alternatives[0], alternatives[0]], boxes, 30, 30).valid and not c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, [first, first], 30, 30).valid and not c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, boxes, NAN, 30).valid, "prepared replan rejects invalid shared selection")
+	# Both allies are supplied for a short trip but not a longer rest.
+	b.session.inventory.food = 1
+	b.session.inventory.water = 1
+	scout.session.inventory.water = 1
+	var longer: Array = [{"id": pid, "travel_minutes": 60.0, "rest_minutes": 300.0}]
+	var mixed: Dictionary = c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, [{"id": "long", "stops": longer}, {"id": "direct", "stops": direct}], boxes, 30, 30)
+	check(mixed.recommended_option == "direct" and mixed.alternatives[0].rank == 0 and not mixed.can_prepare and mixed.alternatives[0].preparation_actions == 0 and mixed.alternatives[0].budget_minutes == 90.0, "prepared replan prefers already funded route without extra preparation")
+	b.session.inventory.food = 0
+	b.session.inventory.water = 0
+	scout.session.inventory.water = 0
+	c.building_threat = func(site: String) -> bool: return site == intermediate.id
+	var fallback: Dictionary = c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, boxes, 30, 30)
+	check(fallback.recommended_option == "direct" and fallback.alternatives[1].rank == 2 and fallback.alternatives[2].rank == 2, "prepared replan excludes infected intermediate stop")
+	c.building_threat = func(site: String) -> bool: return site == pid
+	var blocked: Dictionary = c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, boxes, 30, 30)
+	check(blocked.valid and blocked.recommended_option.is_empty() and not blocked.can_prepare and not blocked.can_depart_now and blocked.reason == "no_ready_alternative", "prepared replan refuses all blocked alternatives")
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
+	c.set_connected("scout", false)
+	check(not c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, boxes, 30, 30).valid, "prepared replan rejects unavailable common roster")
+	c.set_connected("scout", true)
+	optimizer_before = c.to_dict()
 	var prolonged: Array = itinerary.duplicate(true)
 	prolonged[1].rest_minutes = 330.0
 	var insufficient: Dictionary = c.shelter_contingency_prepared_itinerary_status(roster, aid, rally_index, prolonged, boxes, 30, 30)
@@ -3674,6 +3706,9 @@ func _test_contingency_interleaved_collection(c) -> void:
 			c.set_position(who, rally.point)
 		var staged_departure: Dictionary = c.shelter_contingency_prepared_itinerary_status(roster, aid, rally_index, itinerary, boxes, 30, 30)
 		check(staged_departure.can_depart_now and staged_departure.projected_all_stages_ready and not staged_departure.can_prepare and staged_departure.preparation.is_empty() and staged_departure.projected_total_minutes == 150.0, "prepared itinerary becomes actually ready without charging hypothetical preparation twice")
+		var live_comparison: Dictionary = c.shelter_contingency_prepared_replan_status(roster, aid, rally_index, alternatives, boxes, 30, 30)
+		check(live_comparison.can_depart_now and not live_comparison.can_prepare and live_comparison.recommended_option == "direct" and live_comparison.alternatives[0].rank == 0 and live_comparison.alternatives[0].budget_minutes == 90.0, "prepared replan reclassifies actual departure after collection and regrouping")
+		check(live_comparison.requires_fresh_departure_check and not live_comparison.journey_assessed, "prepared replan does not claim journey clearance")
 		var departure: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
 		check(departure.can_depart_now and departure.withdrawal.can_depart and not departure.can_prepare and departure.recommended_id == pid, "prepared withdrawal becomes actually ready only after execution and regrouping")
 		check(not departure.withdrawal.rally.can_return and departure.withdrawal.rally.return_reason == "refuge_not_ready" and not departure.withdrawal.rally.blocked_members.is_empty() and departure.withdrawal.departure_ready, "prepared withdrawal distinguishes missing source inspection from actual departure readiness")

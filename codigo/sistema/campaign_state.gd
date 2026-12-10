@@ -3455,6 +3455,69 @@ func shelter_contingency_prepared_itinerary_status(identities: Array, building_i
 		result.reason = "preparation_required"
 	return result
 
+## Compare independent full itineraries. Prefer an itinerary already
+## funded by carried supplies, then a feasible local preparation plan.
+## Within each class minimize elapsed time, then maximize remaining
+## autonomy, then minimize preparation interactions. No hypothetical
+## stock is shared across competing alternatives.
+func shelter_contingency_prepared_replan_status(identities: Array, building_id: String, candidate_index: int, alternatives: Array, container_ids: Array, preparation_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_alternatives", "id": building_id, "alternatives": [], "recommended_option": "", "can_prepare": false, "can_depart_now": false, "requires_fresh_departure_check": true, "journey_assessed": false}
+	if _contingency_emergency_building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if alternatives.is_empty() or alternatives.size() > 4 or container_ids.is_empty() or container_ids.size() > 4 or candidate_index < 0 or candidate_index >= 6:
+		return result
+	if not _number(preparation_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON) or preparation_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+		result.reason = "invalid_duration"
+		return result
+	var seen_boxes: Dictionary = {}
+	for id: Variant in container_ids:
+		if not id is String or seen_boxes.has(id) or not layout.containers.has(id) or layout.containers[id].building != building_id:
+			return result
+		seen_boxes[id] = true
+	var seen: Dictionary = {}
+	for option: Variant in alternatives:
+		if not _keys(option, ["id", "stops"]) or not option.id is String or option.id.is_empty() or seen.has(option.id) or not option.stops is Array:
+			return result
+		seen[option.id] = true
+	# Validate the common roster without surveying or exposing local stock.
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, 0.0, 0.0, buffer_minutes)
+	if not baseline.valid:
+		result.reason = baseline.reason
+		return result
+	result.valid = true
+	for option: Dictionary in alternatives:
+		var plan: Dictionary = shelter_contingency_prepared_itinerary_status(identities, building_id, candidate_index, option.stops, container_ids, preparation_minutes, buffer_minutes)
+		var rank: int = 2
+		var margin: float = 0.0
+		var actions: int = 0
+		if plan.valid and plan.current.all_stages_ready:
+			rank = 0
+			margin = plan.current.stages[-1].finish_budget.max_stay_minutes
+		elif plan.valid and plan.can_prepare:
+			rank = 1
+			margin = plan.preparation.projected_margin_minutes
+			actions = plan.preparation.plan.actions.size()
+		result.alternatives.append({"id": option.id, "plan": plan, "rank": rank, "eligible": rank < 2, "budget_minutes": plan.projected_total_minutes, "remaining_minutes": maxf(0.0, plan.projected_total_minutes - buffer_minutes), "additional_delay_margin": margin, "preparation_actions": actions, "reason": plan.reason})
+	result.alternatives.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.rank != b.rank:
+			return a.rank < b.rank
+		if a.budget_minutes != b.budget_minutes:
+			return a.budget_minutes < b.budget_minutes
+		if a.additional_delay_margin != b.additional_delay_margin:
+			return a.additional_delay_margin > b.additional_delay_margin
+		if a.preparation_actions != b.preparation_actions:
+			return a.preparation_actions < b.preparation_actions
+		return a.id < b.id)
+	result.reason = "no_ready_alternative"
+	var best: Dictionary = result.alternatives[0]
+	if best.eligible:
+		result.recommended_option = best.id
+		result.can_prepare = best.plan.can_prepare
+		result.can_depart_now = best.plan.can_depart_now
+		result.reason = best.reason
+	return result
+
 ## Compare complete interleaved prefixes. A lower shortage wins; ties
 ## prefer fewer interactions and then greater remaining autonomy.
 func _better_interleaved_collection(a: Dictionary, b: Dictionary) -> bool:
