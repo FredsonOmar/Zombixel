@@ -29,6 +29,12 @@ class PointerProbe extends "res://codigo/mundo/survival_world_3d.gd":
 		projections += 1
 		return super._project_pointer_ground()
 
+class EnemyProbe extends "res://codigo/mundo/survival_world_3d.gd":
+	var membership_checks := 0
+	func _enemy_can_impact(enemy: CharacterBody3D) -> bool:
+		membership_checks += 1
+		return super._enemy_can_impact(enemy)
+
 var passed: Array[String] = []
 var failed: Array[String] = []
 
@@ -96,6 +102,7 @@ func _run() -> void:
 	await _test_melee_commitment()
 	await _test_melee_targets()
 	await _test_melee_retiring_targets()
+	await _test_enemy_lookup_cost()
 	await _test_shot_targets()
 	await _test_shot_retiring_targets()
 	await _test_action_state_guards()
@@ -1502,6 +1509,34 @@ func _test_melee_retiring_targets() -> void:
 		check(live.health == live_hp - 25, scene + " valid adjacent target still receives sweep damage")
 		world.queue_free()
 		await process_frame
+
+func _test_enemy_lookup_cost() -> void:
+	var world := EnemyProbe.new()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var first = world.enemies[0]
+	var second = world.enemies[1]
+	var third = world.enemies[2]
+	world.membership_checks = 0
+	check(world.find_infected("missing") == null and world.membership_checks == 0, "missing type scans existing members without repeated membership tests")
+	world.membership_checks = 0
+	check(world.find_infected("walker") == first and world.membership_checks == 0, "type lookup preserves first valid actor without membership rescan")
+	first.health = 0
+	check(world.find_infected("walker") == second, "type lookup skips dead first actor")
+	second.queue_free()
+	check(world.find_infected("walker") == world.enemies[5], "type lookup skips queued actor and preserves order")
+	world.actors.remove_child(third)
+	world.add_child(third)
+	check(world.find_infected("crawler") == world.enemies[3], "type lookup skips reparented actors")
+	world.enemies.erase(third)
+	check(not world._enemy_can_impact(third), "external impact still validates membership")
+	world.queue_free()
+	await process_frame
 
 func _test_shot_targets() -> void:
 	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()

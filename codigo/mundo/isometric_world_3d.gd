@@ -464,13 +464,15 @@ func _sweep_targets(origin: Vector3, direction: Vector3, minimum_dot: float, inc
 	var targets: Array[CharacterBody3D] = []
 	var height := Vector3(0, 0.45, 0)
 	var query: PhysicsRayQueryParameters3D
-	var space := get_world_3d().direct_space_state
-	for enemy in enemies.duplicate():
+	var space: PhysicsDirectSpaceState3D
+	# Only the pruning caller needs a snapshot; target damage happens later.
+	var candidates: Array[CharacterBody3D] = enemies.duplicate() if prune_invalid else enemies
+	for enemy in candidates:
 		if not is_instance_valid(enemy):
 			if prune_invalid:
 				enemies.erase(enemy)
 			continue
-		if enemy.is_queued_for_deletion() or enemy.get_parent() != actors or not enemy.active or enemy.health <= 0:
+		if not _live_enemy_actor(enemy):
 			continue
 		var at: Vector3 = enemy.global_position
 		var flat := at - origin
@@ -483,6 +485,7 @@ func _sweep_targets(origin: Vector3, direction: Vector3, minimum_dot: float, inc
 		if query == null:
 			query = PhysicsRayQueryParameters3D.create(origin + height, at + height, 1)
 			query.hit_from_inside = true
+			space = get_world_3d().direct_space_state
 		else:
 			query.to = at + height
 		if space.intersect_ray(query).is_empty():
@@ -495,8 +498,12 @@ func _clear_combat_line(origin: Vector3, destination: Vector3) -> bool:
 	ray.hit_from_inside = true
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
+# Iteration over enemies already establishes membership; callbacks do not.
+func _live_enemy_actor(enemy) -> bool:
+	return is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and enemy.get_parent() == actors and enemy.active and enemy.health > 0
+
 func _enemy_can_impact(enemy: CharacterBody3D) -> bool:
-	return is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and enemy in enemies and enemy.get_parent() == actors and enemy.active and enemy.health > 0
+	return _live_enemy_actor(enemy) and enemy in enemies
 
 func enemy_attack(enemy: CharacterBody3D) -> void:
 	if finished or not is_instance_valid(player) or not player.active:

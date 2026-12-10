@@ -97,7 +97,7 @@ func _add_infected(at: Vector3, kind: String) -> void:
 
 func find_infected(kind: String):
 	for enemy in enemies:
-		if _enemy_can_impact(enemy) and enemy.infected_type == kind:
+		if _live_enemy_actor(enemy) and enemy.infected_type == kind:
 			return enemy
 	return null
 
@@ -236,8 +236,9 @@ func player_attack(attacker: CharacterBody3D, _direction: Vector2) -> void:
 		_update_pointer_aim()
 	session.melee_durability = _subtract_to_zero(session.melee_durability, weapon_wear(4))
 	emit_noise(attacker.global_position, 9)
+	var damage := 30 if skill_active("combat_1") else 25
 	for enemy in _sweep_targets(attacker.global_position, attacker.aim_direction, 0.25, false):
-		enemy.receive_melee(30 if skill_active("combat_1") else 25)
+		enemy.receive_melee(damage)
 		_remove_if_dead(enemy)
 
 func _remove_if_dead(enemy: CharacterBody3D) -> void:
@@ -256,10 +257,7 @@ func enemy_attack(enemy: CharacterBody3D) -> void:
 		# Contextual struggle attacks can resolve slightly farther away than normal melee.
 		if enemy.global_position.distance_to(player.global_position) > 1.65:
 			return
-		var height := Vector3(0, 0.45, 0)
-		var query := PhysicsRayQueryParameters3D.create(enemy.global_position + height, player.global_position + height, 1)
-		query.hit_from_inside = true
-		if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+		if not _clear_combat_line(enemy.global_position, player.global_position):
 			return
 		var before: int = player.health
 		player.take_damage(20 if enemy.infected_type == "special" else 18 if enemy.infected_type == "runner" else 12)
