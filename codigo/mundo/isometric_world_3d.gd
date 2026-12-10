@@ -377,22 +377,30 @@ func _loot_available(item: Node3D) -> bool:
 	return is_instance_valid(item) and not item.is_queued_for_deletion() and item.is_inside_tree() and item.is_visible_in_tree() and not bool(item.get_meta("collected", false))
 
 func nearest_loot() -> Node3D:
-	var nearest: Node3D
-	var best := 1.25
-	for item in pickups:
-		if not is_instance_valid(item) or not _loot_available(item):
+	if not is_instance_valid(player):
+		return null
+	var origin: Vector3 = player.global_position
+	var candidates: Array = []
+	for index in range(pickups.size()):
+		var item = pickups[index]
+		if not is_instance_valid(item) or not item.is_inside_tree():
 			continue
-		var dist := Vector2(player.global_position.x-item.global_position.x, player.global_position.z-item.global_position.z).length()
-		if dist < best:
-			# Test the interaction line above ground against the same solid scenery as combat.
-			var height := Vector3(0, 0.4, 0)
-			var ray := PhysicsRayQueryParameters3D.create(player.global_position + height, item.global_position + height, 1)
-			ray.hit_from_inside = true
-			if not get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
-				continue
-			best = dist
-			nearest = item
-	return nearest
+		var at: Vector3 = item.global_position
+		var distance_squared := Vector2(origin.x - at.x, origin.z - at.z).length_squared()
+		if distance_squared < 1.25 * 1.25:
+			candidates.append([distance_squared, index, item])
+	# Nearest first; preserve original pickup order for equal distances.
+	candidates.sort_custom(func(a, b): return a[1] < b[1] if a[0] == b[0] else a[0] < b[0])
+	var height := Vector3(0, 0.4, 0)
+	for candidate in candidates:
+		var item: Node3D = candidate[2]
+		if not _loot_available(item):
+			continue
+		var ray := PhysicsRayQueryParameters3D.create(origin + height, item.global_position + height, 1)
+		ray.hit_from_inside = true
+		if get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+			return item
+	return null
 
 func interact_nearest() -> void:
 	if finished:

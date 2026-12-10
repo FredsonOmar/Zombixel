@@ -1,5 +1,11 @@
 extends SceneTree
 
+class LootProbe extends "res://codigo/mundo/survival_world_3d.gd":
+	var availability_checks := 0
+	func _loot_available(item: Node3D) -> bool:
+		availability_checks += 1
+		return super._loot_available(item)
+
 var passed: Array[String] = []
 var failed: Array[String] = []
 
@@ -63,6 +69,7 @@ func _run() -> void:
 	await _test_modal_combat()
 	await _test_contextual_combat()
 	await _test_loot_selection()
+	await _test_loot_query_cost()
 	await _test_find_generation()
 	await _test_find_history_limit()
 	_finish()
@@ -1253,6 +1260,39 @@ func _test_loot_selection() -> void:
 	check(world.nearest_loot() == second, "queued deletion cannot mask fresh pickup")
 	world.interact_nearest()
 	check(not second.visible and world.session.collected.has(str(second.get_meta("id"))), "interaction collects fresh visible resource rather than stale candidate")
+	world.queue_free()
+	await process_frame
+
+func _test_loot_query_cost() -> void:
+	var world := LootProbe.new()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	for item in world.pickups:
+		item.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	await physics_frame
+	world.availability_checks = 0
+	check(world.nearest_loot() == null and world.availability_checks == 0, "distant pickups require no availability checks")
+	var first = world.pickups[0]
+	var second = world.pickups[1]
+	var third = world.pickups[2]
+	first.position = Vector3(1, 0, 8)
+	second.position = Vector3(0, 0, 8.5)
+	third.position = Vector3(-0.5, 0, 8)
+	world.availability_checks = 0
+	check(world.nearest_loot() == second and world.availability_checks == 1, "closest accessible pickup needs one availability check and stable tie order")
+	second.hide()
+	world.availability_checks = 0
+	check(world.nearest_loot() == third and world.availability_checks == 2, "unavailable closest pickup falls back to next closest")
+	third.hide()
+	first.position = Vector3(1.25, 0, 8)
+	world.availability_checks = 0
+	check(world.nearest_loot() == null and world.availability_checks == 2, "strict interaction radius excludes exact boundary")
 	world.queue_free()
 	await process_frame
 
