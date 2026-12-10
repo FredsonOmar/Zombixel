@@ -1757,6 +1757,9 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 					_solve_crawler_arm(i,hand_transform.origin+Vector3.UP*lift,hand_transform.basis.orthonormalized())
 				_crawler_wall_clearance(i)
 			_crawler_finish_body_wall()
+			_crawler_fold_trailing_legs(delta)
+			if crawler_leg_bend[0].length_squared()>0.000001 or crawler_leg_bend[1].length_squared()>0.000001:
+				_crawler_finish_body_wall()
 			crawler_previous_retreat=global_basis*body.position
 			crawler_previous_chest=torso.rotation-crawler_wall_torso_saved if crawler_wall_torso_active else Vector3.ZERO
 			crawler_previous_waist=waist.rotation-crawler_wall_waist_saved if crawler_wall_waist_active else Vector3.ZERO
@@ -2577,7 +2580,7 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 		crawler_previous_bend=Vector3.ZERO
 		crawler_previous_chest=Vector3.ZERO
 		crawler_previous_waist=Vector3.ZERO
-	if state not in ["idle","walk","run","crouch_walk"] or downed or collapse_progress>0.0:
+	if state not in ["attack","hurt","idle","walk","run","crouch_walk"] or downed or collapse_progress>0.0:
 		crawler_leg_bend=[Vector2.ZERO,Vector2.ZERO]
 	var attacking := state == "attack" and not downed
 	# Faster response during the strike keeps the silhouette close to the hit timer.
