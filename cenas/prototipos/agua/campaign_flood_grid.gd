@@ -97,6 +97,8 @@ var fast_face_terms:=true
 var fast_face_guards:=true
 var fast_empty_mobile_transport:=true
 var fast_specialized_faces:=true
+var fast_clear_faces:=true
+var clear_face_steps:=0
 var specialized_face_steps:=0
 var empty_mobile_steps:=0
 var fast_seam_filter:=false
@@ -839,6 +841,37 @@ func _step(sub: float, weather: bool) -> void:
 					sediment_delta[receiver]+=kg
 					foam_delta[donor]-=bubbles
 					foam_delta[receiver]+=bubbles
+				var axis:=Vector2.RIGHT if b-a==1 else Vector2.DOWN
+				var direction:=axis if donor==a else -axis
+				var transport:=direction*amount/sub
+				flow[donor]+=transport
+				flow[receiver]+=transport
+				if has_seams and seam_faces.has(face):
+					seam_transfer+=amount
+		elif fast_clear_faces and regular_axis and fast_face_guards and fast_wet_updates and track_flow and not transport_tracers and not filter_seams:
+			clear_face_steps+=1
+			for face in active_faces:
+				var a := face.x
+				var b := face.y
+				var wa:=water[a]
+				var wb:=water[b]
+				if wa<=0.0 and wb<=0.0: continue
+				var h := floor_heights[a]+wa/AREA-floor_heights[b]-wb/AREA
+				var head_difference:=absf(h)
+				if head_difference<0.000000001:
+					continue
+				var donor := a if h>0 else b
+				var receiver := b if h>0 else a
+				var donor_water:=wa if h>0.0 else wb
+				if donor_water<=0.0:
+					continue
+				var power: float=face_power[donor]
+				if power<0.0:
+					power=0.65*pow(donor_water/AREA,1.5)
+					face_power[donor]=power
+				var amount := minf(donor_water*0.25,power*sqrt(head_difference/DX)*DX*sub)
+				delta[donor]-=amount
+				delta[receiver]+=amount
 				var axis:=Vector2.RIGHT if b-a==1 else Vector2.DOWN
 				var direction:=axis if donor==a else -axis
 				var transport:=direction*amount/sub
