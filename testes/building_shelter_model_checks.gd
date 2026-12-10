@@ -3771,6 +3771,7 @@ func _test_contingency_interleaved_collection(c) -> void:
 		check(live_generated.can_depart_now and not live_generated.can_prepare and live_generated.recommended_option == "direct", "generated itinerary updates actual readiness after regrouping")
 		var live_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30)
 		check(live_graph.can_depart_now and not live_graph.can_prepare and live_graph.recommended_option == "direct", "refuge graph updates actual departure after regrouping")
+		_test_refuge_scout_planning(c, roster, aid, rally_index, rally.point)
 		var departure: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
 		check(departure.can_depart_now and departure.withdrawal.can_depart and not departure.can_prepare and departure.recommended_id == pid, "prepared withdrawal becomes actually ready only after execution and regrouping")
 		check(not departure.withdrawal.rally.can_return and departure.withdrawal.rally.return_reason == "refuge_not_ready" and not departure.withdrawal.rally.blocked_members.is_empty() and departure.withdrawal.departure_ready, "prepared withdrawal distinguishes missing source inspection from actual departure readiness")
@@ -3790,6 +3791,68 @@ func _test_contingency_interleaved_collection(c) -> void:
 	restored.building_threat = func(_id: String) -> bool: return false
 	check(restored.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30) == c.shelter_contingency_interleaved_collection_status(roster, aid, [], 120, 30), "interleaved collection reconstructs without persistent plan")
 	check(restored.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30) == c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30), "interleaved optimizer reconstructs without persistent state")
+
+func _test_refuge_scout_planning(c, roster: Array, aid: String, rally_index: int, rally_point: Vector3) -> void:
+	var origin := Vector2(rally_point.x, rally_point.z)
+	var waypoints: Array = []
+	for offset: Vector2 in [Vector2(0, 24), Vector2(24, 0), Vector2(-24, 0), Vector2(0, -24), Vector2(20, 20), Vector2(-20, 20)]:
+		if c._refuge_terrain_leg(origin, origin + offset).ready:
+			waypoints = [origin, origin + offset]
+			break
+	check(not waypoints.is_empty(), "scout planning fixture finds exterior corridor")
+	if waypoints.is_empty():
+		return
+	var snapshot: Dictionary = c.to_dict()
+	var plan: Dictionary = c.shelter_contingency_scout_status(roster, aid, rally_index, waypoints, 4.0, 3.0, 120.0, 30.0)
+	check(plan.valid and plan.can_plan and plan.reason == "conditional_recon" and plan.candidates.size() == roster.size() and not plan.recommended_scout.is_empty(), "scout planning recommends funded conditional reconnaissance")
+	if not plan.can_plan:
+		print("SCOUT DIAGNOSTIC ", plan.reason)
+		return
+	var selected: Dictionary = plan.candidates[0]
+	check(plan.target_kind == "unknown" and plan.target.distance_to(origin) > 12.0 and plan.station.distance_to(plan.target) <= 8.01 and plan.station.distance_to(origin) < plan.target.distance_to(origin), "scout planning investigates first unknown from preceding station")
+	check(selected.outbound[0] == origin and selected.outbound[-1] == plan.station and selected.return_path[0] == plan.station and selected.return_path[-1] == origin, "scout planning gives actual outbound and return waypoints")
+	check(selected.excursion_minutes == ceilf(selected.distance / 4.0) * 2.0 + 3.0 and selected.budget_minutes == selected.excursion_minutes + 150.0 and selected.budget.total_minutes == selected.budget_minutes, "scout planning charges roundtrip inspection remaining travel and reserve once")
+	check(selected.budget.members.size() == roster.size() and selected.budget.covered and selected.budget.members.values().all(func(member: Dictionary) -> bool: return member.covered), "scout planning budgets waiting team as well as explorer")
+	check(c.to_dict() == snapshot and c._refuge_recon.is_empty() and c.shelter_contingency_scout_status(["scout", "b", "a"], aid, rally_index, waypoints, 4.0, 3.0, 120.0, 30.0) == plan and not plan.journey_assessed and plan.requires_fresh_observation, "scout planning deterministic and never moves or records")
+	var short_route: Array = [origin, origin.lerp(waypoints[-1], 0.25)]
+	check(c.shelter_contingency_scout_status(roster, aid, rally_index, short_route, 4.0, 3.0, 120.0, 30.0).reason == "already_observed", "scout planning avoids unnecessary excursion")
+	var expensive: Dictionary = c.shelter_contingency_scout_status(roster, aid, rally_index, waypoints, 0.01, 3.0, 120.0, 30.0)
+	check(expensive.valid and not expensive.can_plan and expensive.reason == "no_funded_scout", "scout planning rejects unaffordable excursion")
+	var previous_threat: Callable = c.threat_at
+	var dangerous: Vector2 = origin.lerp(waypoints[-1], 2.0 / ceilf(origin.distance_to(waypoints[-1]) / 4.0))
+	c.threat_at = func(pos: Vector3) -> bool: return Vector2(pos.x, pos.z).distance_to(dangerous) < 1.5
+	var danger: Dictionary = c.shelter_contingency_scout_status(roster, aid, rally_index, waypoints, 4.0, 3.0, 120.0, 30.0)
+	check(danger.valid and not danger.can_plan and danger.reason == "local_threat", "scout planning refuses known threat before station")
+	c.threat_at = previous_threat
+	var scout_id: String = plan.recommended_scout
+	c.set_position(scout_id, Vector3(plan.station.x, c.layout.height_at(plan.station), plan.station.y))
+	var actual: Dictionary = c.shelter_contingency_record_recon(scout_id, waypoints)
+	check(actual.recorded > 0 and c._refuge_recon[scout_id].has(plan.target), "scout planning station enables real reconnaissance of target")
+	check(c.shelter_contingency_scout_status(roster, aid, rally_index, waypoints, 4.0, 3.0, 120.0, 30.0).reason == "regrouping_required", "scout planning waits for explorer to regroup")
+	c.set_position(scout_id, rally_point)
+	var refreshed: Dictionary = c.shelter_contingency_scout_status(roster, aid, rally_index, waypoints, 4.0, 3.0, 120.0, 30.0)
+	check(refreshed.valid and refreshed.can_plan and refreshed.target_kind == "unknown" and refreshed.target.distance_to(origin) > plan.target.distance_to(origin) and refreshed.risk.historical > 0, "scout planning advances beyond recently observed target")
+	check(refreshed.requires_approach_refresh and refreshed.approach_risk.tier == 1 and refreshed.requires_fresh_observation and not refreshed.journey_assessed, "scout planning marks historical approach as conditional on fresh checks")
+	var progress: bool = true
+	var rounds: int = 0
+	while refreshed.can_plan and rounds < 4:
+		var next_id: String = refreshed.recommended_scout
+		var old_target: Vector2 = refreshed.target
+		c.set_position(next_id, Vector3(refreshed.station.x, c.layout.height_at(refreshed.station), refreshed.station.y))
+		c.shelter_contingency_record_recon(next_id, waypoints)
+		c.set_position(next_id, rally_point)
+		refreshed = c.shelter_contingency_scout_status(roster, aid, rally_index, waypoints, 4.0, 3.0, 120.0, 30.0)
+		if refreshed.can_plan and refreshed.target.distance_to(origin) <= old_target.distance_to(origin):
+			progress = false
+		rounds += 1
+	check(progress and rounds > 0 and not refreshed.can_plan and refreshed.reason == "recon_complete_refresh_required" and refreshed.risk.unknown == 0 and refreshed.risk.historical > 0, "scout planning completes progressive reconnaissance without repeated excursions or departure authorization")
+	var before_expiry: float = c.elapsed_minutes
+	c.elapsed_minutes += 15.0
+	var expired: Dictionary = c.shelter_contingency_scout_status(roster, aid, rally_index, waypoints, 4.0, 3.0, 120.0, 30.0)
+	check(expired.can_plan and expired.target == plan.target and expired.risk.historical == 0, "scout planning resumes earlier target when history expires")
+	c.elapsed_minutes = before_expiry
+	c._refuge_recon.clear()
+	check(not c.shelter_contingency_scout_status(["a"], aid, rally_index, waypoints, 4.0, 3.0, 120.0, 30.0).valid and not c.shelter_contingency_scout_status(roster, aid, rally_index, waypoints, NAN, 3.0, 120.0, 30.0).valid and not c.shelter_contingency_scout_status(roster, aid, rally_index, [waypoints[-1], origin], 4.0, 3.0, 120.0, 30.0).valid, "scout planning rejects singleton invalid speed and reversed origin")
 
 func _test_refuge_graph_paths(c) -> void:
 	# Isolated geometry counterexample: two intermediate stops are

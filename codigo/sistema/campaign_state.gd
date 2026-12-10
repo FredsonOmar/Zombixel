@@ -4069,6 +4069,154 @@ func shelter_contingency_graph_itinerary_status(identities: Array, building_id: 
 			result.reason = ("route_recon_refresh_required" if result.route_risk.tier == 1 else "route_threat_unknown") if result.route_risk.tier > 0 and not result.can_prepare else best.reason
 	return result
 
+## Plan one bounded reconnaissance excursion from a real gathered team.
+## The first unknown sample is the next investigation priority. Choose a
+## station on the preceding live/recently observed prefix, within 8m.
+## A historical approach is conditional on fresh checks before each step.
+## Budget the scout's return AND the waiting team's delay, followed by the
+## caller's remaining withdrawal estimate. Never move or record observations.
+func shelter_contingency_scout_status(identities: Array, building_id: String, candidate_index: int, waypoints: Array, meters_per_minute: float, inspection_minutes: float, withdrawal_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "rally": {}, "risk": {}, "target": null, "target_kind": "", "station": null, "approach_risk": {}, "candidates": [], "recommended_scout": "", "can_plan": false, "requires_fresh_observation": true, "requires_approach_refresh": false, "journey_assessed": false}
+	if _contingency_emergency_building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if identities.size() < 2 or candidate_index < 0 or candidate_index >= 6 or waypoints.size() < 2 or waypoints.size() > 4:
+		return result
+	if not _number(meters_per_minute, 0.01, 1000000.0) or not _number(inspection_minutes, 1.0, PROVISION_MAX_HORIZON) or not _number(withdrawal_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON) or inspection_minutes + withdrawal_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+		result.reason = "invalid_duration"
+		return result
+	var length: float = 0.0
+	for i: int in range(waypoints.size()):
+		var point: Variant = waypoints[i]
+		if not point is Vector2 or not point.is_finite() or not layout.bounds.grow(-0.5).has_point(point):
+			return result
+		if i > 0:
+			var segment: float = waypoints[i - 1].distance_to(point)
+			if segment <= 0.00001:
+				return result
+			length += segment
+	if length > 4096.0 * 0.35:
+		return result
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, 0.0, 0.0, 0.0)
+	if not baseline.valid:
+		result.reason = baseline.reason
+		return result
+	var rally: Dictionary = shelter_contingency_rally_status(identities, building_id, candidate_index)
+	result.rally = rally
+	if not rally.valid:
+		result.reason = rally.reason
+		return result
+	var origin := Vector2(rally.point.x, rally.point.z)
+	if not waypoints[0].is_equal_approx(origin):
+		result.reason = "route_not_at_rally"
+		return result
+	result.valid = true
+	if not rally.all_gathered or not rally.building_evacuated or not rally.needs_assistance.is_empty() or rally.reason != "clear" or rally.members.values().any(func(member: Dictionary) -> bool: return not member.ready):
+		result.reason = "regrouping_required"
+		return result
+	var terrain: Dictionary = _refuge_terrain_polyline(waypoints, 4096.0 * 0.35)
+	if not terrain.ready:
+		result.reason = terrain.reason
+		return result
+	var roster: Array = baseline.members.keys()
+	var observers: Array = []
+	for who: String in roster:
+		observers.append(players[who].position)
+	var risk: Dictionary = _refuge_corridor_risk(waypoints, observers, roster)
+	result.risk = risk
+	if risk.rank == 2:
+		result.reason = risk.reason
+		return result
+	if risk.tier == 0:
+		result.reason = "already_observed"
+		return result
+	if risk.tier == 1:
+		result.reason = "recon_complete_refresh_required"
+		return result
+	var samples: Array = _refuge_corridor_samples(waypoints)
+	if samples[0] != waypoints[0]:
+		samples.reverse()
+	var target_index: int = -1
+	for i: int in range(samples.size()):
+		var point: Vector2 = samples[i]
+		var world_point := Vector3(point.x, layout.height_at(point), point.y)
+		var local: bool = observers.any(func(observer: Vector3) -> bool: return observer.distance_to(world_point) <= 12.0)
+		if local:
+			var observed: Variant = threat_at.call(world_point) if threat_at.is_valid() else null
+			if not observed is bool or observed:
+				result.reason = "observation_unavailable" if not observed is bool else "local_threat"
+				return result
+			continue
+		var recent: Variant = _refuge_recon_observation(point, roster)
+		if recent is bool and not recent:
+			continue
+		target_index = i
+		result.target = point
+		result.target_kind = "unknown"
+		break
+	if target_index <= 0:
+		result.reason = "observation_unavailable"
+		return result
+	# Require a station BEFORE the unknown sample, never assume the scout
+	# can traverse it. Keep the original polyline sampling and direction.
+	var station_index: int = -1
+	var target_world := Vector3(result.target.x, layout.height_at(result.target), result.target.y)
+	for i: int in range(target_index):
+		var point: Vector2 = samples[i]
+		var world_point := Vector3(point.x, layout.height_at(point), point.y)
+		if world_point.distance_to(target_world) <= 8.0:
+			station_index = i
+			break
+	if station_index < 0:
+		result.reason = "no_observation_station"
+		return result
+	result.station = samples[station_index]
+	var prefix: Array = samples.slice(0, station_index + 1)
+	var prefix_terrain: Dictionary = _refuge_terrain_polyline(prefix, 4096.0 * 0.35)
+	var prefix_risk: Dictionary = _refuge_corridor_risk(prefix if prefix.size() > 1 else [origin, origin], observers, roster)
+	result.approach_risk = prefix_risk
+	result.requires_approach_refresh = prefix_risk.tier == 1
+	if not prefix_terrain.ready or prefix_risk.tier > 1:
+		result.reason = "approach_not_observed"
+		return result
+	for who: String in roster:
+		var position: Vector3 = players[who].position
+		var start := Vector2(position.x, position.z)
+		var approach: Dictionary = _refuge_terrain_leg(start, origin)
+		var local_risk: Dictionary = _refuge_corridor_risk([start, origin], observers)
+		var row := {"identity": who, "eligible": false, "reason": "approach_not_observed", "distance": 0.0, "excursion_minutes": 0.0, "budget_minutes": 0.0, "budget": {}, "outbound": [], "return_path": []}
+		if approach.ready and local_risk.tier == 0:
+			row.distance = approach.distance + prefix_terrain.distance
+			var travel: float = ceilf(row.distance / meters_per_minute)
+			row.excursion_minutes = travel * 2.0 + inspection_minutes
+			row.budget_minutes = row.excursion_minutes + withdrawal_minutes + buffer_minutes
+			row.outbound = [start] + prefix
+			row.return_path = row.outbound.duplicate()
+			row.return_path.reverse()
+			var budget: Dictionary = shelter_contingency_provision_status(roster, building_id, row.excursion_minutes, withdrawal_minutes, 0.0, buffer_minutes)
+			row.budget = budget
+			row.eligible = budget.valid and budget.covered
+			row.reason = "conditional_recon" if row.eligible else budget.reason
+		result.candidates.append(row)
+	result.candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.eligible != b.eligible:
+			return a.eligible
+		if a.excursion_minutes != b.excursion_minutes:
+			return a.excursion_minutes < b.excursion_minutes
+		if a.eligible:
+			var am: float = a.budget.members[a.identity].max_stay_minutes
+			var bm: float = b.budget.members[b.identity].max_stay_minutes
+			if am != bm:
+				return am > bm
+		return a.identity < b.identity)
+	var best: Dictionary = result.candidates[0]
+	result.reason = "no_funded_scout"
+	if best.eligible:
+		result.recommended_scout = best.identity
+		result.can_plan = true
+		result.reason = "conditional_recon"
+	return result
+
 ## Compare complete interleaved prefixes. A lower shortage wins; ties
 ## prefer fewer interactions and then greater remaining autonomy.
 func _better_interleaved_collection(a: Dictionary, b: Dictionary) -> bool:
