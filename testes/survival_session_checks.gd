@@ -54,6 +54,7 @@ func _run() -> void:
 	await _test_camera_aim()
 	await _test_enemy_impact_guards()
 	await _test_dodge_damage()
+	await _test_combat_interruptions()
 	await _test_special_damage()
 	await _test_special_spawn_lifecycle()
 	await _test_consumable_feedback()
@@ -590,6 +591,59 @@ func _test_dodge_damage() -> void:
 	world.player.immunity = 0.0
 	world.request_dodge()
 	check(world.dodge_remaining > 0.0 and world.stamina == 50.0, "fresh dodge resumes after hit stun expires")
+	world.queue_free()
+	await process_frame
+
+func _test_combat_interruptions() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.player.position = Vector3(0, 0, 8)
+	world.stamina = 30.0
+	world.player.sprinting = true
+	world.player.velocity = Vector3.RIGHT * 5.0
+	world.player.immunity = 0.0
+	world.player.take_damage(10)
+	check(not world.player.sprinting and world.player.velocity == Vector3.ZERO and world.stamina == 30.0, "actual hit immediately stops sprint without refunding vigor")
+	world.magazine = 1
+	world.session.inventory.ammo = 2
+	world.begin_reload()
+	world.shoot()
+	check(not world.begin_melee_swing() and world.reload_remaining == 0.0 and world.magazine == 1 and world.stamina == 30.0, "stun rejects new combat actions without spending resources")
+	world.player.stun_time = 0.0
+	world.player.immunity = 0.0
+	world.begin_reload()
+	var remaining: float = world.reload_remaining
+	world.player.take_damage(10)
+	check(remaining > 0.0 and world.reload_remaining == remaining, "nonlethal damage preserves vulnerable reload")
+	world._physics_process(remaining + 0.01)
+	check(world.magazine == 3 and world.session.inventory.ammo == 0, "reload still completes after nonlethal interruption")
+	world.player.stun_time = 0.0
+	world.magazine = 1
+	world.session.inventory.ammo = 2
+	world.begin_reload()
+	world.session.firearm_durability = 0.0
+	world._physics_process(world.reload_remaining + 0.01)
+	check(world.reload_remaining == 0.0 and world.magazine == 1 and world.session.inventory.ammo == 2, "broken firearm cancels pending reload without consuming reserve")
+	world.session.firearm_durability = 100.0
+	world.magazine = 1
+	world.session.inventory.ammo = 2
+	world.begin_reload()
+	world.player.active = false
+	world._physics_process(world.reload_remaining + 0.01)
+	check(world.reload_remaining == 0.0 and world.magazine == 1 and world.session.inventory.ammo == 2, "inactive actor cannot complete pending reload")
+	world.player.active = true
+	world.stamina = 30.0
+	world.player.sprinting = true
+	world.request_dodge()
+	check(world.dodge_remaining > 0.0 and not world.player.sprinting and world.stamina == 5.0, "dodge immediately replaces sprint and spends vigor once")
+	world.dodge_remaining = 0.0
+	check(not world.begin_melee_swing() and world.stamina == 5.0, "exhausted survivor cannot commit new melee")
 	world.queue_free()
 	await process_frame
 

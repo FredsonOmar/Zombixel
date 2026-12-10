@@ -265,10 +265,10 @@ func enemy_attack(enemy: CharacterBody3D) -> void:
 
 func damage_flash() -> void:
 	_melee_impact_armed = false
-	if dodge_remaining > 0.0:
-		dodge_remaining = 0.0
-		dodge_direction = Vector3.ZERO
-		player.velocity = Vector3.ZERO
+	player.sprinting = false
+	player.velocity = Vector3.ZERO
+	dodge_remaining = 0.0
+	dodge_direction = Vector3.ZERO
 	damage_time = 0.3
 	damage_overlay.color.a = damage_time * 0.8
 	# Whole-HP actor damage must not discard the fractional model remainder.
@@ -483,6 +483,8 @@ func _physics_process(delta: float) -> void:
 	tracer_time = _subtract_to_zero(tracer_time, delta)
 	if tracer_time <= 0 and is_instance_valid(tracer) and tracer.visible:
 		tracer.hide()
+	if reload_remaining > 0 and (controls_blocked() or session.firearm_durability <= 0.0):
+		reload_remaining = 0.0
 	if reload_remaining > 0:
 		reload_remaining = _subtract_to_zero(reload_remaining, delta)
 		if reload_remaining == 0:
@@ -781,6 +783,7 @@ func request_dodge() -> void:
 		_update_pointer_aim()
 	dodge_direction = player.world_to_walk(movement) if movement.length() > 0 else player.aim_direction
 	stamina -= 25
+	player.sprinting = false
 	dodge_remaining = 0.18
 	_melee_impact_armed = false
 	reload_remaining = 0
