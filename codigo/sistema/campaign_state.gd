@@ -4217,6 +4217,141 @@ func shelter_contingency_scout_status(identities: Array, building_id: String, ca
 		result.reason = "conditional_recon"
 	return result
 
+## Revalidate an explicit scout route at its actual current segment.
+## Cursor means the last reached waypoint in the chosen direction.
+## No persisted mission, automatic movement, consumption or observation.
+## Emergency return is a separate advisory, even when reserves are low.
+func shelter_contingency_scout_step_status(identities: Array, building_id: String, candidate_index: int, scout_id: String, outbound: Array, cursor: int, phase: String, target: Vector2, meters_per_minute: float, inspection_remaining: float, withdrawal_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "phase": phase, "scout": scout_id, "cursor": cursor, "next_index": -1, "next_point": null, "can_advance": false, "can_inspect": false, "can_return_step": false, "abort_recommended": false, "regrouped": false, "return_path": [], "return_minutes": 0.0, "remaining_minutes": 0.0, "budget": {}, "return_budget": {}, "scout_return_budget": {}, "next_risk": {}, "return_risk": {}, "waiting_ready": false, "journey_assessed": false}
+	if _contingency_emergency_building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if identities.size() < 2 or not identities.has(scout_id) or candidate_index < 0 or candidate_index >= 6 or outbound.size() < 2 or outbound.size() > 364 or cursor < 0 or cursor >= outbound.size() or phase not in ["outbound", "inspect", "return"]:
+		return result
+	if not _number(meters_per_minute, 0.01, 1000000.0) or not _number(inspection_remaining, 0.0, PROVISION_MAX_HORIZON) or not _number(withdrawal_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON) or inspection_remaining + withdrawal_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+		result.reason = "invalid_duration"
+		return result
+	if not target.is_finite() or not layout.bounds.grow(-0.5).has_point(target):
+		return result
+	var total_length: float = 0.0
+	for i: int in range(outbound.size()):
+		var point: Variant = outbound[i]
+		if not point is Vector2 or not point.is_finite() or not layout.bounds.grow(-0.5).has_point(point):
+			return result
+		if i > 0:
+			var length: float = outbound[i - 1].distance_to(point)
+			if length > 4.01:
+				return result
+			total_length += length
+	if total_length > 4096.0 * 0.35 + 3.0 or outbound[-1].distance_to(target) > 8.01:
+		return result
+	if phase == "inspect" and cursor != outbound.size() - 1:
+		return result
+	var baseline: Dictionary = shelter_contingency_provision_status(identities, building_id, 0.0, 0.0, 0.0, 0.0)
+	if not baseline.valid and baseline.reason != "member_unavailable":
+		result.reason = baseline.reason
+		return result
+	if not _actor_ready(scout_id):
+		result.reason = "scout_unavailable"
+		return result
+	var rally: Dictionary = shelter_contingency_rally_status(identities, building_id, candidate_index)
+	if not rally.valid or rally.point == null:
+		result.reason = rally.reason
+		return result
+	var origin := Vector3(outbound[0].x, layout.height_at(outbound[0]), outbound[0].y)
+	if not _near(origin, rally.point, 3.0):
+		result.reason = "route_not_at_rally"
+		return result
+	var position: Vector3 = players[scout_id].position
+	var actual := Vector2(position.x, position.z)
+	if absf(position.y - layout.height_at(actual)) > 0.5:
+		result.reason = "scout_off_ground"
+		return result
+	var anchor: Vector2 = outbound[cursor]
+	var next: int = cursor + (-1 if phase == "return" else 1)
+	if phase == "inspect" or next < 0 or next >= outbound.size():
+		next = cursor
+	var projected: Vector2 = Geometry2D.get_closest_point_to_segment(actual, anchor, outbound[next]) if next != cursor else anchor
+	if actual.distance_to(projected) > 0.35:
+		result.reason = "scout_off_route"
+		return result
+	result.valid = true
+	result.waiting_ready = baseline.valid and rally.reason == "clear" and rally.building_evacuated and rally.needs_assistance.is_empty()
+	for who: String in identities:
+		if who != scout_id and (not rally.members.has(who) or not rally.members[who].ready):
+			result.waiting_ready = false
+	var retreat: Array = [actual]
+	var retreat_index: int = cursor if phase != "return" else next
+	for i: int in range(retreat_index, -1, -1):
+		if not retreat[-1].is_equal_approx(outbound[i]):
+			retreat.append(outbound[i])
+	result.return_path = retreat
+	var retreat_terrain: Dictionary = _refuge_terrain_polyline(retreat, 4096.0 * 0.35 + 3.0)
+	result.return_risk = _refuge_corridor_risk(retreat if retreat.size() > 1 else [actual, actual], [position])
+	result.return_minutes = ceilf(retreat_terrain.distance / meters_per_minute) if retreat_terrain.ready else 0.0
+	if retreat_terrain.ready:
+		result.return_budget = shelter_contingency_provision_status(identities, building_id, result.return_minutes, 0.0, 0.0, buffer_minutes)
+		result.scout_return_budget = shelter_contingency_provision_status([scout_id], building_id, result.return_minutes, 0.0, 0.0, buffer_minutes)
+	if retreat.size() > 1:
+		var first: Dictionary = _refuge_terrain_leg(actual, retreat[1])
+		var first_risk: Dictionary = _refuge_corridor_risk([actual, retreat[1]], [position])
+		# A missing or disconnected teammate does not prevent a locally
+		# clear retreat. Regrouping is checked separately on arrival.
+		result.can_return_step = first.ready and first_risk.tier == 0 and (retreat.size() > 2 or rally.reason == "clear")
+	elif phase == "return" and cursor == 0 and result.waiting_ready and rally.members[scout_id].ready:
+		result.regrouped = true
+	if phase == "return":
+		result.next_index = next
+		result.next_point = outbound[next] if not result.regrouped else null
+		# A duplicate or already reached waypoint needs only cursor
+		# advancement, not a new movement toward a later point.
+		if next != cursor and actual.is_equal_approx(outbound[next]):
+			result.can_return_step = true
+		elif next == cursor:
+			result.can_return_step = false
+		result.reason = "regrouped" if result.regrouped else "return_step_ready" if result.can_return_step else "return_blocked"
+		return result
+	var remaining: Array = [actual]
+	for i: int in range(next, outbound.size()):
+		if not remaining[-1].is_equal_approx(outbound[i]):
+			remaining.append(outbound[i])
+	var remaining_terrain: Dictionary = _refuge_terrain_polyline(remaining, 4096.0 * 0.35 + 3.0)
+	var full_return: Array = outbound.duplicate()
+	full_return.reverse()
+	var full_return_terrain: Dictionary = _refuge_terrain_polyline(full_return, 4096.0 * 0.35 + 3.0)
+	var next_terrain: Dictionary = _refuge_terrain_leg(actual, outbound[next])
+	result.next_risk = _refuge_corridor_risk([actual, outbound[next]], [position])
+	result.next_index = next
+	result.next_point = outbound[next]
+	result.reason = "conditional_step"
+	if not result.waiting_ready:
+		result.reason = "waiting_team_changed"
+	elif not retreat_terrain.ready or not remaining_terrain.ready or not full_return_terrain.ready or not next_terrain.ready:
+		result.reason = "terrain_changed"
+	elif result.return_risk.rank == 2 or result.next_risk.rank == 2:
+		result.reason = "local_threat"
+	elif result.next_risk.tier != 0:
+		result.reason = "observation_unavailable"
+	else:
+		result.remaining_minutes = ceilf(remaining_terrain.distance / meters_per_minute) + inspection_remaining + ceilf(full_return_terrain.distance / meters_per_minute)
+		result.budget = shelter_contingency_provision_status(identities, building_id, result.remaining_minutes, withdrawal_minutes, 0.0, buffer_minutes)
+		if not result.budget.valid or not result.budget.covered:
+			result.reason = "mission_reserve_shortfall"
+		elif phase == "inspect" or next == cursor:
+			var target_world := Vector3(target.x, layout.height_at(target), target.y)
+			var observation: Variant = threat_at.call(target_world) if position.distance_to(target_world) <= 12.0 and threat_at.is_valid() else null
+			if not layout.passable(target) or not layout.building_at(target).is_empty():
+				result.reason = "terrain_changed"
+			elif not observation is bool or observation:
+				result.reason = "local_threat" if observation is bool else "observation_unavailable"
+			else:
+				result.can_inspect = true
+				result.reason = "inspection_ready"
+		else:
+			result.can_advance = true
+	result.abort_recommended = not result.can_advance and not result.can_inspect
+	return result
+
 ## Compare complete interleaved prefixes. A lower shortage wins; ties
 ## prefer fewer interactions and then greater remaining autonomy.
 func _better_interleaved_collection(a: Dictionary, b: Dictionary) -> bool:

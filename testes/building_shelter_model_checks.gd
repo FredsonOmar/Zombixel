@@ -3825,6 +3825,7 @@ func _test_refuge_scout_planning(c, roster: Array, aid: String, rally_index: int
 	check(danger.valid and not danger.can_plan and danger.reason == "local_threat", "scout planning refuses known threat before station")
 	c.threat_at = previous_threat
 	var scout_id: String = plan.recommended_scout
+	_test_refuge_scout_steps(c, roster, aid, rally_index, rally_point, plan)
 	c.set_position(scout_id, Vector3(plan.station.x, c.layout.height_at(plan.station), plan.station.y))
 	var actual: Dictionary = c.shelter_contingency_record_recon(scout_id, waypoints)
 	check(actual.recorded > 0 and c._refuge_recon[scout_id].has(plan.target), "scout planning station enables real reconnaissance of target")
@@ -3853,6 +3854,70 @@ func _test_refuge_scout_planning(c, roster: Array, aid: String, rally_index: int
 	c.elapsed_minutes = before_expiry
 	c._refuge_recon.clear()
 	check(not c.shelter_contingency_scout_status(["a"], aid, rally_index, waypoints, 4.0, 3.0, 120.0, 30.0).valid and not c.shelter_contingency_scout_status(roster, aid, rally_index, waypoints, NAN, 3.0, 120.0, 30.0).valid and not c.shelter_contingency_scout_status(roster, aid, rally_index, [waypoints[-1], origin], 4.0, 3.0, 120.0, 30.0).valid, "scout planning rejects singleton invalid speed and reversed origin")
+
+func _test_refuge_scout_steps(c, roster: Array, aid: String, rally_index: int, rally_point: Vector3, plan: Dictionary) -> void:
+	var scout_id: String = plan.recommended_scout
+	var path: Array = plan.candidates[0].outbound
+	var target: Vector2 = plan.target
+	var last: int = path.size() - 1
+	var snapshot: Dictionary = c.to_dict()
+	var initial: Dictionary = c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, 0, "outbound", target, 4.0, 3.0, 120.0, 30.0)
+	check(initial.valid and initial.can_advance and initial.next_index == 1 and initial.budget.total_minutes == plan.candidates[0].budget_minutes, "scout step validates start and complete remaining budget")
+	check(c.to_dict() == snapshot and c._refuge_recon.is_empty() and not initial.journey_assessed, "scout step preview is read-only")
+	check(not c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, last, "inspect", target, 4.0, 3.0, 120.0, 30.0).valid, "scout step rejects premature inspection")
+	var midpoint: Vector2 = path[last - 1].lerp(path[last], 0.5)
+	c.set_position(scout_id, Vector3(midpoint.x, c.layout.height_at(midpoint), midpoint.y))
+	var midstep: Dictionary = c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, last - 1, "outbound", target, 4.0, 3.0, 120.0, 30.0)
+	check(midstep.valid and midstep.can_advance and midstep.next_point == path[last] and midstep.return_path[0] == midpoint and midstep.return_path[1] == path[last - 1] and midstep.can_return_step, "scout step computes retreat from actual mid-segment position")
+	var point: Vector2 = path[last]
+	c.set_position(scout_id, Vector3(point.x, c.layout.height_at(point), point.y))
+	var ready: Dictionary = c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, last, "inspect", target, 4.0, 3.0, 120.0, 30.0)
+	check(ready.valid and ready.can_inspect and not ready.can_advance and ready.reason == "inspection_ready" and ready.return_minutes > 0, "scout step validates actual station and target observation")
+	check(ready.remaining_minutes == ready.return_minutes + 3.0 and ready.budget.total_minutes == ready.remaining_minutes + 150.0, "scout step excludes elapsed outward travel from remaining budget")
+	var previous: Callable = c.threat_at
+	c.threat_at = func(pos: Vector3) -> bool: return Vector2(pos.x, pos.z).distance_to(target) < 0.5
+	var threatened: Dictionary = c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, last, "inspect", target, 4.0, 3.0, 120.0, 30.0)
+	check(threatened.valid and threatened.abort_recommended and not threatened.can_inspect and threatened.reason == "local_threat" and threatened.can_return_step, "scout step aborts threatened inspection while retreat remains clear")
+	c.threat_at = previous
+	var shortage: Dictionary = c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, last, "inspect", target, 4.0, 3.0, 9000.0, 30.0)
+	check(shortage.abort_recommended and shortage.reason == "mission_reserve_shortfall" and not shortage.budget.covered and shortage.scout_return_budget.covered and shortage.can_return_step, "scout step separates withdrawal deficit from affordable retreat")
+	var session = c.players[scout_id].session
+	var old_hunger: float = session.hunger
+	var old_thirst: float = session.thirst
+	var old_inventory: Dictionary = session.inventory.duplicate()
+	session.hunger = 1.0
+	session.thirst = 1.0
+	session.inventory.food = 0
+	session.inventory.water = 0
+	var depleted: Dictionary = c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, last, "inspect", target, 4.0, 3.0, 120.0, 30.0)
+	check(depleted.abort_recommended and depleted.reason == "mission_reserve_shortfall" and not depleted.scout_return_budget.covered and depleted.can_return_step, "scout step reports depleted return reserve without suppressing clear emergency retreat")
+	session.hunger = old_hunger
+	session.thirst = old_thirst
+	session.inventory = old_inventory
+	var blocked_point: Vector2 = path[last - 1]
+	c.threat_at = func(pos: Vector3) -> bool: return Vector2(pos.x, pos.z).distance_to(blocked_point) < 0.5
+	var blocked_retreat: Dictionary = c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, last, "return", target, 4.0, 0.0, 120.0, 30.0)
+	check(blocked_retreat.valid and not blocked_retreat.can_return_step and blocked_retreat.reason == "return_blocked" and blocked_retreat.return_risk.rank == 2, "scout step refuses threatened return segment")
+	c.threat_at = previous
+	var waiter: String = roster[0] if roster[0] != scout_id else roster[1]
+	c.set_connected(waiter, false)
+	var disconnected: Dictionary = c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, last, "inspect", target, 4.0, 3.0, 120.0, 30.0)
+	check(disconnected.valid and disconnected.abort_recommended and disconnected.reason == "waiting_team_changed" and disconnected.scout_return_budget.valid and not disconnected.return_budget.valid, "scout step detects disconnected waiting member and retains individual return budget")
+	c.set_connected(waiter, true)
+	var cursor: int = last
+	var returned: bool = true
+	while cursor > 0:
+		var retreat: Dictionary = c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, cursor, "return", target, 4.0, 0.0, 120.0, 30.0)
+		if not retreat.can_return_step or retreat.next_index != cursor - 1 or retreat.next_point != path[cursor - 1]:
+			returned = false
+			break
+		cursor = retreat.next_index
+		point = path[cursor]
+		c.set_position(scout_id, Vector3(point.x, c.layout.height_at(point), point.y))
+	var complete: Dictionary = c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, path, 0, "return", target, 4.0, 0.0, 120.0, 30.0)
+	check(returned and complete.regrouped and complete.reason == "regrouped" and not complete.can_return_step, "scout step validates reverse waypoint sequence and actual regrouping")
+	c.set_position(scout_id, rally_point)
+	check(not c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, [path[0], target], 0, "outbound", target, 4.0, 3.0, 120.0, 30.0).valid, "scout step rejects skipped corridor segments")
 
 func _test_refuge_graph_paths(c) -> void:
 	# Isolated geometry counterexample: two intermediate stops are
