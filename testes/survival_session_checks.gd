@@ -64,6 +64,7 @@ func _run() -> void:
 	await _test_melee_targets()
 	await _test_melee_retiring_targets()
 	await _test_shot_targets()
+	await _test_shot_retiring_targets()
 	await _test_checkpoint_roundtrip()
 	await _test_terminal_restart()
 	await _test_recovery_input()
@@ -994,6 +995,51 @@ func _test_shot_targets() -> void:
 	duplicate.health = 0
 	world._remove_if_dead(duplicate)
 	check(not world.enemies.has(duplicate) and world.dead_infected.count(id) == 1 and world.session.xp == xp + 1, "duplicate enemy ID cannot award a second kill")
+	world.queue_free()
+	await process_frame
+
+func _test_shot_retiring_targets() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	world.player.aim_at(Vector3(1, 0, 8))
+	var retiring = world.enemies[0]
+	var live = world.enemies[1]
+	retiring.position = Vector3(1, 0, 8)
+	live.position = Vector3(2, 0, 8)
+	await physics_frame
+	await physics_frame
+	var hp: int = retiring.health
+	var live_hp: int = live.health
+	var xp: int = world.session.xp
+	retiring.queue_free()
+	world.shoot()
+	check(retiring.health == hp and live.health == live_hp and world.session.xp == xp, "retiring collider blocks shot without damage or XP")
+	var vertices: PackedVector3Array = world.tracer.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	check(vertices.size() == 2 and vertices[0].is_equal_approx(Vector3(0, 0.43, 8)) and vertices[1].x > 0.0 and vertices[1].x < 1.0, "tracer terminates at first retiring collider")
+	check(world.magazine == 3 and world.session.firearm_durability == 95.0, "blocked retiring collider still costs one shot")
+	await process_frame
+	await physics_frame
+	world.shot_cooldown = 0.0
+	world.shoot()
+	check(live.health == live_hp - 35 and world.magazine == 2, "next shot reaches live target after retiring collider disappears")
+	world.shot_cooldown = 0.0
+	world.player.active = false
+	var bullets: int = world.magazine
+	var durability: float = world.session.firearm_durability
+	world.shoot()
+	check(world.magazine == bullets and world.session.firearm_durability == durability and world.shot_cooldown == 0.0, "inactive survivor cannot spend ammunition or weapon durability")
+	world.player.active = true
+	world.player.health = 0
+	world.shoot()
+	check(world.magazine == bullets and world.session.firearm_durability == durability, "zero-health survivor cannot fire before defeat transition")
 	world.queue_free()
 	await process_frame
 

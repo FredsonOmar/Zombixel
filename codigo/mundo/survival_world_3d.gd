@@ -278,6 +278,8 @@ func begin_reload() -> void:
 	_show_notice("RECARREGANDO — você continua vulnerável")
 
 func shoot() -> void:
+	if not is_instance_valid(player) or not player.active or player.health <= 0 or session.permadead:
+		return
 	if player_action_locked() or reload_remaining > 0 or shot_cooldown > 0 or player.stun_time > 0 or dodge_remaining > 0 or player.attack_pending:
 		return
 	if session.firearm_durability <= 0:
@@ -298,7 +300,7 @@ func shoot() -> void:
 	if not hit.is_empty():
 		end = hit.position
 		var target = hit.collider
-		if is_instance_valid(target) and target is CharacterBody3D and target in enemies and target.active and target.health > 0:
+		if is_instance_valid(target) and target is CharacterBody3D and _enemy_can_impact(target):
 			target.take_damage(35)
 			_remove_if_dead(target)
 	_show_tracer(origin, end)
