@@ -156,7 +156,7 @@ func provisions_blocked() -> bool:
 	return _melee_impact_armed or (sprint_requested() and can_sprint()) or player.attack_time > 0 or player.attack_pending or Input.is_action_pressed("attack") or Input.is_action_just_pressed("attack") or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or reload_remaining > 0 or shot_cooldown > 0 or dodge_remaining > 0 or player.stun_time > 0 or melee.mode != "idle"
 
 func regenerate_stamina(delta: float) -> void:
-	if not is_finite(delta) or delta <= 0.0 or not _player_can_act():
+	if not is_finite(delta) or delta <= 0.0 or simulation_paused() or not _player_can_act():
 		return
 	stamina = minf(stamina, stamina_limit())
 	if _melee_impact_armed or player.sprinting or player.attack_pending or player.attack_time > 0 or player.stun_time > 0 or melee.mode != "idle":
@@ -494,6 +494,8 @@ func _physics_process(delta: float) -> void:
 	if not finished:
 		_sync_health_from_actor()
 		session.tick(delta)
+		# Needs can lower the capacity during this very tick.
+		stamina = minf(stamina, stamina_limit())
 		player.health = _display_health()
 		if session.permadead:
 			permanent_end()
@@ -723,6 +725,7 @@ func toggle_map() -> void:
 	_interact_requested = false
 	_loot_prompt_remaining = 0.0
 	map_panel.visible = map_open
+	player.sprinting = false
 	player.attack_pending = false
 	player.attack_time = 0
 	player.velocity = Vector3.ZERO

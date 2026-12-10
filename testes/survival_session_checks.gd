@@ -55,6 +55,7 @@ func _run() -> void:
 	await _test_enemy_impact_guards()
 	await _test_dodge_damage()
 	await _test_combat_interruptions()
+	await _test_stamina_capacity_transitions()
 	await _test_special_damage()
 	await _test_special_spawn_lifecycle()
 	await _test_consumable_feedback()
@@ -644,6 +645,48 @@ func _test_combat_interruptions() -> void:
 	check(world.dodge_remaining > 0.0 and not world.player.sprinting and world.stamina == 5.0, "dodge immediately replaces sprint and spends vigor once")
 	world.dodge_remaining = 0.0
 	check(not world.begin_melee_swing() and world.stamina == 5.0, "exhausted survivor cannot commit new melee")
+	world.queue_free()
+	await process_frame
+
+func _test_stamina_capacity_transitions() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.session.hunger = 50.0
+	world.session.thirst = 50.0
+	world.stamina = 100.0
+	world._physics_process(1.0)
+	check(is_equal_approx(world.stamina, world.stamina_limit()) and world.stamina < 100.0, "needs reduce maximum vigor immediately in same world tick")
+	world.session.hunger = 100.0
+	world.session.thirst = 100.0
+	world.stamina = 40.0
+	world.paused = true
+	world.regenerate_stamina(1.0)
+	check(world.stamina == 40.0, "direct recovery respects paused simulation")
+	world.paused = false
+	world.toggle_skills()
+	world.regenerate_stamina(1.0)
+	check(world.stamina == 40.0, "direct recovery respects skills freeze")
+	world.toggle_skills()
+	world.stamina = 40.0
+	world.player.sprinting = true
+	world.player.sprint_exhausted = true
+	world.toggle_map()
+	check(not world.player.sprinting and world.player.sprint_exhausted, "map stops sprint without clearing exhaustion latch")
+	world.regenerate_stamina(0.5)
+	check(world.stamina == 47.0, "open map allows immediate stationary vigor recovery")
+	world.toggle_map()
+	world.stamina = 25.0
+	world.request_dodge()
+	check(world.stamina == 0.0 and world.dodge_remaining > 0.0, "exact dodge cost reaches zero without negative vigor")
+	world.dodge_remaining = 0.0
+	world.stamina = 12.0
+	check(world.begin_melee_swing() and world.stamina == 0.0, "exact melee cost reaches zero without negative vigor")
 	world.queue_free()
 	await process_frame
 
