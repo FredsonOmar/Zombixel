@@ -70,6 +70,7 @@ func _run() -> void:
 	await _test_contextual_combat()
 	await _test_loot_selection()
 	await _test_loot_query_cost()
+	await _test_noise_guards()
 	await _test_find_generation()
 	await _test_find_history_limit()
 	_finish()
@@ -1293,6 +1294,72 @@ func _test_loot_query_cost() -> void:
 	first.position = Vector3(1.25, 0, 8)
 	world.availability_checks = 0
 	check(world.nearest_loot() == null and world.availability_checks == 2, "strict interaction radius excludes exact boundary")
+	world.queue_free()
+	await process_frame
+
+func _test_noise_guards() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	world.session.minute = 720.0
+	world.session.condition_index = 0
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	var enemy = world.enemies[0]
+	var origin := Vector3(0, 0, 8)
+	enemy.position = origin + Vector3.RIGHT * 4.0
+	await physics_frame
+	await physics_frame
+	var hp: int = enemy.health
+	enemy.health = 0
+	world.emit_noise(origin, 5.0)
+	check(enemy.alert_state == "idle", "zero-health infected ignores noise before removal")
+	enemy.health = hp
+	enemy.alert_state = "idle"
+	world.emit_noise(origin, 5.0)
+	check(enemy.alert_state == "investigate" and enemy.investigation_target == origin and enemy.memory_time == 6.0, "unobstructed valid listener investigates at full range")
+	enemy.alert_state = "chase"
+	enemy.memory_time = 2.0
+	world.emit_noise(origin + Vector3.RIGHT, 5.0)
+	check(enemy.investigation_target == origin and enemy.memory_time == 2.0, "confirmed pursuit ignores unrelated sound without refreshing memory")
+	enemy.alert_state = "idle"
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var collision := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(0.2, 1.2, 1.0)
+	collision.shape = shape
+	wall.add_child(collision)
+	world.add_child(wall)
+	wall.position = origin + Vector3(2, 0.4, 0)
+	await physics_frame
+	await physics_frame
+	world.emit_noise(origin, 5.0)
+	check(enemy.alert_state == "idle", "obstacle muffles five-meter sound below four-meter separation")
+	world.emit_noise(origin, 8.0)
+	check(enemy.alert_state == "investigate", "louder sound remains audible through obstacle")
+	wall.queue_free()
+	await process_frame
+	await physics_frame
+	enemy.alert_state = "idle"
+	world.session.condition_index = 1
+	world.emit_noise(origin, 5.0)
+	check(enemy.alert_state == "idle", "weather multiplier reduces sound range")
+	world.session.minute = 0.0
+	world.emit_noise(origin, 5.0)
+	check(enemy.alert_state == "investigate", "night multiplier combines with weather")
+	enemy.alert_state = "idle"
+	world.session.xp = 8
+	world.session.buy_skill("stealth_1")
+	world.emit_noise(origin, 5.0)
+	check(enemy.alert_state == "idle", "stealth skill stacks with weather and night range")
+	enemy.queue_free()
+	world.emit_noise(origin, 25.0)
+	check(enemy.alert_state == "idle", "queued infected cannot receive stale sound event")
 	world.queue_free()
 	await process_frame
 

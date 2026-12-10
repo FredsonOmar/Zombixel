@@ -180,14 +180,25 @@ func emit_noise(origin: Vector3, radius: float) -> void:
 	if skill_active("stealth_1"):
 		effective *= 0.8
 	var height := Vector3(0, 0.45, 0)
+	var range_squared := effective * effective
+	var query: PhysicsRayQueryParameters3D
+	var space := get_world_3d().direct_space_state
 	for enemy in enemies:
-		if not is_instance_valid(enemy) or not enemy.active or enemy.global_position.distance_to(origin) > effective:
+		# Confirmed pursuit ignores noise; dead and retiring actors cannot listen.
+		if not is_instance_valid(enemy) or not enemy.active or enemy.health <= 0 or enemy.is_queued_for_deletion() or enemy.get_parent() != actors or enemy.alert_state == "chase":
 			continue
+		var at: Vector3 = enemy.global_position
+		if at.distance_squared_to(origin) > range_squared:
+			continue
+		# Reuse the query for all eligible listeners in this emission.
+		if query == null:
+			query = PhysicsRayQueryParameters3D.create(origin + height, at + height, 1)
+			query.hit_from_inside = true
+		else:
+			query.to = at + height
 		var audible := effective
 		# Occlusion muffles sound rather than making solid scenery soundproof.
-		var query := PhysicsRayQueryParameters3D.create(origin + height, enemy.global_position + height, 1)
-		query.hit_from_inside = true
-		if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+		if not space.intersect_ray(query).is_empty():
 			audible *= 0.6
 		enemy.hear_noise(origin, audible)
 
