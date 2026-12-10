@@ -3567,6 +3567,9 @@ func _test_contingency_interleaved_collection(c) -> void:
 	var terrain_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30, true)
 	check(terrain_graph.valid and terrain_graph.distance_basis == "sampled_terrain_corridors" and terrain_graph.surveyed_corridors > 0 and terrain_graph.edge_count <= graph.edge_count and not terrain_graph.journey_assessed, "terrain corridor graph integrates real map without claiming journey clearance")
 	check(c.to_dict() == optimizer_before, "terrain corridor graph preserves campaign state")
+	var detour_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30, false, true)
+	check(detour_graph.valid and detour_graph.distance_basis == "sampled_terrain_detours" and detour_graph.has("detour_search_truncated") and detour_graph.edge_count >= terrain_graph.edge_count and not detour_graph.journey_assessed, "terrain detour public graph enables surveyed recovery without claiming journey clearance")
+	check(c.to_dict() == optimizer_before, "terrain detour public graph preserves campaign state")
 	var disconnected_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, 0.01, 10, 30, 30)
 	check(disconnected_graph.valid and disconnected_graph.reason == "no_candidate_within_limits" and disconnected_graph.generated.is_empty(), "refuge graph does not fabricate links across distance limit")
 	c.building_threat = func(site: String) -> bool: return site == pid
@@ -3844,7 +3847,20 @@ func _test_refuge_terrain_corridors(c) -> void:
 	check(c._refuge_terrain_leg(start, target).reason == "cliff", "terrain corridor rejects cliff")
 	var blocked: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 20.0, 0.0, 30.0, true)
 	check(blocked.paths.is_empty() and blocked.edge_count == 0 and blocked.rejected_edges[0].reason == "cliff", "terrain corridor graph removes obstructed edge")
+	var bypass: Dictionary = c._refuge_terrain_detour(start, target, 40.0)
+	check(bypass.ready and bypass.detour and bypass.direct_reason == "cliff" and bypass.waypoints.size() == 3 and bypass.distance > clear.distance and bypass.attempted <= 12, "terrain detour recovers cliff-blocked corridor")
+	if bypass.ready:
+		var verified: Dictionary = c._refuge_terrain_polyline(bypass.waypoints, 40.0)
+		check(verified.ready and is_equal_approx(verified.distance, bypass.distance) and bypass.waypoints[0] == start and bypass.waypoints[-1] == target, "terrain detour verifies every segment")
+	else:
+		check(false, "terrain detour verifies every segment")
+	var recovered: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 40.0, 0.0, 40.0, true, true)
+	check(recovered.paths.size() == 1 and recovered.edge_count == 1 and recovered.paths[0].legs[0].terrain.detour and recovered.paths[0].legs[0].terrain.waypoints[0] == start and recovered.paths[0].legs[0].terrain.waypoints[-1] == target, "terrain detour restores graph edge with direction-correct waypoints")
+	check(recovered.paths.size() == 1 and recovered.paths[0].estimated_minutes == ceilf(recovered.paths[0].legs[0].distance / 2.0), "terrain detour charges measured bypass duration")
+	check(not c._refuge_terrain_detour(start, target, 16.1).ready, "terrain detour respects actual leg distance limit")
 	c.layout.cliffs.pop_back()
+	var no_detour: Dictionary = c._refuge_terrain_detour(start, target, 40.0)
+	check(no_detour.ready and not no_detour.detour and no_detour.attempted == 0 and no_detour.waypoints == [start, target], "terrain detour keeps clear direct corridor without extra search")
 	c.layout.water.append({"id": "test_water", "type": "river", "rect": obstacle})
 	check(c._refuge_terrain_leg(start, target).reason == "water_without_crossing", "terrain corridor rejects unbridged water")
 	c.layout.crossings.append({"id": "test_bridge", "water": "test_water", "type": "bridge", "rect": obstacle.grow(2.0)})
@@ -3852,6 +3868,23 @@ func _test_refuge_terrain_corridors(c) -> void:
 	check(bridge.ready and bridge.crossings == ["test_bridge"], "terrain corridor accepts authored crossing over water")
 	c.layout.crossings[-1].water = "different_water"
 	check(c._refuge_terrain_leg(start, target).reason == "water_without_crossing", "terrain corridor rejects unrelated crossing")
+	c.layout.crossings.pop_back()
+	c.layout.water.pop_back()
+	# Wide water band blocks every lateral midpoint option. An offset
+	# authored crossing is the only permitted way through the band.
+	var horizontal: bool = absf(target.x - start.x) > absf(target.y - start.y)
+	var band_size := Vector2(3, 140) if horizontal else Vector2(140, 3)
+	var band := Rect2(middle - band_size * 0.5, band_size)
+	var normal: Vector2 = (target - start).normalized().orthogonal()
+	c.layout.water.append({"id": "test_band", "type": "river", "rect": band})
+	check(not c._refuge_terrain_detour(start, target, 60.0).ready, "terrain detour cannot bypass broad unbridged water")
+	var bridge_center: Vector2 = middle + normal * 8.0
+	var bridge_size := Vector2(7, 3) if horizontal else Vector2(3, 7)
+	c.layout.crossings.append({"id": "offset_bridge", "water": "test_band", "type": "bridge", "rect": Rect2(bridge_center - bridge_size * 0.5, bridge_size)})
+	var bridge_detour: Dictionary = c._refuge_terrain_detour(start, target, 60.0)
+	check(bridge_detour.ready and bridge_detour.detour and bridge_detour.crossings.has("offset_bridge") and bridge_detour.direct_reason == "water_without_crossing", "terrain detour finds alternative authored bridge")
+	c.layout.crossings[-1].water = "other_band"
+	check(not c._refuge_terrain_detour(start, target, 60.0).ready, "terrain detour rejects bridge for unrelated water")
 	c.layout.crossings.pop_back()
 	c.layout.water.pop_back()
 	var building: Dictionary = c.layout.buildings[0]

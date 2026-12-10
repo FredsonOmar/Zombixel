@@ -3675,7 +3675,95 @@ func _refuge_terrain_leg(start: Vector2, target: Vector2) -> Dictionary:
 	result.reason = "sampled_clear"
 	return result
 
-func _refuge_graph_candidates(points: Dictionary, source: String, destination: String, speed: float, leg_limit: float, rest_minutes: float, budget: float, terrain_checked: bool = false) -> Dictionary:
+## Validate every segment of a proposed exterior detour using V54.
+func _refuge_terrain_polyline(points: Array, limit: float) -> Dictionary:
+	var result := {"ready": false, "reason": "terrain_leg_limit", "distance": 0.0, "max_grade": 0.0, "crossings": [], "samples": 0}
+	for i: int in range(points.size() - 1):
+		var segment: Dictionary = _refuge_terrain_leg(points[i], points[i + 1])
+		result.samples += segment.samples
+		if not segment.ready:
+			result.reason = segment.reason
+			return result
+		result.distance += segment.distance
+		if result.distance > limit:
+			return result
+		result.max_grade = maxf(result.max_grade, segment.max_grade)
+		for id: String in segment.crossings:
+			if not result.crossings.has(id):
+				result.crossings.append(id)
+	result.crossings.sort()
+	result.ready = true
+	result.reason = "sampled_clear"
+	return result
+
+func _refuge_detour_candidate(points: Array, limit: float, candidates: Array) -> void:
+	var length: float = 0.0
+	for i: int in range(points.size() - 1):
+		length += points[i].distance_to(points[i + 1])
+	if length <= limit:
+		candidates.append({"points": points, "lower_bound": length})
+
+## A bounded search of lateral detours and authored crossing approaches.
+## No arbitrary teleport through a river or obstacle. Every segment of
+## the winning polyline must pass the same terrain survey as a direct leg.
+func _refuge_terrain_detour(start: Vector2, target: Vector2, leg_limit: float) -> Dictionary:
+	var direct: Dictionary = _refuge_terrain_leg(start, target)
+	direct.waypoints = [start, target] if direct.ready else []
+	direct.detour = false
+	direct.direct_reason = direct.reason
+	direct.attempted = 0
+	direct.search_truncated = false
+	if direct.ready:
+		return direct
+	if direct.reason in ["sample_limit", "outside_map"] or start.is_equal_approx(target):
+		return direct
+	var limit: float = minf(leg_limit, 4096.0 * 0.35)
+	var local: Array = []
+	var normal: Vector2 = (target - start).normalized().orthogonal()
+	var middle: Vector2 = start.lerp(target, 0.5)
+	for offset: float in [4.0, 8.0, 16.0, 32.0]:
+		for side: float in [-1.0, 1.0]:
+			_refuge_detour_candidate([start, middle + normal * offset * side, target], limit, local)
+	var crossings: Array = []
+	for crossing: Dictionary in layout.crossings:
+		var rect: Rect2 = crossing.rect
+		# The long axis spans the authored water crossing. Use points just
+		# beyond both ends; the whole crossing must remain inside its usable width.
+		var axis: Vector2 = Vector2.RIGHT if rect.size.x >= rect.size.y else Vector2.DOWN
+		var half: float = maxf(rect.size.x, rect.size.y) * 0.5 + 1.0
+		var a: Vector2 = rect.get_center() - axis * half
+		var b: Vector2 = rect.get_center() + axis * half
+		_refuge_detour_candidate([start, a, b, target], limit, crossings)
+		_refuge_detour_candidate([start, b, a, target], limit, crossings)
+	crossings.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.lower_bound != b.lower_bound:
+			return a.lower_bound < b.lower_bound
+		return str(a.points) < str(b.points))
+	direct.search_truncated = crossings.size() > 4
+	local.append_array(crossings.slice(0, 4))
+	local.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.lower_bound != b.lower_bound:
+			return a.lower_bound < b.lower_bound
+		return str(a.points) < str(b.points))
+	var best: Dictionary = {}
+	for candidate: Dictionary in local:
+		if not best.is_empty() and candidate.lower_bound >= best.distance:
+			break
+		direct.attempted += 1
+		var report: Dictionary = _refuge_terrain_polyline(candidate.points, limit)
+		if report.ready and (best.is_empty() or report.distance < best.distance):
+			best = report
+			best.waypoints = candidate.points.duplicate()
+	if best.is_empty():
+		return direct
+	best.planar_distance = start.distance_to(target)
+	best.detour = true
+	best.direct_reason = direct.reason
+	best.attempted = direct.attempted
+	best.search_truncated = direct.search_truncated
+	return best
+
+func _refuge_graph_candidates(points: Dictionary, source: String, destination: String, speed: float, leg_limit: float, rest_minutes: float, budget: float, terrain_checked: bool = false, allow_detours: bool = false) -> Dictionary:
 	var ids: Array = points.keys()
 	ids.sort()
 	var edges: Dictionary = {}
@@ -3697,8 +3785,13 @@ func _refuge_graph_candidates(points: Dictionary, source: String, destination: S
 				# Geometry is symmetric; avoid sampling the reverse corridor twice.
 				var key: String = JSON.stringify([from, to] if from < to else [to, from])
 				if not surveyed.has(key):
-					surveyed[key] = _refuge_terrain_leg(points[from] if from < to else points[to], points[to] if from < to else points[from])
+					var start: Vector2 = points[from] if from < to else points[to]
+					var target: Vector2 = points[to] if from < to else points[from]
+					surveyed[key] = _refuge_terrain_detour(start, target, leg_limit) if allow_detours else _refuge_terrain_leg(start, target)
 				var report: Dictionary = surveyed[key]
+				if allow_detours and from > to:
+					report = report.duplicate(true)
+					report.waypoints.reverse()
 				if not report.ready or report.distance > leg_limit:
 					rejected_edges.append({"from": from, "id": to, "reason": report.reason if not report.ready else "terrain_leg_limit"})
 					continue
@@ -3715,13 +3808,16 @@ func _refuge_graph_candidates(points: Dictionary, source: String, destination: S
 		if a.stops.size() != b.stops.size():
 			return a.stops.size() < b.stops.size()
 		return a.id < b.id)
-	return {"paths": paths, "edge_count": edge_count, "rejected_edges": rejected_edges, "surveyed_corridors": surveyed.size()}
+	var detour_search_truncated: bool = allow_detours and surveyed.values().any(func(report: Dictionary) -> bool: return report.search_truncated)
+	return {"paths": paths, "edge_count": edge_count, "rejected_edges": rejected_edges, "surveyed_corridors": surveyed.size(), "detour_search_truncated": detour_search_truncated}
 
 ## Generate multi-stop itineraries over known, currently surveyed refuges.
 ## Admission uses the existing withdrawal destination checks, not merely
 ## a clear building flag. The shortest four budget-compatible simple
-## paths compete in V51; no exterior navigation or future loot assumed.
-func shelter_contingency_graph_itinerary_status(identities: Array, building_id: String, candidate_index: int, destination_id: String, intermediate_ids: Array, container_ids: Array, meters_per_minute: float, max_leg_meters: float, rest_minutes: float, preparation_minutes: float, buffer_minutes: float = 0.0, terrain_checked: bool = false) -> Dictionary:
+## paths compete in V51. Optional sampled detours do not guarantee runtime
+## navigation or safety from enemies. No future loot is assumed.
+func shelter_contingency_graph_itinerary_status(identities: Array, building_id: String, candidate_index: int, destination_id: String, intermediate_ids: Array, container_ids: Array, meters_per_minute: float, max_leg_meters: float, rest_minutes: float, preparation_minutes: float, buffer_minutes: float = 0.0, terrain_checked: bool = false, allow_detours: bool = false) -> Dictionary:
+	terrain_checked = terrain_checked or allow_detours
 	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "destination_id": destination_id, "nodes": [], "rejected": {}, "edge_count": 0, "candidate_count": 0, "generated": [], "comparison": {}, "recommended_option": "", "can_prepare": false, "can_depart_now": false, "search_truncated": false, "journey_assessed": false, "distance_basis": "planar_estimate"}
 	if _contingency_emergency_building(building_id).is_empty():
 		result.reason = "invalid_refuge"
@@ -3771,12 +3867,14 @@ func shelter_contingency_graph_itinerary_status(identities: Array, building_id: 
 	if not points.has(destination_id):
 		result.reason = "destination_not_ready"
 		return result
-	var graph: Dictionary = _refuge_graph_candidates(points, building_id, destination_id, meters_per_minute, max_leg_meters, rest_minutes, PROVISION_MAX_HORIZON - preparation_minutes - buffer_minutes, terrain_checked)
+	var graph: Dictionary = _refuge_graph_candidates(points, building_id, destination_id, meters_per_minute, max_leg_meters, rest_minutes, PROVISION_MAX_HORIZON - preparation_minutes - buffer_minutes, terrain_checked, allow_detours)
 	result.edge_count = graph.edge_count
 	if terrain_checked:
-		result.distance_basis = "sampled_terrain_corridors"
+		result.distance_basis = "sampled_terrain_detours" if allow_detours else "sampled_terrain_corridors"
 		result.rejected_edges = graph.rejected_edges
 		result.surveyed_corridors = graph.surveyed_corridors
+		if allow_detours:
+			result.detour_search_truncated = graph.detour_search_truncated
 	result.candidate_count = graph.paths.size()
 	if graph.paths.is_empty():
 		result.reason = "no_candidate_within_limits"
