@@ -41,42 +41,48 @@ func _run() -> void:
 		_run_late_checks(c)
 		_finish()
 		return
+	# Two independent early shards retain the default full-suite order.
+	var early_a: bool = not args.has("--shelter-early-b-only")
+	var early_b: bool = not args.has("--shelter-early-a-only")
 	if not c.has_method("shelter_status"):
 		check(false, "room inspection and shared building shelter authority exists")
 	else:
-		_test_inspection(c)
+		if early_a:
+			_test_inspection(c)
 		if not c.has_method("place_bed"):
 			check(false, "placed bed and authoritative cleared-building activation exists")
-		else:
+		elif early_a:
 			_test_activation(c)
 		if not c.has_method("abandon_shelter") or not c.has_method("repair_barricade"):
 			check(false, "atomic abandonment pickup and configured quiet repair exists")
 		else:
-			_test_abandon_repair(c)
-			_test_entry_authority(c)
-			_test_progressive_repair(c)
-			_test_dynamic_security(c)
-			_test_construction_space(c)
-			_test_fortification_integrity(c)
-			_test_shared_storage(c)
-			_test_shelter_invasion(c)
-			_test_relocation_plan(c)
-			_test_structural_wear(c)
-			_test_maintenance_plan(c)
-			_test_reinspection(c)
-			_test_evacuation(c)
-			_test_provision_forecast(c)
-			_test_expedition_plan(c)
-			_test_team_expedition(c)
-			_test_expedition_reserves(c)
-			_test_emergency_report(c)
-			_test_recovery_plan(c)
-			_test_site_comparison(c)
-			_test_space_planning(c)
-			_test_bed_move(c)
-			_test_team_maintenance(c)
-			_test_resilience(c)
-		if not args.has("--shelter-early-only"):
+			if early_a:
+				_test_abandon_repair(c)
+				_test_entry_authority(c)
+				_test_progressive_repair(c)
+				_test_dynamic_security(c)
+				_test_construction_space(c)
+				_test_fortification_integrity(c)
+				_test_shared_storage(c)
+				_test_shelter_invasion(c)
+				_test_relocation_plan(c)
+				_test_structural_wear(c)
+				_test_maintenance_plan(c)
+				_test_reinspection(c)
+			if early_b:
+				_test_evacuation(c)
+				_test_provision_forecast(c)
+				_test_expedition_plan(c)
+				_test_team_expedition(c)
+				_test_expedition_reserves(c)
+				_test_emergency_report(c)
+				_test_recovery_plan(c)
+				_test_site_comparison(c)
+				_test_space_planning(c)
+				_test_bed_move(c)
+				_test_team_maintenance(c)
+				_test_resilience(c)
+		if not args.has("--shelter-early-only") and early_a and early_b:
 			_run_late_checks(c)
 	_finish()
 
@@ -3485,9 +3491,49 @@ func _test_contingency_interleaved_collection(c) -> void:
 	var optimized: Dictionary = c.shelter_contingency_interleaved_collection_optimization(roster, aid, boxes, 120, 30)
 	check(c.to_dict() == optimizer_before and c.shelter_contingency_interleaved_collection_optimization(["scout", "b", "a"], aid, [second, first], 120, 30) == optimized, "interleaved optimizer deterministic and read-only")
 	var withdrawal_options: Array = [{"id": pid, "travel_minutes": 60.0}]
+	var intermediate: Dictionary = {}
+	for building: Dictionary in c.layout.buildings:
+		if building.id == pid or building.id == aid:
+			continue
+		intermediate = building
+		break
+	check(not intermediate.is_empty(), "prepared itinerary fixture finds intermediate refuge")
+	if intermediate.is_empty():
+		return
+	for who: String in roster:
+		_inspect(c, who, intermediate)
+		c.set_position(who, point)
+	optimizer_before = c.to_dict()
+	var itinerary: Array = [{"id": intermediate.id, "travel_minutes": 40.0, "rest_minutes": 20.0}, {"id": pid, "travel_minutes": 30.0, "rest_minutes": 30.0}]
 	var rally: Dictionary = c.shelter_contingency_rally_status(roster, aid)
 	check(rally.selected_index >= 0, "prepared withdrawal fixture finds local regrouping point")
 	var rally_index: int = maxi(0, rally.selected_index)
+	var staged: Dictionary = c.shelter_contingency_prepared_itinerary_status(roster, aid, rally_index, itinerary, boxes, 30, 30)
+	check(staged.valid and staged.can_prepare and not staged.can_depart_now and staged.reason == "preparation_required", "prepared itinerary separates projected readiness from actual departure")
+	check(staged.projected_all_stages_ready and staged.projected_reachable_prefix == 2 and staged.first_projected_blocked_index == -1 and not staged.current.all_stages_ready, "prepared itinerary recovers all cumulative checkpoints")
+	check(staged.projected_total_minutes == 180.0 and staged.preparation.baseline.total_minutes == 180.0 and staged.stages[0].arrival.total_minutes == 100.0 and staged.stages[0].finish.total_minutes == 120.0 and staged.stages[1].arrival.total_minutes == 150.0 and staged.stages[1].finish.total_minutes == 180.0, "prepared itinerary charges preparation travel rest and reserve once")
+	check(staged.stages[0].finish.carried == {"food": 3, "water": 3} and staged.stages[1].finish.carried == staged.stages[0].finish.carried and staged.stages[1].finish.shortfall == {"food": 0, "water": 0}, "prepared itinerary shares one hypothetical inventory across all cumulative budgets")
+	check(staged.stages[0].arrival_offset_minutes == 70.0 and staged.stages[1].finish_offset_minutes == 150.0 and staged.requires_fresh_departure_check and not staged.journey_assessed, "prepared itinerary distinguishes elapsed offsets from buffered budget")
+	check(c.to_dict() == optimizer_before and c.shelter_contingency_prepared_itinerary_status(["scout", "b", "a"], aid, rally_index, itinerary, [second, first], 30, 30) == staged, "prepared itinerary deterministic and read-only")
+	var prolonged: Array = itinerary.duplicate(true)
+	prolonged[1].rest_minutes = 330.0
+	var insufficient: Dictionary = c.shelter_contingency_prepared_itinerary_status(roster, aid, rally_index, prolonged, boxes, 30, 30)
+	check(insufficient.valid and not insufficient.can_prepare and not insufficient.projected_all_stages_ready and insufficient.first_projected_blocked_index == 0 and insufficient.projected_reachable_prefix == 0 and insufficient.stages[0].reason == "arrival_shortfall", "prepared itinerary preserves donor reserve for entire long journey even when early arrival remains underfunded")
+	# Already carried provisions can cover the first stop while still
+	# being insufficient for the final extended rest.
+	b.session.inventory.food = 1
+	b.session.inventory.water = 1
+	scout.session.inventory.water = 1
+	var partial: Dictionary = c.shelter_contingency_prepared_itinerary_status(roster, aid, rally_index, prolonged, boxes, 30, 30)
+	check(partial.valid and not partial.can_prepare and not partial.projected_all_stages_ready and partial.first_projected_blocked_index == 1 and partial.projected_reachable_prefix == 1 and partial.stages[1].reason == "rest_shortfall", "prepared itinerary detects accumulated rest shortage without inventing resupply")
+	b.session.inventory.food = 0
+	b.session.inventory.water = 0
+	scout.session.inventory.water = 0
+	c.building_threat = func(site: String) -> bool: return site == intermediate.id
+	var interrupted: Dictionary = c.shelter_contingency_prepared_itinerary_status(roster, aid, rally_index, itinerary, boxes, 30, 30)
+	check(interrupted.valid and not interrupted.can_prepare and interrupted.preparation.is_empty() and not interrupted.projected_all_stages_ready, "prepared itinerary does not collect for an unsafe mandatory stop")
+	c.building_threat = func(site: String) -> bool: return site == aid and threats.inside
+	check(not c.shelter_contingency_prepared_itinerary_status(roster, aid, rally_index, itinerary, boxes, 10080, 30).valid and not c.shelter_contingency_prepared_itinerary_status(roster, aid, rally_index, itinerary, [first, first], 30, 30).valid and not c.shelter_contingency_prepared_itinerary_status(roster, aid, rally_index, [itinerary[1], itinerary[0]], boxes, 30, 30).valid, "prepared itinerary rejects excess horizon duplicate stock and premature primary stop")
 	var prepared: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
 	check(prepared.valid and prepared.can_prepare and not prepared.can_depart_now and prepared.recommended_id == pid and prepared.reason == "preparation_required", "prepared withdrawal distinguishes conditional preparation from actual departure")
 	check(prepared.destinations[0].current.provisions.total_minutes == 120.0 and prepared.destinations[0].total_minutes == 150.0 and prepared.destinations[0].preparation.baseline.total_minutes == 150.0, "prepared withdrawal includes preparation travel arrival and buffer exactly once")
@@ -3626,6 +3672,8 @@ func _test_contingency_interleaved_collection(c) -> void:
 	if rally.selected_index >= 0:
 		for who: String in roster:
 			c.set_position(who, rally.point)
+		var staged_departure: Dictionary = c.shelter_contingency_prepared_itinerary_status(roster, aid, rally_index, itinerary, boxes, 30, 30)
+		check(staged_departure.can_depart_now and staged_departure.projected_all_stages_ready and not staged_departure.can_prepare and staged_departure.preparation.is_empty() and staged_departure.projected_total_minutes == 150.0, "prepared itinerary becomes actually ready without charging hypothetical preparation twice")
 		var departure: Dictionary = c.shelter_contingency_prepared_withdrawal_status(roster, aid, rally_index, withdrawal_options, boxes, 30, 30, 30)
 		check(departure.can_depart_now and departure.withdrawal.can_depart and not departure.can_prepare and departure.recommended_id == pid, "prepared withdrawal becomes actually ready only after execution and regrouping")
 		check(not departure.withdrawal.rally.can_return and departure.withdrawal.rally.return_reason == "refuge_not_ready" and not departure.withdrawal.rally.blocked_members.is_empty() and departure.withdrawal.departure_ready, "prepared withdrawal distinguishes missing source inspection from actual departure readiness")

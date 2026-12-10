@@ -3362,6 +3362,99 @@ func shelter_contingency_prepared_withdrawal_status(identities: Array, building_
 		result.reason = "no_ready_destination"
 	return result
 
+## Budget a cumulative checkpoint from one hypothetical post-preparation
+## inventory. Required units already include all elapsed travel/rest time
+## and the single reserve. Surplus of one member never pays another's debt.
+func _prepared_itinerary_checkpoint(budget: Dictionary, projected: Dictionary) -> Dictionary:
+	var result := {"valid": budget.valid, "total_minutes": budget.total_minutes, "required": budget.required.duplicate(), "carried": {"food": 0, "water": 0}, "shortfall": {"food": 0, "water": 0}, "members": {}, "covered": false}
+	if not budget.valid:
+		return result
+	for who: String in budget.members:
+		var missing: Dictionary = {}
+		var carried: Dictionary = {}
+		for kind: String in PROVISION_DRAIN:
+			var count: int = int(projected[who][kind]) if projected.has(who) else int(budget.members[who][kind].carried)
+			carried[kind] = count
+			missing[kind] = maxi(0, int(budget.members[who][kind].required) - count)
+			result.carried[kind] += count
+			result.shortfall[kind] += missing[kind]
+		result.members[who] = {"carried": carried, "shortfall": missing}
+	result.covered = result.shortfall.food == 0 and result.shortfall.water == 0
+	return result
+
+## Prepare at the CURRENT refuge for the entire ordered itinerary. One
+## collection/sharing forecast funds every cumulative checkpoint, never
+## a separate loot allocation per leg. Later stops do not supply loot.
+## All local destination surveys and actual departure readiness remain
+## independent of hypothetical inventory. Preparation duration is an
+## explicit estimate; no action timing or travel path is simulated.
+func shelter_contingency_prepared_itinerary_status(identities: Array, building_id: String, candidate_index: int, stops: Array, container_ids: Array, preparation_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "current": {}, "preparation": {}, "stages": [], "preparation_minutes": preparation_minutes, "projected_total_minutes": 0.0, "projected_reachable_prefix": 0, "first_projected_blocked_index": -1, "projected_all_stages_ready": false, "can_prepare": false, "can_depart_now": false, "requires_fresh_departure_check": true, "journey_assessed": false}
+	if _contingency_emergency_building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if container_ids.is_empty() or container_ids.size() > 4:
+		return result
+	var seen: Dictionary = {}
+	for id: Variant in container_ids:
+		if not id is String or seen.has(id) or not layout.containers.has(id) or layout.containers[id].building != building_id:
+			return result
+		seen[id] = true
+	if not _number(preparation_minutes, 0.0, PROVISION_MAX_HORIZON):
+		result.reason = "invalid_duration"
+		return result
+	var current: Dictionary = shelter_contingency_itinerary_status(identities, building_id, candidate_index, stops, buffer_minutes)
+	result.current = current
+	if not current.valid:
+		result.reason = current.reason
+		return result
+	if current.total_minutes + preparation_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+		result.reason = "invalid_duration"
+		return result
+	result.valid = true
+	result.can_depart_now = current.can_plan_departure
+	result.projected_total_minutes = current.total_minutes + buffer_minutes
+	result.reason = current.reason
+	var all_destinations_ready: bool = current.stages.all(func(stage: Dictionary) -> bool: return stage.destination_ready and stage.finish_budget.valid)
+	var rally: Dictionary = current.departure.rally
+	var projected: Dictionary = {}
+	var preparation_time: float = 0.0
+	if not current.all_stages_ready and all_destinations_ready and rally.reason == "clear" and rally.unlisted_occupants.is_empty():
+		var forecast: Dictionary = shelter_contingency_interleaved_collection_optimization(identities, building_id, container_ids, current.total_minutes + preparation_minutes, buffer_minutes)
+		result.preparation = forecast
+		if forecast.valid and not forecast.plan.final_sharing.is_empty():
+			projected = forecast.plan.final_sharing.members
+			preparation_time = preparation_minutes
+			result.projected_total_minutes += preparation_time
+	for stage: Dictionary in current.stages:
+		var arrival_budget: Dictionary = stage.arrival_budget
+		var finish_budget: Dictionary = stage.finish_budget
+		if preparation_time > 0.0:
+			arrival_budget = shelter_contingency_provision_status(identities, building_id, stage.arrival_offset_minutes + preparation_time, 0.0, 0.0, buffer_minutes)
+			finish_budget = shelter_contingency_provision_status(identities, building_id, stage.finish_offset_minutes + preparation_time, 0.0, 0.0, buffer_minutes)
+		var arrival: Dictionary = _prepared_itinerary_checkpoint(arrival_budget, projected)
+		var finish: Dictionary = _prepared_itinerary_checkpoint(finish_budget, projected)
+		var reason: String = "ready"
+		if not arrival.valid:
+			reason = arrival_budget.reason
+		elif not arrival.covered:
+			reason = "arrival_shortfall"
+		elif not stage.destination_ready:
+			reason = "destination_not_ready"
+		elif not finish.covered:
+			reason = "rest_shortfall"
+		if result.first_projected_blocked_index < 0 and reason != "ready":
+			result.first_projected_blocked_index = stage.index
+		var prefix_ready: bool = result.first_projected_blocked_index < 0
+		if prefix_ready:
+			result.projected_reachable_prefix += 1
+		result.stages.append({"index": stage.index, "id": stage.id, "destination_ready": stage.destination_ready, "arrival_offset_minutes": stage.arrival_offset_minutes + preparation_time, "finish_offset_minutes": stage.finish_offset_minutes + preparation_time, "arrival": arrival, "finish": finish, "reason": reason, "prefix_ready": prefix_ready})
+	result.projected_all_stages_ready = result.first_projected_blocked_index < 0
+	result.can_prepare = not result.preparation.is_empty() and result.preparation.valid and result.preparation.can_plan and result.preparation.covered and result.projected_all_stages_ready
+	if result.can_prepare:
+		result.reason = "preparation_required"
+	return result
+
 ## Compare complete interleaved prefixes. A lower shortage wins; ties
 ## prefer fewer interactions and then greater remaining autonomy.
 func _better_interleaved_collection(a: Dictionary, b: Dictionary) -> bool:
