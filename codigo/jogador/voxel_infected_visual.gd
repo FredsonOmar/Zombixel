@@ -1758,6 +1758,8 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 				_crawler_wall_clearance(i)
 			_crawler_finish_body_wall()
 			crawler_previous_retreat=global_basis*body.position
+			crawler_previous_chest=torso.rotation-crawler_wall_torso_saved if crawler_wall_torso_active else Vector3.ZERO
+			crawler_previous_waist=waist.rotation-crawler_wall_waist_saved if crawler_wall_waist_active else Vector3.ZERO
 		if not downed and rise_support>0.001 and state in ["idle","walk","run","crouch_walk"]:
 			_apply_rise_support()
 		return
@@ -1954,6 +1956,8 @@ var crawler_wall_torso_active:=false
 var crawler_body_plane: Dictionary = {}
 var crawler_previous_retreat:=Vector3.ZERO
 var crawler_previous_bend:=Vector3.ZERO
+var crawler_previous_chest:=Vector3.ZERO
+var crawler_previous_waist:=Vector3.ZERO
 var crawler_wall_planes: Array[Dictionary] = []
 
 func _crawler_add_wall_plane(hit: Dictionary) -> void:
@@ -2056,9 +2060,30 @@ func _crawler_body_wall(delta: float) -> void:
 		if depth>worst:
 			worst=depth
 			wall_hit=hit
+	if not crawler_wall_planes.is_empty() and crawler_previous_waist.length_squared()>0.00000001:
+		crawler_body_plane=crawler_wall_planes[0]
+		_crawler_multi_wall(delta)
+		return
 	if wall_hit.is_empty():
 		body.position=global_basis.inverse()*crawler_previous_retreat.move_toward(Vector3.ZERO,maxf(delta,0.0)*1.2)
 		crawler_previous_bend=Vector3.ZERO
+		# Only decay a previous correction when no wall plane remains detected.
+		if crawler_wall_planes.is_empty() and (crawler_previous_chest.length_squared()>0.00000001 or crawler_previous_waist.length_squared()>0.00000001):
+			var chest_release:=crawler_previous_chest.move_toward(Vector3.ZERO,maxf(delta,0.0)*7.5)
+			var waist_release:=crawler_previous_waist.move_toward(Vector3.ZERO,maxf(delta,0.0)*7.5)
+			var chest_base:=torso.rotation
+			var waist_base:=waist.rotation
+			torso.rotation=chest_base+chest_release
+			waist.rotation=waist_base+waist_release
+			if _lowest_mesh_y()>=global_position.y-0.012:
+				crawler_wall_torso_saved=chest_base
+				crawler_wall_waist_saved=waist_base
+				crawler_wall_torso_active=chest_release.length_squared()>0.00000001
+				crawler_wall_waist_active=waist_release.length_squared()>0.00000001
+				crawler_previous_bend=chest_release+waist_release
+			else:
+				torso.rotation=chest_base
+				waist.rotation=waist_base
 		return
 	var normal:Vector3=wall_hit.normal
 	var plane:float=normal.dot(wall_hit.position)+0.004
@@ -2096,7 +2121,7 @@ func _crawler_body_wall(delta: float) -> void:
 
 func _crawler_finish_body_wall() -> void:
 	if crawler_body_plane.is_empty(): return
-	if crawler_wall_planes.size()>1:
+	if crawler_wall_planes.size()>1 or crawler_wall_waist_active:
 		var current:=global_basis*body.position
 		var correction:=_crawler_wall_translation(true,current)
 		body.position=global_basis.inverse()*correction.limit_length(0.16)
@@ -2420,6 +2445,8 @@ func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,down
 	if state not in ["attack","hurt"] or downed or collapse_progress>0.0:
 		crawler_previous_retreat=Vector3.ZERO
 		crawler_previous_bend=Vector3.ZERO
+		crawler_previous_chest=Vector3.ZERO
+		crawler_previous_waist=Vector3.ZERO
 	var attacking := state == "attack" and not downed
 	# Faster response during the strike keeps the silhouette close to the hit timer.
 	var blend := 1.0 if not enemy_initialized else 1.0-exp(-maxf(delta,0.0)*(28.0 if attacking else 13.0))
