@@ -1754,6 +1754,7 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 				var lift := _crawler_obstacle_lift(i,hand_transform,forward)
 				if lift>0.0:
 					_solve_crawler_arm(i,hand_transform.origin+Vector3.UP*lift,hand_transform.basis.orthonormalized())
+				_crawler_wall_clearance(i)
 		if not downed and rise_support>0.001 and state in ["idle","walk","run","crouch_walk"]:
 			_apply_rise_support()
 		return
@@ -1940,6 +1941,45 @@ func _crawler_obstacle_lift(i: int,at: Transform3D,forward: Vector3,center_hits:
 			var weight := 1.0-absf(offset)/0.10
 			lift = maxf(lift,maxf(0.0,0.004-clearance)*weight)
 	return lift
+
+# Combat poses do not plant hands, but must not reach through world walls.
+var crawler_wall_ray: PhysicsRayQueryParameters3D
+func _crawler_wall_clearance(i: int) -> void:
+	if crawler_wall_ray==null:
+		crawler_wall_ray=PhysicsRayQueryParameters3D.new()
+		crawler_wall_ray.collision_mask=1
+		crawler_wall_ray.exclude=[actor.get_rid()]
+	var world := actor.get_world_3d().direct_space_state
+	for pass_index in range(3):
+		var correction := Vector3.ZERO
+		for part in [glove_meshes[i],finger_meshes[i]]:
+			var bounds: AABB=part.mesh.get_aabb()
+			var center: Vector3=part.global_transform*bounds.get_center()
+			var start:=Vector3(actor.global_position.x,center.y,actor.global_position.z)
+			var direction:Vector3=(center-start).normalized()
+			if direction.length_squared()<0.001: continue
+			var extent: float = (part.global_transform*bounds).size.length()*0.5
+			crawler_wall_ray.from=start
+			crawler_wall_ray.to=center+direction*(extent+0.004)
+			var hit:=world.intersect_ray(crawler_wall_ray)
+			if hit.is_empty() or absf(hit.normal.y)>0.20:
+				# A grazing wall can miss the radial ray but touch a glove corner.
+				var world_bounds: AABB=part.global_transform*bounds
+				for x in [world_bounds.position.x,world_bounds.end.x]:
+					for z in [world_bounds.position.z,world_bounds.end.z]:
+						crawler_wall_ray.to=Vector3(x,center.y,z)
+						var corner_hit:=world.intersect_ray(crawler_wall_ray)
+						if not corner_hit.is_empty() and absf(corner_hit.normal.y)<=0.20:
+							hit=corner_hit
+							break
+					if not hit.is_empty() and absf(hit.normal.y)<=0.20: break
+			if hit.is_empty() or absf(hit.normal.y)>0.20: continue
+			var normal:Vector3=hit.normal
+			var depth:=0.004+normal.dot(hit.position)-_projected_minimum(bounds,part.global_transform,normal)
+			if depth>correction.length(): correction=normal*depth
+		if correction.length_squared()<0.00000001: break
+		var wrist:=hands[i].global_transform
+		_solve_crawler_arm(i,wrist.origin+correction,wrist.basis.orthonormalized())
 
 func _apply_crawler_contact(state: String) -> void:
 	var wrist_targets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
