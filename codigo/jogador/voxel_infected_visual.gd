@@ -1772,7 +1772,7 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 			reset_terrain_contact()
 			_reset_palm_contact()
 			return
-	var wall_handoff := infected_kind=="crawler" and (crawler_previous_chest.length_squared()>0.00000001 or crawler_previous_waist.length_squared()>0.00000001 or crawler_previous_retreat.length_squared()>0.00000001)
+	var wall_handoff := infected_kind=="crawler" and (crawler_previous_chest.length_squared()>0.00000001 or crawler_previous_waist.length_squared()>0.00000001 or crawler_previous_retreat.length_squared()>0.00000001 or _crawler_near_wall())
 	if infected_kind == "crawler":
 		reset_terrain_contact()
 		if wall_handoff: _crawler_body_wall(delta)
@@ -2047,6 +2047,22 @@ func _crawler_multi_wall(delta: float) -> void:
 	waist.rotation=best_waist
 	crawler_previous_bend=best-original+best_waist-waist_base
 	body.position+=global_basis.inverse()*best_shift
+
+func _crawler_near_wall() -> bool:
+	if crawler_wall_ray==null:
+		crawler_wall_ray=PhysicsRayQueryParameters3D.new()
+		crawler_wall_ray.collision_mask=1
+		crawler_wall_ray.exclude=[actor.get_rid()]
+	var world:=actor.get_world_3d().direct_space_state
+	var forward:=body.global_basis.z.normalized()
+	var right:=body.global_basis.x.normalized()
+	var start:=actor.global_position+Vector3.UP*0.35*scale.y
+	crawler_wall_ray.from=start
+	for side:float in [0.0,-0.65,0.65]:
+		crawler_wall_ray.to=start+(forward+right*side).normalized()*1.10*scale.y
+		var hit:=world.intersect_ray(crawler_wall_ray)
+		if not hit.is_empty() and absf(hit.normal.y)<=0.20: return true
+	return false
 
 func _crawler_body_wall(delta: float) -> void:
 	crawler_body_plane = {}
