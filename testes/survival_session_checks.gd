@@ -12,6 +12,13 @@ class HudProbe extends "res://codigo/interface/survival_hud.gd":
 		refresh_count += 1
 		super.refresh()
 
+class LightProbe extends RefCounted:
+	var updates := 0
+	var last_minute := -1.0
+	func set_time(minute: float) -> void:
+		updates += 1
+		last_minute = minute
+
 var passed: Array[String] = []
 var failed: Array[String] = []
 
@@ -73,6 +80,7 @@ func _run() -> void:
 	await _test_tracer_lifecycle()
 	await _test_map_redraw()
 	await _test_hud_refresh_cost()
+	await _test_scene_refresh_cost()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -1215,6 +1223,58 @@ func _test_hud_refresh_cost() -> void:
 	world.reload_remaining = 1.5
 	world._update_hud()
 	check(probe.refresh_count == initial + 1 and probe.gear_label.text.contains("RECARGA 1.5s"), "reload changes refresh gear immediately")
+	world.queue_free()
+	await process_frame
+
+func _test_scene_refresh_cost() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var light := LightProbe.new()
+	world.scene_lighting = light
+	world.session.minute = 960.0
+	world._sync_environment()
+	for i in range(120):
+		world.session.minute = 960.0 + float(i) / 121.0
+		world._sync_environment()
+	check(light.updates == 1 and light.last_minute == 960.0, "120 same-minute updates avoid redundant lighting calls")
+	world.session.minute = 961.0
+	world._sync_environment()
+	check(light.updates == 2 and light.last_minute == 961.0, "new minute immediately updates lighting")
+	var replacement := LightProbe.new()
+	world.scene_lighting = replacement
+	world._sync_environment()
+	check(replacement.updates == 1 and replacement.last_minute == 961.0, "replacement lighting rig receives same-minute snapshot")
+	world.session.minute = 1080.0
+	world._sync_environment()
+	check(world.night_overlay.color.a == 0.0, "night shelter remains free of danger overlay")
+	world.special_rng.seed = 42
+	world.start_outing()
+	check(is_equal_approx(world.night_overlay.color.a, 0.32), "night departure updates danger overlay without minute change")
+	world._follow_camera(0.0)
+	var expected: Transform3D = world.camera.global_transform
+	var initial: int = Time.get_ticks_usec()
+	for i in range(1200):
+		world._follow_camera(0.0)
+	print("SCENE_CAMERA_STATIC_US ", Time.get_ticks_usec() - initial)
+	check(world.camera.global_transform.is_equal_approx(expected), "stationary camera preserves exact framing across repeated calls")
+	world.camera.position += Vector3(1, 0, 0)
+	world._follow_camera(0.0)
+	check(world.camera.global_transform.is_equal_approx(expected), "external camera displacement invalidates cached framing")
+	world.player.position += Vector3(0.5, 0, 0)
+	world._follow_camera(0.0)
+	check(world.camera.global_position.is_equal_approx(expected.origin + Vector3(0.5, 0, 0)), "moving player immediately updates camera")
+	var sign = world._district_signs[1]
+	var id: String = sign.get_meta("poi")
+	world.exploration.discovered.erase(id)
+	world._update_hud()
+	check(not sign.visible, "undiscovered district sign remains hidden")
+	world.exploration.discovered[id] = true
+	world._update_hud()
+	check(sign.visible, "district discovery updates sign immediately")
 	world.queue_free()
 	await process_frame
 

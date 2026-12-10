@@ -242,8 +242,21 @@ func _build_camera() -> void:
 	camera = IsometricCamera.build(self)
 	_follow_camera(0.0)
 
+var _camera_follow_id := 0
+var _camera_follow_position := Vector3.INF
+var _camera_follow_transform := Transform3D.IDENTITY
+
 func _follow_camera(_delta: float) -> void:
+	if not is_instance_valid(camera) or not is_instance_valid(player):
+		return
+	var at: Vector3 = player.global_position
+	var id := camera.get_instance_id()
+	if id == _camera_follow_id and at == _camera_follow_position and camera.global_transform == _camera_follow_transform:
+		return
 	IsometricCamera.follow(camera, player)
+	_camera_follow_id = id
+	_camera_follow_position = at
+	_camera_follow_transform = camera.global_transform
 
 func _spawn_player() -> void:
 	player = ACTOR.new()

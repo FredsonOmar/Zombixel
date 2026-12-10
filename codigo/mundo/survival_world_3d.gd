@@ -48,6 +48,8 @@ var _loot_prompt_remaining := 0.0
 var _district_signs: Array[Label3D] = []
 var _map_draw_state: Array = []
 var _hud_draw_state: Array = []
+var _lighting_rig_id := 0
+var _lighting_minute := -1.0
 
 func _ready() -> void:
 	session = load("res://codigo/sistema/campaign_session.gd").new()
@@ -529,9 +531,16 @@ func _physics_process(delta: float) -> void:
 ## Use the shared lighting rig without changing its profile or rebuilding sky radiance every frame.
 func _sync_environment() -> void:
 	if scene_lighting != null:
-		scene_lighting.set_time(floorf(session.minute))
+		var minute := floorf(session.minute)
+		var id := scene_lighting.get_instance_id()
+		if id != _lighting_rig_id or minute != _lighting_minute:
+			scene_lighting.set_time(minute)
+			_lighting_rig_id = id
+			_lighting_minute = minute
 	# Keep the existing night danger cue separate from actual scene illumination.
-	night_overlay.color.a = 0.32 if session.is_night() and not is_home() else 0.0
+	var alpha := 0.32 if session.is_night() and not is_home() else 0.0
+	if not is_equal_approx(night_overlay.color.a, alpha):
+		night_overlay.color.a = alpha
 
 func _show_notice(message: String) -> void:
 	_loot_prompt_remaining = 0.0
