@@ -98,6 +98,8 @@ var fast_face_guards:=true
 var fast_empty_mobile_transport:=true
 var fast_specialized_faces:=true
 var fast_clear_faces:=true
+var fast_specialized_cells:=true
+var specialized_cell_steps:=0
 var clear_face_steps:=0
 var specialized_face_steps:=0
 var empty_mobile_steps:=0
@@ -976,47 +978,22 @@ func _step(sub: float, weather: bool) -> void:
 			if profile_step_phases: phase_cells_us=Time.get_ticks_usec()-phase_start
 			return
 	if dry_cell_path: dry_cell_steps+=1
-	for i in range(water.size()):
-		# Quiescent cells cannot infiltrate, drain, or exchange tracers this substep.
-		# Keep residual soil moisture, wetness, and incoming flux on the full path.
-		if fast_cell_updates and water[i]==0.0 and delta[i]==0.0 and wetness[i]==0.0:
-			if (not weather or not soil_weather or soil_water[i]==0.0) and (not track_flow or flow[i]==Vector2.ZERO):
-				if not sediment_enabled or (suspended[i]==0.0 and sediment_delta[i]==0.0 and foam_mass[i]==0.0 and foam_delta[i]==0.0):
-					continue
-		if dry_cell_path:
-			var dry_cap:=soil_capacity[i] if local_soil else 0.0
-			var dry_stored:=soil_water[i] if dry_cap>0.0 else 0.0
-			# An edited, overfull pore reservoir can make seep negative in
-			# the reference solver. Retain the full path for such cells.
-			if dry_cap<=0.0 or dry_stored<=dry_cap:
-				water[i]+=delta[i]
-				water[i]-=0.0
-				if dry_cap>0.0:
-					dry_stored-=minf(dry_stored,percolation)
-					dry_stored+=0.0
-					soil_water[i]=dry_stored
-				wetness[i]=maxf(wetness[i]*wet_decay,0.0)
-				if local_soil:
-					var dry_sat:=clampf(dry_stored/dry_cap,0.0,1.0) if dry_cap>0.0 else 0.0
-					wetness[i]=maxf(wetness[i],dry_sat*0.8)
-				if sediment_enabled:
-					suspended[i]=maxf(0.0,suspended[i]+sediment_delta[i])
-					foam_mass[i]=maxf(0.0,foam_mass[i]+foam_delta[i])
-					if solid[i]==0:
-						settled[i]+=suspended[i]
-						suspended[i]=0.0
-						foam_mass[i]=0.0
-				continue
-		water[i]+=delta[i]
-		if sediment_enabled:
+	if fast_specialized_cells and local_soil and not dry_cell_path and sediment_enabled and fast_cell_updates and fast_solver and fast_inline_infiltration and fast_drain_guards and cached_foam:
+		specialized_cell_steps+=1
+		for i in range(water.size()):
+			# Quiescent cells cannot infiltrate, drain, or exchange tracers this substep.
+			# Keep residual soil moisture, wetness, and incoming flux on the full path.
+			if water[i]==0.0 and delta[i]==0.0 and wetness[i]==0.0:
+				if soil_water[i]==0.0 and flow[i]==Vector2.ZERO:
+					if suspended[i]==0.0 and sediment_delta[i]==0.0 and foam_mass[i]==0.0 and foam_delta[i]==0.0:
+						continue
+			water[i]+=delta[i]
 			suspended[i]=maxf(0.0,suspended[i]+sediment_delta[i])
 			foam_mass[i]=maxf(0.0,foam_mass[i]+foam_delta[i])
-		var road_cell:=weather and paved[i]!=0
-		var seep := minf(water[i],(road_seep if road_cell else natural_seep) if fast_wet_updates else (ROAD_INFILTRATION if road_cell else INFILTRATION)*AREA*sub)
-		var cap:=0.0
-		var stored:=0.0
-		if local_soil:
-			cap=soil_capacity[i]
+			var road_cell:=paved[i]!=0
+			var seep := minf(water[i],road_seep if road_cell else natural_seep)
+			var cap:=soil_capacity[i]
+			var stored:=0.0
 			if cap>0.0:
 				stored=soil_water[i]
 				stored-=minf(stored,percolation)
@@ -1024,25 +1001,14 @@ func _step(sub: float, weather: bool) -> void:
 				seep=minf(water[i],minf(cap-stored,natural_seep*lerpf(1.0,0.12,sat)))
 				stored+=seep
 				soil_water[i]=stored
-		elif weather and soil_weather and soil_capacity[i]>0.0:
-			# Percolation frees finite pore space; surface infiltration slows as pores fill.
-			soil_water[i]-=minf(soil_water[i],percolation)
-			var sat:=clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if fast_wet_updates else saturation(i)
-			seep=minf(water[i],minf(soil_capacity[i]-soil_water[i],natural_seep*lerpf(1.0,0.12,sat)))
-			soil_water[i]+=seep
-		if not fast_solver or (sediment_enabled and seep>0.0 and (not fast_wet_updates or suspended[i]!=0.0 or foam_mass[i]!=0.0)):
-			# The fast-solver guard above already requires tracers and positive seep.
-			if fast_inline_infiltration and fast_solver:
+			if seep>0.0 and (suspended[i]!=0.0 or foam_mass[i]!=0.0):
 				var fraction:=clampf(seep/maxf(water[i],0.000000000001),0.0,1.0)
 				var removed:=suspended[i]*fraction
 				suspended[i]-=removed
 				settled[i]+=removed
 				foam_mass[i]*=1.0-fraction
-			else:
-				_remove_tracers(i,seep,false)
-		water[i]-=seep
-		infiltrated+=seep
-		if fast_drain_guards:
+			water[i]-=seep
+			infiltrated+=seep
 			if manual_outlets and drains.has(i):
 				var outflow := minf(maxf(0.0,water[i]-0.002*AREA),float(drains[i])*sub)
 				_remove_tracers(i,outflow,true)
@@ -1054,65 +1020,184 @@ func _step(sub: float, weather: bool) -> void:
 				water[i]-=outlet
 				drained_total+=outlet
 				distributed_out+=outlet
-		else:
-			if weather and drains.has(i):
-				var outflow := minf(maxf(0.0,water[i]-0.002*AREA),float(drains[i])*sub)
-				_remove_tracers(i,outflow,true)
-				water[i]-=outflow
-				drained_total+=outflow
-			if weather and soil_weather and distributed_drains.has(i) and not drains.has(i):
-				var outlet:=minf(maxf(0.0,water[i]-0.001*AREA),float(distributed_drains[i])*sub)
-				_remove_tracers(i,outlet,true)
-				water[i]-=outlet
-				drained_total+=outlet
-				distributed_out+=outlet
-		wetness[i]=maxf(wetness[i]*wet_decay,smoothstep(0.001,0.018,water[i]/AREA))
-		if local_soil:
+			wetness[i]=maxf(wetness[i]*wet_decay,smoothstep(0.001,0.018,water[i]/AREA))
 			var sat:=clampf(stored/cap,0.0,1.0) if cap>0.0 else 0.0
 			wetness[i]=maxf(wetness[i],sat*0.8)
-		elif soil_active:
-			var sat:= (clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if soil_capacity[i]>0.0 else 0.0) if fast_wet_updates else saturation(i)
-			wetness[i]=maxf(wetness[i],sat*0.8)
-		if track_flow and (not fast_cell_updates or flow[i]!=Vector2.ZERO):
-			flow[i]=(flow[i]/maxf(water[i],0.001)*DX*0.5).limit_length(2.0)
-		if sediment_enabled and solid[i]==0:
-			var depth:=water[i]/AREA
-			# Bounded illustrative entrainment/deposition, not calibrated erosion.
-			if depth<0.0005:
-				settled[i]+=suspended[i]
-				suspended[i]=0.0
-				foam_mass[i]=0.0
-			else:
-				var speed:=flow[i].length()
-				# With no settled material, entrainment is exactly zero.
-				if not fast_empty_entrainment or settled[i]!=0.0:
-					var entrain:=minf(settled[i],maxf(0.0,0.7*water[i]-suspended[i])*smoothstep(0.08,0.6,speed)*entrain_rate)
-					settled[i]-=entrain
-					suspended[i]+=entrain
-				if not fast_wet_updates or suspended[i]!=0.0:
-					var deposit_fraction: float
-					if endpoint_tracers and speed<=0.02:
-						deposit_fraction=low_deposit
-					elif endpoint_tracers and speed>=0.4:
-						deposit_fraction=high_deposit
-					else:
-						deposit_fraction=1.0-exp(-sub*lerpf(0.35,0.025,smoothstep(0.02,0.4,speed)))
-					var deposit:=suspended[i]*deposit_fraction
-					suspended[i]-=deposit
-					settled[i]+=deposit
-				var production:=smoothstep(0.12,0.7,speed)*smoothstep(0.015,0.12,depth)
-				if not fast_cell_updates or foam_mass[i]>0.0 or production>0.0:
-					var decay: float
-					if cached_foam:
+			if flow[i]!=Vector2.ZERO:
+				flow[i]=(flow[i]/maxf(water[i],0.001)*DX*0.5).limit_length(2.0)
+			if solid[i]==0:
+				var depth:=water[i]/AREA
+				# Bounded illustrative entrainment/deposition, not calibrated erosion.
+				if depth<0.0005:
+					settled[i]+=suspended[i]
+					suspended[i]=0.0
+					foam_mass[i]=0.0
+				else:
+					var speed:=flow[i].length()
+					# With no settled material, entrainment is exactly zero.
+					if not fast_empty_entrainment or settled[i]!=0.0:
+						var entrain:=minf(settled[i],maxf(0.0,0.7*water[i]-suspended[i])*smoothstep(0.08,0.6,speed)*entrain_rate)
+						settled[i]-=entrain
+						suspended[i]+=entrain
+					if suspended[i]!=0.0:
+						var deposit_fraction: float
+						if endpoint_tracers and speed<=0.02:
+							deposit_fraction=low_deposit
+						elif endpoint_tracers and speed>=0.4:
+							deposit_fraction=high_deposit
+						else:
+							deposit_fraction=1.0-exp(-sub*lerpf(0.35,0.025,smoothstep(0.02,0.4,speed)))
+						var deposit:=suspended[i]*deposit_fraction
+						suspended[i]-=deposit
+						settled[i]+=deposit
+					var production:=smoothstep(0.12,0.7,speed)*smoothstep(0.015,0.12,depth)
+					if foam_mass[i]>0.0 or production>0.0:
+						var decay: float
 						if foam_sheltered[i]==0 or (endpoint_tracers and speed>=0.35):
 							decay=exposed_decay
 						elif endpoint_tracers and speed<=0.06:
 							decay=sheltered_decay
 						else:
 							decay=exp(-sub/lerpf(4.0,6.0,1.0-smoothstep(0.06,0.35,speed)))
-					else:
-						decay=exp(-sub/foam_lifetime(i,speed))
-					foam_mass[i]=minf(water[i],foam_mass[i]*decay+water[i]*production*sub*0.6)
+						foam_mass[i]=minf(water[i],foam_mass[i]*decay+water[i]*production*sub*0.6)
+	else:
+		for i in range(water.size()):
+			# Quiescent cells cannot infiltrate, drain, or exchange tracers this substep.
+			# Keep residual soil moisture, wetness, and incoming flux on the full path.
+			if fast_cell_updates and water[i]==0.0 and delta[i]==0.0 and wetness[i]==0.0:
+				if (not weather or not soil_weather or soil_water[i]==0.0) and (not track_flow or flow[i]==Vector2.ZERO):
+					if not sediment_enabled or (suspended[i]==0.0 and sediment_delta[i]==0.0 and foam_mass[i]==0.0 and foam_delta[i]==0.0):
+						continue
+			if dry_cell_path:
+				var dry_cap:=soil_capacity[i] if local_soil else 0.0
+				var dry_stored:=soil_water[i] if dry_cap>0.0 else 0.0
+				# An edited, overfull pore reservoir can make seep negative in
+				# the reference solver. Retain the full path for such cells.
+				if dry_cap<=0.0 or dry_stored<=dry_cap:
+					water[i]+=delta[i]
+					water[i]-=0.0
+					if dry_cap>0.0:
+						dry_stored-=minf(dry_stored,percolation)
+						dry_stored+=0.0
+						soil_water[i]=dry_stored
+					wetness[i]=maxf(wetness[i]*wet_decay,0.0)
+					if local_soil:
+						var dry_sat:=clampf(dry_stored/dry_cap,0.0,1.0) if dry_cap>0.0 else 0.0
+						wetness[i]=maxf(wetness[i],dry_sat*0.8)
+					if sediment_enabled:
+						suspended[i]=maxf(0.0,suspended[i]+sediment_delta[i])
+						foam_mass[i]=maxf(0.0,foam_mass[i]+foam_delta[i])
+						if solid[i]==0:
+							settled[i]+=suspended[i]
+							suspended[i]=0.0
+							foam_mass[i]=0.0
+					continue
+			water[i]+=delta[i]
+			if sediment_enabled:
+				suspended[i]=maxf(0.0,suspended[i]+sediment_delta[i])
+				foam_mass[i]=maxf(0.0,foam_mass[i]+foam_delta[i])
+			var road_cell:=weather and paved[i]!=0
+			var seep := minf(water[i],(road_seep if road_cell else natural_seep) if fast_wet_updates else (ROAD_INFILTRATION if road_cell else INFILTRATION)*AREA*sub)
+			var cap:=0.0
+			var stored:=0.0
+			if local_soil:
+				cap=soil_capacity[i]
+				if cap>0.0:
+					stored=soil_water[i]
+					stored-=minf(stored,percolation)
+					var sat:=clampf(stored/cap,0.0,1.0)
+					seep=minf(water[i],minf(cap-stored,natural_seep*lerpf(1.0,0.12,sat)))
+					stored+=seep
+					soil_water[i]=stored
+			elif weather and soil_weather and soil_capacity[i]>0.0:
+				# Percolation frees finite pore space; surface infiltration slows as pores fill.
+				soil_water[i]-=minf(soil_water[i],percolation)
+				var sat:=clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if fast_wet_updates else saturation(i)
+				seep=minf(water[i],minf(soil_capacity[i]-soil_water[i],natural_seep*lerpf(1.0,0.12,sat)))
+				soil_water[i]+=seep
+			if not fast_solver or (sediment_enabled and seep>0.0 and (not fast_wet_updates or suspended[i]!=0.0 or foam_mass[i]!=0.0)):
+				# The fast-solver guard above already requires tracers and positive seep.
+				if fast_inline_infiltration and fast_solver:
+					var fraction:=clampf(seep/maxf(water[i],0.000000000001),0.0,1.0)
+					var removed:=suspended[i]*fraction
+					suspended[i]-=removed
+					settled[i]+=removed
+					foam_mass[i]*=1.0-fraction
+				else:
+					_remove_tracers(i,seep,false)
+			water[i]-=seep
+			infiltrated+=seep
+			if fast_drain_guards:
+				if manual_outlets and drains.has(i):
+					var outflow := minf(maxf(0.0,water[i]-0.002*AREA),float(drains[i])*sub)
+					_remove_tracers(i,outflow,true)
+					water[i]-=outflow
+					drained_total+=outflow
+				elif automatic_outlets and distributed_drains.has(i):
+					var outlet:=minf(maxf(0.0,water[i]-0.001*AREA),float(distributed_drains[i])*sub)
+					_remove_tracers(i,outlet,true)
+					water[i]-=outlet
+					drained_total+=outlet
+					distributed_out+=outlet
+			else:
+				if weather and drains.has(i):
+					var outflow := minf(maxf(0.0,water[i]-0.002*AREA),float(drains[i])*sub)
+					_remove_tracers(i,outflow,true)
+					water[i]-=outflow
+					drained_total+=outflow
+				if weather and soil_weather and distributed_drains.has(i) and not drains.has(i):
+					var outlet:=minf(maxf(0.0,water[i]-0.001*AREA),float(distributed_drains[i])*sub)
+					_remove_tracers(i,outlet,true)
+					water[i]-=outlet
+					drained_total+=outlet
+					distributed_out+=outlet
+			wetness[i]=maxf(wetness[i]*wet_decay,smoothstep(0.001,0.018,water[i]/AREA))
+			if local_soil:
+				var sat:=clampf(stored/cap,0.0,1.0) if cap>0.0 else 0.0
+				wetness[i]=maxf(wetness[i],sat*0.8)
+			elif soil_active:
+				var sat:= (clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if soil_capacity[i]>0.0 else 0.0) if fast_wet_updates else saturation(i)
+				wetness[i]=maxf(wetness[i],sat*0.8)
+			if track_flow and (not fast_cell_updates or flow[i]!=Vector2.ZERO):
+				flow[i]=(flow[i]/maxf(water[i],0.001)*DX*0.5).limit_length(2.0)
+			if sediment_enabled and solid[i]==0:
+				var depth:=water[i]/AREA
+				# Bounded illustrative entrainment/deposition, not calibrated erosion.
+				if depth<0.0005:
+					settled[i]+=suspended[i]
+					suspended[i]=0.0
+					foam_mass[i]=0.0
+				else:
+					var speed:=flow[i].length()
+					# With no settled material, entrainment is exactly zero.
+					if not fast_empty_entrainment or settled[i]!=0.0:
+						var entrain:=minf(settled[i],maxf(0.0,0.7*water[i]-suspended[i])*smoothstep(0.08,0.6,speed)*entrain_rate)
+						settled[i]-=entrain
+						suspended[i]+=entrain
+					if not fast_wet_updates or suspended[i]!=0.0:
+						var deposit_fraction: float
+						if endpoint_tracers and speed<=0.02:
+							deposit_fraction=low_deposit
+						elif endpoint_tracers and speed>=0.4:
+							deposit_fraction=high_deposit
+						else:
+							deposit_fraction=1.0-exp(-sub*lerpf(0.35,0.025,smoothstep(0.02,0.4,speed)))
+						var deposit:=suspended[i]*deposit_fraction
+						suspended[i]-=deposit
+						settled[i]+=deposit
+					var production:=smoothstep(0.12,0.7,speed)*smoothstep(0.015,0.12,depth)
+					if not fast_cell_updates or foam_mass[i]>0.0 or production>0.0:
+						var decay: float
+						if cached_foam:
+							if foam_sheltered[i]==0 or (endpoint_tracers and speed>=0.35):
+								decay=exposed_decay
+							elif endpoint_tracers and speed<=0.06:
+								decay=sheltered_decay
+							else:
+								decay=exp(-sub/lerpf(4.0,6.0,1.0-smoothstep(0.06,0.35,speed)))
+						else:
+							decay=exp(-sub/foam_lifetime(i,speed))
+						foam_mass[i]=minf(water[i],foam_mass[i]*decay+water[i]*production*sub*0.6)
 	if profile_step_phases: phase_cells_us=Time.get_ticks_usec()-phase_start
 
 func sample_contact(foot: Vector3) -> Dictionary:
