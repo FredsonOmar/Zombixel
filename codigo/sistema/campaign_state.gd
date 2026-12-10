@@ -3706,14 +3706,50 @@ func _refuge_detour_candidate(points: Array, limit: float, candidates: Array) ->
 ## A bounded search of lateral detours and authored crossing approaches.
 ## No arbitrary teleport through a river or obstacle. Every segment of
 ## the winning polyline must pass the same terrain survey as a direct leg.
-func _refuge_terrain_detour(start: Vector2, target: Vector2, leg_limit: float) -> Dictionary:
+## Runtime threat_at only sees active enemies; a remote false must not
+## be interpreted as reconnaissance. Restrict observations to 12 metres
+## from a ready team member's actual position. Samples are snapshots,
+## not visibility tests, continuous clearance or future predictions.
+func _refuge_corridor_risk(points: Array, observers: Array) -> Dictionary:
+	var result := {"rank": 0, "reason": "sampled_clear", "clear": 0, "unknown": 0, "threatened": 0, "samples": 0}
+	for i: int in range(points.size() - 1):
+		var start: Vector2 = points[i]
+		var target: Vector2 = points[i + 1]
+		var segments: int = maxi(1, ceili(start.distance_to(target) / 4.0))
+		for j: int in range(0 if i == 0 else 1, segments + 1):
+			var point: Vector2 = start.lerp(target, float(j) / segments)
+			var world_point := Vector3(point.x, layout.height_at(point), point.y)
+			var observed: Variant = null
+			if threat_at.is_valid():
+				for observer: Vector3 in observers:
+					if observer.distance_to(world_point) <= 12.0:
+						observed = threat_at.call(world_point)
+						break
+			result.samples += 1
+			if not observed is bool:
+				result.unknown += 1
+			elif observed:
+				result.threatened += 1
+			else:
+				result.clear += 1
+	if result.threatened > 0:
+		result.rank = 2
+		result.reason = "local_threat"
+	elif result.unknown > 0 or result.samples == 0:
+		result.rank = 1
+		result.reason = "threat_unknown"
+	return result
+
+func _refuge_terrain_detour(start: Vector2, target: Vector2, leg_limit: float, assess_threats: bool = false, observers: Array = []) -> Dictionary:
 	var direct: Dictionary = _refuge_terrain_leg(start, target)
 	direct.waypoints = [start, target] if direct.ready else []
 	direct.detour = false
 	direct.direct_reason = direct.reason
 	direct.attempted = 0
 	direct.search_truncated = false
-	if direct.ready:
+	if direct.ready and assess_threats:
+		direct.risk = _refuge_corridor_risk(direct.waypoints, observers)
+	if direct.ready and (not assess_threats or direct.risk.rank == 0):
 		return direct
 	if direct.reason in ["sample_limit", "outside_map"] or start.is_equal_approx(target):
 		return direct
@@ -3745,25 +3781,30 @@ func _refuge_terrain_detour(start: Vector2, target: Vector2, leg_limit: float) -
 		if a.lower_bound != b.lower_bound:
 			return a.lower_bound < b.lower_bound
 		return str(a.points) < str(b.points))
-	var best: Dictionary = {}
+	var best: Dictionary = direct.duplicate(true) if direct.ready and direct.distance <= limit else {}
 	for candidate: Dictionary in local:
-		if not best.is_empty() and candidate.lower_bound >= best.distance:
+		if not best.is_empty() and (not assess_threats or best.risk.rank == 0) and candidate.lower_bound >= best.distance:
 			break
 		direct.attempted += 1
 		var report: Dictionary = _refuge_terrain_polyline(candidate.points, limit)
-		if report.ready and (best.is_empty() or report.distance < best.distance):
+		if not report.ready:
+			continue
+		if assess_threats:
+			report.risk = _refuge_corridor_risk(candidate.points, observers)
+		if best.is_empty() or (assess_threats and report.risk.rank < best.risk.rank) or ((not assess_threats or report.risk.rank == best.risk.rank) and report.distance < best.distance):
 			best = report
 			best.waypoints = candidate.points.duplicate()
+			best.detour = true
 	if best.is_empty():
 		return direct
 	best.planar_distance = start.distance_to(target)
-	best.detour = true
 	best.direct_reason = direct.reason
 	best.attempted = direct.attempted
 	best.search_truncated = direct.search_truncated
 	return best
 
-func _refuge_graph_candidates(points: Dictionary, source: String, destination: String, speed: float, leg_limit: float, rest_minutes: float, budget: float, terrain_checked: bool = false, allow_detours: bool = false) -> Dictionary:
+func _refuge_graph_candidates(points: Dictionary, source: String, destination: String, speed: float, leg_limit: float, rest_minutes: float, budget: float, terrain_checked: bool = false, allow_detours: bool = false, assess_threats: bool = false, observers: Array = []) -> Dictionary:
+	terrain_checked = terrain_checked or assess_threats
 	var ids: Array = points.keys()
 	ids.sort()
 	var edges: Dictionary = {}
@@ -3787,13 +3828,18 @@ func _refuge_graph_candidates(points: Dictionary, source: String, destination: S
 				if not surveyed.has(key):
 					var start: Vector2 = points[from] if from < to else points[to]
 					var target: Vector2 = points[to] if from < to else points[from]
-					surveyed[key] = _refuge_terrain_detour(start, target, leg_limit) if allow_detours else _refuge_terrain_leg(start, target)
+					surveyed[key] = _refuge_terrain_detour(start, target, leg_limit, assess_threats, observers) if allow_detours else _refuge_terrain_leg(start, target)
+					if assess_threats and not allow_detours and surveyed[key].ready:
+						surveyed[key].risk = _refuge_corridor_risk([start, target], observers)
 				var report: Dictionary = surveyed[key]
 				if allow_detours and from > to:
 					report = report.duplicate(true)
 					report.waypoints.reverse()
 				if not report.ready or report.distance > leg_limit:
 					rejected_edges.append({"from": from, "id": to, "reason": report.reason if not report.ready else "terrain_leg_limit"})
+					continue
+				if assess_threats and report.risk.rank == 2:
+					rejected_edges.append({"from": from, "id": to, "reason": "local_threat", "risk": report.risk})
 					continue
 				edge.distance = report.distance
 				edge.travel_minutes = maxf(1.0, ceilf(report.distance / speed))
@@ -3802,7 +3848,19 @@ func _refuge_graph_candidates(points: Dictionary, source: String, destination: S
 			edge_count += 1
 	var paths: Array = []
 	_refuge_graph_visit(edges, source, destination, [source], [], 0.0, budget, rest_minutes, paths)
+	if assess_threats:
+		for path: Dictionary in paths:
+			var rank: int = 0
+			var unknown: int = 0
+			var samples: int = 0
+			for leg: Dictionary in path.legs:
+				rank = maxi(rank, leg.terrain.risk.rank)
+				unknown += int(leg.terrain.risk.unknown)
+				samples += int(leg.terrain.risk.samples)
+			path.risk = {"rank": rank, "reason": "sampled_clear" if rank == 0 else "threat_unknown", "unknown": unknown, "samples": samples}
 	paths.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if assess_threats and a.risk.rank != b.risk.rank:
+			return a.risk.rank < b.risk.rank
 		if a.estimated_minutes != b.estimated_minutes:
 			return a.estimated_minutes < b.estimated_minutes
 		if a.stops.size() != b.stops.size():
@@ -3816,8 +3874,8 @@ func _refuge_graph_candidates(points: Dictionary, source: String, destination: S
 ## a clear building flag. The shortest four budget-compatible simple
 ## paths compete in V51. Optional sampled detours do not guarantee runtime
 ## navigation or safety from enemies. No future loot is assumed.
-func shelter_contingency_graph_itinerary_status(identities: Array, building_id: String, candidate_index: int, destination_id: String, intermediate_ids: Array, container_ids: Array, meters_per_minute: float, max_leg_meters: float, rest_minutes: float, preparation_minutes: float, buffer_minutes: float = 0.0, terrain_checked: bool = false, allow_detours: bool = false) -> Dictionary:
-	terrain_checked = terrain_checked or allow_detours
+func shelter_contingency_graph_itinerary_status(identities: Array, building_id: String, candidate_index: int, destination_id: String, intermediate_ids: Array, container_ids: Array, meters_per_minute: float, max_leg_meters: float, rest_minutes: float, preparation_minutes: float, buffer_minutes: float = 0.0, terrain_checked: bool = false, allow_detours: bool = false, assess_threats: bool = false) -> Dictionary:
+	terrain_checked = terrain_checked or allow_detours or assess_threats
 	var result := {"valid": false, "reason": "invalid_selection", "id": building_id, "destination_id": destination_id, "nodes": [], "rejected": {}, "edge_count": 0, "candidate_count": 0, "generated": [], "comparison": {}, "recommended_option": "", "can_prepare": false, "can_depart_now": false, "search_truncated": false, "journey_assessed": false, "distance_basis": "planar_estimate"}
 	if _contingency_emergency_building(building_id).is_empty():
 		result.reason = "invalid_refuge"
@@ -3867,7 +3925,12 @@ func shelter_contingency_graph_itinerary_status(identities: Array, building_id: 
 	if not points.has(destination_id):
 		result.reason = "destination_not_ready"
 		return result
-	var graph: Dictionary = _refuge_graph_candidates(points, building_id, destination_id, meters_per_minute, max_leg_meters, rest_minutes, PROVISION_MAX_HORIZON - preparation_minutes - buffer_minutes, terrain_checked, allow_detours)
+	var observers: Array = []
+	if assess_threats:
+		for who: String in baseline.members:
+			if _actor_ready(who):
+				observers.append(players[who].position)
+	var graph: Dictionary = _refuge_graph_candidates(points, building_id, destination_id, meters_per_minute, max_leg_meters, rest_minutes, PROVISION_MAX_HORIZON - preparation_minutes - buffer_minutes, terrain_checked, allow_detours, assess_threats, observers)
 	result.edge_count = graph.edge_count
 	if terrain_checked:
 		result.distance_basis = "sampled_terrain_detours" if allow_detours else "sampled_terrain_corridors"
@@ -3875,6 +3938,11 @@ func shelter_contingency_graph_itinerary_status(identities: Array, building_id: 
 		result.surveyed_corridors = graph.surveyed_corridors
 		if allow_detours:
 			result.detour_search_truncated = graph.detour_search_truncated
+	if assess_threats:
+		result.threat_assessment = "local_snapshot"
+		result.observation_radius = 12.0
+		result.threat_sample_spacing = 4.0
+		result.route_risk = {}
 	result.candidate_count = graph.paths.size()
 	if graph.paths.is_empty():
 		result.reason = "no_candidate_within_limits"
@@ -3890,6 +3958,23 @@ func shelter_contingency_graph_itinerary_status(identities: Array, building_id: 
 	result.recommended_option = comparison.recommended_option
 	result.can_prepare = comparison.can_prepare
 	result.can_depart_now = comparison.can_depart_now
+	if assess_threats:
+		# Re-rank eligible options by risk, then retain V51's ordering
+		# within the same risk class. Its report remains a budget survey.
+		var risks: Dictionary = {}
+		for path: Dictionary in result.generated:
+			risks[path.id] = path.risk
+		var best: Dictionary = {}
+		for option: Dictionary in comparison.alternatives:
+			if option.eligible and (best.is_empty() or risks[option.id].rank < risks[best.id].rank):
+				best = option
+		if not best.is_empty():
+			result.recommended_option = best.id
+			result.route_risk = risks[best.id]
+			result.can_prepare = best.plan.can_prepare
+			result.local_departure_ready = best.plan.can_depart_now
+			result.can_depart_now = best.plan.can_depart_now and result.route_risk.rank == 0
+			result.reason = "route_threat_unknown" if result.route_risk.rank > 0 and not result.can_prepare else best.reason
 	return result
 
 ## Compare complete interleaved prefixes. A lower shortage wins; ties

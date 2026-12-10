@@ -3570,6 +3570,9 @@ func _test_contingency_interleaved_collection(c) -> void:
 	var detour_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30, false, true)
 	check(detour_graph.valid and detour_graph.distance_basis == "sampled_terrain_detours" and detour_graph.has("detour_search_truncated") and detour_graph.edge_count >= terrain_graph.edge_count and not detour_graph.journey_assessed, "terrain detour public graph enables surveyed recovery without claiming journey clearance")
 	check(c.to_dict() == optimizer_before, "terrain detour public graph preserves campaign state")
+	var risk_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30, false, false, true)
+	check(risk_graph.valid and risk_graph.threat_assessment == "local_snapshot" and risk_graph.observation_radius == 12.0 and risk_graph.threat_sample_spacing == 4.0 and not risk_graph.journey_assessed, "corridor risk public graph reports local observation limits")
+	check(c.to_dict() == optimizer_before, "corridor risk public graph is read-only")
 	var disconnected_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, 0.01, 10, 30, 30)
 	check(disconnected_graph.valid and disconnected_graph.reason == "no_candidate_within_limits" and disconnected_graph.generated.is_empty(), "refuge graph does not fabricate links across distance limit")
 	c.building_threat = func(site: String) -> bool: return site == pid
@@ -3894,6 +3897,36 @@ func _test_refuge_terrain_corridors(c) -> void:
 	check(c._refuge_terrain_leg(outside, outside).reason == "outside_map", "terrain corridor rejects outside map")
 	check(c._refuge_terrain_leg(start, start + Vector2(2000, 0)).reason == "sample_limit", "terrain corridor discloses bounded sample distance")
 	check(c._refuge_terrain_leg(start, target).ready, "terrain corridor restores original geometry after fixtures")
+	var observer := Vector3(middle.x, c.layout.height_at(middle), middle.y)
+	var observers: Array = [observer]
+	var calls := {"count": 0}
+	c.threat_at = func(_pos: Vector3) -> bool:
+		calls.count += 1
+		return false
+	var observed: Dictionary = c._refuge_corridor_risk([start, target], observers)
+	check(observed.rank == 0 and observed.clear == 5 and observed.samples == 5 and calls.count == 5, "corridor risk samples locally observed clear route")
+	calls.count = 0
+	var unknown: Dictionary = c._refuge_corridor_risk([start, target], [])
+	check(unknown.rank == 1 and unknown.unknown == 5 and unknown.clear == 0 and calls.count == 0, "corridor risk never treats remote false as known safety")
+	c.threat_at = func(_pos: Vector3) -> Variant: return null
+	check(c._refuge_corridor_risk([start, target], observers).rank == 1, "corridor risk rejects nonboolean observations")
+	c.threat_at = Callable()
+	check(c._refuge_corridor_risk([start, target], observers).unknown == 5, "corridor risk handles absent observation callback")
+	c.threat_at = func(pos: Vector3) -> bool: return Vector2(pos.x, pos.z).distance_to(middle) < 1.5
+	var danger: Dictionary = c._refuge_corridor_risk([start, target], observers)
+	check(danger.rank == 2 and danger.threatened == 1 and danger.reason == "local_threat", "corridor risk detects threat along otherwise clear terrain")
+	var safer: Dictionary = c._refuge_terrain_detour(start, target, 40.0, true, observers)
+	check(safer.ready and safer.detour and safer.risk.rank == 0 and safer.distance > clear.distance and safer.attempted <= 12, "corridor risk prefers longer observed clear detour")
+	var refused: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 40.0, 0.0, 40.0, true, false, true, observers)
+	check(refused.paths.is_empty() and refused.rejected_edges[0].reason == "local_threat", "corridor risk excludes known threatened graph edge")
+	var safe_graph: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 40.0, 0.0, 40.0, true, true, true, observers)
+	check(safe_graph.paths.size() == 1 and safe_graph.paths[0].risk.rank == 0 and safe_graph.paths[0].legs[0].terrain.detour, "corridor risk recovers safe graph alternative")
+	var remote_graph: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 40.0, 0.0, 40.0, true, false, true, [])
+	check(remote_graph.paths.size() == 1 and remote_graph.paths[0].risk.rank == 1 and remote_graph.paths[0].risk.unknown == 5, "corridor risk keeps unknown route as conditional candidate")
+	c.threat_at = func(_pos: Vector3) -> bool: return true
+	var hostile: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 40.0, 0.0, 40.0, true, true, true, observers)
+	check(hostile.paths.is_empty() and hostile.rejected_edges[0].reason == "local_threat", "corridor risk refuses detours when all local samples threatened")
+	c.threat_at = Callable()
 
 func _v5(document: Dictionary) -> Dictionary:
 	var old: Dictionary = document.duplicate(true)
