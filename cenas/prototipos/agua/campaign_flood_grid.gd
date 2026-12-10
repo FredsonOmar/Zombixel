@@ -95,6 +95,8 @@ var fast_cell_updates:=true
 var fast_wet_updates:=true
 var fast_face_terms:=true
 var fast_face_guards:=true
+var fast_empty_mobile_transport:=true
+var empty_mobile_steps:=0
 var fast_seam_filter:=false
 var fast_inline_infiltration:=true
 var fast_tracer_endpoints:=false
@@ -788,6 +790,11 @@ func _step(sub: float, weather: bool) -> void:
 			seam_origins[seam.x]=1
 	# Lazy per-substep cache: water is read-only throughout face transfer.
 	if fast_face_terms: face_power.fill(-1.0)
+	var transport_tracers:=sediment_enabled
+	if fast_empty_mobile_transport and sediment_enabled and fast_wet_updates and not dry_faces:
+		if suspended.count(0.0)==water.size() and foam_mass.count(0.0)==water.size():
+			transport_tracers=false
+			empty_mobile_steps+=1
 	if dry_faces:
 		dry_face_steps+=1
 	else:
@@ -824,7 +831,7 @@ func _step(sub: float, weather: bool) -> void:
 			var amount := minf(donor_water*0.25,power*sqrt((head_difference if fast_face_guards else absf(h))/DX)*DX*sub)
 			delta[donor]-=amount
 			delta[receiver]+=amount
-			if sediment_enabled and (not fast_wet_updates or suspended[donor]!=0.0 or foam_mass[donor]!=0.0):
+			if transport_tracers and (not fast_wet_updates or suspended[donor]!=0.0 or foam_mass[donor]!=0.0):
 				var fraction:=amount/donor_water
 				var kg:=suspended[donor]*fraction
 				var bubbles:=foam_mass[donor]*fraction

@@ -1,0 +1,114 @@
+diff --git a/cenas/prototipos/agua/campaign_flood_grid.gd b/cenas/prototipos/agua/campaign_flood_grid.gd
+index 9df5572a..84d446c3 100644
+--- a/cenas/prototipos/agua/campaign_flood_grid.gd
++++ b/cenas/prototipos/agua/campaign_flood_grid.gd
+@@ -96,6 +96,10 @@ var fast_wet_updates:=true
+ var fast_face_terms:=true
+ var fast_face_guards:=true
+ var fast_empty_mobile_transport:=true
++var profile_face_transfers:=false
++var face_transfer_count:=0
++var face_zero_count:=0
++var face_tracer_count:=0
+ var empty_mobile_steps:=0
+ var fast_seam_filter:=false
+ var fast_inline_infiltration:=true
+@@ -829,9 +833,13 @@ func _step(sub: float, weather: bool) -> void:
+ 			else:
+ 				power=0.65*pow(donor_water/AREA,1.5)
+ 			var amount := minf(donor_water*0.25,power*sqrt((head_difference if fast_face_guards else absf(h))/DX)*DX*sub)
++			if profile_face_transfers:
++				face_transfer_count+=1
++				if amount==0.0: face_zero_count+=1
+ 			delta[donor]-=amount
+ 			delta[receiver]+=amount
+ 			if transport_tracers and (not fast_wet_updates or suspended[donor]!=0.0 or foam_mass[donor]!=0.0):
++				if profile_face_transfers: face_tracer_count+=1
+ 				var fraction:=amount/donor_water
+ 				var kg:=suspended[donor]*fraction
+ 				var bubbles:=foam_mass[donor]*fraction
+diff --git a/cenas/prototipos/agua/check_campaign_flood_empty_mobile_profile.gd b/cenas/prototipos/agua/check_campaign_flood_empty_mobile_profile.gd
+new file mode 100644
+index 00000000..eb4f57f6
+--- /dev/null
++++ b/cenas/prototipos/agua/check_campaign_flood_empty_mobile_profile.gd
+@@ -0,0 +1,79 @@
++extends SceneTree
++const WORLD:=preload("res://codigo/mundo/world_layout.gd")
++const GRID:=preload("res://cenas/prototipos/agua/campaign_flood_grid.gd")
++var checks:=0
++var failures:=0
++func _initialize() -> void: call_deferred("run")
++func check(ok: bool,label: String) -> void:
++	checks+=1
++	if not ok: failures+=1
++	print("PASS " if ok else "FAIL ",label)
++func median(samples: Array) -> float:
++	samples.sort()
++	return (float(samples[samples.size()/2-1])+float(samples[samples.size()/2]))*0.5
++func exact(a,b) -> bool:
++	return a.export_state()==b.export_state() and a.flow.to_byte_array()==b.flow.to_byte_array() and a.delta.to_byte_array()==b.delta.to_byte_array() and a.wetness.to_byte_array()==b.wetness.to_byte_array() and a.suspended.to_byte_array()==b.suspended.to_byte_array() and a.settled.to_byte_array()==b.settled.to_byte_array() and a.foam_mass.to_byte_array()==b.foam_mass.to_byte_array() and a.face_power.to_byte_array()==b.face_power.to_byte_array()
++func run() -> void:
++	var layout=WORLD.new()
++	layout.generate(812)
++	for fixture in [[Vector2(-1432,-948),Vector2i(96,48)],[Vector2(-2891,-1990),Vector2i(128,128)],[Vector2(-1424,-944),Vector2i(1,32)]]:
++		var a=GRID.new(layout,fixture[0],fixture[1])
++		var b=GRID.new(layout,fixture[0],fixture[1])
++		var label:=str(fixture[1])
++		a.fast_empty_mobile_transport=false
++		a.profile_face_transfers=true
++		b.fast_empty_mobile_transport=true
++		for g in [a,b]:
++			g.enable_soil_weather()
++			g.enable_canopy_weather()
++			g.enable_sediments()
++			g.contact_enabled=true
++			g.profile_step_phases=true
++			g.advance_weather(0.1)
++		var dry: Dictionary=a.export_state()
++		var cell: int=a.solid.find(0)
++		var other: int=a.solid.find(0,cell+1)
++		for phase in ["clean_dense","empty","manual","automatic","overlap","storm","recession"]:
++			if phase!="recession":
++				for g in [a,b]:
++					check(g.restore_state(dry),"restore "+label+" "+phase)
++					g.set_rainfall(0.0)
++					g.drains.clear()
++					g.distributed_drains.clear()
++					if phase in ["manual","overlap"]: g.set_drain(cell,0.008)
++					if phase in ["automatic","overlap"]:
++						g.distributed_drains[cell]=0.004
++						if other>=0: g.distributed_drains[other]=0.002
++					if phase!="storm":
++						for i in g.water.size():
++							if g.solid[i]!=0: continue
++							g.inject(i,0.025+0.01*(i%7))
++							if i%3==0 and phase!="clean_dense": g.add_sediment(i,0.004)
++					else: g.set_rainfall(500.0)
++			else:
++				for g in [a,b]: g.set_rainfall(0.0)
++			var total_before: int=a.face_transfer_count
++			var zero_before: int=a.face_zero_count
++			var tracer_before: int=a.face_tracer_count
++			var skipped_before: int=b.empty_mobile_steps
++			var times: Array=[[],[]]
++			var cells: Array=[[],[]]
++			var equal:=true
++			var budget:=true
++			for j in 24:
++				for mode in ([0,1] if j%2==0 else [1,0]):
++					var g=a if mode==0 else b
++					var start:=Time.get_ticks_usec()
++					g.advance_weather(0.1)
++					times[mode].append(float(Time.get_ticks_usec()-start)/1000.0)
++					cells[mode].append(g.phase_faces_us/1000.0)
++				equal=equal and exact(a,b)
++				budget=budget and absf(b.diagnostics().error_m3)<0.000001 and absf(b.sediment_budget().error_kg)<0.00000001
++			check(equal and budget,"exact state and balance "+label+" "+phase)
++			if phase=="empty": check(b.drained_total==0.0 and b.distributed_out==0.0,"empty drains remain zero "+label)
++			if phase=="manual": check(b.drained_total>0.0 and b.distributed_out==0.0,"manual only "+label)
++			if phase=="automatic": check(b.drained_total>0.0 and b.drained_total==b.distributed_out,"automatic only "+label)
++			if phase=="overlap": check(b.drained_total>b.distributed_out and b.distributed_out>0.0,"both drain types "+label)
++			print("PROFILE ",label," ",phase," transfers=",a.face_transfer_count-total_before," zero=",a.face_zero_count-zero_before," tracer=",a.face_tracer_count-tracer_before," empty_steps=",b.empty_mobile_steps-skipped_before)
++	print("V156 MOBILE PROFILE RESULT checks=",checks," failures=",failures)
++	quit(0 if failures==0 else 1)
