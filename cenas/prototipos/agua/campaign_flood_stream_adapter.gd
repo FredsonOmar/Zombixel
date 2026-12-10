@@ -113,7 +113,7 @@ var canonical_detail_cache:=true
 var fast_dense_detail_points:=true
 # Only immutable render resources, not nodes or hydraulic state.
 const DORMANT_LIMIT:=2
-const DORMANT_BYTES:=4*1024*1024
+const DORMANT_BYTES:=6*1024*1024
 var dormant_enabled:=true
 var dormant: Dictionary={}
 var dormant_bytes:=0
