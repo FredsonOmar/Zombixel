@@ -428,6 +428,8 @@ func interact_nearest() -> void:
 		item.queue_free()
 
 func _physics_process(delta: float) -> void:
+	if not is_finite(delta) or delta <= 0.0:
+		return
 	# Consume the event once in the physics step, even after a short press/release.
 	var interact_requested := _interact_requested
 	_interact_requested = false
@@ -439,13 +441,15 @@ func _physics_process(delta: float) -> void:
 			permanent_end()
 	if not finished:
 		regenerate_stamina(delta)
-	dodge_remaining = maxf(0, dodge_remaining - delta)
+	dodge_remaining = _subtract_to_zero(dodge_remaining, delta)
+	if dodge_remaining == 0.0:
+		dodge_direction = Vector3.ZERO
 	if not finished and _validate_contextual_target():
 		melee.tick(delta)
-	notice_time = maxf(0, notice_time - delta)
-	_loot_prompt_remaining = maxf(0.0, _loot_prompt_remaining - delta)
-	shot_cooldown = maxf(0, shot_cooldown - delta)
-	tracer_time = maxf(0, tracer_time - delta)
+	notice_time = _subtract_to_zero(notice_time, delta)
+	_loot_prompt_remaining = _subtract_to_zero(_loot_prompt_remaining, delta)
+	shot_cooldown = _subtract_to_zero(shot_cooldown, delta)
+	tracer_time = _subtract_to_zero(tracer_time, delta)
 	if tracer_time <= 0 and is_instance_valid(tracer):
 		tracer.queue_free()
 	if reload_remaining > 0:
@@ -477,7 +481,7 @@ func _physics_process(delta: float) -> void:
 			_show_notice("Vai escurecer em menos de uma hora. À noite eles percebem você mais longe.")
 		if session.minutes_until_dark() > 60:
 			warned_dusk = false
-	damage_time = maxf(0, damage_time - delta)
+	damage_time = _subtract_to_zero(damage_time, delta)
 	damage_overlay.color.a = damage_time * 0.8
 	if not player_action_locked() and interact_requested:
 		interact_nearest()
@@ -664,6 +668,7 @@ func toggle_map() -> void:
 	player.velocity = Vector3.ZERO
 	melee.reset()
 	dodge_remaining = 0
+	dodge_direction = Vector3.ZERO
 	_update_hud()
 
 func toggle_skills() -> void:

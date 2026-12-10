@@ -50,6 +50,7 @@ func _run() -> void:
 	await _test_consumable_feedback()
 	await _test_workshop_world()
 	await _test_workshop_precision()
+	await _test_combat_timers()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -617,6 +618,51 @@ func _test_workshop_precision() -> void:
 	check(world.reload_remaining == 0.0 and world.magazine == 3 and world.session.inventory.ammo == 0, "fractional reload completes on exact interval despite roundoff")
 	world._physics_process(0.025)
 	check(world.magazine == 3 and world.session.inventory.ammo == 0, "completed fractional reload cannot transfer twice")
+	world.queue_free()
+	await process_frame
+
+func _test_combat_timers() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	world.stamina = 50.0
+	world.dodge_remaining = 0.18
+	world.dodge_direction = Vector3.RIGHT
+	world.shot_cooldown = 0.45
+	world.damage_time = 0.3
+	world.tracer_time = 0.3
+	for i in range(27):
+		world._physics_process(0.18 / 27.0)
+	check(world.dodge_remaining == 0.0 and world.dodge_direction == Vector3.ZERO, "exact dodge duration clears timer and direction")
+	check(is_equal_approx(world.stamina, 50.0), "overlapping shot cooldown prevents dodge-expiry recovery")
+	world.dodge_remaining = 0.0
+	world.dodge_direction = Vector3.ZERO
+	world.shot_cooldown = 0.45
+	world.damage_time = 0.3
+	world.tracer_time = 0.3
+	for i in range(3):
+		world._physics_process(0.1)
+	check(world.damage_time == 0.0 and world.damage_overlay.color.a == 0.0 and world.tracer_time == 0.0, "expired visual timers reach exact zero")
+	world.shot_cooldown = 0.45
+	for i in range(3):
+		world._physics_process(0.15)
+	check(world.shot_cooldown == 0.0, "shot cooldown expires exactly after three equal steps")
+	world.stamina = 50.0
+	world.dodge_remaining = 0.18
+	world.dodge_direction = Vector3.RIGHT
+	world.toggle_map()
+	check(world.dodge_remaining == 0.0 and world.dodge_direction == Vector3.ZERO, "map interruption clears complete dodge state")
+	world.toggle_map()
+	world.shot_cooldown = 0.45
+	world.damage_time = 0.3
+	world.find_progress = 10.0
+	world._physics_process(-0.1)
+	check(world.shot_cooldown == 0.45 and world.damage_time == 0.3 and world.find_progress == 10.0, "invalid negative tick cannot extend combat timers")
 	world.queue_free()
 	await process_frame
 
