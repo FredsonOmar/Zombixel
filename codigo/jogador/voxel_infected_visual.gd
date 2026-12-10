@@ -1947,6 +1947,8 @@ func _crawler_obstacle_lift(i: int,at: Transform3D,forward: Vector3,center_hits:
 
 # Combat poses do not plant hands, but must not reach through world walls.
 var crawler_wall_ray: PhysicsRayQueryParameters3D
+var crawler_wall_waist_saved:=Vector3.ZERO
+var crawler_wall_waist_active:=false
 var crawler_wall_torso_saved:=Vector3.ZERO
 var crawler_wall_torso_active:=false
 var crawler_body_plane: Dictionary = {}
@@ -1983,24 +1985,37 @@ func _crawler_wall_translation(include_hands: bool, current: Vector3) -> Vector3
 
 func _crawler_multi_wall(delta: float) -> void:
 	var original:=torso.rotation
+	var waist_base:=waist.rotation
+	crawler_wall_waist_saved=waist_base
+	crawler_wall_waist_active=true
 	crawler_wall_torso_saved=original
 	crawler_wall_torso_active=true
 	var best:=original
+	var best_waist:=waist_base
 	var best_shift:=Vector3.ZERO
 	var best_cost:=INF
+	var best_required:=INF
 	var preferred:=crawler_previous_retreat.move_toward(Vector3.ZERO,maxf(delta,0.0)*1.2)
-	for pitch:float in [0.0,-0.25,-0.50,-0.75,-1.0,-1.25,-1.50,-1.75]:
-		for roll:float in [0.0,-0.25,0.25,-0.50,0.50]:
-			torso.rotation=original+Vector3(pitch,0,roll)
-			var required:=_crawler_wall_translation(false,preferred)
-			var shift:=required.limit_length(0.16)
-			var cost:=maxf(0.0,required.length()-0.16)*30.0+shift.length()*4.0+shift.distance_to(crawler_previous_retreat)*5.0+Vector2(pitch,roll).length()*0.25+Vector3(pitch,0,roll).distance_to(crawler_previous_bend)*0.15
-			if cost<best_cost and _lowest_mesh_y()>=global_position.y-0.012:
-				best_cost=cost
-				best=torso.rotation
-				best_shift=shift
+	for share:float in [0.50,0.35,0.0]:
+		for pitch:float in [0.0,-0.25,-0.50,-0.75,-1.0,-1.25,-1.50,-1.75]:
+			for roll:float in [0.0,-0.25,0.25,-0.50,0.50]:
+				var change:=Vector3(pitch,0,roll)
+				waist.rotation=waist_base+change*share
+				torso.rotation=original+change*(1.0-share)
+				var required:=_crawler_wall_translation(false,preferred)
+				var shift:=required.limit_length(0.16)
+				var cost:=maxf(0.0,required.length()-0.16)*30.0+shift.length()*4.0+shift.distance_to(crawler_previous_retreat)*5.0+change.length()*0.12+maxf((change*share).length(),(change*(1.0-share)).length())*0.30+change.distance_to(crawler_previous_bend)*0.15
+				if cost<best_cost and _lowest_mesh_y()>=global_position.y-0.012:
+					best_cost=cost
+					best_required=required.length()
+					best=torso.rotation
+					best_waist=waist.rotation
+					best_shift=shift
+		# A feasible balanced posture makes alternative distributions unnecessary.
+		if best_required<=0.16 and best_shift.distance_to(crawler_previous_retreat)<=0.06: break
 	torso.rotation=best
-	crawler_previous_bend=best-original
+	waist.rotation=best_waist
+	crawler_previous_bend=best-original+best_waist-waist_base
 	body.position+=global_basis.inverse()*best_shift
 
 func _crawler_body_wall(delta: float) -> void:
@@ -2390,6 +2405,9 @@ func _early_rise_chest_clearance() -> void:
 			torso.rotation=chosen_chest
 
 func apply_infected_pose(state: String,phase: float,yaw: float,delta: float,downed: bool=false,alert: String="idle",clock: float=-1.0,detail_update: bool=true,detail_ambient: bool=true) -> void:
+	if crawler_wall_waist_active:
+		waist.rotation=crawler_wall_waist_saved
+		crawler_wall_waist_active=false
 	if crawler_wall_torso_active:
 		torso.rotation=crawler_wall_torso_saved
 		crawler_wall_torso_active=false
