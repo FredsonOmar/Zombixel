@@ -2194,7 +2194,7 @@ func _crawler_scan_support_arms() -> void:
 # Fold trailing knees only when the bounded visual retreat cannot clear a rear wall.
 var crawler_leg_bend: Array[Vector2] = [Vector2.ZERO,Vector2.ZERO]
 func _crawler_fold_trailing_legs(delta: float) -> void:
-	if crawler_body_plane.is_empty() or crawler_body_plane.normal.dot(body.global_basis.z.normalized())<0.35:
+	if crawler_body_plane.is_empty() or crawler_body_plane.normal.dot(body.global_basis.z.normalized())<0.10:
 		for i in range(2):
 			if crawler_leg_bend[i].length_squared()<0.00000001: continue
 			crawler_leg_bend[i]=crawler_leg_bend[i].move_toward(Vector2.ZERO,maxf(delta,0.0)*9.0)
@@ -2223,7 +2223,8 @@ func _crawler_fold_trailing_legs(delta: float) -> void:
 		var previous:=crawler_leg_bend[i]
 		var retreat:=maxf(0.0,(global_basis*body.position).dot(n))
 		var prepare:=smoothstep(0.015,0.15,retreat)
-		var preferred:=Vector2(0.75,0.90)*prepare
+		var rear_alignment:=n.dot(body.global_basis.z.normalized())
+		var preferred:=Vector2(0.75,0.90)*prepare*smoothstep(0.10,0.35,rear_alignment)
 		var remaining:=maxf(0.0,0.16-(global_basis*body.position).length())
 		var best_change:=Vector2.ZERO
 		for hip:float in [0.0,0.15,0.30,0.45,0.60,0.75]:
