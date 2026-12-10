@@ -96,6 +96,9 @@ var fast_wetness_only:=true
 var fast_single_wetness_write:=true
 var fast_sparse_faces:=false
 var fast_block_faces:=false
+var fast_block_preflight:=false
+var block_preflight_checks:=0
+var block_preflight_rejects:=0
 var block_face_steps:=0
 var block_face_candidates:=0
 var block_face_builds:=0
@@ -548,6 +551,24 @@ func _sparse_faces() -> Array[Vector2i]:
 
 # A block is safe to omit only if its entire endpoint interval is zero.
 # Keep the real topology and order, including edited or duplicate edges.
+# Heuristic only: reject scattered water before building any topology cache.
+# No transfer is omitted here; a rejection returns the full reference list.
+func _block_preflight() -> bool:
+	const BAND:=128
+	var n:=water.size()
+	var bands:=ceili(float(n)/BAND)
+	var limit:=maxi(1,bands/4)
+	var occupied:=0
+	block_preflight_checks+=1
+	for first in range(0,n,BAND):
+		var end:=mini(first+BAND,n)
+		if water.slice(first,end).count(0.0)==end-first: continue
+		occupied+=1
+		if occupied>limit:
+			block_preflight_rejects+=1
+			return false
+	return true
+
 func _block_faces() -> Array[Vector2i]:
 	const BLOCK:=64
 	var n:=water.size()
@@ -679,7 +700,7 @@ func _step(sub: float, weather: bool) -> void:
 	else:
 		var active_faces: Array[Vector2i]=faces
 		if fast_block_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
-			active_faces=_block_faces()
+			if not fast_block_preflight or _block_preflight(): active_faces=_block_faces()
 		elif fast_sparse_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
 			active_faces=_sparse_faces()
 		for face in active_faces:
