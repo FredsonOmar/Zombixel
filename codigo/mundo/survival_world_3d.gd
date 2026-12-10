@@ -50,8 +50,6 @@ var _map_draw_state: Array = []
 var _hud_draw_state: Array = []
 var _lighting_rig_id := 0
 var _lighting_minute := -1.0
-var _pointer_projection_state: Array = []
-var _pointer_ground_point = null
 
 func _ready() -> void:
 	session = load("res://codigo/sistema/campaign_session.gd").new()
@@ -623,17 +621,11 @@ func _project_pointer_ground():
 	return Plane(Vector3.UP, 0).intersects_ray(origin, ray)
 
 func _update_pointer_aim() -> void:
-	# Cache only the camera-to-ground projection, never the actor's aim or a hit.
-	var state: Array = [camera.get_instance_id(), camera.get_camera_transform(),
-		camera.get_viewport().get_visible_rect(), aim_screen, camera.projection,
-		camera.keep_aspect, camera.size, camera.fov, camera.near, camera.frustum_offset,
-		camera.h_offset, camera.v_offset]
-	if state != _pointer_projection_state:
-		_pointer_projection_state = state
-		_pointer_ground_point = _project_pointer_ground()
-	if _pointer_ground_point != null:
-		player.aim_at(_pointer_ground_point)
-		var marker: Vector3 = _pointer_ground_point + Vector3(0, 0.025, 0)
+	# Direct projection is cheaper than validating a full camera snapshot.
+	var point = _project_pointer_ground()
+	if point != null:
+		player.aim_at(point)
+		var marker: Vector3 = point + Vector3(0, 0.025, 0)
 		if aim_marker.position != marker:
 			aim_marker.position = marker
 
