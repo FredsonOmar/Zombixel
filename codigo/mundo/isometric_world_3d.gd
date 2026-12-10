@@ -245,6 +245,8 @@ func _build_camera() -> void:
 var _camera_follow_id := 0
 var _camera_follow_position := Vector3.INF
 var _camera_follow_transform := Transform3D.IDENTITY
+# The isometric rig keeps a fixed orientation while tracking translation.
+var _camera_follow_basis := Basis.looking_at(Vector3(-10, -16, -10), Vector3.UP)
 
 func _follow_camera(_delta: float) -> void:
 	if not is_instance_valid(camera) or not is_instance_valid(player):
@@ -253,7 +255,9 @@ func _follow_camera(_delta: float) -> void:
 	var id := camera.get_instance_id()
 	if id == _camera_follow_id and at == _camera_follow_position and camera.global_transform == _camera_follow_transform:
 		return
-	IsometricCamera.follow(camera, player)
+	# Apply position and orientation together instead of translating then look_at.
+	var target := at + Vector3(0, 0, -0.2)
+	camera.global_transform = Transform3D(_camera_follow_basis, target + Vector3(10, 16, 10))
 	_camera_follow_id = id
 	_camera_follow_position = at
 	_camera_follow_transform = camera.global_transform

@@ -101,6 +101,7 @@ func _run() -> void:
 	await _test_map_redraw()
 	await _test_hud_refresh_cost()
 	await _test_scene_refresh_cost()
+	await _test_camera_fixed_basis()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -1343,6 +1344,34 @@ func _test_scene_refresh_cost() -> void:
 	check(sign.visible, "district discovery updates sign immediately")
 	world.queue_free()
 	await process_frame
+
+func _test_camera_fixed_basis() -> void:
+	var camera_helper = preload("res://codigo/apresentacao/camera_isometrica.gd")
+	for scene in ["survival_prototype", "isometric_3d"]:
+		var world = load("res://cenas/prototipos/%s.tscn" % scene).instantiate()
+		root.add_child(world)
+		world.set_physics_process(false)
+		world.player.set_physics_process(false)
+		for enemy in world.enemies:
+			enemy.set_physics_process(false)
+		var reference := Camera3D.new()
+		world.add_child(reference)
+		reference.current = false
+		var matches := true
+		for at in [Vector3(0, 0, 8), Vector3(-7.25, 0, 3.1), Vector3(14.8, 0.4, -12.3)]:
+			world.player.position = at
+			camera_helper.follow(reference, world.player)
+			world._follow_camera(0.0)
+			matches = matches and world.camera.global_transform.is_equal_approx(reference.global_transform)
+		check(matches, scene + " fixed camera basis matches original framing at multiple positions")
+		world.camera.rotate_y(0.5)
+		world._follow_camera(0.0)
+		check(world.camera.global_transform.is_equal_approx(reference.global_transform), scene + " external camera rotation is corrected")
+		world.camera.get_parent().position += Vector3(1, 0, -1)
+		world._follow_camera(0.0)
+		check(world.camera.global_transform.is_equal_approx(reference.global_transform), scene + " translated camera rig retains world-space framing")
+		world.queue_free()
+		await process_frame
 
 func _test_isometric_interaction() -> void:
 	var world = load("res://cenas/prototipos/isometric_3d.tscn").instantiate()
