@@ -96,6 +96,8 @@ var fast_wet_updates:=true
 var fast_face_terms:=true
 var fast_face_guards:=true
 var fast_empty_mobile_transport:=true
+var fast_specialized_faces:=true
+var specialized_face_steps:=0
 var empty_mobile_steps:=0
 var fast_seam_filter:=false
 var fast_inline_infiltration:=true
@@ -805,56 +807,96 @@ func _step(sub: float, weather: bool) -> void:
 			if not fast_block_preflight or _block_preflight(): active_faces=_block_faces(true)
 		elif fast_sparse_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
 			active_faces=_sparse_faces(true)
-		for face in active_faces:
-			var a := face.x
-			var b := face.y
-			var wa:=water[a]
-			var wb:=water[b]
-			if fast_solver and wa<=0.0 and wb<=0.0: continue
-			var h := floor_heights[a]+wa/AREA-floor_heights[b]-wb/AREA
-			var head_difference:=absf(h)
-			if head_difference<0.000000001:
-				continue
-			var donor := a if h>0 else b
-			var receiver := b if h>0 else a
-			var donor_water:=wa if h>0.0 else wb
-			if donor_water<=0.0:
-				continue
-			var power: float
-			if fast_face_terms:
-				power=face_power[donor]
+		if fast_specialized_faces and regular_axis and fast_face_guards and fast_wet_updates and track_flow and transport_tracers and not filter_seams:
+			specialized_face_steps+=1
+			for face in active_faces:
+				var a := face.x
+				var b := face.y
+				var wa:=water[a]
+				var wb:=water[b]
+				if wa<=0.0 and wb<=0.0: continue
+				var h := floor_heights[a]+wa/AREA-floor_heights[b]-wb/AREA
+				var head_difference:=absf(h)
+				if head_difference<0.000000001:
+					continue
+				var donor := a if h>0 else b
+				var receiver := b if h>0 else a
+				var donor_water:=wa if h>0.0 else wb
+				if donor_water<=0.0:
+					continue
+				var power: float=face_power[donor]
 				if power<0.0:
 					power=0.65*pow(donor_water/AREA,1.5)
 					face_power[donor]=power
-			else:
-				power=0.65*pow(donor_water/AREA,1.5)
-			var amount := minf(donor_water*0.25,power*sqrt((head_difference if fast_face_guards else absf(h))/DX)*DX*sub)
-			delta[donor]-=amount
-			delta[receiver]+=amount
-			if transport_tracers and (not fast_wet_updates or suspended[donor]!=0.0 or foam_mass[donor]!=0.0):
-				var fraction:=amount/donor_water
-				var kg:=suspended[donor]*fraction
-				var bubbles:=foam_mass[donor]*fraction
-				sediment_delta[donor]-=kg
-				sediment_delta[receiver]+=kg
-				foam_delta[donor]-=bubbles
-				foam_delta[receiver]+=bubbles
-			if track_flow:
-				var direction: Vector2
-				if fast_face_guards and regular_axis:
-					var axis:=Vector2.RIGHT if b-a==1 else Vector2.DOWN
-					direction=axis if donor==a else -axis
-				elif fast_solver:
-					# Faces are axis neighbours on a half-metre lattice.
-					var axis:=Vector2.RIGHT if b-a==1 and (size.x>1 if fast_face_terms else a/size.x==b/size.x) else Vector2.DOWN
-					direction=axis if donor==a else -axis
-				else:
-					direction=(center_at(receiver)-center_at(donor))/DX
+				var amount := minf(donor_water*0.25,power*sqrt(head_difference/DX)*DX*sub)
+				delta[donor]-=amount
+				delta[receiver]+=amount
+				if suspended[donor]!=0.0 or foam_mass[donor]!=0.0:
+					var fraction:=amount/donor_water
+					var kg:=suspended[donor]*fraction
+					var bubbles:=foam_mass[donor]*fraction
+					sediment_delta[donor]-=kg
+					sediment_delta[receiver]+=kg
+					foam_delta[donor]-=bubbles
+					foam_delta[receiver]+=bubbles
+				var axis:=Vector2.RIGHT if b-a==1 else Vector2.DOWN
+				var direction:=axis if donor==a else -axis
 				var transport:=direction*amount/sub
 				flow[donor]+=transport
 				flow[receiver]+=transport
-			if (check_seams if fast_face_guards else (not fast_wet_updates or has_seams)) and (not filter_seams or seam_origins[a]!=0) and seam_faces.has(face):
-				seam_transfer+=amount
+				if has_seams and seam_faces.has(face):
+					seam_transfer+=amount
+		else:
+			for face in active_faces:
+				var a := face.x
+				var b := face.y
+				var wa:=water[a]
+				var wb:=water[b]
+				if fast_solver and wa<=0.0 and wb<=0.0: continue
+				var h := floor_heights[a]+wa/AREA-floor_heights[b]-wb/AREA
+				var head_difference:=absf(h)
+				if head_difference<0.000000001:
+					continue
+				var donor := a if h>0 else b
+				var receiver := b if h>0 else a
+				var donor_water:=wa if h>0.0 else wb
+				if donor_water<=0.0:
+					continue
+				var power: float
+				if fast_face_terms:
+					power=face_power[donor]
+					if power<0.0:
+						power=0.65*pow(donor_water/AREA,1.5)
+						face_power[donor]=power
+				else:
+					power=0.65*pow(donor_water/AREA,1.5)
+				var amount := minf(donor_water*0.25,power*sqrt((head_difference if fast_face_guards else absf(h))/DX)*DX*sub)
+				delta[donor]-=amount
+				delta[receiver]+=amount
+				if transport_tracers and (not fast_wet_updates or suspended[donor]!=0.0 or foam_mass[donor]!=0.0):
+					var fraction:=amount/donor_water
+					var kg:=suspended[donor]*fraction
+					var bubbles:=foam_mass[donor]*fraction
+					sediment_delta[donor]-=kg
+					sediment_delta[receiver]+=kg
+					foam_delta[donor]-=bubbles
+					foam_delta[receiver]+=bubbles
+				if track_flow:
+					var direction: Vector2
+					if fast_face_guards and regular_axis:
+						var axis:=Vector2.RIGHT if b-a==1 else Vector2.DOWN
+						direction=axis if donor==a else -axis
+					elif fast_solver:
+						# Faces are axis neighbours on a half-metre lattice.
+						var axis:=Vector2.RIGHT if b-a==1 and (size.x>1 if fast_face_terms else a/size.x==b/size.x) else Vector2.DOWN
+						direction=axis if donor==a else -axis
+					else:
+						direction=(center_at(receiver)-center_at(donor))/DX
+					var transport:=direction*amount/sub
+					flow[donor]+=transport
+					flow[receiver]+=transport
+				if (check_seams if fast_face_guards else (not fast_wet_updates or has_seams)) and (not filter_seams or seam_origins[a]!=0) and seam_faces.has(face):
+					seam_transfer+=amount
 	if profile_step_phases:
 		phase_faces_us=Time.get_ticks_usec()-phase_start
 		phase_start=Time.get_ticks_usec()
