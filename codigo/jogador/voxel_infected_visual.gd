@@ -1786,7 +1786,9 @@ func _update_infected_contact(delta: float,state: String,downed: bool) -> void:
 		_apply_terrain_contact(delta,state)
 	if wall_handoff:
 		for i in range(2): _crawler_wall_clearance(i)
+		_crawler_scan_support_arms()
 		_crawler_finish_body_wall()
+		_crawler_fold_trailing_legs()
 		# A wall-constrained arm may no longer reach the planted ground target.
 		# Keep the ground hit as a candidate, but release any suspended anchor.
 		for i in range(2):
@@ -2062,6 +2064,12 @@ func _crawler_near_wall() -> bool:
 		crawler_wall_ray.to=start+(forward+right*side).normalized()*1.10*scale.y
 		var hit:=world.intersect_ray(crawler_wall_ray)
 		if not hit.is_empty() and absf(hit.normal.y)<=0.20: return true
+	# Shorter radial checks cover side and trailing extremities without
+	# extending the long forward search to all directions.
+	for direction:Vector3 in [right,-right,-forward,(right-forward).normalized(),(-right-forward).normalized()]:
+		crawler_wall_ray.to=start+direction*0.70*scale.y
+		var hit:=world.intersect_ray(crawler_wall_ray)
+		if not hit.is_empty() and absf(hit.normal.y)<=0.20: return true
 	return false
 
 func _crawler_body_wall(delta: float) -> void:
@@ -2157,6 +2165,63 @@ func _crawler_body_wall(delta: float) -> void:
 	torso.rotation=best
 	crawler_previous_bend=best-original
 	body.position+=global_basis.inverse()*best_shift
+
+# The support IK can move a sleeve into a lateral wall after the body scan.
+func _crawler_scan_support_arms() -> void:
+	var world := actor.get_world_3d().direct_space_state
+	for part: MeshInstance3D in enemy_meshes:
+		if part.name not in ["Sleeve","Forearm"]: continue
+		var bounds := part.mesh.get_aabb()
+		var envelope: AABB=part.global_transform*bounds
+		var center:=envelope.get_center()
+		crawler_wall_ray.from=Vector3(actor.global_position.x,center.y,actor.global_position.z)
+		for x in [envelope.position.x,envelope.end.x]:
+			for z in [envelope.position.z,envelope.end.z]:
+				crawler_wall_ray.to=Vector3(x,center.y,z)
+				var hit:=world.intersect_ray(crawler_wall_ray)
+				if hit.is_empty() or absf(hit.normal.y)>0.20: continue
+				if hit.normal.dot(body.global_basis.z.normalized())< -0.35: continue
+				var n:Vector3=hit.normal
+				if n.dot(hit.position)+0.004>_projected_minimum(bounds,part.global_transform,n):
+					_crawler_add_wall_plane(hit)
+					if crawler_body_plane.is_empty(): crawler_body_plane=hit
+
+# Fold trailing knees only when the bounded visual retreat cannot clear a rear wall.
+func _crawler_fold_trailing_legs() -> void:
+	if crawler_body_plane.is_empty(): return
+	var n:Vector3=crawler_body_plane.normal
+	if n.dot(body.global_basis.z.normalized())<0.35: return
+	var plane:float=n.dot(crawler_body_plane.position)+0.004
+	for i in range(2):
+		var parts: Array[MeshInstance3D] = []
+		var initial_depth:=0.0
+		for part: MeshInstance3D in trailing_meshes:
+			if thighs[i].is_ancestor_of(part):
+				parts.append(part)
+				initial_depth=maxf(initial_depth,plane-_projected_minimum(part.mesh.get_aabb(),part.global_transform,n))
+		if initial_depth<=0.0: continue
+		var hip_base:=thighs[i].rotation
+		var knee_base:=shins[i].rotation
+		var best_hip:=hip_base
+		var best_knee:=knee_base
+		var best_cost:=INF
+		for hip:float in [0.0,0.15,0.30,0.45,0.60,0.75]:
+			thighs[i].rotation=hip_base+Vector3(hip,0,0)
+			for bend:float in [0.0,0.15,0.30,0.45,0.60,0.75,0.90,1.05,1.20,1.35,1.50]:
+				shins[i].rotation=knee_base+Vector3(bend,0,0)
+				var depth:=0.0
+				var lowest:=INF
+				for part in parts:
+					var bounds:=part.mesh.get_aabb()
+					depth=maxf(depth,plane-_projected_minimum(bounds,part.global_transform,n))
+					lowest=minf(lowest,_projected_minimum(bounds,part.global_transform,Vector3.UP))
+				var cost:=depth*20.0+Vector2(hip,bend).length()*0.025
+				if cost<best_cost and lowest>=global_position.y-0.018:
+					best_cost=cost
+					best_hip=thighs[i].rotation
+					best_knee=shins[i].rotation
+		thighs[i].rotation=best_hip
+		shins[i].rotation=best_knee
 
 func _crawler_finish_body_wall() -> void:
 	if crawler_body_plane.is_empty(): return
