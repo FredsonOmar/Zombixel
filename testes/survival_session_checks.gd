@@ -2,6 +2,10 @@ extends SceneTree
 
 class LootProbe extends "res://codigo/mundo/survival_world_3d.gd":
 	var availability_checks := 0
+	var ray_allocations := 0
+	func _new_loot_ray(origin: Vector3, target: Vector3) -> PhysicsRayQueryParameters3D:
+		ray_allocations += 1
+		return super._new_loot_ray(origin, target)
 	func _loot_available(item: Node3D) -> bool:
 		availability_checks += 1
 		return super._loot_available(item)
@@ -108,6 +112,7 @@ func _run() -> void:
 	await _test_contextual_lifecycle()
 	await _test_loot_selection()
 	await _test_loot_query_cost()
+	await _test_loot_ray_reuse()
 	await _test_noise_guards()
 	await _test_find_generation()
 	await _test_find_history_limit()
@@ -2286,6 +2291,59 @@ func _test_loot_query_cost() -> void:
 	first.position = Vector3(1.25, 0, 8)
 	world.availability_checks = 0
 	check(world.nearest_loot() == null and world.availability_checks == 2, "strict interaction radius excludes exact boundary")
+	world.queue_free()
+	await process_frame
+
+func _test_loot_ray_reuse() -> void:
+	var world := LootProbe.new()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	for item in world.pickups:
+		item.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	var first = world.pickups[0]
+	var second = world.pickups[1]
+	var third = world.pickups[2]
+	first.position = Vector3(0.4, 0, 8)
+	second.position = Vector3(0.8, 0, 8)
+	third.position = Vector3(0, 0, 9)
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var collision := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.1, 1.2, 0.2)
+	collision.shape = box
+	wall.add_child(collision)
+	world.add_child(wall)
+	wall.position = Vector3(0.2, 0.4, 8)
+	await physics_frame
+	await physics_frame
+	world.ray_allocations = 0
+	world.availability_checks = 0
+	check(world.nearest_loot() == third and world.availability_checks == 3, "two obstructed candidates fall back to third accessible pickup")
+	check(world.ray_allocations == 1, "three candidate rays reuse one query allocation")
+	third.hide()
+	world.ray_allocations = 0
+	check(world.nearest_loot() == null and world.ray_allocations == 1, "all obstructed candidates reuse one query without false collection")
+	first.hide()
+	second.hide()
+	world.ray_allocations = 0
+	check(world.nearest_loot() == null and world.ray_allocations == 0, "unavailable candidates allocate no ray")
+	first.show()
+	second.show()
+	third.show()
+	wall.position = Vector3(-8, 0.4, 8)
+	await physics_frame
+	await physics_frame
+	world.ray_allocations = 0
+	check(world.nearest_loot() == first and world.ray_allocations == 1, "moving obstacle is reflected by fresh query")
+	world.interact_nearest()
+	check(world.session.collected.has(str(first.get_meta("id"))) and not first.visible and second.visible and third.visible, "interaction collects only current nearest accessible resource")
 	world.queue_free()
 	await process_frame
 

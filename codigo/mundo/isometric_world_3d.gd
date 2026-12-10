@@ -389,6 +389,11 @@ func _physics_process(delta: float) -> void:
 func _loot_available(item: Node3D) -> bool:
 	return is_instance_valid(item) and not item.is_queued_for_deletion() and item.is_inside_tree() and item.is_visible_in_tree() and not bool(item.get_meta("collected", false))
 
+func _new_loot_ray(origin: Vector3, target: Vector3) -> PhysicsRayQueryParameters3D:
+	var ray := PhysicsRayQueryParameters3D.create(origin, target, 1)
+	ray.hit_from_inside = true
+	return ray
+
 func nearest_loot() -> Node3D:
 	if not is_instance_valid(player):
 		return null
@@ -403,15 +408,22 @@ func nearest_loot() -> Node3D:
 		if distance_squared < 1.25 * 1.25:
 			candidates.append([distance_squared, index, item])
 	# Nearest first; preserve original pickup order for equal distances.
-	candidates.sort_custom(func(a, b): return a[1] < b[1] if a[0] == b[0] else a[0] < b[0])
+	if candidates.size() > 1:
+		candidates.sort_custom(func(a, b): return a[1] < b[1] if a[0] == b[0] else a[0] < b[0])
 	var height := Vector3(0, 0.4, 0)
+	var ray: PhysicsRayQueryParameters3D
+	var space: PhysicsDirectSpaceState3D
 	for candidate in candidates:
 		var item: Node3D = candidate[2]
 		if not _loot_available(item):
 			continue
-		var ray := PhysicsRayQueryParameters3D.create(origin + height, item.global_position + height, 1)
-		ray.hit_from_inside = true
-		if get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+		# Allocate lazily, then change only the destination for each fresh raycast.
+		if ray == null:
+			ray = _new_loot_ray(origin + height, item.global_position + height)
+			space = get_world_3d().direct_space_state
+		else:
+			ray.to = item.global_position + height
+		if space.intersect_ray(ray).is_empty():
 			return item
 	return null
 
