@@ -1,0 +1,334 @@
+diff --git a/cenas/prototipos/agua/campaign_flood_grid.gd b/cenas/prototipos/agua/campaign_flood_grid.gd
+index d7fb20a3..ec879f1c 100644
+--- a/cenas/prototipos/agua/campaign_flood_grid.gd
++++ b/cenas/prototipos/agua/campaign_flood_grid.gd
+@@ -100,6 +100,7 @@ var fast_tracer_endpoints:=false
+ var fast_empty_entrainment:=false
+ var fast_soil_locals:=true
+ var fast_drain_guards:=true
++var fast_saturated_wetness:=false
+ var fast_rain_scan:=false
+ var fast_quiescent_window:=true
+ var fast_dry_faces:=true
+@@ -977,13 +978,17 @@ func _step(sub: float, weather: bool) -> void:
+ 				water[i]-=outlet
+ 				drained_total+=outlet
+ 				distributed_out+=outlet
+-		wetness[i]=maxf(wetness[i]*wet_decay,smoothstep(0.001,0.018,water[i]/AREA))
+-		if local_soil:
+-			var sat:=clampf(stored/cap,0.0,1.0) if cap>0.0 else 0.0
+-			wetness[i]=maxf(wetness[i],sat*0.8)
+-		elif soil_active:
+-			var sat:= (clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if soil_capacity[i]>0.0 else 0.0) if fast_wet_updates else saturation(i)
+-			wetness[i]=maxf(wetness[i],sat*0.8)
++		# Above the visual saturation threshold, both moisture maxima are bounded by one.
++		if fast_saturated_wetness and water[i]>=0.018*AREA and wetness[i]<=1.0 and (not soil_active or (local_soil and (cap<=0.0 or (is_finite(cap) and is_finite(stored))))):
++			wetness[i]=1.0
++		else:
++			wetness[i]=maxf(wetness[i]*wet_decay,smoothstep(0.001,0.018,water[i]/AREA))
++			if local_soil:
++				var sat:=clampf(stored/cap,0.0,1.0) if cap>0.0 else 0.0
++				wetness[i]=maxf(wetness[i],sat*0.8)
++			elif soil_active:
++				var sat:= (clampf(soil_water[i]/soil_capacity[i],0.0,1.0) if soil_capacity[i]>0.0 else 0.0) if fast_wet_updates else saturation(i)
++				wetness[i]=maxf(wetness[i],sat*0.8)
+ 		if track_flow and (not fast_cell_updates or flow[i]!=Vector2.ZERO):
+ 			flow[i]=(flow[i]/maxf(water[i],0.001)*DX*0.5).limit_length(2.0)
+ 		if sediment_enabled and solid[i]==0:
+diff --git a/cenas/prototipos/agua/check_campaign_flood_saturated_wetness.gd b/cenas/prototipos/agua/check_campaign_flood_saturated_wetness.gd
+new file mode 100644
+index 00000000..00d2f5c7
+--- /dev/null
++++ b/cenas/prototipos/agua/check_campaign_flood_saturated_wetness.gd
+@@ -0,0 +1,93 @@
++extends SceneTree
++const WORLD:=preload("res://codigo/mundo/world_layout.gd")
++const GRID:=preload("res://cenas/prototipos/agua/campaign_flood_grid.gd")
++var checks:=0
++var failures:=0
++func _initialize() -> void: call_deferred("run")
++func check(ok: bool,label: String) -> void:
++	checks+=1
++	if not ok: failures+=1
++	print("PASS " if ok else "FAIL ",label)
++func median(samples: Array) -> float:
++	samples.sort()
++	return (float(samples[samples.size()/2-1])+float(samples[samples.size()/2]))*0.5
++func exact(a,b) -> bool:
++	return a.export_state()==b.export_state() and a.flow.to_byte_array()==b.flow.to_byte_array() and a.delta.to_byte_array()==b.delta.to_byte_array() and a.wetness.to_byte_array()==b.wetness.to_byte_array() and a.suspended.to_byte_array()==b.suspended.to_byte_array() and a.settled.to_byte_array()==b.settled.to_byte_array() and a.foam_mass.to_byte_array()==b.foam_mass.to_byte_array() and a.face_power.to_byte_array()==b.face_power.to_byte_array()
++func run() -> void:
++	var layout=WORLD.new()
++	layout.generate(812)
++	for fixture in [[Vector2(-1432,-948),Vector2i(96,48)],[Vector2(-2891,-1990),Vector2i(128,128)],[Vector2(-1424,-944),Vector2i(1,32)]]:
++		var a=GRID.new(layout,fixture[0],fixture[1])
++		var b=GRID.new(layout,fixture[0],fixture[1])
++		var label:=str(fixture[1])
++		b.fast_saturated_wetness=true
++		for g in [a,b]:
++			g.enable_soil_weather()
++			g.enable_canopy_weather()
++			g.enable_sediments()
++			g.contact_enabled=true
++			g.profile_step_phases=true
++			g.advance_weather(0.1)
++		var dry: Dictionary=a.export_state()
++		var cell: int=a.solid.find(0)
++		var other: int=a.solid.find(0,cell+1)
++		for phase in ["empty","manual","automatic","overlap","storm","recession"]:
++			if phase!="recession":
++				for g in [a,b]:
++					check(g.restore_state(dry),"restore "+label+" "+phase)
++					g.set_rainfall(0.0)
++					g.drains.clear()
++					g.distributed_drains.clear()
++					if phase in ["manual","overlap"]: g.set_drain(cell,0.008)
++					if phase in ["automatic","overlap"]:
++						g.distributed_drains[cell]=0.004
++						if other>=0: g.distributed_drains[other]=0.002
++					if phase!="storm":
++						for i in g.water.size():
++							if g.solid[i]!=0: continue
++							g.inject(i,0.025+0.01*(i%7))
++							if i%3==0: g.add_sediment(i,0.004)
++					else: g.set_rainfall(500.0)
++			else:
++				for g in [a,b]: g.set_rainfall(0.0)
++			var times: Array=[[],[]]
++			var cells: Array=[[],[]]
++			var equal:=true
++			var budget:=true
++			for j in 24:
++				for mode in ([0,1] if j%2==0 else [1,0]):
++					var g=a if mode==0 else b
++					var start:=Time.get_ticks_usec()
++					g.advance_weather(0.1)
++					times[mode].append(float(Time.get_ticks_usec()-start)/1000.0)
++					cells[mode].append(g.phase_cells_us/1000.0)
++				equal=equal and exact(a,b)
++				budget=budget and absf(b.diagnostics().error_m3)<0.000001 and absf(b.sediment_budget().error_kg)<0.00000001
++			check(equal and budget,"exact state and balance "+label+" "+phase)
++			if phase=="empty": check(b.drained_total==0.0 and b.distributed_out==0.0,"empty drains remain zero "+label)
++			if phase=="manual": check(b.drained_total>0.0 and b.distributed_out==0.0,"manual only "+label)
++			if phase=="automatic": check(b.drained_total>0.0 and b.drained_total==b.distributed_out,"automatic only "+label)
++			if phase=="overlap": check(b.drained_total>b.distributed_out and b.distributed_out>0.0,"both drain types "+label)
++			print("BENCH ",label," ",phase," solver=",median(times[0]),"/",median(times[1])," cells=",median(cells[0]),"/",median(cells[1]))
++		for g in [a,b]:
++			check(g.restore_state(dry),"transition restore "+label)
++			g.drains.clear()
++			g.distributed_drains.clear()
++			g.set_rainfall(0.0)
++		# Mutate public dictionaries between consecutive steps; manual wins
++		# even for a present key with zero capacity. No cache of dictionaries.
++		for mode in range(7):
++			for g in [a,b]:
++				if mode==0: g.distributed_drains[cell]=0.003
++				if mode==1: g.set_drain(cell,0.008)
++				if mode==2: g.drains[cell]=0.0
++				if mode==3: g.set_drain(cell,0.0)
++				if mode==4: g.distributed_drains.clear()
++				if mode==5: g.set_drain(cell,0.008)
++				g.inject(cell,0.025)
++				g.add_sediment(cell,0.002)
++				if mode==6: g.advance(0.1)
++				else: g.advance_weather(0.1)
++			check(exact(a,b) and absf(b.diagnostics().error_m3)<0.000001 and absf(b.sediment_budget().error_kg)<0.00000001,"dynamic drain transition "+label+" "+str(mode))
++	print("V154 SATURATED WETNESS RESULT checks=",checks," failures=",failures)
++	quit(0 if failures==0 else 1)
+diff --git a/cenas/prototipos/agua/check_campaign_flood_saturated_wetness_boundary.gd b/cenas/prototipos/agua/check_campaign_flood_saturated_wetness_boundary.gd
+new file mode 100644
+index 00000000..7d3cffea
+--- /dev/null
++++ b/cenas/prototipos/agua/check_campaign_flood_saturated_wetness_boundary.gd
+@@ -0,0 +1,54 @@
++extends SceneTree
++const WORLD:=preload("res://codigo/mundo/world_layout.gd")
++const GRID:=preload("res://cenas/prototipos/agua/campaign_flood_grid.gd")
++var checks:=0
++var failures:=0
++func _initialize() -> void: call_deferred("run")
++func check(ok: bool,label: String) -> void:
++	checks+=1
++	if not ok: failures+=1
++	print("PASS " if ok else "FAIL ",label)
++func run() -> void:
++	var layout=WORLD.new()
++	layout.generate(812)
++	for mode in range(3):
++		var a=GRID.new(layout,Vector2(-2891,-1990),Vector2i(8,8))
++		var b=GRID.new(layout,Vector2(-2891,-1990),Vector2i(8,8))
++		b.fast_saturated_wetness=true
++		var cells: Array[int]=[]
++		for i in a.water.size():
++			if a.solid[i]==0: cells.append(i)
++		var depths: Array[float]=[0.0179999,0.018,0.0180001,0.08,0.0009]
++		var moisture: Array[float]=[-0.0,0.4,1.0,1.5,-0.25]
++		check(cells.size()>=25,"enough isolated probe cells")
++		for g in [a,b]:
++			g.faces.clear()
++			g.enable_soil_weather()
++			g.fast_soil_locals=mode!=2
++			g.enable_sediments()
++			g.contact_enabled=true
++			g.drains.clear()
++			g.distributed_drains.clear()
++			g.set_rainfall(0.0)
++			for j in 25:
++				var i:=cells[j]
++				g.soil_capacity[i]=0.02 if j%2==0 else 0.0
++				g.wetness[i]=moisture[j%5]
++				g.inject(i,depths[j/5]*g.AREA+g.INFILTRATION*g.AREA*0.1)
++			if mode==0: g.advance(0.1)
++			else: g.advance_weather(0.1)
++		var equal: bool=a.export_state()==b.export_state() and a.wetness.to_byte_array()==b.wetness.to_byte_array() and a.flow.to_byte_array()==b.flow.to_byte_array()
++		check(equal,"threshold and wetness bytes exact mode "+str(mode))
++		var below:=0
++		var above:=0
++		var overfull:=0
++		for j in 25:
++			var i:=cells[j]
++			if b.water[i]/b.AREA<0.018: below+=1
++			else: above+=1
++			if b.wetness[i]>1.0: overfull+=1
++		check(below>0 and above>0 and overfull>0,"both threshold sides and edited wetness covered")
++		check(absf(b.diagnostics().error_m3)<0.000001 and absf(b.sediment_budget().error_kg)<0.00000001,"probe budgets conserved")
++		print("COVERAGE mode=",mode," below=",below," above=",above," overfull=",overfull)
++	print("V154 WETNESS BOUNDARY RESULT checks=",checks," failures=",failures)
++	quit(0 if failures==0 else 1)
+diff --git a/cenas/prototipos/agua/check_campaign_flood_saturated_wetness_resident.gd b/cenas/prototipos/agua/check_campaign_flood_saturated_wetness_resident.gd
+new file mode 100644
+index 00000000..43c3214a
+--- /dev/null
++++ b/cenas/prototipos/agua/check_campaign_flood_saturated_wetness_resident.gd
+@@ -0,0 +1,132 @@
++extends SceneTree
++const WORLD:=preload("res://codigo/mundo/world_layout.gd")
++class TestStream extends "res://codigo/sistema/streamed_environment.gd":
++	func _prefetch_landmarks(_centers: Dictionary) -> void: pass
++	func _landmarks(_chunk: Node3D,_key: Vector2i) -> void: pass
++	func _shrubs(_chunk: Node3D,_key: Vector2i) -> void: pass
++var checks:=0
++var failures:=0
++func _initialize() -> void: call_deferred("run")
++func check(ok: bool,label: String) -> void:
++	checks+=1
++	if not ok: failures+=1
++	print("PASS " if ok else "FAIL ",label)
++func median(samples: Array) -> float:
++	samples.sort()
++	return (float(samples[samples.size()/2-1])+float(samples[samples.size()/2]))*0.5
++func snapshot(a: Node3D) -> Array:
++	var bounds: Array=[]
++	for key in a.chunks: bounds.append(a.chunks[key].get_node("FloodSurface").custom_aabb)
++	return [a.field.get_data(),a.flow_image.get_data(),a.tracer_image.get_data(),a.soil_image.get_data(),bounds,a.rain_instance_count(),a.residual_drip_instance_count()]
++func run() -> void:
++	var layout=WORLD.new()
++	layout.generate(812)
++	for fixture in [[Vector2(-1432,-948),Vector2i(96,48)],[Vector2(-2891,-1990),Vector2i(128,128)],[Vector2(-1424,-944),Vector2i(1,32)]]:
++		if not OS.get_cmdline_user_args().is_empty() and str(fixture[1])!=OS.get_cmdline_user_args()[0]: continue
++		var at: Vector2=fixture[0]
++		var dims: Vector2i=fixture[1]
++		var label:=str(dims)
++		var center:=at+Vector2(dims)*0.25
++		var focus:=Vector3(center.x,layout.height_at(center),center.y)
++		var stream:=TestStream.new()
++		stream.layout=layout
++		root.add_child(stream)
++		stream.refresh(focus)
++		check(stream.enable_local_flood(at,dims),"resident window "+label)
++		var g=stream.flood_grid
++		var a=stream.flood_renderer
++		a.set_process(false)
++		g.contact_enabled=true
++		g.enable_soil_weather()
++		g.enable_canopy_weather()
++		g.enable_sediments()
++		g.advance_weather(0.1)
++		a.refresh_field()
++		var dry: Dictionary=g.export_state()
++		var dry_flow: PackedVector2Array=g.flow.duplicate()
++		var cell: int=g.solid.find(0)
++		var cam:=Camera3D.new()
++		root.add_child(cam)
++		cam.position=focus+Vector3(12,18,20)
++		cam.look_at(focus)
++		cam.projection=Camera3D.PROJECTION_ORTHOGONAL
++		cam.size=24.0
++		cam.current=true
++		var env:=Environment.new()
++		env.background_mode=Environment.BG_COLOR
++		env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
++		env.ambient_light_energy=0.8
++		cam.environment=env
++		root.use_taa=false
++		a.profile_water=true
++		a.profile_refresh_phases=true
++		var graphics:=DisplayServer.get_name()!="headless"
++		g.profile_step_phases=true
++		var other: int=g.solid.find(0,cell+1)
++		for phase in ["empty","manual","automatic","overlap","storm","recession"]:
++			if phase!="recession":
++				check(g.restore_state(dry),"dry restore "+label+" "+phase)
++				g.flow=dry_flow.duplicate()
++				g.drains.clear()
++				g.distributed_drains.clear()
++				if phase in ["manual","overlap"]: g.set_drain(cell,0.008)
++				if phase in ["automatic","overlap"]:
++					g.distributed_drains[cell]=0.004
++					if other>=0: g.distributed_drains[other]=0.002
++				if phase!="storm":
++					for i in g.water.size():
++						if g.solid[i]!=0: continue
++						g.inject(i,0.025+0.01*(i%7))
++						if i%3==0: g.add_sediment(i,0.004)
++			g.set_rainfall(500.0 if phase=="storm" else 0.0)
++			# Synthetic outlets may lie outside the saved-state paving rules.
++			# Restore a valid physical checkpoint, then reapply the same outlets.
++			var automatic: Dictionary=g.distributed_drains.duplicate()
++			g.distributed_drains.clear()
++			var initial: Dictionary=g.export_state()
++			g.distributed_drains=automatic.duplicate()
++			var initial_flow: PackedVector2Array=g.flow.duplicate()
++			var cycles: Array=[[],[]]
++			var packs: Array=[[],[]]
++			var uploads: Array=[0,0]
++			var reference: Array=[]
++			var exact:=true
++			var balanced:=true
++			var cold: Array=[]
++			var cell_times: Array=[[],[]]
++			var gpu_exact:=true
++			var face_times: Array=[[],[]]
++			for mode in [0,1,1,0]:
++				check(g.restore_state(initial),"restore "+label+" "+phase)
++				g.distributed_drains=automatic.duplicate()
++				g.flow=initial_flow.duplicate()
++				g.fast_saturated_wetness=mode==1
++				a.refresh_field()
++				var sent: int=a.soil_uploads
++				for j in 16:
++					var start:=Time.get_ticks_usec()
++					g.advance_weather(0.1)
++					a.refresh_field()
++					cycles[mode].append(float(Time.get_ticks_usec()-start)/1000.0)
++					packs[mode].append(a.refresh_pack_us/1000.0)
++					face_times[mode].append(g.phase_faces_us/1000.0)
++					cell_times[mode].append(g.phase_cells_us/1000.0)
++					if j==0: cold.append([mode,cycles[mode][-1],face_times[mode][-1]])
++					var current:=snapshot(a)+[g.export_state(),g.flow.to_byte_array(),g.suspended.to_byte_array(),g.settled.to_byte_array(),g.foam_mass.to_byte_array()]
++					if reference.size()<=j: reference.append(current)
++					else: exact=exact and current==reference[j]
++					balanced=balanced and absf(g.diagnostics().error_m3)<0.000001 and absf(g.sediment_budget().error_kg)<0.00000001
++					if graphics:
++						await RenderingServer.frame_post_draw
++						if j==0 or j==15:
++							gpu_exact=gpu_exact and a.texture.get_image().get_data()==current[0] and a.flow_texture.get_image().get_data()==current[1] and a.tracer_texture.get_image().get_data()==current[2] and a.soil_texture.get_image().get_data()==current[3]
++				uploads[mode]+=a.soil_uploads-sent
++			check(exact and gpu_exact,"paired fields/state and GPU exact "+label+" "+phase)
++			check(uploads[0]==uploads[1],"soil publications preserved "+label+" "+phase)
++			check(balanced,"water and sediment conserved "+label+" "+phase)
++			print("BENCH ",label," ",phase," cycle=",median(cycles[0]),"/",median(cycles[1])," pack=",median(packs[0]),"/",median(packs[1])," soil uploads=",uploads," faces=",median(face_times[0]),"/",median(face_times[1])," cold=",cold," cells=",median(cell_times[0]),"/",median(cell_times[1]))
++		stream.disable_local_flood()
++		stream.free()
++		cam.free()
++	print("V154 SATURATED WETNESS RESIDENT RESULT checks=",checks," failures=",failures)
++	quit(0 if failures==0 else 1)
