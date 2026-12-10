@@ -602,7 +602,7 @@ func _refresh_hud_controls() -> void:
 		int(s.minutes_until_dark()), s.condition_index, current_district() if not home else "",
 		home, finished, paused, skills_open, s.permadead, s.resting,
 		s.expedition, s.handling_level, s.capacity,
-		s.inventory.values(), s.stash.values(), skill_active("workshop_special"),
+		s.inventory.duplicate(), s.stash.duplicate(), skill_active("workshop_special"),
 		hint_label.text if home or finished else ""]
 	if state != _hud_draw_state:
 		_hud_draw_state = state

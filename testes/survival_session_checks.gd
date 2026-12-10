@@ -1315,6 +1315,40 @@ func _test_hud_refresh_cost() -> void:
 	world.reload_remaining = 0.0
 	world._update_hud()
 	check(probe.gear_label.text.contains("PRONTA"), "zero reload immediately displays readiness")
+	var inventory: Dictionary = world.session.inventory
+	var keys := inventory.keys()
+	var values := inventory.values()
+	keys[0] = "water"
+	keys[1] = "food"
+	var replacement: Dictionary = {}
+	for i in range(keys.size()):
+		replacement[keys[i]] = values[i]
+	var old_bag: String = probe.bag_label.text
+	initial = probe.refresh_count
+	world.session.inventory = replacement
+	world._update_hud()
+	check(probe.refresh_count == initial + 1 and probe.bag_label.text != old_bag, "inventory replacement with identical value order but different keys refreshes backpack")
+	initial = probe.refresh_count
+	var equivalent: Dictionary = {}
+	keys.reverse()
+	for key in keys:
+		equivalent[key] = replacement[key]
+	world.session.inventory = equivalent
+	world._update_hud()
+	check(probe.refresh_count == initial, "equivalent inventory with different insertion order skips refresh")
+	var stock: Dictionary = world.session.stash
+	keys = stock.keys()
+	values = stock.values()
+	keys[0] = "water"
+	keys[1] = "food"
+	replacement = {}
+	for i in range(keys.size()):
+		replacement[keys[i]] = values[i]
+	var old_stock: String = probe.home_stock.text
+	initial = probe.refresh_count
+	world.session.stash = replacement
+	world._update_hud()
+	check(probe.refresh_count == initial + 1 and probe.home_stock.text != old_stock, "stash replacement with identical value order but different keys refreshes stock")
 	world.queue_free()
 	await process_frame
 
