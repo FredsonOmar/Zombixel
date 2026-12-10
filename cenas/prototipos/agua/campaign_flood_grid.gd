@@ -96,6 +96,13 @@ var fast_wetness_only:=true
 var fast_single_wetness_write:=true
 var fast_sparse_faces:=false
 var fast_block_faces:=false
+var fast_ordered_faces:=false
+var ordered_face_key: Array[Vector2i]=[]
+var ordered_face_valid:=false
+var ordered_face_checks:=0
+var ordered_face_steps:=0
+var ordered_face_candidates:=0
+var ordered_face_rejects:=0
 var fast_block_preflight:=false
 var block_preflight_checks:=0
 var block_preflight_rejects:=0
@@ -606,6 +613,66 @@ func _block_faces() -> Array[Vector2i]:
 	block_face_candidates+=selected.size()
 	return selected
 
+# Binary search by origin, preserving duplicates and the actual face order.
+func _face_lower_bound(origin_index: int) -> int:
+	var lo:=0
+	var hi:=faces.size()
+	while lo<hi:
+		var mid:=(lo+hi)/2
+		if faces[mid].x<origin_index: lo=mid+1
+		else: hi=mid
+	return lo
+
+func _ordered_faces() -> Array[Vector2i]:
+	const BAND:=128
+	var n:=water.size()
+	var width:=size.x
+	var intervals: Array[Vector2i]=[]
+	var occupied:=0
+	var limit:=maxi(1,ceili(float(n)/BAND)/4)
+	for first in range(0,n,BAND):
+		var end:=mini(first+BAND,n)
+		if water.slice(first,end).count(0.0)==end-first: continue
+		occupied+=1
+		if occupied>limit:
+			ordered_face_rejects+=1
+			return faces
+		var lo:=maxi(0,first-width)
+		if not intervals.is_empty() and intervals[-1].y>=lo:
+			intervals[-1]=Vector2i(intervals[-1].x,end)
+		else: intervals.append(Vector2i(lo,end))
+	# Public topology can be edited in place: never trust only size or hash.
+	# Verify once per distinct list. No incidence table or interval cache.
+	if ordered_face_key!=faces:
+		ordered_face_key=faces.duplicate()
+		ordered_face_checks+=1
+		ordered_face_valid=true
+		var previous:=-1
+		for face in faces:
+			if face.x<previous or face.x<0 or face.y>=n or face.y<face.x or face.y-face.x>width:
+				ordered_face_valid=false
+				break
+			previous=face.x
+	if not ordered_face_valid:
+		ordered_face_rejects+=1
+		return faces
+	var ranges: Array[Vector2i]=[]
+	var covered:=0
+	for interval in intervals:
+		var first:=_face_lower_bound(interval.x)
+		var end:=_face_lower_bound(interval.y)
+		covered+=end-first
+		if covered*2>faces.size():
+			ordered_face_rejects+=1
+			return faces
+		ranges.append(Vector2i(first,end))
+	var selected: Array[Vector2i]=[]
+	for span in ranges:
+		selected.append_array(faces.slice(span.x,span.y))
+	ordered_face_steps+=1
+	ordered_face_candidates+=selected.size()
+	return selected
+
 func _step(sub: float, weather: bool) -> void:
 	var phase_start:=Time.get_ticks_usec() if profile_step_phases else 0
 	var floor_heights := (natural_bed if natural_weather else weather_bed) if weather_surface else bed
@@ -699,7 +766,9 @@ func _step(sub: float, weather: bool) -> void:
 		dry_face_steps+=1
 	else:
 		var active_faces: Array[Vector2i]=faces
-		if fast_block_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
+		if fast_ordered_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
+			active_faces=_ordered_faces()
+		elif fast_block_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
 			if not fast_block_preflight or _block_preflight(): active_faces=_block_faces()
 		elif fast_sparse_faces and fast_solver and water.size()>=1024 and (not weather or rain_rate<=0.0) and water.count(0.0)*100>=water.size()*98:
 			active_faces=_sparse_faces()
