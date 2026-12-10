@@ -3573,6 +3573,9 @@ func _test_contingency_interleaved_collection(c) -> void:
 	var risk_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30, false, false, true)
 	check(risk_graph.valid and risk_graph.threat_assessment == "local_snapshot" and risk_graph.observation_radius == 12.0 and risk_graph.threat_sample_spacing == 4.0 and not risk_graph.journey_assessed, "corridor risk public graph reports local observation limits")
 	check(c.to_dict() == optimizer_before, "corridor risk public graph is read-only")
+	var recon_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, limit, 10, 30, 30, false, false, false, true)
+	check(recon_graph.valid and recon_graph.threat_assessment == "local_and_recent_recon" and recon_graph.recon_ttl_minutes == 15.0 and recon_graph.generated == risk_graph.generated and not recon_graph.journey_assessed, "progressive recon public graph integrates optional historical survey")
+	check(c.to_dict() == optimizer_before and c._refuge_recon.is_empty(), "progressive recon graph preview does not record observations")
 	var disconnected_graph: Dictionary = c.shelter_contingency_graph_itinerary_status(roster, aid, rally_index, pid, [intermediate.id], boxes, speed, 0.01, 10, 30, 30)
 	check(disconnected_graph.valid and disconnected_graph.reason == "no_candidate_within_limits" and disconnected_graph.generated.is_empty(), "refuge graph does not fabricate links across distance limit")
 	c.building_threat = func(site: String) -> bool: return site == pid
@@ -3926,6 +3929,57 @@ func _test_refuge_terrain_corridors(c) -> void:
 	c.threat_at = func(_pos: Vector3) -> bool: return true
 	var hostile: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 40.0, 0.0, 40.0, true, true, true, observers)
 	check(hostile.paths.is_empty() and hostile.rejected_edges[0].reason == "local_threat", "corridor risk refuses detours when all local samples threatened")
+	var path: Array = [start, target]
+	c.add_player("scout")
+	c.add_player("partner")
+	c.threat_at = func(_pos: Vector3) -> bool: return false
+	c.set_position("scout", Vector3(start.x, c.layout.height_at(start), start.y))
+	var first: Dictionary = c.shelter_contingency_record_recon("scout", path)
+	check(first.valid and first.recorded > 0 and first.recorded < first.samples and first.unknown == first.samples - first.recorded, "progressive recon captures only actual nearby samples")
+	var partial: Dictionary = c._refuge_corridor_risk(path, [], ["scout"])
+	check(partial.tier == 2 and partial.historical == first.recorded and partial.unknown == first.unknown, "progressive recon retains partial coverage without assuming remote safety")
+	c.set_position("scout", Vector3(target.x, c.layout.height_at(target), target.y))
+	var second: Dictionary = c.shelter_contingency_record_recon("scout", [target, start])
+	var historical: Dictionary = c._refuge_corridor_risk(path, [], ["scout"])
+	check(second.valid and historical.tier == 1 and historical.historical == 5 and historical.unknown == 0 and historical.reason == "historical_clear", "progressive recon combines observations from actual movement")
+	check(c._refuge_corridor_risk([target, start], [], ["scout"]) == historical, "progressive recon reuses exact samples in either direction")
+	check(c._refuge_corridor_risk(path, [], ["partner"]).unknown == 5, "progressive recon isolates observations from unrelated roster")
+	var historical_graph: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 40.0, 0.0, 40.0, true, false, true, [], ["scout"])
+	check(historical_graph.paths.size() == 1 and historical_graph.paths[0].risk.tier == 1 and historical_graph.paths[0].risk.historical == 5, "progressive recon distinguishes historical route from currently observed route")
+	c.threat_at = func(pos: Vector3) -> bool: return Vector2(pos.x, pos.z).distance_to(middle) < 1.5
+	check(c._refuge_corridor_risk(path, observers, ["scout"]).tier == 3, "progressive recon live threat overrides historical clear")
+	c.set_position("partner", observer)
+	var danger_record: Dictionary = c.shelter_contingency_record_recon("partner", path)
+	var contested: Dictionary = c._refuge_corridor_risk(path, [], ["scout", "partner"])
+	check(danger_record.recorded == 5 and contested.tier == 3 and contested.reason == "historical_threat" and contested.historical_threatened == 1, "progressive recon same-time conflict favors threat")
+	var blocked_history: Dictionary = c._refuge_graph_candidates(points, "source", "destination", 2.0, 40.0, 0.0, 40.0, true, false, true, [], ["scout", "partner"])
+	check(blocked_history.paths.is_empty() and blocked_history.rejected_edges[0].reason == "historical_threat", "progressive recon removes route after new threat report")
+	c.threat_at = func(_pos: Vector3) -> bool: return false
+	check(c._refuge_corridor_risk(path, observers, ["scout", "partner"]).tier == 0, "progressive recon live clear overrides historical threat")
+	c.elapsed_minutes += 1.0
+	c.set_position("scout", observer)
+	c.shelter_contingency_record_recon("scout", path)
+	check(c._refuge_corridor_risk(path, [], ["scout", "partner"]).tier == 1, "progressive recon newer clear supersedes older threat")
+	c.threat_at = func(_pos: Vector3) -> Variant: return null
+	check(c._refuge_corridor_risk(path, observers, ["scout"]).unknown == 5, "progressive recon live unknown does not fall back to historical clear")
+	check(c.shelter_contingency_record_recon("scout", path).recorded == 0 and c._refuge_corridor_risk(path, [], ["scout"]).unknown == 5, "progressive recon invalidates unavailable local observations")
+	c.threat_at = func(_pos: Vector3) -> bool: return false
+	c.shelter_contingency_record_recon("scout", path)
+	c.elapsed_minutes += 15.0
+	check(c._refuge_corridor_risk(path, [], ["scout", "partner"]).unknown == 5, "progressive recon expires at exact time boundary")
+	c.set_connected("scout", false)
+	check(not c.shelter_contingency_record_recon("scout", path).valid and not c.shelter_contingency_record_recon("partner", [start, Vector2(INF, 0)]).valid and not c.shelter_contingency_record_recon("partner", [start, start + Vector2(2000, 0)]).valid, "progressive recon rejects unavailable scout and malformed or oversized paths")
+	c.set_connected("scout", true)
+	c.shelter_contingency_record_recon("scout", path)
+	check(not c._refuge_recon.is_empty() and not c.to_dict().has("_refuge_recon"), "progressive recon is transient and outside checkpoint schema")
+	c.setup(812)
+	check(c._refuge_recon.is_empty(), "progressive recon clears on new campaign")
+	c.add_player("scout")
+	c.set_position("scout", observer)
+	c.shelter_contingency_record_recon("scout", path)
+	var checkpoint: Dictionary = c.to_dict()
+	check(c.apply_dict({}) != OK and not c._refuge_recon.is_empty(), "progressive recon preserves cache on rejected checkpoint")
+	check(c.apply_dict(checkpoint) == OK and c._refuge_recon.is_empty() and c._refuge_corridor_risk(path, [], ["scout"]).unknown == 5, "progressive recon clears on successful checkpoint restore")
 	c.threat_at = Callable()
 
 func _v5(document: Dictionary) -> Dictionary:
