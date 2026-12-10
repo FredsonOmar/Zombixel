@@ -1266,6 +1266,21 @@ func _test_hud_refresh_cost() -> void:
 	world._update_hud()
 	check(probe.refresh_count == initial + 1 and probe.food_bar.value < 100.0, "fractional need change refreshes bar immediately")
 	initial = probe.refresh_count
+	var previous_food: float = probe.food_bar.value
+	world.session.hunger = 99.1
+	world._update_hud()
+	check(probe.refresh_count == initial and probe.food_bar.value < previous_food, "sub-percent food drain updates bar without full HUD refresh")
+	world.session.thirst = 99.8
+	world._update_hud()
+	initial = probe.refresh_count
+	var previous_water: float = probe.water_bar.value
+	world.session.thirst = 99.6
+	world._update_hud()
+	check(probe.refresh_count == initial and probe.water_bar.value < previous_water, "sub-percent water drain updates bar without full HUD refresh")
+	world.session.hunger = 98.9
+	world._update_hud()
+	check(probe.refresh_count == initial + 1 and probe.needs_label.text.contains("098"), "integer food boundary updates HUD text immediately")
+	initial = probe.refresh_count
 	world.session.stash.food += 1
 	world._update_hud()
 	check(probe.refresh_count == initial + 1 and probe.home_stock.text.contains("Comida 3"), "in-place stash mutation invalidates HUD")
@@ -1290,6 +1305,16 @@ func _test_hud_refresh_cost() -> void:
 	world.reload_remaining = 1.5
 	world._update_hud()
 	check(probe.refresh_count == initial + 1 and probe.gear_label.text.contains("RECARGA 1.5s"), "reload changes refresh gear immediately")
+	initial = probe.refresh_count
+	world.reload_remaining = 1.49
+	world._update_hud()
+	check(probe.refresh_count == initial and probe.gear_label.text.contains("RECARGA 1.5s"), "unchanged rounded reload text skips full refresh")
+	world.reload_remaining = 0.01
+	world._update_hud()
+	check(probe.gear_label.text.contains("RECARGA 0.0s"), "positive reload remains distinct from completed reload")
+	world.reload_remaining = 0.0
+	world._update_hud()
+	check(probe.gear_label.text.contains("PRONTA"), "zero reload immediately displays readiness")
 	world.queue_free()
 	await process_frame
 

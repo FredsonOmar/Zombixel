@@ -585,18 +585,26 @@ func _update_hud() -> void:
 	_refresh_hud_controls()
 
 func _refresh_hud_controls() -> void:
-	# Keep continuous bar values exact; only cache integer clock displays.
-	# Snapshot bag values rather than holding mutable dictionary references.
+	# Bars keep their original continuous values; text refreshes only when its
+	# displayed precision changes. Positive timers remain distinct from zero.
+	var infection_display := "%.1f" % session.infection if session.infection > 0.0 else ""
+	var immunity_display := "%.1f" % (session.immunity_minutes / 1440.0) if session.immunity_minutes > 0.0 else ""
+	var reload_display := "%.1f" % reload_remaining if reload_remaining > 0.0 else ""
 	var state: Array = [hud.get_instance_id(), session.get_instance_id(),
-		player.health, session.hunger, session.thirst, stamina, session.infection,
-		session.immunity_minutes, session.xp, magazine, reload_remaining,
-		session.firearm_durability, session.melee_durability, int(session.minute),
+		player.health, int(session.hunger), int(session.thirst), int(stamina), int(stamina_limit()),
+		infection_display, immunity_display, session.xp, magazine, reload_display,
+		int(session.firearm_durability), int(session.melee_durability), int(session.minute),
 		int(session.minutes_until_dark()), session.condition_index, current_district(),
 		is_home(), finished, paused, skills_open, session.permadead, session.resting,
 		session.expedition, session.handling_level, session.capacity,
 		session.inventory.values(), session.stash.values(), skill_active("workshop_special"),
 		hint_label.text if is_home() or finished else ""]
 	if state == _hud_draw_state:
+		# Let Range apply its own step, exactly as the full HUD refresh does.
+		if hud.food_bar.value != session.hunger:
+			hud.food_bar.value = session.hunger
+		if hud.water_bar.value != session.thirst:
+			hud.water_bar.value = session.thirst
 		return
 	_hud_draw_state = state
 	hud.refresh()
