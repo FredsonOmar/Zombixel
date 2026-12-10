@@ -1955,6 +1955,22 @@ func _apply_crawler_contact(state: String) -> void:
 		var plane_height := (target-Vector3(hit.position)).dot(normal)+minimum
 		var clearance_target := 0.004+0.012*(1.0-weight)
 		target += normal*maxf(0.0,clearance_target-plane_height)
+		# A planted anchor can lie on the lower tread while the fingers cross
+		# a higher one. Validate the two predicted mesh centers independently.
+		var hand_transform := Transform3D(hand_basis.scaled(Vector3.ONE*unit),target)
+		var support_lift := 0.0
+		for part in [glove,digit_mesh]:
+			var local_transform: Transform3D = glove.transform if part==glove else digit_transform
+			var predicted := hand_transform*local_transform
+			var bounds: AABB = part.mesh.get_aabb()
+			var edge_hit := _ground_probe(predicted*bounds.get_center())
+			if edge_hit.is_empty(): continue
+			var edge_normal: Vector3 = edge_hit.normal
+			var edge_point: Vector3 = edge_hit.position
+			if (edge_point-Vector3(hit.position)).dot(normal)<=0.002 and edge_normal.dot(normal)>0.999: continue
+			var clearance := _projected_minimum(bounds,predicted,edge_normal)-edge_normal.dot(edge_point)
+			support_lift = maxf(support_lift,(clearance_target-clearance)/edge_normal.y)
+		target.y += support_lift
 		wrist_targets[i] = target
 		wrist_bases[i] = hand_basis
 		var offset := target-shoulders[i].global_position
