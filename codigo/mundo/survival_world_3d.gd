@@ -216,15 +216,9 @@ func player_attack(attacker: CharacterBody3D, _direction: Vector2) -> void:
 		_update_pointer_aim()
 	session.melee_durability = _subtract_to_zero(session.melee_durability, weapon_wear(4))
 	emit_noise(attacker.global_position, 9)
-	for enemy in enemies.duplicate():
-		if not is_instance_valid(enemy) or not enemy.active or enemy.health <= 0:
-			continue
-		var offset: Vector3 = enemy.global_position - attacker.global_position
-		offset.y = 0
-		if offset.length() <= 1.45 and attacker.aim_direction.dot(offset.normalized()) > 0.25:
-			if _clear_combat_line(attacker.global_position, enemy.global_position):
-				enemy.receive_melee(30 if skill_active("combat_1") else 25)
-				_remove_if_dead(enemy)
+	for enemy in _sweep_targets(attacker.global_position, attacker.aim_direction, 0.25, false):
+		enemy.receive_melee(30 if skill_active("combat_1") else 25)
+		_remove_if_dead(enemy)
 
 func _remove_if_dead(enemy: CharacterBody3D) -> void:
 	if not is_instance_valid(enemy) or enemy not in enemies or enemy.health > 0:

@@ -62,6 +62,7 @@ func _run() -> void:
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
+	await _test_melee_retiring_targets()
 	await _test_shot_targets()
 	await _test_checkpoint_roundtrip()
 	await _test_terminal_restart()
@@ -901,6 +902,43 @@ func _test_melee_targets() -> void:
 	check(first.health == hp_after, "sweep starting inside solid geometry cannot hit through it")
 	world.queue_free()
 	await process_frame
+
+func _test_melee_retiring_targets() -> void:
+	for scene in ["survival_prototype", "isometric_3d"]:
+		var world = load("res://cenas/prototipos/%s.tscn" % scene).instantiate()
+		root.add_child(world)
+		world.set_physics_process(false)
+		world.player.set_physics_process(false)
+		var survival: bool = scene == "survival_prototype"
+		if survival:
+			world.special_rng.seed = 42
+			world.start_outing()
+		for enemy in world.enemies:
+			enemy.set_physics_process(false)
+			enemy.position = Vector3(12, 0, 10)
+		world.player.position = Vector3(0, 0, 8)
+		if survival:
+			world.player.aim_at(Vector3(1, 0, 8))
+		var retiring = world.enemies[0]
+		var dead = world.enemies[1]
+		var live = world.enemies[2]
+		retiring.position = Vector3(1, 0, 8)
+		dead.position = Vector3(1, 0, 8.4)
+		live.position = Vector3(1, 0, 7.6)
+		await physics_frame
+		await physics_frame
+		var retiring_hp: int = retiring.health
+		var live_hp: int = live.health
+		retiring.queue_free()
+		dead.health = 0
+		if survival:
+			check(world.begin_melee_swing(), "retiring-target fixture commits swing")
+		world.player_attack(world.player, Vector2.ONE)
+		check(retiring.health == retiring_hp, scene + " queued target cannot receive melee damage")
+		check(world.enemies.has(dead) and dead.active, scene + " zero-health target cannot be killed twice")
+		check(live.health == live_hp - 25, scene + " valid adjacent target still receives sweep damage")
+		world.queue_free()
+		await process_frame
 
 func _test_shot_targets() -> void:
 	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()

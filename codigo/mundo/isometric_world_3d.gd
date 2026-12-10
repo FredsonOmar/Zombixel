@@ -426,21 +426,43 @@ func player_attack(attacker: CharacterBody3D, direction: Vector2) -> void:
 	var right := Vector3(0.7071,0.0,-0.7071)
 	var down := Vector3(0.7071,0.0,0.7071)
 	var world_direction := (right*direction.x+down*direction.y).normalized()
-	for enemy in enemies.duplicate():
-		if not is_instance_valid(enemy):
-			enemies.erase(enemy)
-			continue
-		var offset: Vector3 = enemy.global_position - attacker.global_position
-		var flat := Vector3(offset.x,0.0,offset.z)
-		if flat.length() > 1.45 or world_direction.dot(flat.normalized()) < 0.0:
-			continue
-		if not enemy.active or not _clear_combat_line(attacker.global_position, enemy.global_position):
-			continue
+	for enemy in _sweep_targets(attacker.global_position, world_direction, 0.0, true, true):
 		enemy.take_damage(25)
 		if enemy.health <= 0:
 			enemies.erase(enemy)
 			enemy.queue_free()
 			_show_notice("Infectado eliminado")
+
+# Select living, reachable sweep targets in original actor order. Scenery-only
+# rays can share parameters; the later damage loop may remove actors safely.
+func _sweep_targets(origin: Vector3, direction: Vector3, minimum_dot: float, include_boundary: bool, prune_invalid := false) -> Array[CharacterBody3D]:
+	var targets: Array[CharacterBody3D] = []
+	var height := Vector3(0, 0.45, 0)
+	var query: PhysicsRayQueryParameters3D
+	var space := get_world_3d().direct_space_state
+	for enemy in enemies.duplicate():
+		if not is_instance_valid(enemy):
+			if prune_invalid:
+				enemies.erase(enemy)
+			continue
+		if enemy.is_queued_for_deletion() or enemy.get_parent() != actors or not enemy.active or enemy.health <= 0:
+			continue
+		var at: Vector3 = enemy.global_position
+		var flat := at - origin
+		flat.y = 0.0
+		if flat.length_squared() > 1.45 * 1.45:
+			continue
+		var alignment := direction.dot(flat.normalized())
+		if alignment < minimum_dot or (not include_boundary and alignment == minimum_dot):
+			continue
+		if query == null:
+			query = PhysicsRayQueryParameters3D.create(origin + height, at + height, 1)
+			query.hit_from_inside = true
+		else:
+			query.to = at + height
+		if space.intersect_ray(query).is_empty():
+			targets.append(enemy)
+	return targets
 
 func _clear_combat_line(origin: Vector3, destination: Vector3) -> bool:
 	var height := Vector3(0, 0.45, 0)
