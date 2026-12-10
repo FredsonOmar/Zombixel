@@ -295,19 +295,26 @@ func shoot() -> void:
 		if is_instance_valid(target) and target is CharacterBody3D and target in enemies and target.active and target.health > 0:
 			target.take_damage(35)
 			_remove_if_dead(target)
-	if is_instance_valid(tracer):
-		tracer.queue_free()
-	tracer = MeshInstance3D.new()
-	var line := ImmediateMesh.new()
+	_show_tracer(origin, end)
+
+func _show_tracer(origin: Vector3, destination: Vector3) -> void:
+	# Reuse one mesh and material for the current encounter.
+	if not is_instance_valid(tracer) or tracer.is_queued_for_deletion():
+		if is_instance_valid(tracer):
+			tracer.hide()
+		tracer = MeshInstance3D.new()
+		tracer.mesh = ImmediateMesh.new()
+		var material := _material(Color("#f8d892"))
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		tracer.material_override = material
+		add_child(tracer)
+	var line := tracer.mesh as ImmediateMesh
+	line.clear_surfaces()
 	line.surface_begin(Mesh.PRIMITIVE_LINES)
 	line.surface_add_vertex(origin)
-	line.surface_add_vertex(end)
+	line.surface_add_vertex(destination)
 	line.surface_end()
-	tracer.mesh = line
-	var material := _material(Color("#f8d892"))
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	tracer.material_override = material
-	add_child(tracer)
+	tracer.show()
 	tracer_time = 0.09
 
 ## Reset only transient actions; ammunition, stamina and progression stay owned by the session/world.
@@ -450,8 +457,8 @@ func _physics_process(delta: float) -> void:
 	_loot_prompt_remaining = _subtract_to_zero(_loot_prompt_remaining, delta)
 	shot_cooldown = _subtract_to_zero(shot_cooldown, delta)
 	tracer_time = _subtract_to_zero(tracer_time, delta)
-	if tracer_time <= 0 and is_instance_valid(tracer):
-		tracer.queue_free()
+	if tracer_time <= 0 and is_instance_valid(tracer) and tracer.visible:
+		tracer.hide()
 	if reload_remaining > 0:
 		reload_remaining = _subtract_to_zero(reload_remaining, delta)
 		if reload_remaining == 0:

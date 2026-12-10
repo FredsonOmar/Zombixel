@@ -51,6 +51,7 @@ func _run() -> void:
 	await _test_workshop_world()
 	await _test_workshop_precision()
 	await _test_combat_timers()
+	await _test_tracer_lifecycle()
 	await _test_isometric_interaction()
 	await _test_melee_commitment()
 	await _test_melee_targets()
@@ -663,6 +664,46 @@ func _test_combat_timers() -> void:
 	world.find_progress = 10.0
 	world._physics_process(-0.1)
 	check(world.shot_cooldown == 0.45 and world.damage_time == 0.3 and world.find_progress == 10.0, "invalid negative tick cannot extend combat timers")
+	world.queue_free()
+	await process_frame
+
+func _test_tracer_lifecycle() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	world.start_outing()
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+		enemy.position = Vector3(12, 0, 10)
+	world.player.position = Vector3(0, 0, 8)
+	world.player.aim_at(Vector3(1, 0, 8))
+	await physics_frame
+	await physics_frame
+	world.shoot()
+	var first = world.tracer
+	var mesh = first.mesh
+	var material = first.material_override
+	check(first.visible and world.tracer_time == 0.09, "valid shot immediately shows tracer")
+	world.paused = true
+	world._physics_process(0.2)
+	check(first.visible and world.tracer_time == 0.09, "pause freezes active tracer lifetime")
+	world.paused = false
+	world._physics_process(0.09)
+	check(not first.visible and not first.is_queued_for_deletion() and world.tracer_time == 0.0, "expired tracer hides immediately and remains reusable")
+	world.shot_cooldown = 0.0
+	world.player.aim_at(Vector3(0, 0, 7))
+	world.shoot()
+	check(world.tracer == first and world.tracer.mesh == mesh and world.tracer.material_override == material and world.tracer.visible, "next shot reuses tracer node mesh and material")
+	check(world.tracer.mesh.get_surface_count() == 1 and world.tracer_time == 0.09, "reused tracer replaces previous geometry and refreshes lifetime")
+	world.shot_cooldown = 0.0
+	world.shoot()
+	check(world.tracer == first and first.visible and not first.is_queued_for_deletion(), "consecutive shot replaces active tracer without duplicate node")
+	var active = world.tracer
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.interact_nearest()
+	check(world.is_home() and not is_instance_valid(world.tracer) and not active.visible and active.is_queued_for_deletion(), "shelter transition hides and releases tracer immediately")
 	world.queue_free()
 	await process_frame
 
