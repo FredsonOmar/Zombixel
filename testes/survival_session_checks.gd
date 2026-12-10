@@ -72,6 +72,7 @@ func _run() -> void:
 	await _test_checkpoint_repeated_load()
 	await _test_terminal_restart()
 	await _test_recovery_input()
+	await _test_shelter_camera_transition()
 	await _test_modal_combat()
 	await _test_contextual_combat()
 	await _test_contextual_lifecycle()
@@ -1380,6 +1381,48 @@ func _test_recovery_input() -> void:
 	world.session.hunger = 20.0
 	world._unhandled_input(food)
 	check(world.session.inventory.food == 0 and world.session.hunger > 50.0, "physical provision key works after recovery")
+	world.queue_free()
+	await process_frame
+
+func _test_shelter_camera_transition() -> void:
+	var world = load("res://cenas/prototipos/survival_prototype.tscn").instantiate()
+	root.add_child(world)
+	world.set_physics_process(false)
+	world.player.set_physics_process(false)
+	world.special_rng.seed = 42
+	for enemy in world.enemies:
+		enemy.set_physics_process(false)
+	var home_position: Vector3 = world.player.position
+	world.player.active = false
+	world.start_outing()
+	check(world.is_home() and world.player.position == home_position, "inactive shelter actor cannot depart")
+	world.player.active = true
+	if not world.is_home():
+		world.session.return_home()
+		world.player.position = home_position
+	world._follow_camera(0.0)
+	world.last_noise_radius = 25.0
+	world.damage_time = 0.3
+	world.damage_overlay.color.a = 0.24
+	world.stamina = 60.0
+	world.mouse_aiming = true
+	world.aim_screen = world.camera.unproject_position(home_position + Vector3.RIGHT)
+	world.start_outing()
+	var offset := Vector3(10, 16, 9.8)
+	check(world.camera.global_position.is_equal_approx(world.player.global_position + offset), "departure updates camera in the same call")
+	var projected: Vector2 = world.camera.unproject_position(world.aim_marker.position - Vector3(0, 0.025, 0))
+	check(projected.distance_to(world.aim_screen) < 0.1 and world.player.aim_direction.dot(Vector3.RIGHT) > 0.98, "departure synchronizes pointer aim with new camera position")
+	check(world.last_noise_radius == 0.0 and world.damage_time == 0.0 and world.damage_overlay.color.a == 0.0 and world.stamina == 60.0, "departure clears encounter feedback without refunding vigor")
+	world.player.position = world.BASE + Vector3(0, 0, 0.6)
+	world.interact_nearest()
+	check(world.is_home() and world.camera.global_position.is_equal_approx(world.player.global_position + offset), "shelter entry immediately tracks survivor position")
+	world.start_outing()
+	world.player.position = Vector3(12, 0, 10)
+	world._follow_camera(0.0)
+	world.player.immunity = 0.0
+	world.player.take_damage(1000)
+	world.recover_at_home()
+	check(world.is_home() and world.player.active and world.camera.global_position.is_equal_approx(world.player.global_position + offset), "ordinary rescue immediately tracks restored shelter position")
 	world.queue_free()
 	await process_frame
 

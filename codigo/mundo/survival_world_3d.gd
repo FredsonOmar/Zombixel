@@ -107,7 +107,7 @@ func simulation_paused() -> bool:
 	return paused or skills_open
 
 func start_outing(_district := "residential") -> void:
-	if not is_home() or finished or simulation_paused():
+	if not is_home() or finished or simulation_paused() or not _player_can_act():
 		return
 	_clear_player_actions()
 	session.begin_outing()
@@ -116,6 +116,11 @@ func start_outing(_district := "residential") -> void:
 		session.inventory.ammo += 1
 	player.position = BASE + Vector3(2, 0, 1.8)
 	player.immunity = 0.5
+	damage_time = 0.0
+	damage_overlay.color.a = 0.0
+	_follow_camera(0.0)
+	if mouse_aiming:
+		_update_pointer_aim()
 	_show_notice("Saída pela porta • mundo contínuo. %s. Volte quando quiser." % conditions_text())
 	_maybe_spawn_special()
 	_update_hud()
@@ -328,6 +333,7 @@ func _show_tracer(origin: Vector3, destination: Vector3) -> void:
 
 ## Reset only transient actions; ammunition, stamina and progression stay owned by the session/world.
 func _clear_player_actions() -> void:
+	last_noise_radius = 0.0
 	_melee_impact_armed = false
 	_interact_requested = false
 	_loot_prompt_remaining = 0.0
@@ -400,6 +406,7 @@ func _restore_shelter_actor() -> void:
 	player.active = true
 	player.health = _display_health()
 	player.position = BASE + Vector3(1.5, 0, 1)
+	_follow_camera(0.0)
 	damage_time = 0.0
 	damage_overlay.color.a = 0.0
 	_update_hud()
@@ -424,6 +431,7 @@ func interact_nearest() -> void:
 		session.return_home()
 		_clear_player_actions()
 		_clear_enemy_actions()
+		_follow_camera(0.0)
 		damage_time = 0.0
 		damage_overlay.color.a = 0.0
 		_update_hud()
