@@ -1667,18 +1667,24 @@ func prompt(detailed: bool = false) -> String:
 	if inactive_action_invalidated:
 		return "Combate aguardando sincronização do sobrevivente"
 	var equipment_hint: String = ""
+	var retired_hint: String = ""
 	if world.authoritative:
 		_observe_equipment_bindings()
 		_observe_target_bindings()
 		equipment_hint = _equipment_binding_hint()
+		# Blocked controls must not hide a known retired target or advertise its old progress.
+		if (mode in ["finish", "stealth", "struggle"] and action_target_retired) or (counter_remaining > 0.0 and counter_target_retired) or (swing_pending and swing_kind == "counter" and swing_target_retired):
+			retired_hint = _pending_target_hint()
 	if world.authoritative and world.player.stun_time > 0.0:
 		var stun_hint: String = "Atordoado • ações bloqueadas"
-		if mode == "struggle":
+		if mode == "struggle" and retired_hint.is_empty():
 			stun_hint = "Disputa • atordoado (%d/5) • %.1fs" % [struggle_presses, _display_seconds(action_remaining)]
 		if world.simulation_paused():
 			stun_hint = "Combate pausado • " + stun_hint
 		if not equipment_hint.is_empty():
 			return stun_hint + " • " + equipment_hint + _vigor_suffix() if detailed else _compact_line([stun_hint, equipment_hint, _compact_vigor_hint()])
+		if not retired_hint.is_empty():
+			return stun_hint + " • " + retired_hint + _vigor_suffix() if detailed else _compact_line([stun_hint, retired_hint, _compact_vigor_hint()])
 		var outcome: String = feedback_text if _feedback_visible() else ""
 		if detailed:
 			return stun_hint + (" • " + outcome if not outcome.is_empty() else "") + _vigor_suffix()
@@ -1690,6 +1696,8 @@ func prompt(detailed: bool = false) -> String:
 		var pending_hint: String = ""
 		if not equipment_hint.is_empty():
 			pending_hint = equipment_hint
+		elif not retired_hint.is_empty():
+			pending_hint = retired_hint
 		elif mode == "struggle":
 			pending_hint = "Disputa (%d/5) • %.1fs" % [struggle_presses, _display_seconds(action_remaining)]
 		elif heavy_recovery:

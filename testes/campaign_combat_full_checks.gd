@@ -5000,7 +5000,7 @@ func temporary_target_retirement_checks() -> void:
 	game.player.stun_time = 0.0
 	game.player.controlled_locally = false
 	for scenario: String in ["finish", "stealth", "struggle", "counter_window", "counter_swing"]:
-		for observer: String in ["hud", "paused_tick"]:
+		for observer: String in ["hud", "paused_tick", "inactive_hud", "detached_hud"]:
 			game.session = SessionFixture.new()
 			combat.reset()
 			game.player.network_input = {}
@@ -5030,20 +5030,49 @@ func temporary_target_retirement_checks() -> void:
 			var old_wear: float = game.session.weapon_durability("melee")
 			var old_down: float = victim.knockdown_time
 			check((combat.swing_pending and combat.swing_kind == "counter") if scenario == "counter_swing" else old_counter > 0.0 if scenario == "counter_window" else old_mode == scenario, "temporary target fixture commits expected action: " + label)
-			game.enemies.erase(victim)
-			if observer == "hud": combat.prompt()
+			var parent: Node = victim.get_parent()
+			match observer:
+				"inactive_hud": victim.active = false
+				"detached_hud": parent.remove_child(victim)
+				_: game.enemies.erase(victim)
+			if observer != "paused_tick": combat.prompt()
 			else:
 				game.paused = true
 				combat.tick(0.1)
 				game.paused = false
 			check(combat.mode == old_mode and combat.action_remaining == old_action and combat.swing_remaining == old_swing and combat.counter_remaining == old_counter and game.session.stamina == old_stamina and game.last_noise_radius == old_noise, "observed retirement preserves clocks and costs until resolution: " + label)
-			game.enemies.append(victim)
+			match observer:
+				"inactive_hud": victim.active = true
+				"detached_hud":
+					parent.add_child(victim)
+					victim.set_physics_process(false)
+				_: game.enemies.append(victim)
 			check(combat.prompt().contains("indisponível") and combat.prompt(true).contains("indisponível"), "restored target cannot revive retired hint: " + label)
+			var unavailable: String = "atacante indisponível" if scenario.begins_with("counter") else "alvo indisponível"
+			for block: String in ["pause", "inventory", "stun"]:
+				game.paused = block == "pause"
+				game.inventory_open = block == "inventory"
+				game.player.stun_time = 1.0 if block == "stun" else 0.0
+				var compact: String = combat.prompt()
+				var detailed: String = combat.prompt(true)
+				var reason: String = "Atordoado" if block == "stun" else "controles bloqueados"
+				check(compact.contains(unavailable) and detailed.contains(unavailable) and compact.contains(reason) and detailed.contains(reason), "blocked HUD retains retired target reason: " + label + "/" + block)
+				check(not compact.contains("[E]") and not detailed.contains("[E]") and not compact.contains("Janela") and not detailed.contains("Janela") and ThemeDB.fallback_font.get_string_size(compact, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x <= 590.0, "blocked retired hint offers no obsolete input or timer: " + label + "/" + block)
+			game.paused = false
+			game.inventory_open = false
+			game.player.stun_time = 0.0
+			check(combat.mode == old_mode and combat.action_remaining == old_action and combat.swing_remaining == old_swing and combat.counter_remaining == old_counter and game.session.stamina == old_stamina and game.last_noise_radius == old_noise, "blocked previews preserve committed action: " + label)
 			if scenario == "struggle": combat.contextual()
 			else: combat.tick(3.1 if not scenario.begins_with("counter") else 0.2)
 			check(victim.health == victim.max_health and victim.knockdown_time == old_down and not sound_is("execution_finish") and not sound_is("melee_counter") and not sound_is("push_contact"), "restored target receives no retired contact: " + label)
 			check(combat.mode == "idle" and combat.action_target == null and combat.counter_target == null and not combat.swing_pending and game.session.stamina == old_stamina and game.last_noise_radius == old_noise, "retired action resolves without new cost or noise: " + label)
 			check(game.session.weapon_durability("melee") == old_wear - (4.0 if scenario == "counter_swing" else 0.0), "retired target preserves committed miss wear only: " + label)
+			combat.reset()
+			game.session.stamina = 100.0
+			game.session.skills.combat_counter = true
+			combat.dodge()
+			combat.receive_attack(victim, 12)
+			check(combat.counter_remaining > 0.0 and combat.counter_target == victim and not combat.prompt().contains(unavailable), "new dodge can bind the returned live target: " + label)
 			game.enemies.erase(victim)
 			victim.queue_free()
 			await frames(2)
