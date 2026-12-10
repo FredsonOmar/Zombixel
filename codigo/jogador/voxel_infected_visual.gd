@@ -1920,18 +1920,23 @@ func _reset_palm_contact() -> void:
 
 # Predict nearby elevated treads without changing support ownership. The
 # full correction is required at the mesh center; farther samples fade out.
-func _crawler_obstacle_lift(i: int,at: Transform3D,forward: Vector3) -> float:
+func _crawler_obstacle_lift(i: int,at: Transform3D,forward: Vector3,center_hits: Array[Dictionary]=[]) -> float:
 	var lift := 0.0
 	var base_y := actor.global_position.y
-	for part in [glove_meshes[i],finger_meshes[i]]:
+	for part_index in range(2):
+		var part: MeshInstance3D = glove_meshes[i] if part_index==0 else finger_meshes[i]
 		var local_transform: Transform3D = part.transform if part==glove_meshes[i] else finger_pivots[i].transform*part.transform
 		var mesh_transform := at*local_transform
 		var bounds: AABB = part.mesh.get_aabb()
 		var center := mesh_transform*bounds.get_center()
+		var minimum := _projected_minimum(bounds,mesh_transform,Vector3.UP)
+		# No accepted ray can exceed the actor-relative contact range.
+		if minimum>base_y+CONTACT_RANGE+0.004:
+			continue
 		for offset: float in [0.0,0.035,-0.035,0.07,-0.07]:
-			var hit := _ground_probe(center+forward*offset)
+			var hit: Dictionary = center_hits[part_index] if offset==0.0 and center_hits.size()==2 else _ground_probe(center+forward*offset)
 			if hit.is_empty() or float(hit.position.y)-base_y<0.035 or hit.normal.y<0.999: continue
-			var clearance := _projected_minimum(bounds,mesh_transform,Vector3.UP)-float(hit.position.y)
+			var clearance := minimum-float(hit.position.y)
 			var weight := 1.0-absf(offset)/0.10
 			lift = maxf(lift,maxf(0.0,0.004-clearance)*weight)
 	return lift
@@ -2000,18 +2005,20 @@ func _apply_crawler_contact(state: String) -> void:
 		# a higher one. Validate the two predicted mesh centers independently.
 		var hand_transform := Transform3D(hand_basis.scaled(Vector3.ONE*unit),target)
 		var support_lift := 0.0
+		var center_hits: Array[Dictionary] = []
 		for part in [glove,digit_mesh]:
 			var local_transform: Transform3D = glove.transform if part==glove else digit_transform
 			var predicted := hand_transform*local_transform
 			var bounds: AABB = part.mesh.get_aabb()
 			var edge_hit := _ground_probe(predicted*bounds.get_center())
+			center_hits.append(edge_hit)
 			if edge_hit.is_empty(): continue
 			var edge_normal: Vector3 = edge_hit.normal
 			var edge_point: Vector3 = edge_hit.position
 			if (edge_point-Vector3(hit.position)).dot(normal)<=0.002 and edge_normal.dot(normal)>0.999: continue
 			var clearance := _projected_minimum(bounds,predicted,edge_normal)-edge_normal.dot(edge_point)
 			support_lift = maxf(support_lift,(clearance_target-clearance)/edge_normal.y)
-		target.y += maxf(support_lift,_crawler_obstacle_lift(i,hand_transform,forward))
+		target.y += maxf(support_lift,_crawler_obstacle_lift(i,hand_transform,forward,center_hits))
 		wrist_targets[i] = target
 		wrist_bases[i] = hand_basis
 		var offset := target-shoulders[i].global_position
