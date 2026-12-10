@@ -4352,6 +4352,140 @@ func shelter_contingency_scout_step_status(identities: Array, building_id: Strin
 	result.abort_recommended = not result.can_advance and not result.can_inspect
 	return result
 
+## Emergency alternatives from actual exterior positions, not the old
+## mission cursor. A helper must leave at least one ready member waiting.
+## All routes are advisory, and no supplies or medicine are reserved.
+func shelter_contingency_scout_rescue_status(identities: Array, building_id: String, candidate_index: int, scout_id: String, meters_per_minute: float, max_leg_meters: float, assistance_minutes: float, buffer_minutes: float = 0.0) -> Dictionary:
+	var result := {"valid": false, "reason": "invalid_selection", "scout": scout_id, "rally": {}, "self_return": {}, "helpers": [], "recommended_action": "", "recommended_helper": "", "can_plan": false, "requires_fresh_checks": true, "journey_assessed": false}
+	if _contingency_emergency_building(building_id).is_empty():
+		result.reason = "invalid_refuge"
+		return result
+	if identities.size() < 2 or not identities.has(scout_id) or candidate_index < 0 or candidate_index >= 6:
+		return result
+	if not _number(meters_per_minute, 0.01, 1000000.0) or not _number(max_leg_meters, 0.01, 4096.0 * 0.35) or not _number(assistance_minutes, 0.0, PROVISION_MAX_HORIZON) or not _number(buffer_minutes, 0.0, PROVISION_MAX_HORIZON) or assistance_minutes + buffer_minutes > PROVISION_MAX_HORIZON:
+		result.reason = "invalid_duration"
+		return result
+	var rally: Dictionary = shelter_contingency_rally_status(identities, building_id, candidate_index)
+	result.rally = rally
+	if not rally.valid or rally.point == null:
+		result.reason = rally.reason
+		return result
+	var casualty: Dictionary = players[scout_id]
+	var downed: bool = casualty.status == "downed"
+	if not casualty.connected or not casualty.carried_by.is_empty() or (not downed and not _actor_ready(scout_id)):
+		result.reason = "scout_unavailable"
+		return result
+	var scout_point: Vector3 = casualty.position
+	var target := Vector2(scout_point.x, scout_point.z)
+	if absf(scout_point.y - layout.height_at(target)) > 0.5 or not layout.building_at(target).is_empty():
+		result.reason = "scout_not_exterior"
+		return result
+	var waiting: Array = []
+	var observers: Array = []
+	for who: String in rally.members:
+		if who == scout_id:
+			if not downed:
+				observers.append(scout_point)
+			continue
+		if not rally.members[who].ready:
+			result.reason = "waiting_team_changed"
+			return result
+		waiting.append(who)
+		observers.append(players[who].position)
+	result.valid = true
+	if rally.reason != "clear" or not rally.building_evacuated:
+		result.reason = "rally_unavailable"
+		return result
+	if not downed and rally.members[scout_id].ready:
+		result.reason = "already_regrouped"
+		return result
+	var origin := Vector2(rally.point.x, rally.point.z)
+	var self_route: Dictionary = _refuge_terrain_detour(target, origin, max_leg_meters, true, observers, identities)
+	var self_row := {"route": self_route, "eligible": false, "reason": "scout_requires_revive" if downed else "route_unavailable", "minutes": 0.0, "budget": {}}
+	if not downed and self_route.ready and self_route.distance <= max_leg_meters:
+		self_row.minutes = ceilf(self_route.distance / meters_per_minute)
+		self_row.budget = shelter_contingency_provision_status(identities, building_id, self_row.minutes, 0.0, 0.0, buffer_minutes)
+		self_row.eligible = self_route.risk.tier <= 1 and self_row.budget.valid and self_row.budget.covered
+		self_row.reason = "conditional_return" if self_row.eligible else self_route.risk.reason if self_route.risk.tier > 1 else self_row.budget.reason
+	result.self_return = self_row
+	if self_row.eligible:
+		result.can_plan = true
+		result.recommended_action = "self_return"
+		result.reason = "conditional_return"
+		return result
+	if waiting.size() < 2:
+		result.reason = "no_spare_helper"
+		return result
+	waiting.sort()
+	for who: String in waiting:
+		var helper: Dictionary = players[who]
+		var start := Vector2(helper.position.x, helper.position.z)
+		var route: Dictionary = _refuge_terrain_detour(start, target, max_leg_meters, true, observers, identities)
+		var row := {"identity": who, "action": "revive" if downed else "resupply", "route": route, "return_path": [], "eligible": false, "reason": "route_unavailable", "minutes": 0.0, "arrival_minutes": 0.0, "budget": {}, "transfers": {}, "medicine": 0, "deadline_seconds": casualty.down_remaining if downed else 0.0, "requires_post_revive_replan": downed}
+		if players.values().any(func(record: Dictionary) -> bool: return record.carried_by == who):
+			row.reason = "helper_carrying"
+		elif not route.ready or route.distance > max_leg_meters:
+			pass
+		elif route.risk.tier > 1:
+			row.reason = route.risk.reason
+		else:
+			row.arrival_minutes = ceilf(route.distance / meters_per_minute)
+			row.minutes = row.arrival_minutes * 2.0 + assistance_minutes + (3.0 * RATE if downed else 0.0)
+			row.return_path = route.waypoints.duplicate()
+			row.return_path.reverse()
+			if downed:
+				row.budget = shelter_contingency_provision_status(waiting, building_id, row.minutes, 0.0, 0.0, buffer_minutes)
+				# Downed countdown uses simulation seconds, not game minutes.
+				if int(helper.session.inventory.medicine) < 1:
+					row.reason = "medicine_required"
+				elif row.arrival_minutes / RATE + assistance_minutes / RATE + 3.0 >= casualty.down_remaining:
+					row.reason = "revive_deadline"
+				elif not row.budget.valid or not row.budget.covered:
+					row.reason = "helper_reserve_shortfall"
+				else:
+					row.medicine = 1
+					row.eligible = true
+					row.reason = "conditional_revive"
+			else:
+				row.budget = shelter_contingency_provision_status(identities, building_id, row.minutes, 0.0, 0.0, buffer_minutes)
+				if not row.budget.valid:
+					row.reason = row.budget.reason
+				else:
+					var spare_slots: int = maxi(0, casualty.session.capacity - casualty.session.bag_count())
+					var possible: bool = true
+					for member: String in waiting:
+						if not row.budget.members[member].covered:
+							possible = false
+					for kind: String in PROVISION_DRAIN:
+						var need: int = int(row.budget.members[scout_id][kind].shortfall)
+						var surplus: int = int(row.budget.members[who][kind].carried) - int(row.budget.members[who][kind].required)
+						if need > 0:
+							if need > surplus or need > spare_slots:
+								possible = false
+							else:
+								row.transfers[kind] = need
+								spare_slots -= need
+					row.eligible = possible and not row.transfers.is_empty()
+					row.reason = "conditional_resupply" if row.eligible else "resupply_unavailable"
+		result.helpers.append(row)
+	result.helpers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.eligible != b.eligible:
+			return a.eligible
+		var a_risk: int = int(a.route.risk.tier) if a.route.ready else 4
+		var b_risk: int = int(b.route.risk.tier) if b.route.ready else 4
+		if a_risk != b_risk:
+			return a_risk < b_risk
+		if a.minutes != b.minutes:
+			return a.minutes < b.minutes
+		return a.identity < b.identity)
+	result.reason = "no_rescue_candidate"
+	if result.helpers[0].eligible:
+		result.can_plan = true
+		result.recommended_action = result.helpers[0].action
+		result.recommended_helper = result.helpers[0].identity
+		result.reason = result.helpers[0].reason
+	return result
+
 ## Compare complete interleaved prefixes. A lower shortage wins; ties
 ## prefer fewer interactions and then greater remaining autonomy.
 func _better_interleaved_collection(a: Dictionary, b: Dictionary) -> bool:

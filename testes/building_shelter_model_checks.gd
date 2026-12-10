@@ -3826,6 +3826,7 @@ func _test_refuge_scout_planning(c, roster: Array, aid: String, rally_index: int
 	c.threat_at = previous_threat
 	var scout_id: String = plan.recommended_scout
 	_test_refuge_scout_steps(c, roster, aid, rally_index, rally_point, plan)
+	_test_refuge_scout_rescue(c, roster, aid, rally_index, rally_point, plan)
 	c.set_position(scout_id, Vector3(plan.station.x, c.layout.height_at(plan.station), plan.station.y))
 	var actual: Dictionary = c.shelter_contingency_record_recon(scout_id, waypoints)
 	check(actual.recorded > 0 and c._refuge_recon[scout_id].has(plan.target), "scout planning station enables real reconnaissance of target")
@@ -3918,6 +3919,68 @@ func _test_refuge_scout_steps(c, roster: Array, aid: String, rally_index: int, r
 	check(returned and complete.regrouped and complete.reason == "regrouped" and not complete.can_return_step, "scout step validates reverse waypoint sequence and actual regrouping")
 	c.set_position(scout_id, rally_point)
 	check(not c.shelter_contingency_scout_step_status(roster, aid, rally_index, scout_id, [path[0], target], 0, "outbound", target, 4.0, 3.0, 120.0, 30.0).valid, "scout step rejects skipped corridor segments")
+
+func _test_refuge_scout_rescue(c, roster: Array, aid: String, rally_index: int, rally_point: Vector3, plan: Dictionary) -> void:
+	var scout_id: String = plan.recommended_scout
+	var station: Vector2 = plan.station
+	var origin := Vector2(rally_point.x, rally_point.z)
+	var scout_position := Vector3(station.x, c.layout.height_at(station), station.y)
+	c.set_position(scout_id, scout_position)
+	var snapshot: Dictionary = c.to_dict()
+	var direct: Dictionary = c.shelter_contingency_scout_rescue_status(roster, aid, rally_index, scout_id, 4.0, 40.0, 1.0, 30.0)
+	check(direct.valid and direct.can_plan and direct.recommended_action == "self_return" and direct.helpers.is_empty() and direct.self_return.route.risk.tier == 0, "scout rescue prefers funded independent return")
+	check(c.to_dict() == snapshot and direct.requires_fresh_checks and not direct.journey_assessed, "scout rescue preview does not alter campaign")
+	var midpoint: Vector2 = station.lerp(origin, 0.5)
+	var previous: Callable = c.threat_at
+	c.threat_at = func(pos: Vector3) -> bool: return Vector2(pos.x, pos.z).distance_to(midpoint) < 0.5
+	var alternative: Dictionary = c.shelter_contingency_scout_rescue_status(roster, aid, rally_index, scout_id, 4.0, 40.0, 1.0, 30.0)
+	check(alternative.valid and alternative.can_plan and alternative.recommended_action == "self_return" and alternative.self_return.route.detour and alternative.self_return.route.distance > direct.self_return.route.distance, "scout rescue recovers alternative return around detected threat")
+	c.threat_at = previous
+	var too_short: Dictionary = c.shelter_contingency_scout_rescue_status(roster, aid, rally_index, scout_id, 4.0, 0.5, 1.0, 30.0)
+	check(too_short.valid and not too_short.can_plan and too_short.recommended_action.is_empty(), "scout rescue rejects routes beyond explicit distance limit")
+	var saved: Dictionary = {}
+	var helpers: Array = []
+	for who: String in roster:
+		var session = c.players[who].session
+		saved[who] = {"inventory": session.inventory.duplicate(), "hunger": session.hunger, "thirst": session.thirst, "health": session.health}
+		session.hunger = 20.0
+		session.thirst = 20.0
+		_empty(session)
+		if who != scout_id:
+			helpers.append(who)
+			session.inventory.food = 3
+			session.inventory.water = 3
+	helpers.sort()
+	var donor: String = helpers[0]
+	var rescue: Dictionary = c.shelter_contingency_scout_rescue_status(roster, aid, rally_index, scout_id, 4.0, 40.0, 1.0, 30.0)
+	check(rescue.valid and rescue.can_plan and rescue.recommended_action == "resupply" and rescue.recommended_helper == donor and rescue.helpers[0].transfers == {"food": 1, "water": 1}, "scout rescue plans emergency resupply from actual donor surplus")
+	check(rescue.helpers[0].minutes == rescue.helpers[0].arrival_minutes * 2.0 + 1.0 and rescue.helpers[0].budget.members.size() == roster.size() and rescue.helpers[0].budget.members[donor].covered, "scout rescue budgets helper roundtrip and waiting team")
+	check(c.players[scout_id].session.inventory.food == 0 and c.players[donor].session.inventory.food == 3, "scout rescue does not reserve or transfer supplies")
+	var pair: Dictionary = c.shelter_contingency_scout_rescue_status([scout_id, donor], aid, rally_index, scout_id, 4.0, 40.0, 1.0, 30.0)
+	check(pair.valid and not pair.can_plan and pair.reason == "no_spare_helper", "scout rescue leaves one ready member at rally")
+	c.players[scout_id].session.inventory.scrap = c.players[scout_id].session.capacity
+	check(not c.shelter_contingency_scout_rescue_status(roster, aid, rally_index, scout_id, 4.0, 40.0, 1.0, 30.0).can_plan, "scout rescue respects recipient capacity")
+	c.players[scout_id].session.inventory.scrap = 0
+	c.damage(scout_id, 1000.0)
+	var no_medicine: Dictionary = c.shelter_contingency_scout_rescue_status(roster, aid, rally_index, scout_id, 4.0, 40.0, 1.0, 30.0)
+	check(no_medicine.valid and not no_medicine.can_plan and no_medicine.helpers.all(func(row: Dictionary) -> bool: return row.reason == "medicine_required"), "scout rescue does not promise revival without medicine")
+	c.players[donor].session.inventory.medicine = 1
+	var revive: Dictionary = c.shelter_contingency_scout_rescue_status(roster, aid, rally_index, scout_id, 4.0, 40.0, 1.0, 30.0)
+	check(revive.valid and revive.can_plan and revive.recommended_action == "revive" and revive.recommended_helper == donor and revive.helpers[0].medicine == 1 and revive.helpers[0].requires_post_revive_replan, "scout rescue identifies timely revival and requires fresh post-revival plan")
+	check(revive.helpers[0].minutes == revive.helpers[0].arrival_minutes * 2.0 + 1.0 + 4.5 and c.players[donor].session.inventory.medicine == 1 and c.players[scout_id].status == "downed", "scout rescue charges three simulation seconds without executing revival")
+	c.players[scout_id].down_remaining = 3.0
+	var late: Dictionary = c.shelter_contingency_scout_rescue_status(roster, aid, rally_index, scout_id, 4.0, 40.0, 1.0, 30.0)
+	check(late.valid and not late.can_plan and late.helpers.any(func(row: Dictionary) -> bool: return row.reason == "revive_deadline"), "scout rescue rejects revival beyond downed deadline")
+	c.players[scout_id].status = "active"
+	c.players[scout_id].down_remaining = 0.0
+	for who: String in roster:
+		var session = c.players[who].session
+		session.inventory = saved[who].inventory
+		session.hunger = saved[who].hunger
+		session.thirst = saved[who].thirst
+		session.health = saved[who].health
+	c.set_position(scout_id, rally_point)
+	check(c.shelter_contingency_scout_rescue_status(roster, aid, rally_index, scout_id, 4.0, 40.0, 1.0, 30.0).reason == "already_regrouped", "scout rescue stops after actual regrouping")
 
 func _test_refuge_graph_paths(c) -> void:
 	# Isolated geometry counterexample: two intermediate stops are
