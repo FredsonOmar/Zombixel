@@ -30,3 +30,16 @@ Este projeto usa uma **Fonte Única de Verdade** compartilhada entre todos os pr
 - **Diário de Passagem de Bastão:** `docs/HANDOFF_LOG.md` — leia as entradas recentes ao retomar trabalho vindo de outra IA.
 - **Regra de sincronização:** ao concluir um marco importante, atualize `Estado Atual` e `Próximos Passos` em `docs/GDD.md` (ou via tool MCP `commanddeck_project_context_update`).
 <!-- COMMANDDECK-CONTEXT:END -->
+
+<!-- CD-DISPATCH:START -->
+## Fila Automática de Tasks Paralelas (CommandDeck Multi-IA)
+
+Este repositório mantém uma fila viva de tarefas paralelas em `.cd-tasks/QUEUE.md` (espelhada também nas GitHub Issues com label `ai-task`).
+
+Quando o usuário pedir algo como **"faz uma task aberta"**, **"pega a próxima task"**, **"faz uma task leve/pesada"** ou **"faz a TASK-XXX"**:
+1. Leia `.cd-tasks/QUEUE.md` (sem precisar escanear o resto do repositório).
+2. Escolha a task `open` solicitada (ou a primeira disponível compatível com o peso pedido).
+3. Faça `git fetch` e `git checkout <branch>` da task (ou trabalhe na pasta do worktree indicada) — **nunca** edite diretamente na `main`.
+4. Edite **apenas** os arquivos listados em `Arquivos da Task` para evitar conflito com outras IAs trabalhando em paralelo.
+5. Rode o comando de verificação indicado (se houver), faça `git add` + `git commit` + `git push` na branch da task e informe ao usuário que está pronta para revisão/merge no CommandDeck.
+<!-- CD-DISPATCH:END -->
