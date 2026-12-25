@@ -43,6 +43,30 @@ func _run() -> void:
 	Input.action_release("move_right")
 	await frames(3)
 	expect(str(actor.animation) == "idle_east", "releasing movement returns to idle facing east")
+	# Exercise the complete atlas cycle and interruption in all four directions.
+	for spec in [["south","move_down",Vector2.DOWN],["north","move_up",Vector2.UP],["west","move_left",Vector2.LEFT],["east","move_right",Vector2.RIGHT]]:
+		var name: String = spec[0]
+		var action: String = spec[1]
+		var direction: Vector2 = spec[2]
+		game.player.position = Vector2(553,416)
+		await frames(2)
+		var start: Vector2 = game.player.position
+		Input.action_press(action)
+		await frames(2)
+		expect(str(actor.animation) == "walk_"+name, name+" starts walking")
+		var observed: Array[int] = []
+		for tick in range(44):
+			await frames(1)
+			if not observed.has(actor.frame):
+				observed.append(actor.frame)
+		expect(observed.size() == 8, name+" visits all eight walk frames")
+		expect((game.player.position-start).dot(direction)>30, name+" advances in the requested direction")
+		Input.action_release(action)
+		await frames(2)
+		expect(str(actor.animation) == "idle_"+name, name+" interruption returns to directional idle")
+		var stop: Vector2 = game.player.position
+		await frames(8)
+		expect(game.player.position.distance_to(stop)<0.1, name+" remains at rest")
 	var enemy: CharacterBody2D = game.enemies[0]
 	game.player.position = Vector2(550,470)
 	enemy.position = Vector2(579,470)

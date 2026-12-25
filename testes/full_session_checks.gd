@@ -30,6 +30,7 @@ func _run() -> void:
 	_test_skills(script)
 	_test_exploration_receipts(script)
 	_test_needs(script)
+	_test_effort_needs(script)
 	_test_infection(script)
 	_test_radio(script)
 	_test_documents(script)
@@ -259,6 +260,61 @@ func _test_needs(script: GDScript) -> void:
 	check(before == [s.minute, s.elapsed_minutes, s.hunger, s.thirst, s.health], "invalid time steps are harmless")
 	var fresh: Variant = script.new()
 	check(fresh.hunger == 100.0 and fresh.thirst == 100.0 and fresh.health == 100.0 and fresh.elapsed_minutes == 0.0, "new survivor restores needs clock and health")
+
+func _test_effort_needs(script: GDScript) -> void:
+	var s: Variant = script.new()
+	var costs: Dictionary = {"attack": 12.0, "normal": 12.0, "heavy": 28.0, "execution": 20.0, "sprint": 10.0, "dodge": 22.0, "push": 18.0, "unknown": 0.0}
+	# Each need affects a different physical dimension; both retain a floor.
+	for reserve: float in [100.0, 60.0, 45.0, 30.0, 15.0, 0.0]:
+		var deficit: float = clampf(1.0 - reserve / 60.0, 0.0, 1.0)
+		var expected_limit: float = 100.0 * (1.0 - 0.30 * deficit)
+		var expected_recovery: float = 1.0 - 0.40 * deficit
+		s.hunger = reserve
+		s.thirst = 100.0
+		check(is_equal_approx(s.stamina_limit(), expected_limit) and is_equal_approx(s.recovery_rate(false), 18.0) and is_equal_approx(s.recovery_rate(true), 6.0), "hunger affects only capacity at reserve %s" % reserve)
+		s.hunger = 100.0
+		s.thirst = reserve
+		check(is_equal_approx(s.stamina_limit(), 100.0) and is_equal_approx(s.recovery_rate(false), 18.0 * expected_recovery) and is_equal_approx(s.recovery_rate(true), 6.0 * expected_recovery), "thirst affects only recovery at reserve %s" % reserve)
+		s.hunger = reserve
+		check(is_equal_approx(s.stamina_limit(), expected_limit) and is_equal_approx(s.recovery_rate(false), 18.0 * expected_recovery), "combined needs do not stack on the same dimension at reserve %s" % reserve)
+		for action: String in costs:
+			check(is_equal_approx(s.effort_cost(action), float(costs[action])), "base cost unchanged for %s at reserve %s" % [action, reserve])
+	s.hunger = 30.0
+	s.thirst = 30.0
+	s.stamina = 20.0
+	s.xp = 100
+	check(s.buy_skill("survival_effort") and s.buy_skill("survival_recovery") and s.buy_skill("combat_push"), "existing effort and recovery skills remain purchasable")
+	for action: String in costs:
+		var expected: float = float(costs[action]) * 0.8 * (0.6 if action == "push" else 1.0)
+		check(is_equal_approx(s.effort_cost(action), expected), "skill discounts remain independent of reserves for %s" % action)
+	check(is_equal_approx(s.recovery_rate(false), 21.6) and is_equal_approx(s.recovery_rate(true), 4.8), "recovery training still benefits only stationary recovery")
+	for stage: Array in [[1.0, 0.8, 0.75], [35.0, 0.5, 0.5], [80.0, 0.2, 0.25]]:
+		s.infection = stage[0]
+		check(is_equal_approx(s.stamina_limit(), 85.0 * stage[1]) and is_equal_approx(s.recovery_rate(false), 21.6 * stage[2]) and is_equal_approx(s.recovery_rate(true), 4.8 * stage[2]), "infection retains stage modifiers at %s" % stage[0])
+	s.infection = 0.0
+	var before: Dictionary = s.to_dict()
+	s.effort_cost("sprint")
+	s.stamina_limit()
+	s.recovery_rate(false)
+	check(before == s.to_dict(), "physical queries never spend vigor or consume provisions")
+	var restored: Variant = script.new()
+	check(restored.apply_dict(before) == OK and restored.to_dict() == before and is_equal_approx(restored.stamina_limit(), 85.0) and is_equal_approx(restored.recovery_rate(false), 21.6), "existing save schema preserves derived capacity and recovery")
+	var over_limit: Dictionary = before.duplicate(true)
+	over_limit.state.stamina = 100.0
+	check(restored.apply_dict(over_limit) == OK and is_equal_approx(restored.stamina, 85.0) and over_limit.state.stamina == 100.0, "load respects hunger capacity immediately without modifying the save")
+	over_limit.state.infection = 50.0
+	check(restored.apply_dict(over_limit) == OK and is_equal_approx(restored.stamina, 42.5), "load combines hunger and infection before the first tick")
+	check(restored.consume("food") and is_equal_approx(restored.stamina, 42.5), "eating immediately after load cannot recover excess vigor")
+	check(s.consume("food") and is_equal_approx(s.stamina_limit(), 100.0) and is_equal_approx(s.recovery_rate(false), 21.6) and s.stamina == 20.0, "manual food restores capacity without free vigor or recovery")
+	check(s.consume("water") and is_equal_approx(s.recovery_rate(false), 27.0) and s.stamina == 20.0 and s.inventory.food == 1 and s.inventory.water == 1, "manual water restores recovery without free vigor")
+	s.hunger = 30.0
+	s.thirst = 30.0
+	s.stamina = 100.0
+	s.tick(1.0)
+	check(is_equal_approx(s.stamina, s.stamina_limit()) and s.stamina < 85.0 and s.stamina > 84.0, "needs tick clamps current vigor to new capacity")
+	s.stamina = 10.0
+	s.tick(1.0)
+	check(s.stamina == 10.0, "needs tick does not duplicate actor recovery")
 
 func _test_infection(script: GDScript) -> void:
 	var s: Variant = script.new()

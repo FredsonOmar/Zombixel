@@ -252,6 +252,9 @@ static func _compact_residential_glb(payload: PackedByteArray, source_json: Dict
 			return PackedByteArray()
 	var binary := PackedByteArray()
 	var shared_images := {}
+	# Uniform vertex attributes can share a prefix of the longest identical run.
+	# Keep every view length, accessor and original byte intact.
+	var runs := {}
 	for index in data.get("bufferViews", []).size():
 		var view: Dictionary = data.bufferViews[index]
 		var start: int = binary_start + int(view.get("byteOffset", 0))
@@ -266,6 +269,14 @@ static func _compact_residential_glb(payload: PackedByteArray, source_json: Dict
 			# maps retain the exporter's original encoded bytes without change.
 			bytes = original
 			image.mimeType = "image/jpeg"
+		if image.is_empty() and length >= 4096 and length % 16 == 0 and bytes.slice(16) == bytes.slice(0, length - 16):
+			var key := bytes.slice(0, 16).hex_encode()
+			if not runs.has(key):
+				runs[key] = {"bytes": bytes, "views": []}
+			if length > runs[key].bytes.size():
+				runs[key].bytes = bytes
+			runs[key].views.append(view)
+			continue
 		var digest := ""
 		if not image.is_empty():
 			var context := HashingContext.new()
@@ -282,6 +293,10 @@ static func _compact_residential_glb(payload: PackedByteArray, source_json: Dict
 		if not digest.is_empty(): shared_images[digest] = Vector2i(binary.size(), bytes.size())
 		binary.append_array(bytes)
 	while binary.size() % 4: binary.append(0)
+	for run: Dictionary in runs.values():
+		for view: Dictionary in run.views:
+			view.byteOffset = binary.size()
+		binary.append_array(run.bytes)
 	data.buffers[0].byteLength = binary.size()
 	var json_bytes: PackedByteArray = JSON.stringify(data, "", true, true).to_utf8_buffer()
 	while json_bytes.size() % 4: json_bytes.append(32)

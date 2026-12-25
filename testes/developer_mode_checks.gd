@@ -25,6 +25,8 @@ func finish() -> void:
 func run() -> void:
 	create_timer(80).timeout.connect(func(): push_error("DEV MODE TIMEOUT"); quit(1))
 	game = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	check(not game.start_in_developer_mode, "campaign defaults to normal play")
+	game.start_in_developer_mode = true
 	game.automatic_persistence = false
 	game.seed_override = 812
 	root.add_child(game)
@@ -34,7 +36,7 @@ func run() -> void:
 	if not game.has_method("is_developer_mode"):
 		await finish()
 		return
-	check(game.is_developer_mode(), "configured playable scene starts with developer mode enabled")
+	check(game.is_developer_mode(), "explicit developer launch starts with developer mode enabled")
 	check(not game.automatic_persistence, "developer launch cannot read or automatically overwrite normal progress")
 	check(game.session.skills.size() == game.session.SKILLS.size(), "every skill including physical-manual specializations starts unlocked")
 	check(game.session.has_map() and game.session.inventory.radio == 1 and game.session.bag_count() <= game.session.capacity, "developer kit includes map radio and usable supplies within inventory capacity")

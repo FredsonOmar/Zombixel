@@ -45,6 +45,11 @@ var reload_remaining: float:
 	get:
 		return combat.reload_remaining if combat != null else 0.0
 
+func flood_mobility(foot: Vector3) -> float:
+	if controller.network.active or controller.environment_stream==null:
+		return 1.0
+	return controller.environment_stream.flood_mobility(foot)
+
 func simulation_paused() -> bool:
 	return controller.simulation_paused()
 

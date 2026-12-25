@@ -9,6 +9,7 @@ func check(ok: bool, label: String) -> void:
     (passed if ok else failed).append(label)
     print(("PASS " if ok else "FAIL ") + label)
 func finish() -> void:
+    await process_frame
     print("RESULT ", JSON.stringify({"passed":passed,"failed":failed,"kind":"resource"}))
     quit(0 if failed.is_empty() else 1)
 func payload(n: MultiMeshInstance3D) -> PackedFloat32Array:
@@ -114,24 +115,28 @@ func run() -> void:
     var bad: RefCounted = script.new()
     var invalid: Dictionary = bad.prepare(null)
     check(not bool(invalid.get("ok",true)) and not invalid.get("errors",[]).is_empty() and snapshot(scene,true)==before,"invalid preparation explicit and nonmutating")
-    scene.free()
+    before.clear()
+    scene.queue_free()
+    await process_frame
     var rebuilt: Node3D = packed.instantiate() as Node3D
     rebuilt.set("garden_variant","Sprays")
     root.add_child(rebuilt)
     await process_frame
     var again: Node3D = rebuilt.get_node(ROOT_PATH) as Node3D
     check(inspect(rebuilt,again).snapshot==measured.snapshot,"independent selected Sprays rebuild exact content")
-    rebuilt.free()
+    rebuilt.queue_free()
+    await process_frame
     var layered: Node3D = packed.instantiate() as Node3D
     layered.set("garden_variant","Layered")
     root.add_child(layered)
     await process_frame
     check(layered.get_node_or_null(ROOT_PATH)==null and layered.get_node("ResidentialLandscape/ResidentialLayeredPlanting").visible,"Layered inspector variant retained selectable")
-    layered.free()
+    layered.queue_free()
+    await process_frame
     var original: Node3D = packed.instantiate() as Node3D
     original.set("garden_variant","Original")
     root.add_child(original)
     await process_frame
     check(original.get_node_or_null(ROOT_PATH)==null and original.get_node_or_null("ResidentialLandscape/ResidentialLayeredPlanting")==null and original.get_node("ResidentialLandscape/ResidentialGardenStructure").visible and original.get_node("ResidentialLandscape/ResidentialMediumBotany").visible,"Original inspector variant retained selectable")
-    original.free()
-    finish()
+    current_scene = original
+    call_deferred("finish")

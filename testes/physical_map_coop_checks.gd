@@ -11,6 +11,13 @@ func check(ok: bool, label: String) -> void:
 	(passed if ok else failed).append(label)
 func frames(count: int) -> void:
 	for _i in range(count): await process_frame
+	# Fixed FPS advances simulation faster than the real ENet send clock.
+	if count >= 5 and is_instance_valid(host_game) and is_instance_valid(host_game.network):
+		var net = host_game.network
+		var deadline := Time.get_ticks_msec() + 3500
+		while net.active and (not net._snapshot_pending.is_empty() or not net._snapshot_inflight.is_empty()) and Time.get_ticks_msec() < deadline:
+			OS.delay_msec(8)
+			await process_frame
 func spawn_game():
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(640, 360)

@@ -119,6 +119,14 @@ func start_event(id: String, kind: String, actual_position: Vector3, approximate
 	var r: Dictionary = records[id]
 	if r.state not in ["to_shelter", "returning"] or r.pending.is_empty() or r.pending.kind != kind or actual_position.distance_to(approximate_position) > float(config.approx_radius) or not _guards_valid(guards, kind):
 		return false
+	# The runtime indexes physical guards globally, including defeated guards.
+	# Reject a reused identity before consuming the pending rescue.
+	for other: Dictionary in records.values():
+		if other.event.is_empty():
+			continue
+		for guard_id in guards:
+			if other.event.guards.has(guard_id):
+				return false
 	var living := false
 	for guard: Dictionary in guards.values():
 		living = living or not guard.dead
@@ -215,6 +223,7 @@ func from_dict(data: Variant, world_layout, owners: Array) -> bool:
 	if not candidate.setup(world_layout, owners, data.config):
 		return false
 	var seen_events := {}
+	var seen_guards := {}
 	for id in data.records:
 		if not _id(id):
 			return false
@@ -226,6 +235,11 @@ func from_dict(data: Variant, world_layout, owners: Array) -> bool:
 				if seen_events.has(event.id):
 					return false
 				seen_events[event.id] = true
+		if not r.event.is_empty():
+			for guard_id in r.event.guards:
+				if seen_guards.has(guard_id):
+					return false
+				seen_guards[guard_id] = true
 		candidate.records[id] = r
 	# No live field, owner list, config or callback is replaced before complete validation.
 	layout = world_layout

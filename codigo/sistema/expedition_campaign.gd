@@ -2,6 +2,16 @@ extends "res://codigo/mundo/isometric_world_3d.gd"
 const CampaignSnapshotCodec = preload("res://codigo/sistema/campaign_snapshot_codec.gd")
 const CampaignReplication = preload("res://codigo/sistema/campaign_replication.gd")
 const CampaignIdentity = preload("res://codigo/sistema/campaign_identity.gd")
+const CHECKPOINT_BACKUP_SUFFIX := ".backup.json"
+const CHECKPOINT_PENDING_SUFFIX := ".pending.json"
+const CHECKPOINT_MAX_BYTES := 33554432
+const CHECKPOINT_HISTORY_MARKER := ".history-"
+const CHECKPOINT_HISTORY_LIMIT := 3
+const AUTOSAVE_INTERVAL := 120.0
+const AUTOSAVE_UNSAFE_RECHECK := 5.0
+const AUTOSAVE_RETRY_INTERVAL := 30.0
+const COOP_CHECKPOINT_DELAY := 0.5
+const STARTUP_SKIP_META := "zombixel_skip_resume_once"
 ## Integrated presentation of the host-owned campaign. Legacy scenes stay unchanged.
 var seed_override: int = 0
 var automatic_persistence: bool = true
@@ -21,6 +31,9 @@ var combat: Node
 var hud: CanvasLayer
 var network: Node
 var voice: Node
+var local_ambience: Node
+var local_steps: Node
+var _ambience_clock: float = 0.0
 var environment_stream: Node3D
 var local_identity: String = ""
 var authoritative: bool = true
@@ -52,7 +65,16 @@ var credentials_path: String = "user://private/campaign_client_credentials_v1.js
 var remote_panels: Dictionary = {}
 var taken_weapons: Dictionary = {}
 var load_dialog: FileDialog
+var resume_dialog: ConfirmationDialog
+var resume_directory: String = "user://"
+var _startup_resume_path: String = ""
+var _startup_recovery_queue: Array[String] = []
+var _startup_choice_pending: bool = false
 var _close_checkpoint_saved: bool = false
+var _autosave_remaining: float = AUTOSAVE_INTERVAL
+var _autosave_terminal_saved: bool = false
+var _coop_checkpoint_remaining: float = -1.0
+var _checkpoint_history_error: Error = OK
 var _shelter_feedback: Dictionary = {}
 var _remote_shelter_context: Dictionary = {}
 var allies
@@ -74,7 +96,7 @@ func _ready() -> void:
 	campaign.noise = emit_noise
 	_bind_shelter_callbacks()
 	campaign.add_player(local_identity)
-	checkpoint_path = "user://campaign_%s_v3.json" % Time.get_datetime_string_from_system().replace(":", "-")
+	checkpoint_path = _new_checkpoint_path(local_identity)
 	allies = load("res://codigo/sistema/ally_travel_state.gd").new()
 	allies.setup(campaign.layout, campaign.players.keys())
 	allies.active_owner = _ally_owner_ready
@@ -100,6 +122,12 @@ func _ready() -> void:
 	voice = load("res://codigo/sistema/campaign_voice.gd").new()
 	voice.transport = network
 	add_child(voice)
+	local_ambience = preload("res://codigo/apresentacao/audio/ambiente_campanha.gd").new()
+	local_ambience.name = "LocalAmbience"
+	add_child(local_ambience)
+	local_steps = preload("res://codigo/apresentacao/audio/passos_campanha.gd").new()
+	local_steps.name = "LocalSteps"
+	add_child(local_steps)
 	_spawn_survivors()
 	enemy_context = load("res://codigo/sistema/campaign_avatar_context.gd").new()
 	enemy_context.name = "InfectedContext"
@@ -120,7 +148,7 @@ func _ready() -> void:
 	load_dialog = FileDialog.new()
 	load_dialog.access = FileDialog.ACCESS_USERDATA
 	load_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	load_dialog.filters = PackedStringArray(["*.json ; Campanha salva"])
+	load_dialog.filters = PackedStringArray(["*_v3.json, *.backup.json, *.history-*.json ; Campanhas e recuperação", "*.json ; Outros checkpoints compatíveis"])
 	load_dialog.title = "Carregar campanha — saves anteriores são preservados"
 	load_dialog.file_selected.connect(_load_selected)
 	hud.add_child(load_dialog)
@@ -142,6 +170,11 @@ func _ready() -> void:
 		_show_notice("Não foi possível ler credenciais privadas: " + error_string(credentials_error))
 	get_tree().auto_accept_quit = false
 	_refresh_world_labels()
+	_update_ambience(0.0)
+	var skip_resume: bool = get_tree().has_meta(STARTUP_SKIP_META)
+	if skip_resume: get_tree().remove_meta(STARTUP_SKIP_META)
+	if not skip_resume and automatic_persistence and not _developer_mode:
+		_offer_startup_resume()
 
 func local_record() -> Dictionary:
 	return campaign.players[local_identity]
@@ -151,6 +184,7 @@ func is_developer_mode() -> bool:
 
 ## A detached sandbox: test unlocks never mutate or save the normal campaign.
 func set_developer_mode(enabled: bool) -> bool:
+	if _startup_choice_pending: return false
 	if enabled == _developer_mode: return true
 	if not authoritative or network.active:
 		_show_notice("DEV disponível apenas em solo; encerre a conexão primeiro.")
@@ -301,7 +335,7 @@ func _refresh_world_labels() -> void:
 		for label: Label3D in node.find_children("*", "Label3D", true, false):
 			label.modulate.a = 1.0 if detailed or node.position.distance_to(player.position) < 2.5 else 0.0
 	for enemy: CharacterBody3D in enemies:
-		enemy.status.modulate.a = 1.0 if detailed or enemy.attack_pending or enemy.alert_state == "confirm" or enemy.knockdown_time > 0 else 0.0
+		enemy.refresh_infected_feedback(detailed)
 
 func _exit_tree() -> void:
 	# Detached normal enemies are owned by this sandbox, not the SceneTree.
@@ -347,7 +381,7 @@ func _spawn_survivors() -> void:
 
 func simulation_paused() -> bool:
 	# Skill consultation is a host-owned pause. Inventory/map never stop the world.
-	if paused or skills_open or remote_panels.values().has("skills") or not authoritative: return true
+	if _startup_choice_pending or paused or skills_open or remote_panels.values().has("skills") or not authoritative: return true
 	# Initial offline solo is connected too; only an explicitly vacated campaign
 	# sleeps. Actor contexts consult this same gate before physics/combat/AI.
 	for record: Dictionary in campaign.players.values():
@@ -393,12 +427,18 @@ func _physics_process(delta: float) -> void:
 				if record.connected and record.input.get("revive", false) and not str(record.revive_target).is_empty():
 					campaign.hold_revive(identity, record.revive_target, delta)
 		campaign.tick(delta)
+		# Experimental local rain is opt-in and solo only until state replication exists.
+		if environment_stream != null and not network.active:
+			environment_stream.advance_local_flood_weather(delta)
 		allies.ended = campaign.ended
 		ally_runtime.tick(delta)
 		for identity: String in survivors:
 			sync_actor(identity)
 		_select_enemy_target()
 		_damage_closed_entries(delta)
+		# A newly terminal campaign should be persisted immediately, once.
+		if campaign.ended and not finished and not _autosave_terminal_saved:
+			_autosave_remaining = 0.0
 		finished = campaign.ended
 		observation_clock -= delta
 		if observation_clock <= 0:
@@ -417,9 +457,19 @@ func _physics_process(delta: float) -> void:
 			snapshot_clock = 0.05
 			var movement: Vector2 = Vector2.ZERO if not hud.active_tab.is_empty() else Input.get_vector("move_left", "move_right", "move_up", "move_down")
 			network.submit({"op": "input", "move": movement, "sprint": Input.is_key_pressed(KEY_SHIFT), "crouch": Input.is_key_pressed(KEY_CTRL), "aim": player.aim_direction})
+	# Terminal state takes priority over a delayed roster checkpoint.
+	if campaign.ended and not _autosave_terminal_saved and _autosave_remaining <= 0.0:
+		_tick_autosave(delta)
+	else:
+		_tick_coop_checkpoint(delta)
+		if _coop_checkpoint_remaining < 0.0: _tick_autosave(delta)
 	_follow_camera(delta)
+	_update_ambience(delta)
+	local_steps.update_survivors(survivors, campaign.players, campaign.layout, player.global_position, delta, paused or skills_open or remote_panels.values().has("skills") or campaign.ended, authoritative)
 	_update_grass_contact(delta)
 	scene_lighting.set_time(campaign.minute)
+	if is_instance_valid(environment_stream):
+		environment_stream.set_flood_sky_lights(scene_lighting.sun,scene_lighting.moon)
 	if dark_overlay != null:
 		dark_overlay.color.a = 0.0
 	if not dusk_warned and campaign.minute >= 1020 and campaign.minute < 1080:
@@ -428,6 +478,21 @@ func _physics_process(delta: float) -> void:
 	if campaign.minute < 1020:
 		dusk_warned = false
 	hud.refresh()
+
+## Presentation-only: use the local actor and current layout on host and client.
+func _update_ambience(delta: float) -> void:
+	_ambience_clock -= delta
+	if not is_instance_valid(player) or campaign == null or campaign.layout == null:
+		return
+	local_ambience.set_listener_pose(player.global_position, camera.global_basis if is_instance_valid(camera) else Basis.IDENTITY)
+	if _ambience_clock > 0.0:
+		return
+	_ambience_clock = 0.25
+	var p := Vector2(player.global_position.x, player.global_position.z)
+	var night: bool = campaign.minute >= 1080 or campaign.minute < 360
+	var err: Error = local_ambience.set_world_context(campaign.layout.biome_weights(p), campaign.layout.water, night)
+	if err != OK:
+		push_error("Invalid local ambience context: " + error_string(err))
 
 func _update_grass_contact(delta: float) -> void:
 	if environment_stream == null or paused or skills_open or remote_panels.values().has("skills"):
@@ -443,8 +508,10 @@ func _update_grass_contact(delta: float) -> void:
 				var scale_: Vector3 = child.global_basis.get_scale().abs()
 				var height_: float = shape.height * scale_.y
 				var foot: Vector3 = child.global_position - Vector3.UP * height_ * 0.5
-				samples.append({"foot": foot, "radius": shape.radius * maxf(scale_.x, scale_.z), "height": height_, "velocity": actor.velocity})
+				samples.append({"id": identity, "foot": foot, "radius": shape.radius * maxf(scale_.x, scale_.z), "height": height_, "velocity": actor.velocity})
 				break
+	if not network.active:
+		environment_stream.set_flood_reflection_actors(survivors.values()+enemies)
 	environment_stream.advance_grass(delta, samples)
 
 func sync_actor(identity: String) -> void:
@@ -465,7 +532,7 @@ func sync_actor(identity: String) -> void:
 		actor.sprite.rotation.z = PI / 2
 
 func _unhandled_input(event: InputEvent) -> void:
-	if campaign == null:
+	if campaign == null or _startup_choice_pending:
 		return
 	if event is InputEventMouseMotion:
 		var ray_from: Vector3 = camera.project_ray_origin(event.position)
@@ -522,17 +589,26 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_L: command({"op": "close_entry"})
 			KEY_C: command({"op": "carry"})
 			KEY_ENTER: command({"op": "respawn"})
-			KEY_F5: _show_notice("Campanha salva." if save_campaign(checkpoint_path) == OK else "Não foi possível salvar.")
+			KEY_F5:
+				var error: Error = save_campaign(checkpoint_path)
+				_show_notice(_checkpoint_success_notice("Campanha salva.") if error == OK else "Não foi possível salvar: " + error_string(error))
 			KEY_F9:
 				if authoritative and not network.active: load_dialog.popup_centered(Vector2i(600, 320))
 			KEY_N:
 				if campaign.ended and not network.active:
-					if pending_checkpoint == "new": get_tree().reload_current_scene()
+					if pending_checkpoint == "new":
+						if _prepare_new_campaign():
+							get_tree().set_meta(STARTUP_SKIP_META, true)
+							var error: Error = get_tree().reload_current_scene()
+							if error != OK:
+								get_tree().remove_meta(STARTUP_SKIP_META)
+								_show_notice("Falha ao iniciar campanha: " + error_string(error))
 					else:
 						pending_checkpoint = "new"
 						_show_notice("[N] de novo inicia OUTRA campanha; esta permanece no checkpoint.")
 
 func command(payload: Dictionary) -> void:
+	if _startup_choice_pending: return
 	if authoritative:
 		_apply_command(local_identity, payload)
 	elif network.active:
@@ -1366,6 +1442,7 @@ func _show_notice(text: String) -> void:
 		hud._show_notice(text)
 
 func host_private(port: int, code: String) -> void:
+	if _startup_choice_pending: return
 	if _developer_mode:
 		_show_notice("Volte ao modo normal com F2 antes de hospedar.")
 		return
@@ -1375,6 +1452,7 @@ func host_private(port: int, code: String) -> void:
 	_show_notice("Sessão privada aberta; copie o convite. Máximo 8 no total." if error == OK else "Erro ao hospedar: " + error_string(error))
 
 func join_private(address: String, port: int, code: String) -> void:
+	if _startup_choice_pending: return
 	if _developer_mode:
 		_show_notice("Volte ao modo normal com F2 antes de entrar na rede.")
 		return
@@ -1410,11 +1488,12 @@ func disconnect_session() -> void:
 	if not had_transport: _session_closed("Sessão encerrada")
 	voice.stop_capture()
 
-func _peer_joined(_peer: int, identity: String) -> void:
+func _peer_joined(peer: int, identity: String) -> void:
 	if not authoritative: return
 	if not campaign.players.has(identity) and campaign.players.size() >= 8: return
 	var newcomer: bool = not campaign.players.has(identity)
 	var record: Dictionary = campaign.add_player(identity)
+	if record.is_empty(): return
 	# A late arrival is not a second initial solo kit. Reconnecting an existing
 	# identity must preserve its actual equipment, including an empty backpack.
 	if newcomer:
@@ -1423,12 +1502,17 @@ func _peer_joined(_peer: int, identity: String) -> void:
 		record.session.weapons = {"melee": {}, "firearm": {}}
 	campaign.set_connected(identity, true)
 	_spawn_survivors()
+	if peer != 1: _queue_coop_checkpoint()
 
 func _peer_left(_peer: int, identity: String) -> void:
 	remote_panels.erase(identity)
+	remote_commands.erase(identity)
 	if authoritative and campaign.players.has(identity):
 		campaign.set_connected(identity, false)
-		if survivors.has(identity): survivors[identity].network_input = {"move": Vector2.ZERO}
+		if survivors.has(identity):
+			survivors[identity].network_input = {"move": Vector2.ZERO}
+			survivors[identity].velocity = Vector3.ZERO
+		_queue_coop_checkpoint()
 
 func _identity_ready(identity: String) -> void:
 	if authoritative: return
@@ -1591,13 +1675,204 @@ func _session_closed(reason: String) -> void:
 		for id: String in campaign.players: campaign.set_connected(id, false)
 		if automatic_persistence and not _close_checkpoint_saved:
 			save_error = save_campaign(checkpoint_path)
+			if save_error != OK: _queue_coop_checkpoint()
 	else:
 		paused = true
 	_close_checkpoint_saved = false
 	_show_notice(reason + " • sessão encerrada, sem migração." + (" Falha ao salvar: " + error_string(save_error) if save_error != OK else ""))
 
+## Discover a logical primary even when an interruption left only its mirror
+## or historical generations. Never mistake a journal for a playable save.
+func _latest_campaign_path(directory_path: String) -> String:
+	var directory := DirAccess.open(directory_path)
+	if directory == null: return ""
+	var latest := ""
+	var newest: int = -1
+	for name_: String in directory.get_files():
+		var primary: String = _checkpoint_primary_name(name_)
+		if not primary.begins_with("campaign_") or not primary.ends_with("_v3.json"): continue
+		var path: String = directory_path.path_join(primary)
+		var modified: int = FileAccess.get_modified_time(directory_path.path_join(name_))
+		if modified > newest or (modified == newest and path > latest):
+			latest = path
+			newest = modified
+	return latest
+
+func _checkpoint_primary_name(name_: String) -> String:
+	if _is_checkpoint_backup(name_): return name_.trim_suffix(CHECKPOINT_BACKUP_SUFFIX)
+	if _is_checkpoint_history(name_): return name_.left(name_.rfind(CHECKPOINT_HISTORY_MARKER))
+	return name_
+
+func _checkpoint_matches_intent(path: String, intent: Dictionary) -> bool:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null: return false
+	var matches_size: bool = file.get_length() == int(intent.bytes)
+	file.close()
+	return matches_size and FileAccess.get_sha256(path) == intent.sha256
+
+## The intent only identifies the attempted generation; it cannot authorize
+## loading. The ordinary detached campaign validation still applies.
+func _read_checkpoint_intent(path: String) -> Dictionary:
+	var file := FileAccess.open(path + CHECKPOINT_PENDING_SUFFIX, FileAccess.READ)
+	if file == null: return {}
+	if file.get_length() > 1024:
+		file.close()
+		return {}
+	var json := JSON.new()
+	var parse_error: Error = json.parse(file.get_as_text())
+	file.close()
+	if parse_error != OK: return {}
+	var parsed = json.data
+	if not parsed is Dictionary or parsed.size() != 3 or parsed.get("version") != 1: return {}
+	var bytes = parsed.get("bytes")
+	if not (bytes is int or bytes is float) or bytes <= 0 or bytes > CHECKPOINT_MAX_BYTES or floor(float(bytes)) != float(bytes): return {}
+	var digest = parsed.get("sha256")
+	if not digest is String or digest.length() != 64: return {}
+	for digit: String in digest:
+		if not "0123456789abcdef".contains(digit): return {}
+	return parsed
+
+func _startup_checkpoint_candidates(primary: String) -> Array[String]:
+	var candidates: Array[String] = []
+	var backup: String = primary + CHECKPOINT_BACKUP_SUFFIX
+	var intent: Dictionary = _read_checkpoint_intent(primary)
+	# A verified mirror of an interrupted newer generation takes precedence
+	# over an older primary. Selection still requires explicit confirmation.
+	if not intent.is_empty() and not _checkpoint_matches_intent(primary, intent) and _checkpoint_matches_intent(backup, intent):
+		candidates.append(backup)
+	if FileAccess.file_exists(primary): candidates.append(primary)
+	if FileAccess.file_exists(backup) and not candidates.has(backup): candidates.append(backup)
+	var history: Array[String] = _checkpoint_history_paths(primary)
+	history.reverse()
+	candidates.append_array(history)
+	# Keep the original error path when no usable copy exists.
+	var readable: Array[String] = []
+	for candidate: String in candidates:
+		var file := FileAccess.open(candidate, FileAccess.READ)
+		if file == null: continue
+		var size_bytes: int = file.get_length()
+		file.close()
+		if size_bytes > 0 and size_bytes <= CHECKPOINT_MAX_BYTES:
+			readable.append(candidate)
+	return candidates if readable.is_empty() else readable
+
+func _offer_startup_resume() -> void:
+	var primary: String = _latest_campaign_path(resume_directory)
+	if primary.is_empty(): return
+	_startup_recovery_queue = _startup_checkpoint_candidates(primary)
+	if _startup_recovery_queue.is_empty(): return
+	_startup_resume_path = _startup_recovery_queue.pop_front()
+	_startup_choice_pending = true
+	resume_dialog = ConfirmationDialog.new()
+	resume_dialog.title = "Continuar campanha"
+	resume_dialog.dialog_text = "Existe uma campanha salva neste dispositivo.\nDeseja retomar o último checkpoint ou iniciar outra campanha?\nOs saves anteriores serão preservados."
+	resume_dialog.ok_button_text = "Continuar"
+	if _is_checkpoint_recovery(_startup_resume_path):
+		resume_dialog.dialog_text = "O checkpoint principal está ausente ou uma gravação pode ter sido interrompida.\nDeseja recuperar uma cópia disponível? Os arquivos originais serão preservados."
+		resume_dialog.ok_button_text = "Recuperar"
+	resume_dialog.cancel_button_text = "Nova campanha"
+	resume_dialog.confirmed.connect(_resume_startup_campaign)
+	resume_dialog.canceled.connect(_decline_startup_resume)
+	hud.add_child(resume_dialog)
+	resume_dialog.popup_centered(Vector2i(465, 180))
+
+func _resume_startup_campaign() -> void:
+	if not _startup_choice_pending: return
+	var path: String = _startup_resume_path
+	_startup_choice_pending = false
+	_startup_resume_path = ""
+	var error: Error = _load_selected(path)
+	if error == OK:
+		_startup_recovery_queue.clear()
+		return
+	_startup_resume_path = path
+	_startup_choice_pending = true
+	if error in [ERR_PARSE_ERROR, ERR_INVALID_DATA, ERR_FILE_NOT_FOUND, ERR_FILE_CANT_OPEN, ERR_CANT_OPEN] and not _startup_recovery_queue.is_empty():
+		_startup_resume_path = _startup_recovery_queue.pop_front()
+		resume_dialog.dialog_text = "Não foi possível retomar a cópia anterior: " + error_string(error) + ".\nDeseja tentar a próxima cópia disponível? Ela pode conter progresso anterior."
+		resume_dialog.ok_button_text = "Tentar outra cópia"
+	else:
+		resume_dialog.dialog_text = "Não foi possível retomar: " + error_string(error) + ".\nTente novamente ou escolha Nova campanha.\nOs arquivos anteriores permanecem disponíveis em F9."
+		resume_dialog.ok_button_text = "Tentar novamente"
+	resume_dialog.popup_centered.call_deferred(Vector2i(465, 180))
+
+func _decline_startup_resume() -> void:
+	if not _startup_choice_pending: return
+	_startup_choice_pending = false
+	_startup_resume_path = ""
+	_startup_recovery_queue.clear()
+	_show_notice("Nova campanha iniciada. Saves anteriores disponíveis em F9.")
+
+## Independent runs must never share a target even if created in the same second.
+func _new_checkpoint_path(identity: String) -> String:
+	return "user://campaign_%s_%s_v3.json" % [Time.get_datetime_string_from_system().replace(":", "-"), identity]
+
+## Do not discard a terminal authoritative campaign until its final save succeeds.
+func _prepare_new_campaign() -> bool:
+	if not campaign.ended or network.active: return false
+	if _developer_mode:
+		_show_notice("Volte ao modo normal com F2 antes de iniciar outra campanha.")
+		return false
+	if authoritative and automatic_persistence:
+		var error: Error = save_campaign(checkpoint_path)
+		if error != OK:
+			_show_notice("Falha ao salvar a campanha encerrada: " + error_string(error) + ". Tente N novamente.")
+			return false
+	return true
+
+## Safe checkpoints use the host-owned state of every connected survivor.
+func _autosave_safe() -> bool:
+	for identity: String in campaign.players:
+		var record: Dictionary = campaign.players[identity]
+		if not record.connected: continue
+		if record.status == "downed" or not str(record.revive_target).is_empty(): return false
+		if record.status != "active": continue
+		if not contexts.has(identity) or threat_at(record.position): return false
+		if contexts[identity].combat.provisions_blocked(): return false
+	return true
+
+## Authenticated roster changes are persistence-critical: do not defer them
+## indefinitely for combat or a paused/empty session. Coalesce bursts of events.
+func _queue_coop_checkpoint() -> void:
+	if not authoritative or not automatic_persistence or _developer_mode or _startup_choice_pending: return
+	if _coop_checkpoint_remaining < 0.0:
+		_coop_checkpoint_remaining = COOP_CHECKPOINT_DELAY
+
+func _tick_coop_checkpoint(delta: float) -> void:
+	if _coop_checkpoint_remaining < 0.0: return
+	if not authoritative or not automatic_persistence or _developer_mode or _startup_choice_pending: return
+	if not is_finite(delta) or delta <= 0.0: return
+	_coop_checkpoint_remaining = maxf(0.0, _coop_checkpoint_remaining - delta)
+	if _coop_checkpoint_remaining > 0.0: return
+	var error: Error = save_campaign(checkpoint_path)
+	if error != OK:
+		_coop_checkpoint_remaining = AUTOSAVE_RETRY_INTERVAL
+		_show_notice("Falha ao salvar progresso cooperativo: " + error_string(error) + ". Nova tentativa automática.")
+	else:
+		_coop_checkpoint_remaining = -1.0
+		_show_notice(_checkpoint_success_notice("Progresso cooperativo salvo."))
+
+func _tick_autosave(delta: float) -> void:
+	if _startup_choice_pending or not automatic_persistence or _developer_mode or not authoritative or campaign == null: return
+	if not is_finite(delta) or delta <= 0.0: return
+	if campaign.ended:
+		if _autosave_terminal_saved: return
+	elif simulation_paused(): return
+	_autosave_remaining = maxf(0.0, _autosave_remaining - delta)
+	if _autosave_remaining > 0.0: return
+	if not campaign.ended and not _autosave_safe():
+		_autosave_remaining = AUTOSAVE_UNSAFE_RECHECK
+		return
+	var error: Error = save_campaign(checkpoint_path)
+	if error != OK:
+		_autosave_remaining = AUTOSAVE_RETRY_INTERVAL
+		_show_notice("Falha no salvamento automático: " + error_string(error) + ". Tentaremos novamente; F5 para salvar manualmente.")
+	else:
+		_show_notice(_checkpoint_success_notice("Campanha encerrada salva." if campaign.ended else "Salvamento automático concluído."))
+
 func save_campaign(path: String) -> Error:
-	if _developer_mode: return ERR_UNAUTHORIZED
+	_checkpoint_history_error = OK
+	if _startup_choice_pending or _developer_mode: return ERR_UNAUTHORIZED
 	if not authoritative: return ERR_UNAUTHORIZED
 	var magazines: Dictionary = {}
 	for id: String in campaign.players:
@@ -1606,15 +1881,120 @@ func save_campaign(path: String) -> Error:
 	# This versioned private sidecar is never published to connected clients.
 	var sidecar: Dictionary = {"version": 1, "identity": local_identity, "registry": network.export_identity_registry(), "infected": _encode_enemy_state(), "credentials": saved_credentials, "taken_weapons": taken_weapons, "magazines": magazines}
 	var document: Dictionary = {"model": "campaign_checkpoint", "version": 2, "campaign": campaign.to_dict(), "authority": sidecar, "allies": allies.to_dict()}
+	if environment_stream!=null and environment_stream.flood_grid!=null and not network.active:
+		var flood: Dictionary=environment_stream.export_flood_checkpoint()
+		if flood.is_empty(): return ERR_INVALID_DATA
+		document.version=3
+		document.flood=flood
 	var candidate = load("res://codigo/sistema/campaign_state.gd").new()
 	if candidate.apply_dict(document.campaign) != OK or _validate_private_data(sidecar, candidate) != OK: return ERR_INVALID_DATA
+	if document.has("flood") and preload("res://cenas/prototipos/agua/campaign_flood_checkpoint.gd").decode(candidate.layout,document.flood).is_empty(): return ERR_INVALID_DATA
 	var ally_candidate = load("res://codigo/sistema/ally_travel_state.gd").new()
 	if not ally_candidate.from_dict(document.allies, candidate.layout, candidate.players.keys()): return ERR_INVALID_DATA
-	return _write_checkpoint(path, JSON.stringify(document, "", true, true))
+	var encoded: String = JSON.stringify(document, "", true, true)
+	var error: Error = _write_checkpoint_pair(path, encoded)
+	if error == OK:
+		_checkpoint_history_error = _archive_checkpoint(path, encoded)
+		if _checkpoint_history_error != OK:
+			push_warning("Checkpoint saved; history unavailable: " + error_string(_checkpoint_history_error))
+		if path == checkpoint_path:
+			_coop_checkpoint_remaining = -1.0
+			_autosave_remaining = AUTOSAVE_INTERVAL
+			_autosave_terminal_saved = campaign.ended
+	return error
+
+## Publish a verified, self-contained recovery copy before replacing the primary.
+## If the primary write fails, the recovery copy still contains the attempted
+## generation. The caller receives the failure; no automatic rollback occurs.
+func _write_checkpoint_pair(path: String, encoded: String) -> Error:
+	if path.is_empty() or _is_checkpoint_recovery(path) or path.ends_with(CHECKPOINT_PENDING_SUFFIX): return ERR_INVALID_PARAMETER
+	var bytes: int = encoded.to_utf8_buffer().size()
+	if DirAccess.dir_exists_absolute(path) or bytes > CHECKPOINT_MAX_BYTES: return ERR_FILE_CANT_WRITE
+	# Persist a small intent first. A crash between mirror and primary publication
+	# can then be recognized without guessing from filesystem timestamps.
+	var intent: Dictionary = {"version": 1, "bytes": bytes, "sha256": encoded.sha256_text()}
+	var pending: String = path + CHECKPOINT_PENDING_SUFFIX
+	var error: Error = _write_checkpoint(pending, JSON.stringify(intent))
+	if error != OK: return error
+	error = _write_checkpoint(path + CHECKPOINT_BACKUP_SUFFIX, encoded)
+	if error != OK: return error
+	error = _write_checkpoint(path, encoded)
+	if error != OK: return error
+	var cleanup: Error = DirAccess.remove_absolute(pending)
+	if cleanup != OK: push_warning("Checkpoint published; pending intent cleanup failed: " + error_string(cleanup))
+	return OK
+
+func _is_checkpoint_backup(path: String) -> bool:
+	return path.to_lower().ends_with(CHECKPOINT_BACKUP_SUFFIX)
+
+## History names are scoped to the exact primary filename and a fixed token.
+func _is_checkpoint_history(path: String) -> bool:
+	var name_: String = path.get_file()
+	var index: int = name_.rfind(CHECKPOINT_HISTORY_MARKER)
+	if index < 0 or not name_.ends_with(".json"): return false
+	var token: String = name_.substr(index + CHECKPOINT_HISTORY_MARKER.length()).trim_suffix(".json")
+	if token.length() != 37 or token.substr(20, 1) != "-": return false
+	if not token.begins_with("00000"): return false
+	for digit: String in token.left(20):
+		if not "0123456789".contains(digit): return false
+	for digit: String in token.right(16):
+		if not "0123456789abcdef".contains(digit): return false
+	return true
+
+func _is_checkpoint_recovery(path: String) -> bool:
+	return _is_checkpoint_backup(path) or _is_checkpoint_history(path)
+
+func _checkpoint_history_paths(path: String) -> Array[String]:
+	var result: Array[String] = []
+	var directory := DirAccess.open(path.get_base_dir())
+	if directory == null: return result
+	var prefix: String = path.get_file() + CHECKPOINT_HISTORY_MARKER
+	for name_: String in directory.get_files():
+		if name_.begins_with(prefix) and _is_checkpoint_history(name_) and name_.length() == prefix.length() + 42:
+			result.append(path.get_base_dir().path_join(name_))
+	result.sort()
+	return result
+
+## Each history entry is a complete validated generation, never a delta.
+## Do not prune until a new archive is written and read back successfully.
+func _archive_checkpoint(path: String, encoded: String) -> Error:
+	if path.is_empty() or _is_checkpoint_recovery(path): return ERR_INVALID_PARAMETER
+	var history: Array[String] = _checkpoint_history_paths(path)
+	# If an earlier retention cleanup failed, do not grow the archive further
+	# until the already-published excess entries can be removed.
+	while history.size() > CHECKPOINT_HISTORY_LIMIT:
+		var cleanup_error: Error = DirAccess.remove_absolute(history.pop_front())
+		if cleanup_error != OK: return cleanup_error
+	var latest: String = history.back() if not history.is_empty() else ""
+	if not latest.is_empty():
+		var file := FileAccess.open(latest, FileAccess.READ)
+		if file != null:
+			var duplicate: bool = file.get_length() <= CHECKPOINT_MAX_BYTES and file.get_as_text() == encoded
+			file.close()
+			if duplicate: return OK
+	var timestamp: int = int(Time.get_unix_time_from_system() * 1000.0)
+	# Preserve ordering even when the system clock moves backwards.
+	if not latest.is_empty():
+		var token: String = latest.get_file().substr(path.get_file().length() + CHECKPOINT_HISTORY_MARKER.length())
+		timestamp = maxi(timestamp, int(token.left(20)) + 1)
+	var archive: String = path + CHECKPOINT_HISTORY_MARKER + "%020d-%s.json" % [timestamp, Crypto.new().generate_random_bytes(8).hex_encode()]
+	var error: Error = _write_checkpoint(archive, encoded)
+	if error != OK: return error
+	history.append(archive)
+	history.sort()
+	while history.size() > CHECKPOINT_HISTORY_LIMIT:
+		error = DirAccess.remove_absolute(history.pop_front())
+		if error != OK: return error
+	return OK
+
+func _checkpoint_success_notice(message: String) -> String:
+	if _checkpoint_history_error != OK:
+		return message + " Histórico indisponível: " + error_string(_checkpoint_history_error)
+	return message
 
 func _write_checkpoint(path: String, encoded: String) -> Error:
 	if path.is_empty(): return ERR_INVALID_PARAMETER
-	if encoded.length() > 33554432 or DirAccess.dir_exists_absolute(path): return ERR_FILE_CANT_WRITE
+	if encoded.to_utf8_buffer().size() > CHECKPOINT_MAX_BYTES or DirAccess.dir_exists_absolute(path): return ERR_FILE_CANT_WRITE
 	# One same-directory engine save-and-swap publishes both halves together.
 	# Do not rename over an existing target: Windows removes that target first.
 	OS.set_use_file_access_save_and_swap(true)
@@ -1672,6 +2052,7 @@ func _validate_private_data(data: Variant, candidate) -> Error:
 	var validator = load("res://codigo/sistema/campaign_network.gd").new()
 	var valid: bool = validator._hex(data.identity, 32) and candidate.players.has(data.identity) and data.registry is Dictionary
 	if valid:
+		validator.local_identity = str(data.identity)
 		valid = validator.import_identity_registry(data.registry) == OK
 		for identity in data.registry:
 			if not candidate.players.has(identity): valid = false
@@ -1696,14 +2077,14 @@ func _validate_private_data(data: Variant, candidate) -> Error:
 	return OK
 
 func load_campaign(path: String) -> Error:
-	if _developer_mode: return ERR_UNAUTHORIZED
+	if _startup_choice_pending or _developer_mode: return ERR_UNAUTHORIZED
 	if network.active or not authoritative: return ERR_UNAUTHORIZED
 	if campaign.ended or session.permadead: return ERR_UNAUTHORIZED
 	var candidate = load("res://codigo/sistema/campaign_state.gd").new()
-	if path.is_empty(): return ERR_INVALID_PARAMETER
+	if path.is_empty() or path.ends_with(CHECKPOINT_PENDING_SUFFIX): return ERR_INVALID_PARAMETER
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null: return FileAccess.get_open_error()
-	if file.get_length() > 33554432:
+	if file.get_length() > CHECKPOINT_MAX_BYTES:
 		file.close()
 		return ERR_INVALID_DATA
 	var json := JSON.new()
@@ -1716,15 +2097,19 @@ func load_campaign(path: String) -> Error:
 	var private_data: Dictionary = {}
 	var ally_candidate = load("res://codigo/sistema/ally_travel_state.gd").new()
 	var error: Error
+	var flood_candidate: Dictionary={}
 	if document.get("model") == "campaign_checkpoint":
-		if not _bounded_integer(document.get("version"), 1, 2) or not document.get("campaign") is Dictionary: return ERR_INVALID_DATA
-		if document.size() != (5 if int(document.version) == 2 else 4): return ERR_INVALID_DATA
+		if not _bounded_integer(document.get("version"), 1, 3) or not document.get("campaign") is Dictionary: return ERR_INVALID_DATA
+		if document.size() != int(document.version)+3: return ERR_INVALID_DATA
 		error = candidate.apply_dict(document.campaign)
 		if error != OK: return error
 		if _validate_private_data(document.get("authority"), candidate) != OK: return ERR_INVALID_DATA
-		if int(document.version) == 2:
+		if int(document.version) >= 2:
 			if not ally_candidate.from_dict(document.get("allies"), candidate.layout, candidate.players.keys()): return ERR_INVALID_DATA
 		else: ally_candidate.setup(candidate.layout, candidate.players.keys())
+		if int(document.version)==3:
+			flood_candidate=preload("res://cenas/prototipos/agua/campaign_flood_checkpoint.gd").decode(candidate.layout,document.get("flood"))
+			if flood_candidate.is_empty(): return ERR_INVALID_DATA
 		private_data = document.authority
 		identity = str(private_data.identity)
 	else:
@@ -1746,8 +2131,12 @@ func load_campaign(path: String) -> Error:
 				return ERR_UNAUTHORIZED
 	# Import is atomic itself and can still refuse an unclosed transport. Do this
 	# before touching campaign, identities, actors, props or transient input state.
+	var prior_network_identity: String = network.local_identity
+	network.local_identity = identity
 	error = network.import_identity_registry(private_data.get("registry", {}))
-	if error != OK: return error
+	if error != OK:
+		network.local_identity = prior_network_identity
+		return error
 	campaign = candidate
 	allies = ally_candidate
 	allies.active_owner = _ally_owner_ready
@@ -1758,7 +2147,10 @@ func load_campaign(path: String) -> Error:
 	for id: String in campaign.players:
 		campaign.set_connected(id, id == local_identity)
 		campaign.players[id].input.clear()
-	for child: Node in contexts.values(): child.queue_free()
+	# The old actors must stop processing before the new roster is used.
+	for child: Node in contexts.values():
+		child.get_parent().remove_child(child)
+		child.queue_free()
 	contexts.clear()
 	survivors.clear()
 	for enemy: CharacterBody3D in enemies: enemy.get_parent().get_parent().queue_free()
@@ -1790,19 +2182,41 @@ func load_campaign(path: String) -> Error:
 	enemy_context.identity = local_identity
 	enemy_context.player = player
 	enemy_context.combat = combat
+	environment_stream.disable_local_flood()
 	environment_stream.layout = campaign.layout
 	_clear_world_props()
 	refresh_stream(true)
-	checkpoint_path = path
+	environment_stream.install_flood_checkpoint(flood_candidate)
+	# A recovered run must not overwrite either the damaged original or the
+	# recovery source. Keep the loaded identity, but allocate a fresh target.
+	if _is_checkpoint_recovery(path):
+		checkpoint_path = _new_checkpoint_path(local_identity + "_recovered_" + Crypto.new().generate_random_bytes(8).hex_encode())
+	else:
+		checkpoint_path = path
+	_coop_checkpoint_remaining = -1.0
+	_autosave_remaining = AUTOSAVE_INTERVAL
+	_autosave_terminal_saved = campaign.ended and not _is_checkpoint_recovery(path)
 	_reset_ally_runtime()
 	return OK
 
-func _load_selected(path: String) -> void:
+func _load_selected(path: String) -> Error:
 	var error: Error = load_campaign(path)
-	_show_notice("Campanha carregada." if error == OK else "Não foi possível carregar: " + error_string(error))
+	if error == OK:
+		if _is_checkpoint_history(path):
+			_show_notice("Histórico recuperado. Próximos saves usam outro arquivo; fontes preservadas.")
+		else:
+			_show_notice("Backup recuperado. Próximos saves usam outro arquivo; fontes preservadas." if _is_checkpoint_backup(path) else "Campanha carregada.")
+	elif error in [ERR_PARSE_ERROR, ERR_INVALID_DATA, ERR_FILE_NOT_FOUND] and not _is_checkpoint_recovery(path) and (FileAccess.file_exists(path + CHECKPOINT_BACKUP_SUFFIX) or not _checkpoint_history_paths(path).is_empty()):
+		_show_notice("Checkpoint indisponível. Use F9 e selecione .backup.json ou .history- para recuperar.")
+	else:
+		_show_notice("Não foi possível carregar: " + error_string(error))
+	return error
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if _startup_choice_pending:
+			get_tree().quit()
+			return
 		if authoritative and automatic_persistence:
 			var error: Error = save_campaign(checkpoint_path)
 			if error != OK:

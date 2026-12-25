@@ -10,6 +10,8 @@ var player: CharacterBody3D
 var enemies: Array[CharacterBody3D] = []
 var pickups: Array[Node3D] = []
 var finished := false
+var _interact_requested := false
+var _restart_requested := false
 var won := false
 var actors: Node3D
 var camera: Camera3D
@@ -98,7 +100,6 @@ func _build_arena() -> void:
 	var vegetation := _material(Color("#394a39"), 1.0)
 	var ground := PlaneMesh.new()
 	ground.size = Vector2(34.0, 30.0)
-	_add_mesh(self, "WeatheredAsphalt", ground, Vector3(0.0, -0.12, 1.0), asphalt)
 	var floor_body := StaticBody3D.new()
 	floor_body.name = "GroundCollision"
 	floor_body.collision_layer = 1
@@ -109,6 +110,9 @@ func _build_arena() -> void:
 	floor_shape.position.y = -0.12
 	floor_body.add_child(floor_shape)
 	add_child(floor_body)
+	# Align the rendered surface with the top of the unchanged physics floor.
+	var asphalt_y := floor_shape.position.y + floor_box.size.y * 0.5
+	_add_mesh(self, "WeatheredAsphalt", ground, Vector3(0.0, asphalt_y, 1.0), asphalt)
 	_add_box(self, "RaisedSidewalk", Vector3(0, 0.06, -7.0), Vector3(30.0, 0.32, 3.2), concrete, true)
 	_add_box(self, "Curb", Vector3(0, 0.17, -5.3), Vector3(30.0, 0.34, 0.22), _material(Color("#756f61"),0.88))
 	_add_box(self, "Gutter", Vector3(0, 0.012, -5.05), Vector3(30.0, 0.025, 0.24), dark_concrete)
@@ -158,6 +162,19 @@ func _build_arena() -> void:
 		_add_box(self, "SafehouseBeacon", BASE + Vector3(float(x)*1.15, 0.8, 0.05), Vector3(0.08, 1.5, 0.12), _material(Color("#815140"),0.82,0.08))
 	_add_box(self, "NorthBoundary", Vector3(0, 1, -14.5), Vector3(32, 2, 0.5), dark_concrete, true)
 	_add_box(self, "SouthBoundary", Vector3(0, 1, 14.5), Vector3(32, 2, 0.5), dark_concrete, true)
+	# Close the actual ground perimeter; the decorative walls leave corner gaps.
+	for edge in [[Vector3(-17.25, 1, 1), Vector3(0.5, 2, 31)], [Vector3(17.25, 1, 1), Vector3(0.5, 2, 31)], [Vector3(0, 1, -14.25), Vector3(34, 2, 0.5)], [Vector3(0, 1, 16.25), Vector3(34, 2, 0.5)]]:
+		var boundary := StaticBody3D.new()
+		boundary.name = "GroundPerimeter"
+		boundary.position = edge[0]
+		boundary.collision_layer = 1
+		boundary.collision_mask = 0
+		var collider := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = edge[1]
+		collider.shape = shape
+		boundary.add_child(collider)
+		add_child(boundary)
 
 func _build_car(at: Vector3, paint_color: Color, rust: Material) -> void:
 	var group := Node3D.new()
@@ -227,8 +244,25 @@ func _build_camera() -> void:
 	camera = IsometricCamera.build(self)
 	_follow_camera(0.0)
 
+var _camera_follow_id := 0
+var _camera_follow_position := Vector3.INF
+var _camera_follow_transform := Transform3D.IDENTITY
+# The isometric rig keeps a fixed orientation while tracking translation.
+var _camera_follow_basis := Basis.looking_at(Vector3(-10, -16, -10), Vector3.UP)
+
 func _follow_camera(_delta: float) -> void:
-	IsometricCamera.follow(camera, player)
+	if not is_instance_valid(camera) or not is_instance_valid(player):
+		return
+	var at: Vector3 = player.global_position
+	var id := camera.get_instance_id()
+	if id == _camera_follow_id and at == _camera_follow_position and camera.global_transform == _camera_follow_transform:
+		return
+	# Apply position and orientation together instead of translating then look_at.
+	var target := at + Vector3(0, 0, -0.2)
+	camera.global_transform = Transform3D(_camera_follow_basis, target + Vector3(10, 16, 10))
+	_camera_follow_id = id
+	_camera_follow_position = at
+	_camera_follow_transform = camera.global_transform
 
 func _spawn_player() -> void:
 	player = ACTOR.new()
@@ -339,28 +373,65 @@ func _build_hud() -> void:
 	ending_panel.add_child(ending_text)
 
 func _physics_process(delta: float) -> void:
+	# Latch one discrete input until the next physics step.
+	var interact_requested := _interact_requested
+	var restart_requested := _restart_requested
+	_interact_requested = false
+	_restart_requested = false
 	attack_cooldown = maxf(0.0, attack_cooldown-delta)
 	notice_time = maxf(0.0, notice_time-delta)
 	if finished:
-		if Input.is_action_just_pressed("restart"):
+		if restart_requested:
 			get_tree().reload_current_scene()
 		return
-	if Input.is_action_just_pressed("interact"):
+	if player.health <= 0:
+		_finish(false)
+		return
+	if interact_requested:
 		interact_nearest()
 	_update_hud()
 	_follow_camera(delta)
 
+func _loot_available(item: Node3D) -> bool:
+	return is_instance_valid(item) and not item.is_queued_for_deletion() and item.is_inside_tree() and item.is_visible_in_tree() and not bool(item.get_meta("collected", false))
+
+func _new_loot_ray(origin: Vector3, target: Vector3) -> PhysicsRayQueryParameters3D:
+	var ray := PhysicsRayQueryParameters3D.create(origin, target, 1)
+	ray.hit_from_inside = true
+	return ray
+
 func nearest_loot() -> Node3D:
-	var nearest: Node3D
-	var best := 1.25
-	for item in pickups:
-		if not is_instance_valid(item) or bool(item.get_meta("collected", false)):
+	if not is_instance_valid(player):
+		return null
+	var origin: Vector3 = player.global_position
+	var candidates: Array = []
+	for index in range(pickups.size()):
+		var item = pickups[index]
+		if not is_instance_valid(item) or not item.is_inside_tree():
 			continue
-		var dist := Vector2(player.global_position.x-item.global_position.x, player.global_position.z-item.global_position.z).length()
-		if dist < best:
-			best = dist
-			nearest = item
-	return nearest
+		var at: Vector3 = item.global_position
+		var distance_squared := Vector2(origin.x - at.x, origin.z - at.z).length_squared()
+		if distance_squared < 1.25 * 1.25:
+			candidates.append([distance_squared, index, item])
+	# Nearest first; preserve original pickup order for equal distances.
+	if candidates.size() > 1:
+		candidates.sort_custom(func(a, b): return a[1] < b[1] if a[0] == b[0] else a[0] < b[0])
+	var height := Vector3(0, 0.4, 0)
+	var ray: PhysicsRayQueryParameters3D
+	var space: PhysicsDirectSpaceState3D
+	for candidate in candidates:
+		var item: Node3D = candidate[2]
+		if not _loot_available(item):
+			continue
+		# Allocate lazily, then change only the destination for each fresh raycast.
+		if ray == null:
+			ray = _new_loot_ray(origin + height, item.global_position + height)
+			space = get_world_3d().direct_space_state
+		else:
+			ray.to = item.global_position + height
+		if space.intersect_ray(ray).is_empty():
+			return item
+	return null
 
 func interact_nearest() -> void:
 	if finished:
@@ -380,29 +451,79 @@ func interact_nearest() -> void:
 		_show_notice("Recolhido: " + str(item.get_meta("label")))
 
 func player_attack(attacker: CharacterBody3D, direction: Vector2) -> void:
-	if attack_cooldown > 0.0:
+	if finished or attacker != player or not player.active or attack_cooldown > 0.0:
 		return
 	attack_cooldown = 0.08
 	var right := Vector3(0.7071,0.0,-0.7071)
 	var down := Vector3(0.7071,0.0,0.7071)
 	var world_direction := (right*direction.x+down*direction.y).normalized()
-	for enemy in enemies.duplicate():
-		if not is_instance_valid(enemy):
-			enemies.erase(enemy)
-			continue
-		var offset: Vector3 = enemy.global_position - attacker.global_position
-		var flat := Vector3(offset.x,0.0,offset.z)
-		if flat.length() > 1.45 or world_direction.dot(flat.normalized()) < 0.0:
-			continue
+	for enemy in _sweep_targets(attacker.global_position, world_direction, 0.0, true, true):
 		enemy.take_damage(25)
 		if enemy.health <= 0:
 			enemies.erase(enemy)
 			enemy.queue_free()
 			_show_notice("Infectado eliminado")
 
-func enemy_attack(_enemy: CharacterBody3D) -> void:
-	if is_instance_valid(player):
-		player.take_damage(10)
+# Select living, reachable sweep targets in original actor order. Scenery-only
+# rays can share parameters; the later damage loop may remove actors safely.
+func _sweep_targets(origin: Vector3, direction: Vector3, minimum_dot: float, include_boundary: bool, prune_invalid := false) -> Array[CharacterBody3D]:
+	var targets: Array[CharacterBody3D] = []
+	var height := Vector3(0, 0.45, 0)
+	var query: PhysicsRayQueryParameters3D
+	var space: PhysicsDirectSpaceState3D
+	# Only the pruning caller needs a snapshot; target damage happens later.
+	var candidates: Array[CharacterBody3D] = enemies.duplicate() if prune_invalid else enemies
+	for enemy in candidates:
+		if not is_instance_valid(enemy):
+			if prune_invalid:
+				enemies.erase(enemy)
+			continue
+		# The validity check above already covered freed actors.
+		if enemy.is_queued_for_deletion() or enemy.get_parent() != actors or not enemy.active or enemy.health <= 0:
+			continue
+		var at: Vector3 = enemy.global_position
+		var flat := at - origin
+		flat.y = 0.0
+		if flat.length_squared() > 1.45 * 1.45:
+			continue
+		var alignment := direction.dot(flat.normalized())
+		if alignment < minimum_dot or (not include_boundary and alignment == minimum_dot):
+			continue
+		if query == null:
+			query = PhysicsRayQueryParameters3D.create(origin + height, at + height, 1)
+			query.hit_from_inside = true
+			space = get_world_3d().direct_space_state
+		else:
+			query.to = at + height
+		if space.intersect_ray(query).is_empty():
+			targets.append(enemy)
+	return targets
+
+func _clear_combat_line(origin: Vector3, destination: Vector3) -> bool:
+	var height := Vector3(0, 0.45, 0)
+	var ray := PhysicsRayQueryParameters3D.create(origin + height, destination + height, 1)
+	ray.hit_from_inside = true
+	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+
+# Iteration over enemies already establishes membership; callbacks do not.
+func _live_enemy_actor(enemy) -> bool:
+	return is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and enemy.get_parent() == actors and enemy.active and enemy.health > 0
+
+func _enemy_can_impact(enemy: CharacterBody3D) -> bool:
+	return _live_enemy_actor(enemy) and enemy in enemies
+
+func enemy_attack(enemy: CharacterBody3D) -> void:
+	if finished or not is_instance_valid(player) or not player.active:
+		return
+	if not _enemy_can_impact(enemy):
+		return
+	if enemy.global_position.distance_to(player.global_position) > 1.15 or not _clear_combat_line(enemy.global_position, player.global_position):
+		return
+	player.take_damage(10)
+	if player.health <= 0:
+		_finish(false)
+	else:
+		_update_hud()
 
 func _show_notice(message: String) -> void:
 	hint_label.text = message
@@ -423,15 +544,32 @@ func _update_hud() -> void:
 			hint_label.text = "WASD mover   •   ESPAÇO atacar   •   F interagir   •   R reiniciar"
 
 func _finish(success: bool) -> void:
+	# The first terminal event is authoritative, as in the urban prototype.
+	if finished:
+		return
 	finished = true
-	won = success
+	_interact_requested = false
+	_restart_requested = false
+	won = success and player.health > 0
 	player.active = false
+	player.attack_pending = false
+	player.attack_time = 0.0
+	player.velocity = Vector3.ZERO
 	for enemy in enemies:
 		enemy.active = false
+		enemy.attack_pending = false
+		enemy.attack_time = 0.0
+		enemy.velocity = Vector3.ZERO
+	_update_hud()
+	hint_label.text = "[R] Reiniciar expedição"
 	ending_panel.visible = true
 	var text := ending_panel.get_node("EndingText") as Label
-	text.text = "VOCÊ CHEGOU AO ABRIGO" if success else "A EXPEDIÇÃO TERMINOU"
+	text.text = "VOCÊ CHEGOU AO ABRIGO" if won else "A EXPEDIÇÃO TERMINOU"
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("interact") and not finished:
+		_interact_requested = true
+	elif event.is_action_pressed("restart") and finished:
+		_restart_requested = true
 	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		get_tree().quit()

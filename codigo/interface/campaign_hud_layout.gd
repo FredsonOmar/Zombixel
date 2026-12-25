@@ -13,6 +13,10 @@ const TAB_SIZE := Vector2(93, 25)
 const TAB_GAP := 4.0
 const PAGE := Rect2(12, 61, 580, 144)
 const FOOTER := Rect2(12, 211, 580, 19)
+# Contextual help occupies the optional help band below the modal.
+const ACTION_HELP := Rect2(0, 240, 604, 40)
+const ACTION_HELP_TEXT := Rect2(8, 2, 466, 36)
+const ACTION_HELP_BUTTON := Rect2(480, 7, 116, 26)
 const NOTICE := Rect2(18, 294, 604, 22)
 const MODAL_NOTICE := Rect2(18, 64, 604, 12)
 const MINIMAP := Rect2(527, 76, 105, 105)

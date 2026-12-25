@@ -9,6 +9,13 @@ var hostiles: Array[CharacterBody3D] = []
 var motion_status: Dictionary = {}
 var _bound_state
 var _routes: Dictionary = {}
+var _threat_memory: Dictionary = {}
+const THREAT_MEMORY_SECONDS := 3.0
+# Noise is uncertain, not a confirmed enemy or a new standing order.
+var _sound_memory: Dictionary = {}
+const SOUND_MEMORY_SECONDS := 2.0
+const LOUD_NOISE_RADIUS := 10.0
+const ALLY_HEARING_CAP := 12.0
 var _blocked_notices: Dictionary = {}
 
 func _ready() -> void: refresh()
@@ -28,6 +35,8 @@ func dispose() -> void:
 	hostiles.clear()
 	motion_status.clear()
 	_routes.clear()
+	_threat_memory.clear()
+	_sound_memory.clear()
 
 func refresh() -> void:
 	if state != _bound_state:
@@ -38,6 +47,8 @@ func refresh() -> void:
 		if not state.records.has(id):
 			nodes[id].queue_free()
 			nodes.erase(id)
+			_threat_memory.erase(id)
+			_sound_memory.erase(id)
 			_routes.erase(id)
 			motion_status.erase(id)
 	for id: String in state.records:
@@ -62,6 +73,8 @@ func _running() -> bool:
 func tick(delta: float) -> void:
 	if not _running() or delta <= 0 or not is_finite(delta): return
 	refresh()
+	_age_threat_memory(delta)
+	_age_sound_memory(delta)
 	# Resolve real arrivals before rolling danger; a resident already at its
 	# destination is no longer making a solo journey even in this first tick.
 	for id: String in nodes:
@@ -477,16 +490,63 @@ func _steer_safe(body, direction: Vector3) -> Vector3:
 		if world.campaign.layout.passable(Vector2(end.x, end.z)) and _los(body.global_position, end): return candidate
 	return Vector3.ZERO
 
+# Short-lived perception only: no enemy references, save data or replicated orders.
+func _age_threat_memory(delta: float) -> void:
+	for id: String in _threat_memory.keys():
+		var record: Dictionary = state.records.get(id, {})
+		var memory: Dictionary = _threat_memory[id]
+		memory.remaining -= delta
+		if memory.remaining <= 0.0 or record.get("state") not in ["following", "returning", "to_shelter", "waiting"]:
+			_threat_memory.erase(id)
+
+func _avoid_remembered_threat(id: String, body, desired: Vector3) -> Vector3:
+	if not _threat_memory.has(id): return desired
+	var point: Vector3 = _threat_memory[id].position
+	var away: Vector3 = body.global_position - point
+	if absf(away.y) > 1.4 or away.length() >= 11.0: return desired
+	away.y = 0.0
+	away = away.normalized()
+	# Continue safe orders; only interrupt a direction toward the last sighting.
+	if desired.dot(-away) <= 0.1: return desired
+	_routes.erase(id)
+	motion_status[id] = "avoiding"
+	var detour := _steer_safe(body, away.rotated(Vector3.UP, PI / 3))
+	# A blocked detour must not steer back into the remembered danger.
+	return detour if detour.dot(away) >= 0.0 else Vector3.ZERO
+
+
+func _age_sound_memory(delta: float) -> void:
+	for id: String in _sound_memory.keys():
+		var record: Dictionary = state.records.get(id, {})
+		var memory: Dictionary = _sound_memory[id]
+		memory.remaining -= delta
+		if memory.remaining <= 0.0 or record.get("state") not in ["following", "returning", "to_shelter", "waiting"]:
+			_sound_memory.erase(id)
+
+func _sound_caution(id: String, body, desired: Vector3) -> Vector3:
+	if not _sound_memory.has(id): return desired
+	var offset: Vector3 = _sound_memory[id].position - body.global_position
+	if absf(offset.y) > 1.4 or offset.length() > ALLY_HEARING_CAP: return desired
+	offset.y = 0.0
+	if desired.dot(offset.normalized()) <= 0.1: return desired
+	# Keep progressing toward the order, even during repeated gunfire.
+	motion_status[id] = "investigating_noise"
+	return desired * 0.5
+
 func _avoid_infected(id: String, body, desired: Vector3) -> Vector3:
 	var nearest
 	var distance := INF
 	for enemy in world.enemies:
 		if not is_instance_valid(enemy) or not enemy.active: continue
+		if absf(body.global_position.y - enemy.global_position.y) > 1.4: continue
 		var d: float = body.global_position.distance_to(enemy.global_position)
 		if d < distance and d < 11.0 and _los(body.global_position, enemy.global_position):
 			nearest = enemy
 			distance = d
-	if nearest == null: return desired
+	if nearest == null:
+		var remembered := _avoid_remembered_threat(id, body, desired)
+		if remembered != desired: return remembered
+		return _sound_caution(id, body, desired)
 	var sight := 7.5
 	var context = nearest.get("home")
 	if is_instance_valid(context) and context.has_method("sight_range"): sight = context.sight_range(nearest.infected_type)
@@ -495,13 +555,15 @@ func _avoid_infected(id: String, body, desired: Vector3) -> Vector3:
 	away = away.normalized()
 	_routes.erase(id)
 	if distance <= sight:
+		_threat_memory[id] = {"position": nearest.global_position, "remaining": THREAT_MEMORY_SECONDS}
 		motion_status[id] = "fleeing"
 		if nearest.has_method("hear_noise"): nearest.hear_noise(body.global_position, sight)
 		return _steer_safe(body, away)
 	if desired.dot(-away) > 0.1:
 		motion_status[id] = "avoiding"
 		return _steer_safe(body, away.rotated(Vector3.UP, PI / 3))
-	return desired
+	# A distant infected outside the route does not clear a recent danger.
+	return _avoid_remembered_threat(id, body, desired)
 
 func _guard_sees(guard, target) -> bool:
 	if not guard.active or not is_instance_valid(target): return false
@@ -550,8 +612,29 @@ func damage_guard(body: CharacterBody3D, amount: int, _identity: String = "") ->
 	if not body.active: hostiles.erase(body)
 
 func hear_noise(origin: Vector3, radius: float) -> void:
-	if not _running(): return
-	for body in hostiles: body.hear_noise(origin, radius)
+	if not _running() or not origin.is_finite() or not is_finite(radius) or radius <= 0.0: return
+	for body in hostiles:
+		if is_instance_valid(body): body.hear_noise(origin, radius)
+	hear_ally_noise(origin, radius)
+
+# Campaign already dispatches noise to infected and guards. This entry
+# point lets it notify allies without changing or duplicating that dispatch.
+func hear_ally_noise(origin: Vector3, radius: float) -> void:
+	if not _running() or not origin.is_finite() or not is_finite(radius) or radius <= 0.0: return
+	# Current campaign noise events have no source/type. Ignore ordinary
+	# footsteps (even sprinting); a loud event is only a reason for caution.
+	if radius < LOUD_NOISE_RADIUS: return
+	for id: String in nodes:
+		var record: Dictionary = state.records.get(id, {})
+		if record.get("state") not in ["following", "returning", "to_shelter", "waiting"]: continue
+		var body = nodes[id]
+		if not is_instance_valid(body) or not body.active: continue
+		var offset: Vector3 = origin - body.global_position
+		var reach := minf(radius, ALLY_HEARING_CAP)
+		if absf(offset.y) > 1.4 or offset.length() > reach: continue
+		if not _los(body.global_position, origin): reach *= 0.5
+		if offset.length() > reach: continue
+		_sound_memory[id] = {"position": origin, "remaining": SOUND_MEMORY_SECONDS}
 
 func _notice(text: String) -> void:
 	if world.has_method("_show_notice"): world._show_notice(text)

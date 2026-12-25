@@ -37,12 +37,18 @@ var help_panel: Panel
 var modal: Panel
 var body: Control
 var footer: Label
+var action_help_panel: Panel
+var action_help_label: Label
+var action_help_button: Button
+var _blocked_action: Button
 var status_label: Label
 var conditions_label: Label
 var help_label: Label
 var warning_label: Label
 var weapon_labels: Dictionary = {}
 var inventory_counts: Dictionary = {}
+var inventory_quantities: Dictionary = {}
+var inventory_capacity_label: Label
 var consume_buttons: Dictionary = {}
 var transfer_buttons: Dictionary = {}
 var status_fields: Dictionary = {}
@@ -68,11 +74,41 @@ var shelter_abandon_label: Label
 var _shelter_abandon_confirmation: Dictionary = {}
 
 var _built := false
+var inventory_rows: Dictionary = {}
+var stock_rows: Dictionary = {}
+var resource_filters := {"inventory": "all", "stock": "all"}
+var resource_filter_buttons: Dictionary = {}
+var resource_hide_empty := {"inventory": false, "stock": false}
+var resource_empty_buttons: Dictionary = {}
+const RESOURCE_SORT_NAMES := {"default": "Padrão", "name": "Nome A-Z", "quantity": "Quantidade", "category": "Categoria"}
+var resource_sort := {"inventory": "default", "stock": "default"}
+var resource_preferences_path := "user://campaign_resource_preferences_v1.json"
+var resource_preferences_warning := ""
+var resource_preferences_read_only := false
+var resource_sort_buttons: Dictionary = {}
+var resource_row_order: Dictionary = {}
+var _resource_name_keys: Dictionary = {}
+var resource_empty_labels: Dictionary = {}
+var resource_filter_scrolls: Dictionary = {}
 var quantity_inputs: Dictionary = {}
 var stock_counts: Dictionary = {}
+var stock_bag_quantities: Dictionary = {}
+var stock_stored_quantities: Dictionary = {}
 var withdraw_buttons: Dictionary = {}
+var withdraw_kind := ""
+var withdraw_quantity: SpinBox
+var _withdraw_result := ""
 var deposit_preview: Dictionary = {"accepted": {}, "excess": {}}
+var deposit_receipt: Dictionary = {}
+var _receipt_session
+var select_all_button: Button
+var clear_selection_button: Button
+var review_scroll: ScrollContainer
 var review_label: Label
+var review_selected: Label
+var review_accepted: Label
+var review_excess: Label
+var review_capacity: Label
 var stock_title: Label
 var _transfer_prepared := false
 var _sync_quantities := false
@@ -107,6 +143,8 @@ var item_icons: Dictionary = {}
 var inventory_open_button: Button
 var map_settings_button: Button
 var minimap_orientation: OptionButton
+var resource_reset_button: Button
+var resource_reset_status: Label
 var _map_access_denied := false
 var details_visible := false
 var details_button: Button
@@ -130,9 +168,77 @@ func _process(_delta: float) -> void:
 	if _built and world != null:
 		_refresh_notice()
 
+## Handle pad quantity editing before LineEdit can request a virtual keyboard.
+func _input(event: InputEvent) -> void:
+	if not _built or not modal.visible or not event is InputEventJoypadButton:
+		return
+	var focused := get_viewport().gui_get_focus_owner()
+	if resource_filter_buttons.has(active_tab) and focused == resource_filter_buttons[active_tab] and event.button_index == JOY_BUTTON_X:
+		get_viewport().set_input_as_handled()
+		if event.pressed:
+			_toggle_resource_empty(active_tab)
+		return
+	if active_tab != "stock":
+		return
+	if not withdraw_kind.is_empty() and focused == withdraw_quantity.get_line_edit():
+		if event.button_index not in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_X, JOY_BUTTON_A]:
+			return
+		get_viewport().set_input_as_handled()
+		if not event.pressed:
+			return
+		match event.button_index:
+			JOY_BUTTON_DPAD_LEFT: withdraw_quantity.value -= 1
+			JOY_BUTTON_DPAD_RIGHT: withdraw_quantity.value += 1
+			JOY_BUTTON_X: withdraw_quantity.value = 0
+			JOY_BUTTON_DPAD_UP: _focus_deposit_shortcut()
+			JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_A: review_scroll.grab_focus()
+		return
+	var kinds := _visible_resource_kinds("stock")
+	for index in kinds.size():
+		var spin: SpinBox = quantity_inputs[kinds[index]]
+		if focused != spin.get_line_edit():
+			continue
+		if event.button_index not in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_X, JOY_BUTTON_A]:
+			return
+		get_viewport().set_input_as_handled()
+		if not event.pressed:
+			return
+		match event.button_index:
+			JOY_BUTTON_DPAD_LEFT:
+				spin.value = maxf(spin.min_value, spin.value - spin.step)
+			JOY_BUTTON_DPAD_RIGHT:
+				spin.value = minf(spin.max_value, spin.value + spin.step)
+			JOY_BUTTON_X:
+				spin.value = 0
+			JOY_BUTTON_DPAD_UP:
+				if index == 0:
+					resource_filter_buttons.stock.grab_focus()
+				else:
+					quantity_inputs[kinds[index - 1]].get_line_edit().grab_focus()
+			JOY_BUTTON_DPAD_DOWN:
+				if index == kinds.size() - 1:
+					review_scroll.grab_focus()
+				else:
+					quantity_inputs[kinds[index + 1]].get_line_edit().grab_focus()
+			JOY_BUTTON_A:
+				review_scroll.grab_focus()
+		return
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not _built or world == null or not event is InputEventJoypadButton:
 		return
+	if modal.visible:
+		var available_tabs: Array = []
+		for tab in nav_buttons:
+			var button: Button = nav_buttons[tab]
+			if Navigation.can_focus(button) and (tab != "allies" or _has_ally_api()):
+				available_tabs.append(tab)
+		var next_tab := Navigation.shoulder_tab(event, active_tab, available_tabs)
+		if not next_tab.is_empty():
+			get_viewport().set_input_as_handled()
+			if next_tab != active_tab:
+				show_tab(next_tab)
+			return
 	var shortcut := Navigation.panel_shortcut(event, active_tab)
 	if not shortcut.is_empty():
 		get_viewport().set_input_as_handled()
@@ -145,8 +251,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if active_tab == "map" and map_panel != null and map_panel.handle_controller(event):
 		get_viewport().set_input_as_handled()
-	elif modal.visible and event.pressed and get_viewport().gui_get_focus_owner() == null:
-		_focus_modal()
+	elif modal.visible and event.pressed and not Navigation.can_focus(get_viewport().gui_get_focus_owner()):
+		_focus_modal(false)
 		get_viewport().set_input_as_handled()
 
 func _show_notice(text: String) -> void:
@@ -217,6 +323,13 @@ func _style(color: Color, border: Color = Color("465e50")) -> StyleBoxFlat:
 	style.set_corner_radius_all(3)
 	return style
 
+func _focus_style() -> StyleBoxFlat:
+	# A ring, not a fill: keyboard/controller focus must not obscure selection.
+	var style := _style(Color.TRANSPARENT, GOLD)
+	style.draw_center = false
+	style.set_border_width_all(2)
+	return style
+
 func _panel(parent: Node, at: Vector2, dimensions: Vector2) -> Panel:
 	var panel := Panel.new()
 	parent.add_child(panel)
@@ -250,9 +363,151 @@ func _button(parent: Node, at: Vector2, dimensions: Vector2, text: String, actio
 	button.add_theme_stylebox_override("normal", _style(Color("283e32")))
 	button.add_theme_stylebox_override("hover", _style(Color("3b5744"), GOLD))
 	button.add_theme_stylebox_override("pressed", _style(Color("10281d"), GOLD))
-	button.add_theme_stylebox_override("focus", _style(Color("283e32"), GOLD))
+	button.add_theme_stylebox_override("focus", _focus_style())
+	button.add_theme_stylebox_override("disabled", _style(Color("192720")))
+	button.add_theme_color_override("font_disabled_color", MUTED)
+	for state in ["font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(state, INK)
 	button.pressed.connect(action)
 	return button
+
+func _select_button(button: Button, selected: bool) -> void:
+	# Keep a thicker bottom edge even when focus moves to another control.
+	var normal := _style(Color("344b39"), GOLD) if selected else _style(Color("283e32"))
+	var hover := _style(Color("3b5744"), GOLD)
+	var pressed := _style(Color("10281d"), GOLD)
+	for style in [normal, hover, pressed]:
+		style.border_width_bottom = 3 if selected else 1
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	var text_color: Color = GOLD if selected else INK
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(state, text_color)
+
+## Action importance is presentation only; permission and focus remain independent.
+func _action_role(button: Button, role: String) -> void:
+	if button.get_meta("visual_action_role", "") == role:
+		return
+	button.set_meta("visual_action_role", role)
+	var edge := Color("a6d8b0")
+	var fill := Color("25443d")
+	var hover_fill := Color("30574b")
+	var pressed_fill := Color("203a33")
+	var width := 3
+	if role == "caution":
+		edge = GOLD
+		fill = Color("342e23")
+		hover_fill = Color("473c29")
+		pressed_fill = Color("2b251c")
+		width = 2
+	elif role in ["danger", "danger_confirm"]:
+		edge = Color("f2a69b")
+		fill = Color("38282a") if role == "danger" else Color("713c3a")
+		hover_fill = Color("543335") if role == "danger" else Color("804542")
+		pressed_fill = Color("302123") if role == "danger" else Color("633331")
+		width = 2
+	var normal := _style(fill, edge)
+	var hover := _style(hover_fill, edge)
+	var pressed := _style(pressed_fill, edge)
+	for style in [normal, hover, pressed]:
+		if role == "primary":
+			style.border_width_left = width
+		else:
+			style.set_border_width_all(width)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	var text_color := INK if role == "danger_confirm" else edge
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(state, text_color)
+
+## Keep the explanation and the displayed permission in sync, without changing root authority.
+func _action_feedback(button: Button, description: String, reason: String = "") -> void:
+	button.disabled = not reason.is_empty()
+	button.tooltip_text = description if reason.is_empty() else description + "\nIndisponível: " + reason
+	button.set_meta("action_description", description.get_slice("\n", 0))
+	button.set_meta("action_reason", reason)
+
+func _visible_action_buttons() -> Array[Button]:
+	var candidates: Array = []
+	match active_tab:
+		"inventory":
+			candidates = consume_buttons.values() + transfer_buttons.values()
+		"stock":
+			candidates = withdraw_buttons.values() + [select_all_button, clear_selection_button, confirm_button]
+		"craft":
+			candidates = [craft_map_button]
+		"workshop":
+			candidates = repair_buttons.values() + upgrade_buttons.values() + [expand_button]
+		"skills":
+			candidates = skill_buttons.values()
+		"shelter":
+			candidates = shelter_buttons.values()
+		"allies":
+			for id in _ally_ids:
+				candidates.append_array(ally_buttons[id].values())
+		"network":
+			candidates = [host_button, join_button, invite_button, disconnect_button, microphone_button, radio_button]
+		"settings":
+			candidates = [minimap_orientation, resource_reset_button]
+	var result: Array[Button] = []
+	for button in candidates:
+		if button.is_visible_in_tree() and button.has_meta("action_description"):
+			result.append(button)
+	return result
+
+func _blocked_actions() -> Array[Button]:
+	var result: Array[Button] = []
+	for button in _visible_action_buttons():
+		if button.disabled and not String(button.get_meta("action_reason", "")).is_empty():
+			result.append(button)
+	return result
+
+func _cycle_blocked_action() -> void:
+	var blocked := _blocked_actions()
+	if not blocked.is_empty():
+		_blocked_action = blocked[(blocked.find(_blocked_action) + 1) % blocked.size()]
+	_refresh_action_help()
+
+func _refresh_action_help() -> void:
+	if not _built:
+		return
+	var actions := _visible_action_buttons()
+	action_help_panel.visible = modal.visible and (not actions.is_empty() or resource_filter_buttons.has(active_tab))
+	help_panel.visible = details_visible and not action_help_panel.visible
+	if not action_help_panel.visible:
+		_blocked_action = null
+		action_help_label.text = ""
+		action_help_label.tooltip_text = ""
+		return
+	var blocked := _blocked_actions()
+	if not blocked.has(_blocked_action):
+		_blocked_action = blocked.front() if not blocked.is_empty() else null
+	action_help_button.disabled = blocked.is_empty()
+	action_help_button.text = "Motivos %d/%d ›" % [blocked.find(_blocked_action) + 1, blocked.size()] if not blocked.is_empty() else "Sem bloqueios"
+	var focused := get_viewport().gui_get_focus_owner()
+	if resource_filter_buttons.get(active_tab) == focused and is_instance_valid(focused):
+		action_help_label.text = "Categoria: esquerda/direita ou A; X alterna vazios.\nCima: ordem. Baixo: itens visíveis."
+	elif resource_sort_buttons.get(active_tab) == focused and is_instance_valid(focused):
+		action_help_label.text = "Ordem: esquerda/direita ou A. Baixo: categoria.\nQuantidade: maior primeiro" + (" (mochila + depósito)." if active_tab == "stock" else " (mochila).")
+	elif resource_empty_buttons.get(active_tab) == focused and is_instance_valid(focused):
+		action_help_label.text = "A: mostrar/ocultar zerados. Esquerda: categoria.\nBaixo: itens visíveis. Filtros não transferem."
+	elif active_tab == "stock" and not withdraw_kind.is_empty() and focused == withdraw_quantity.get_line_edit():
+		action_help_label.text = "Retirada: esquerda/direita ajustam; X zera.\nCima: atalhos. A/baixo: revisar."
+	elif active_tab == "stock" and focused is LineEdit and quantity_inputs.values().any(func(spin): return spin.get_line_edit() == focused):
+		action_help_label.text = "Controle: esquerda/direita ajustam; X zera.\nCima/baixo: itens. A: revisar."
+	elif active_tab == "stock" and focused == review_scroll:
+		action_help_label.text = "Ler detalhes: cima/baixo rolam.\nEsq.: itens visíveis. Dir.: sair. No topo, cima: atalhos."
+	elif focused is Button and actions.has(focused) and not focused.disabled:
+		action_help_label.text = String(focused.get_meta("action_description"))
+	elif active_tab == "stock" and focused == nav_buttons.stock:
+		action_help_label.text = "Baixo: ler detalhes da revisão. Tab: outros controles."
+	elif _blocked_action != null:
+		action_help_label.text = String(_blocked_action.get_meta("action_description")) + "\nIndisponível: " + String(_blocked_action.get_meta("action_reason")).replace("\n", " • ")
+	else:
+		action_help_label.text = "Ações disponíveis. Selecione uma para consultar."
+	action_help_label.tooltip_text = action_help_label.text
 
 func _bar(at: Vector2, color: Color) -> ProgressBar:
 	var bar := ProgressBar.new()
@@ -266,6 +521,7 @@ func _bar(at: Vector2, color: Color) -> ProgressBar:
 	return bar
 
 func _ready() -> void:
+	_load_resource_preferences()
 	layer = 4
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	status_panel = _panel(self, Layout.STATUS.position, Layout.STATUS.size)
@@ -324,6 +580,7 @@ func _ready() -> void:
 		var rect: Rect2 = Layout.tab_rect(tab_index)
 		var button := _button(modal, rect.position, rect.size, TABS[tab], show_tab.bind(tab))
 		button.add_theme_font_size_override("font_size", 10)
+		button.tooltip_text = Copy.TAB_NAVIGATION_TOOLTIP
 		nav_buttons[tab] = button
 		tab_index += 1
 	Navigation.connect_tab_row(nav_buttons.values())
@@ -348,6 +605,15 @@ func _ready() -> void:
 	_build_network()
 	_build_skills()
 	_build_map_settings()
+	# Separate contextual strip; preserves the modal footer and world notices.
+	action_help_panel = _panel(modal, Layout.ACTION_HELP.position, Layout.ACTION_HELP.size)
+	action_help_label = _label(action_help_panel, Layout.ACTION_HELP_TEXT.position, Layout.ACTION_HELP_TEXT.size, "", 10)
+	action_help_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	action_help_label.add_theme_constant_override("line_spacing", 0)
+	action_help_button = _button(action_help_panel, Layout.ACTION_HELP_BUTTON.position, Layout.ACTION_HELP_BUTTON.size, "Motivos ›", _cycle_blocked_action)
+	action_help_button.tooltip_text = "Consultar o próximo motivo de bloqueio, sem executar ações."
+	action_help_panel.hide()
+	get_viewport().gui_focus_changed.connect(func(_control): _refresh_action_help())
 	modal.visible = false
 	_built = true
 	refresh()
@@ -371,21 +637,370 @@ func _row(list: VBoxContainer, height: float = 27.0) -> Control:
 	list.add_child(row)
 	return row
 
+## Counts are separate from item names so long names never hide availability.
+func _quantity_label(parent: Node, at: Vector2, width: float) -> Label:
+	var label := _label(parent, at, Vector2(width, 15), "", 10)
+	label.size = Vector2(width, 15)
+	return label
+
+func _show_quantity(label: Label, prefix: String, count: int) -> void:
+	label.text = prefix + str(count)
+	label.add_theme_color_override("font_color", INK if count > 0 else MUTED)
+
+func _show_capacity(label: Label, title: String, used: int, limit: int) -> void:
+	var free := maxi(0, limit - used)
+	var detail := "%d livres" % free
+	if limit <= 0:
+		detail = "indisponível"
+	elif free == 0:
+		detail = "cheio"
+	label.text = "%s %d/%d slots • %s" % [title, used, limit, detail]
+	label.add_theme_color_override("font_color", GOLD if free == 0 and limit > 0 else INK if limit > 0 else MUTED)
+
+## Filters change presentation only; drafts and the authoritative inventory stay intact.
+func _build_resource_filter(page_key: String, list: VBoxContainer) -> void:
+	var scroll := list.get_parent() as ScrollContainer
+	resource_filter_scrolls[page_key] = scroll
+	var button := _button(pages[page_key], Vector2(0, 23), Vector2(190, 22), "", _cycle_resource_filter.bind(page_key, 1))
+	resource_filter_buttons[page_key] = button
+	button.gui_input.connect(_resource_filter_input.bind(page_key))
+	button.add_theme_font_size_override("font_size", 10)
+	var empty_button := _button(pages[page_key], Vector2(194, 23), Vector2(96, 22), "", _toggle_resource_empty.bind(page_key))
+	empty_button.add_theme_font_size_override("font_size", 10)
+	resource_empty_buttons[page_key] = empty_button
+	empty_button.gui_input.connect(_resource_empty_input.bind(page_key))
+	var sort_button := _button(pages[page_key], Vector2(194, 0), Vector2(96, 22), "", _cycle_resource_sort.bind(page_key, 1))
+	sort_button.add_theme_font_size_override("font_size", 10)
+	resource_sort_buttons[page_key] = sort_button
+	sort_button.gui_input.connect(_resource_sort_input.bind(page_key))
+	var capacity_label: Label = inventory_capacity_label if page_key == "inventory" else stock_title
+	capacity_label.size.x = 190
+	capacity_label.add_theme_font_size_override("font_size", 10)
+	var empty_label := _label(_row(list, 44), Vector2.ZERO, Vector2(270, 42), "", 11)
+	empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	empty_label.add_theme_color_override("font_color", MUTED)
+	resource_empty_labels[page_key] = empty_label
+	_update_resource_filter(page_key)
+
+func _default_resource_preferences() -> void:
+	for page_key in ["inventory", "stock"]:
+		resource_filters[page_key] = "all"
+		resource_hide_empty[page_key] = false
+		resource_sort[page_key] = "default"
+
+func _load_resource_preferences() -> void:
+	resource_preferences_warning = ""
+	resource_preferences_read_only = false
+	_default_resource_preferences()
+	if resource_preferences_path.is_empty() or not FileAccess.file_exists(resource_preferences_path):
+		return
+	var file := FileAccess.open(resource_preferences_path, FileAccess.READ)
+	var parser := JSON.new()
+	var valid := false
+	if file != null:
+		if file.get_length() <= 16384:
+			valid = parser.parse(file.get_as_text()) == OK and parser.data is Dictionary
+		file.close()
+	if not valid:
+		resource_preferences_warning = "Preferências inválidas; usando padrão."
+		push_warning(resource_preferences_warning)
+		return
+	var data: Dictionary = parser.data
+	if data.get("version", 1) != 1:
+		resource_preferences_read_only = true
+		resource_preferences_warning = "Versão incompatível; preferências apenas nesta sessão."
+		push_warning(resource_preferences_warning)
+		return
+	for page_key in ["inventory", "stock"]:
+		var page = data.get(page_key, {})
+		if not page is Dictionary:
+			continue
+		var category = page.get("category", "all")
+		var sort_mode = page.get("sort", "default")
+		var hide_empty = page.get("hide_empty", false)
+		if category is String and Copy.RESOURCE_CATEGORY_NAMES.has(category) and (category == "all" or ITEM_NAMES.keys().any(func(kind): return _resource_category(kind) == category)):
+			resource_filters[page_key] = category
+		if sort_mode is String and RESOURCE_SORT_NAMES.has(sort_mode):
+			resource_sort[page_key] = sort_mode
+		if hide_empty is bool:
+			resource_hide_empty[page_key] = hide_empty
+
+func _save_resource_preferences() -> void:
+	if resource_preferences_path.is_empty() or resource_preferences_read_only:
+		return
+	var data := {"version": 1}
+	for page_key in ["inventory", "stock"]:
+		data[page_key] = {"category": resource_filters[page_key], "sort": resource_sort[page_key], "hide_empty": resource_hide_empty[page_key]}
+	var temporary := resource_preferences_path + ".tmp"
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	var error := FileAccess.get_open_error()
+	if file != null:
+		file.store_string(JSON.stringify(data, "\t"))
+		file.flush()
+		error = file.get_error()
+		file.close()
+	if error == OK:
+		error = DirAccess.rename_absolute(temporary, resource_preferences_path)
+	if error != OK:
+		if FileAccess.file_exists(temporary):
+			DirAccess.remove_absolute(temporary)
+		resource_preferences_warning = "Preferências não salvas; usando apenas nesta sessão."
+		push_warning(resource_preferences_warning)
+		return
+	resource_preferences_warning = ""
+
+func _reset_resource_preferences() -> void:
+	if not _built or not modal.visible or active_tab != "settings":
+		return
+	_default_resource_preferences()
+	_save_resource_preferences()
+	for page_key in ["inventory", "stock"]:
+		_update_resource_filter(page_key)
+		resource_filter_scrolls[page_key].scroll_vertical = 0
+	resource_reset_status.text = "Padrões restaurados e salvos." if resource_preferences_warning.is_empty() and not resource_preferences_path.is_empty() else "Padrões restaurados nesta sessão."
+	resource_reset_status.tooltip_text = resource_preferences_warning if not resource_preferences_warning.is_empty() else resource_reset_status.text
+	_refresh_action_help()
+
+func _resource_reset_input(event: InputEvent, from_orientation: bool) -> void:
+	if active_tab != "settings" or not modal.visible:
+		return
+	var source: Control = minimap_orientation if from_orientation else resource_reset_button
+	if not source.has_focus():
+		return
+	if from_orientation and (event.is_action_pressed("ui_right") or event.is_action_pressed("ui_down")):
+		resource_reset_button.grab_focus()
+	elif not from_orientation and (event.is_action_pressed("ui_left") or event.is_action_pressed("ui_up")):
+		minimap_orientation.grab_focus()
+	else:
+		return
+	source.accept_event()
+
+func _resource_category(kind: String) -> String:
+	for category in Copy.RESOURCE_CATEGORIES:
+		if kind in Copy.RESOURCE_CATEGORIES[category]:
+			return category
+	return "other"
+
+func _resource_rows(page_key: String) -> Dictionary:
+	return inventory_rows if page_key == "inventory" else stock_rows
+
+func _visible_resource_kinds(page_key: String) -> Array:
+	var result: Array = []
+	var category: String = resource_filters[page_key]
+	for kind in _ordered_resource_kinds(page_key):
+		if (category == "all" or _resource_category(kind) == category) and (not resource_hide_empty[page_key] or _resource_has_units(page_key, kind)):
+			result.append(kind)
+	return result
+
+# The list order never changes ITEM_NAMES, the draft dictionary or deposit priority.
+func _resource_name_key(kind: String) -> String:
+	if _resource_name_keys.has(kind):
+		return _resource_name_keys[kind]
+	var name_key := String(ITEM_NAMES.get(kind, kind)).to_lower()
+	for pair in [["áàâãä", "a"], ["éêèë", "e"], ["íìîï", "i"], ["óôõòö", "o"], ["úùûü", "u"], ["ç", "c"]]:
+		for letter in String(pair[0]):
+			name_key = name_key.replace(letter, pair[1])
+	_resource_name_keys[kind] = name_key
+	return name_key
+
+func _resource_quantity(page_key: String, kind: String) -> int:
+	if world == null or world.session == null:
+		return 0
+	var s = world.session
+	return int(s.inventory.get(kind, 0)) + (int(s.stash.get(kind, 0)) if page_key == "stock" else 0)
+
+func _resource_less(a: String, b: String, page_key: String) -> bool:
+	match resource_sort[page_key]:
+		"quantity":
+			var count_a := _resource_quantity(page_key, a)
+			var count_b := _resource_quantity(page_key, b)
+			if count_a != count_b:
+				return count_a > count_b
+		"category":
+			var categories := Copy.RESOURCE_CATEGORY_NAMES.keys()
+			var category_a := categories.find(_resource_category(a))
+			var category_b := categories.find(_resource_category(b))
+			if category_a != category_b:
+				return category_a < category_b
+	var name_a := _resource_name_key(a)
+	var name_b := _resource_name_key(b)
+	return a < b if name_a == name_b else name_a < name_b
+
+func _ordered_resource_kinds(page_key: String) -> Array:
+	var kinds := _resource_rows(page_key).keys()
+	if resource_sort[page_key] != "default":
+		kinds.sort_custom(_resource_less.bind(page_key))
+	return kinds
+
+func _apply_resource_order(page_key: String) -> void:
+	var kinds := _ordered_resource_kinds(page_key)
+	if resource_row_order.get(page_key, []) == kinds:
+		return
+	resource_row_order[page_key] = kinds
+	var rows := _resource_rows(page_key)
+	var focused := get_viewport().gui_get_focus_owner()
+	for index in kinds.size():
+		var row: Control = rows[kinds[index]]
+		if row.get_index() != index:
+			row.get_parent().move_child(row, index)
+		if active_tab == page_key and is_instance_valid(focused) and row.is_ancestor_of(focused) and row.visible:
+			_ensure_sorted_focus_visible.call_deferred(page_key, focused)
+
+func _ensure_sorted_focus_visible(page_key: String, focused: Control) -> void:
+	if active_tab == page_key and is_instance_valid(focused) and focused.has_focus() and focused.is_visible_in_tree():
+		resource_filter_scrolls[page_key].ensure_control_visible(focused)
+
+func _cycle_resource_sort(page_key: String, direction: int) -> void:
+	if not _built or active_tab != page_key or not modal.visible:
+		return
+	var modes := RESOURCE_SORT_NAMES.keys()
+	resource_sort[page_key] = modes[posmod(modes.find(resource_sort[page_key]) + direction, modes.size())]
+	_save_resource_preferences()
+	_update_resource_filter(page_key)
+	resource_filter_scrolls[page_key].scroll_vertical = 0
+	_refresh_action_help()
+
+func _resource_sort_input(event: InputEvent, page_key: String) -> void:
+	var button: Button = resource_sort_buttons[page_key]
+	if active_tab != page_key or not button.has_focus():
+		return
+	if event.is_action_pressed("ui_left"):
+		_cycle_resource_sort(page_key, -1)
+	elif event.is_action_pressed("ui_right"):
+		_cycle_resource_sort(page_key, 1)
+	elif event.is_action_pressed("ui_down"):
+		resource_filter_buttons[page_key].grab_focus()
+	elif event.is_action_pressed("ui_up"):
+		nav_buttons[page_key].grab_focus()
+	else:
+		return
+	button.accept_event()
+
+func _resource_has_units(page_key: String, kind: String) -> bool:
+	if world == null or world.session == null:
+		return false
+	var s = world.session
+	return int(s.inventory.get(kind, 0)) > 0 or (page_key == "stock" and int(s.stash.get(kind, 0)) > 0)
+
+func _toggle_resource_empty(page_key: String) -> void:
+	if not _built or active_tab != page_key or not modal.visible:
+		return
+	resource_hide_empty[page_key] = not resource_hide_empty[page_key]
+	_save_resource_preferences()
+	_update_resource_filter(page_key)
+	resource_filter_scrolls[page_key].scroll_vertical = 0
+	if page_key == "stock":
+		_refresh_stock()
+	else:
+		_refresh_action_help()
+
+func _resource_empty_input(event: InputEvent, page_key: String) -> void:
+	var button: Button = resource_empty_buttons[page_key]
+	if active_tab != page_key or not button.has_focus():
+		return
+	if event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
+		resource_filter_buttons[page_key].grab_focus()
+	elif event.is_action_pressed("ui_down"):
+		_focus_first_resource(page_key)
+	elif event.is_action_pressed("ui_up"):
+		resource_sort_buttons[page_key].grab_focus()
+	else:
+		return
+	button.accept_event()
+
+func _update_resource_filter(page_key: String) -> void:
+	var rows := _resource_rows(page_key)
+	_apply_resource_order(page_key)
+	var visible_kinds := _visible_resource_kinds(page_key)
+	var button: Button = resource_filter_buttons[page_key]
+	var focused := get_viewport().gui_get_focus_owner()
+	for kind in rows:
+		var row: Control = rows[kind]
+		if not visible_kinds.has(kind) and is_instance_valid(focused) and row.is_ancestor_of(focused):
+			button.grab_focus()
+		row.visible = visible_kinds.has(kind)
+	button.text = "%s (%d/%d) ›" % [Copy.RESOURCE_CATEGORY_NAMES[resource_filters[page_key]], visible_kinds.size(), rows.size()]
+	button.tooltip_text = "Categoria: " + String(Copy.RESOURCE_CATEGORY_NAMES[resource_filters[page_key]]) + "\nClique/A: próxima. Esquerda/direita: escolher. X: alternar vazios."
+	var empty_button: Button = resource_empty_buttons[page_key]
+	empty_button.text = "Só disponíveis" if resource_hide_empty[page_key] else "Com vazios"
+	empty_button.tooltip_text = "Exibindo apenas recursos com unidades. Clique/A para mostrar todos." if resource_hide_empty[page_key] else "Exibindo também recursos zerados. Clique/A para ocultar vazios."
+	var sort_button: Button = resource_sort_buttons[page_key]
+	sort_button.text = "Ordem: " + String(RESOURCE_SORT_NAMES[resource_sort[page_key]]) if resource_sort[page_key] == "default" else String(RESOURCE_SORT_NAMES[resource_sort[page_key]]) + " ›"
+	sort_button.tooltip_text = "Ordenação: " + String(RESOURCE_SORT_NAMES[resource_sort[page_key]]) + "\nClique/A ou esquerda/direita para mudar. Quantidade: maior primeiro" + (" (mochila + depósito)." if page_key == "stock" else " (mochila).") + "\nA ordem não altera a prioridade de depósito."
+	for control in [button, empty_button, sort_button]:
+		control.tooltip_text += "\nPreferências locais salvas automaticamente." if resource_preferences_warning.is_empty() else "\n" + resource_preferences_warning
+	var empty_label: Label = resource_empty_labels[page_key]
+	empty_label.get_parent().visible = visible_kinds.is_empty()
+	empty_label.text = "Nenhum recurso disponível nesta categoria.\nAltere a categoria ou mostre os vazios."
+
+func _cycle_resource_filter(page_key: String, direction: int) -> void:
+	if not _built or active_tab != page_key or not modal.visible:
+		return
+	var categories: Array = ["all"]
+	for category in Copy.RESOURCE_CATEGORY_NAMES:
+		if category != "all" and _resource_rows(page_key).keys().any(func(kind): return _resource_category(kind) == category):
+			categories.append(category)
+	resource_filters[page_key] = categories[posmod(categories.find(resource_filters[page_key]) + direction, categories.size())]
+	_save_resource_preferences()
+	_update_resource_filter(page_key)
+	resource_filter_scrolls[page_key].scroll_vertical = 0
+	if page_key == "stock":
+		_refresh_stock()
+	else:
+		_refresh_action_help()
+
+func _focus_first_resource(page_key: String) -> void:
+	for kind in _visible_resource_kinds(page_key):
+		var target: Control
+		if page_key == "stock":
+			target = quantity_inputs[kind].get_line_edit() if withdraw_kind.is_empty() else withdraw_buttons[kind]
+		else:
+			target = consume_buttons.get(kind)
+			if not Navigation.can_focus(target):
+				target = transfer_buttons[kind]
+		if Navigation.can_focus(target):
+			target.grab_focus()
+			return
+	if page_key == "stock":
+		review_scroll.grab_focus()
+	else:
+		resource_empty_buttons[page_key].grab_focus()
+
+func _resource_filter_input(event: InputEvent, page_key: String) -> void:
+	var button: Button = resource_filter_buttons[page_key]
+	if active_tab != page_key or not button.has_focus():
+		return
+	if event.is_action_pressed("ui_left"):
+		_cycle_resource_filter(page_key, -1)
+	elif event.is_action_pressed("ui_right"):
+		_cycle_resource_filter(page_key, 1)
+	elif event.is_action_pressed("ui_down"):
+		_focus_first_resource(page_key)
+	elif event.is_action_pressed("ui_up"):
+		resource_sort_buttons[page_key].grab_focus()
+	else:
+		return
+	button.accept_event()
+
 func _build_inventory() -> void:
 	var page: Control = pages.inventory
-	_label(page, Vector2.ZERO, Vector2(282, 18), "RECURSOS  /  equipadas não ocupam slots", 10)
-	var items := _scroll(page, Vector2(0, 23), Vector2(290, 121))
+	inventory_capacity_label = _label(page, Vector2.ZERO, Vector2(282, 18), "", 11)
+	var items := _scroll(page, Vector2(0, 48), Vector2(290, 96))
 	for kind in ITEM_NAMES:
-		var row := _row(items)
+		var row := _row(items, 34.0)
+		inventory_rows[kind] = row
 		var inset: float = 0
 		if kind in ["paper", "pencil", "pen", "map"]:
 			item_icons[kind] = _item_icon(row, Vector2(0, 1), Vector2(24, 24), "res://assets/cartography/" + str(kind) + ".svg")
 			inset = 28
-		inventory_counts[kind] = _label(row, Vector2(inset, 3), Vector2(150 - inset, 21))
+		inventory_counts[kind] = _label(row, Vector2(inset, 0), Vector2(150 - inset, 17), ITEM_NAMES[kind], 11)
+		inventory_counts[kind].size = Vector2(150 - inset, 17)
+		inventory_quantities[kind] = _quantity_label(row, Vector2(inset, 17), 150 - inset)
 		if kind in ["food", "water", "medicine", "cure"]:
-			consume_buttons[kind] = _button(row, Vector2(154, 0), Vector2(48, 25), "Usar", _invoke.bind("consume", [kind]))
-		transfer_buttons[kind] = _button(row, Vector2(207, 0), Vector2(64, 25), "Passar 1", _invoke.bind("transfer_nearest", [kind]))
-	_label(page, Vector2(306, 0), Vector2(274, 18), "ARMAS EQUIPADAS", 10)
+			consume_buttons[kind] = _button(row, Vector2(154, 5), Vector2(48, 25), "Usar", _invoke.bind("consume", [kind]))
+		transfer_buttons[kind] = _button(row, Vector2(207, 5), Vector2(64, 25), "Passar 1", _invoke.bind("transfer_nearest", [kind]))
+	_build_resource_filter("inventory", items)
+	_label(page, Vector2(306, 0), Vector2(274, 18), "ARMAS EQUIPADAS • fora dos slots", 10)
 	weapon_labels.melee = _label(page, Vector2(306, 23), Vector2(274, 48))
 	weapon_labels.firearm = _label(page, Vector2(306, 75), Vector2(274, 48))
 	_label(page, Vector2(306, 126), Vector2(274, 18), "Passar: aliado próximo • 1 unidade por ação", 10)
@@ -409,6 +1024,7 @@ func _build_craft() -> void:
 	craft_materials = _label(card, Vector2(12, 75), Vector2(550, 18), "", 10)
 	_label(card, Vector2(12, 103), Vector2(363, 20), Copy.CRAFT_MAP_USE, 10)
 	craft_map_button = _button(card, Vector2(387, 98), Vector2(180, 28), Copy.CRAFT_MAP_ACTION, _invoke.bind("craft_map", []))
+	_action_role(craft_map_button, "primary")
 	craft_map_button.tooltip_text = Copy.CRAFT_MAP_TOOLTIP
 
 func _item_icon(parent: Node, at: Vector2, dimensions: Vector2, path: String) -> TextureRect:
@@ -428,28 +1044,68 @@ func _build_map_settings() -> void:
 	page.size = body.size
 	page.visible = false
 	pages.settings = page
-	_label(page, Vector2(12, 10), Vector2(550, 23), "CONFIGURAÇÕES  /  minimapa", 13)
-	_label(page, Vector2(12, 43), Vector2(550, 20), "Orientação pessoal · salva com o personagem", 11)
+	_label(page, Vector2(12, 10), Vector2(280, 23), "MINIMAPA", 13)
+	_label(page, Vector2(12, 43), Vector2(280, 20), "Orientação pessoal · salva com o personagem", 11)
 	minimap_orientation = OptionButton.new()
 	page.add_child(minimap_orientation)
 	minimap_orientation.position = Vector2(12, 75)
-	minimap_orientation.size = Vector2(300, 30)
+	minimap_orientation.size = Vector2(270, 30)
 	minimap_orientation.add_theme_font_size_override("font_size", 12)
+	minimap_orientation.add_theme_stylebox_override("focus", _focus_style())
 	minimap_orientation.add_item("Girar com o personagem")
 	minimap_orientation.add_item("Norte para cima")
+	_action_feedback(minimap_orientation, "Orientação do minimapa: girar com o personagem ou manter o norte para cima. O mapa-múndi não muda.")
 	minimap_orientation.item_selected.connect(func(index: int): _invoke("set_minimap_orientation", [index == 0]))
-	_label(page, Vector2(12, 113), Vector2(550, 22), "O mapa-múndi permanece sempre com o norte para cima.", 11)
+	var help := _label(page, Vector2(12, 113), Vector2(270, 36), "O mapa-múndi permanece sempre com o norte para cima.", 11)
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_build_resource_reset(page, Vector2(310, 10))
+
+func _build_resource_reset(parent: Control, at: Vector2) -> void:
+	_label(parent, at, Vector2(256, 23), "Filtros e ordenação", 14)
+	_label(parent, at + Vector2(0, 28), Vector2(256, 14), "Mochila e depósito: todos os recursos.", 10)
+	_label(parent, at + Vector2(0, 43), Vector2(256, 14), "Com vazios e ordem padrão.", 10)
+	resource_reset_button = _button(parent, at + Vector2(0, 62), Vector2(256, 26), "Restaurar filtros e ordem", _reset_resource_preferences)
+	_action_feedback(resource_reset_button, "Restaura os filtros e a ordem da mochila e do depósito. Não altera recursos, minimapa ou saves.")
+	resource_reset_status = _label(parent, at + Vector2(0, 94), Vector2(256, 28), "Apenas preferências locais.", 10)
+	resource_reset_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	resource_reset_status.add_theme_color_override("font_color", MUTED)
+	minimap_orientation.gui_input.connect(_resource_reset_input.bind(true))
+	resource_reset_button.gui_input.connect(_resource_reset_input.bind(false))
 
 func _refresh_craft() -> void:
 	var s = world.session
 	craft_materials.text = "NA MOCHILA  /  Papel ×%d • Lápis ×%d • Caneta ×%d • Mapa ×%d" % [s.inventory.get("paper", 0), s.inventory.get("pencil", 0), s.inventory.get("pen", 0), s.inventory.get("map", 0)]
-	# Legacy fixtures are denied, never given an implicit map or free recipe.
-	craft_map_button.disabled = not s.has_method("can_craft_map") or not s.can_craft_map()
+	# Keep session authority for the normal recipe; reasons only explain a denial.
+	var reason := ""
 	if _is_developer_mode():
-		craft_map_button.disabled = s.permadead or s.health <= 0 or s.bag_count() >= s.capacity or _has_carried_map()
 		craft_map_button.text = "Mapa disponível ✓" if _has_carried_map() else "Fabricar mapa · DEV"
+		if s.permadead or s.health <= 0:
+			reason = "Sobrevivente indisponível."
+		elif _has_carried_map():
+			reason = "Já existe um mapa na mochila."
+		elif s.bag_count() >= s.capacity:
+			reason = "Mochila cheia."
 	else:
 		craft_map_button.text = Copy.CRAFT_MAP_ACTION
+		if not s.has_method("can_craft_map") or not s.can_craft_map():
+			if s.permadead or s.health <= 0:
+				reason = "Sobrevivente indisponível."
+			elif not s.has_method("can_craft_map"):
+				reason = "Receita indisponível nesta sessão."
+			else:
+				var missing: Array[String] = []
+				if int(s.inventory.get("paper", 0)) <= 0:
+					missing.append("papel")
+				if int(s.inventory.get("pencil", 0)) <= 0 and int(s.inventory.get("pen", 0)) <= 0:
+					missing.append("lápis ou caneta")
+				if not missing.is_empty():
+					reason = "Falta: " + " + ".join(missing) + "."
+				elif s.bag_count() - 1 > s.capacity:
+					reason = "Sem espaço para o resultado."
+				else:
+					reason = "Receita bloqueada pela sessão."
+	var description := craft_map_button.text + (" • criação grátis" if _is_developer_mode() else " • " + Copy.CRAFT_MAP_RECIPE)
+	_action_feedback(craft_map_button, description, reason)
 
 func _build_workshop() -> void:
 	var page: Control = pages.workshop
@@ -484,6 +1140,7 @@ func _build_shelter() -> void:
 	shelter_recipe_label = _shelter_label()
 	_shelter_button_row({"craft_bed": "Fabricar cama", "place_bed": "Colocar cama", "pickup_bed": "Recolher cama"})
 	_shelter_button_row({"activate_shelter": "Ativar abrigo"})
+	_action_role(shelter_buttons.activate_shelter, "primary")
 	# Reuse the existing action row; legacy fixtures retain exactly its old layout.
 	ally_open_button = _button(shelter_buttons.activate_shelter.get_parent(), Vector2.ZERO, Vector2.ZERO, "Aliados NPC [J] →", show_tab.bind("allies"))
 	ally_open_button.custom_minimum_size.y = 27
@@ -495,6 +1152,7 @@ func _build_shelter() -> void:
 	# Reserve the confirmation copy height so its button never jumps off the pointer.
 	shelter_abandon_label.custom_minimum_size.y = 58
 	_shelter_button_row({"abandon_shelter": "Abandonar abrigo"})
+	_action_role(shelter_buttons.abandon_shelter, "danger")
 
 
 func _has_ally_api() -> bool:
@@ -552,7 +1210,12 @@ func _refresh_allies() -> void:
 		for label: Label in [row.title, row.status, row.location]:
 			label.tooltip_text = label.text
 		for action in ally_buttons[id]:
-			ally_buttons[id][action].disabled = not _ally_allowed(action, id, c)
+			var button: Button = ally_buttons[id][action]
+			var description := "%s: %s" % [button.text, str(record.get("name", id))]
+			if action == "call_radio":
+				description += " • texto, sem microfone"
+			var reason := "" if _ally_allowed(action, id, c) else _ally_block_reason(action, record, c)
+			_action_feedback(button, description, reason)
 	var message := str(c.get("message", ""))
 	footer.text = message if not message.is_empty() else "Mundo ativo · rádio por texto, sem microfone · role a lista."
 	footer.tooltip_text = footer.text
@@ -595,6 +1258,21 @@ func _ally_allowed(action: String, id: String, c: Dictionary) -> bool:
 		if str(record.get("id", "")) == id:
 			return bool(record.get(flag, false))
 	return false
+
+func _ally_block_reason(action: String, record: Dictionary, c: Dictionary) -> String:
+	# Permission flags remain authoritative. Explain known restrictions, not inferred causes.
+	if str(record.get("state", "")) == "dead":
+		return "Aliado morto."
+	if action in ["send", "rescue"] and not c.get("has_shelter", false):
+		return "A equipe não tem abrigo ativo."
+	if action in ["send", "call_local"] and not record.get("nearby", false):
+		return "Aproxime-se do aliado."
+	match action:
+		"send": return "Confira o estado do aliado e do sobrevivente."
+		"call_local": return "O aliado precisa estar aguardando no abrigo."
+		"call_radio": return "Confira o rádio e se o aliado aguarda no abrigo."
+		"rescue": return "Confira a situação do aliado e as ameaças próximas."
+	return "Ordem não autorizada no momento."
 
 func _ally_request(action: String, id: String) -> void:
 	# Displayed permission is never a reservation; reconsult this exact identity.
@@ -644,6 +1322,39 @@ func _shelter_allowed(op: String, c: Dictionary) -> bool:
 		"repair_barricade": return bool(c.get("can_repair", false)) and not c.get("entry_attacked", false) and not str(c.get("entry_id", "")).is_empty() and not c.get("repair_recipe", {}).is_empty()
 	return false
 
+func _shelter_block_reason(op: String, c: Dictionary) -> String:
+	if not _shelter_actor_ready():
+		return "Sobrevivente indisponível."
+	if not world.has_method("shelter_action") or c.is_empty():
+		return "Ações de abrigo indisponíveis nesta sessão."
+	match op:
+		"craft_bed":
+			if c.get("bed_recipe", {}).is_empty(): return "Receita da cama não configurada."
+			return "Confira os materiais e o espaço na mochila."
+		"place_bed":
+			if str(c.get("building", "")).is_empty(): return "Entre em um prédio."
+			if c.get("bed", false): return "Já existe cama neste prédio."
+			if int(c.get("bed_count", 0)) == 0: return "Nenhuma cama na mochila."
+		"pickup_bed":
+			if c.get("active", false): return "Cama de abrigo ativo; conclua o abandono primeiro."
+			if not c.get("bed", false): return "Nenhuma cama colocada."
+			return "Confira a distância da cama e o espaço na mochila."
+		"activate_shelter":
+			return str(c.get("reason", "Confira a cama, os cômodos e as ameaças.")) if not str(c.get("reason", "")).is_empty() else "Ativação não autorizada."
+		"abandon_shelter":
+			if int(c.get("stash_count", -1)) > 0: return "Esvazie o depósito da equipe."
+			return "Confira o abrigo ativo, a distância e o espaço na mochila."
+		"reinforce_entry", "repair_barricade":
+			if str(c.get("entry_id", "")).is_empty(): return "Aproxime-se de uma entrada."
+			if op == "repair_barricade":
+				if c.get("entry_attacked", false): return "Entrada sob ataque."
+				if c.get("repair_recipe", {}).is_empty(): return "Receita de reparo não configurada."
+				if not c.get("entry_reinforced", false): return "Entrada ainda sem reforço."
+				if float(c.get("entry_health", 0)) >= 100.0: return "Barricada com vida máxima."
+			elif c.get("entry_reinforced", false): return "Entrada já reforçada."
+			return "Confira os materiais necessários."
+	return "Ação não autorizada no momento."
+
 func _shelter_request(op: String) -> void:
 	# Query authority again at the click, not just at presentation time.
 	var c := _shelter_context()
@@ -692,17 +1403,27 @@ func _refresh_shelter() -> void:
 	if not _shelter_abandon_confirmation.is_empty():
 		shelter_abandon_label.text = "CONFIRMAR ABANDONO? A equipe perde este abrigo ativo; a cama volta à mochila. Barricadas permanecem. Clique novamente para confirmar."
 	shelter_buttons.abandon_shelter.text = "Confirmar abandono do abrigo" if not _shelter_abandon_confirmation.is_empty() else "Abandonar abrigo"
+	_action_role(shelter_buttons.abandon_shelter, "danger" if _shelter_abandon_confirmation.is_empty() else "danger_confirm")
 	if not _shelter_actor_ready():
 		shelter_reason_label.text = "Ações bloqueadas: morte ou sobrevivente indisponível. O abrigo da equipe é preservado."
-	for op in shelter_buttons:
-		shelter_buttons[op].disabled = not _shelter_allowed(op, c)
 	if c.has("barricade_recipe"):
 		shelter_buttons.reinforce_entry.text = "Reforçar entrada • " + _shelter_recipe_text("", c.barricade_recipe).trim_prefix(": ")
+	for op in shelter_buttons:
+		var button: Button = shelter_buttons[op]
+		var description := button.text
+		if op == "abandon_shelter":
+			description += " • devolve a cama; mantém barricadas."
+		var reason := "" if _shelter_allowed(op, c) else _shelter_block_reason(op, c)
+		_action_feedback(button, description, reason)
 
 func _refresh_workshop() -> void:
 	var s = world.session
 	var developer := _is_developer_mode()
-	var available: bool = (developer or (s.shelter_built and s.in_shelter)) and not s.permadead
+	var facility_reason := ""
+	if s.permadead:
+		facility_reason = "Personagem morto."
+	elif not developer and not (s.shelter_built and s.in_shelter):
+		facility_reason = "Construa e entre no abrigo."
 	var scrap: int = s.stash.get("scrap", 0)
 	workshop_stock.text = "DEV  /  reparos grátis em qualquer lugar • restaura 100%" if developer else "SUCATA NO DEPÓSITO %d  /  reparo proporcional • restaura 100%%" % scrap
 	for kind in repair_buttons:
@@ -712,13 +1433,38 @@ func _refresh_workshop() -> void:
 		repair_buttons[kind].text = "Reparar • %d sucata" % cost if exists else "Destruída • reparo indisponível"
 		if developer and exists:
 			repair_buttons[kind].text = "Reparar · grátis (DEV)"
-		repair_buttons[kind].disabled = not available or not exists or s.weapon_durability(kind) >= 100 or (not developer and (cost == 0 or scrap < cost))
+		var repair_reason := facility_reason
+		if repair_reason.is_empty():
+			if not exists:
+				repair_reason = "Arma destruída ou ausente."
+			elif s.weapon_durability(kind) >= 100:
+				repair_reason = "Durabilidade já está em 100%."
+			elif not developer and cost == 0:
+				repair_reason = "Não há reparo disponível."
+			elif not developer and scrap < cost:
+				repair_reason = "Faltam %d sucata no depósito." % (cost - scrap)
+		var weapon_name: String = "Corpo a corpo" if kind == "melee" else "Arma de fogo"
+		_action_feedback(repair_buttons[kind], weapon_name + " • " + repair_buttons[kind].text, repair_reason)
 		var upgraded: bool = exists and s.weapons[kind].handling > 0
 		upgrade_buttons[kind].text = "Manuseio aplicado ✓" if upgraded else "Manuseio desta arma • 4 sucata"
-		upgrade_buttons[kind].disabled = not available or not exists or upgraded or scrap < 4
+		var upgrade_reason := facility_reason
+		if upgrade_reason.is_empty():
+			if not exists:
+				upgrade_reason = "Arma destruída ou ausente."
+			elif upgraded:
+				upgrade_reason = "Aprimoramento já aplicado."
+			elif scrap < 4:
+				upgrade_reason = "Faltam %d sucata no depósito." % (4 - scrap)
+		_action_feedback(upgrade_buttons[kind], weapon_name + " • " + upgrade_buttons[kind].text, upgrade_reason)
 	var expansion: int = s.storage_expansion_cost()
 	expand_button.text = "Depósito no nível máximo" if expansion == 0 else "Ampliar depósito • %d sucata" % expansion
-	expand_button.disabled = not available or expansion == 0 or scrap < expansion
+	var expansion_reason := facility_reason
+	if expansion_reason.is_empty():
+		if expansion == 0:
+			expansion_reason = "Capacidade máxima atingida."
+		elif scrap < expansion:
+			expansion_reason = "Faltam %d sucata no depósito." % (expansion - scrap)
+	_action_feedback(expand_button, expand_button.text, expansion_reason)
 
 func show_tab(tab: String) -> void:
 	if tab == "allies" and not _has_ally_api():
@@ -737,6 +1483,11 @@ func show_tab(tab: String) -> void:
 	_map_access_denied = false
 	if tab != "shelter":
 		_shelter_abandon_confirmation.clear()
+	var same_tab := active_tab == tab and modal.visible
+	if active_tab != tab:
+		withdraw_kind = ""
+		_withdraw_result = ""
+		_blocked_action = null
 	active_tab = tab
 	if tab == "stock" and not _transfer_prepared:
 		prepare_transfer()
@@ -744,17 +1495,33 @@ func show_tab(tab: String) -> void:
 	for key in pages:
 		pages[key].visible = key == tab
 	for key in nav_buttons:
-		nav_buttons[key].modulate = GOLD if key == tab else Color.WHITE
+		_select_button(nav_buttons[key], key == tab)
+	nav_buttons.stock.focus_neighbor_bottom = nav_buttons.stock.get_path_to(review_scroll) if tab == "stock" else NodePath()
+	nav_buttons.inventory.focus_neighbor_bottom = nav_buttons.inventory.get_path_to(resource_filter_buttons.inventory) if tab == "inventory" else NodePath()
 	panels_changed.emit(tab)
 	refresh()
 	if modal.visible:
-		_focus_modal()
+		var current_focus := get_viewport().gui_get_focus_owner()
+		# Repeated requests for the same page must not interrupt a valid action.
+		if not same_tab or not Navigation.can_focus(current_focus) or not modal.is_ancestor_of(current_focus):
+			_focus_modal()
 
-func _focus_modal() -> void:
-	var button: Button = nav_buttons.get(active_tab, close_button)
-	button.grab_focus()
+func _focus_modal(enter_page: bool = true) -> void:
+	# Prefer the active tab. On recovery, never focus a different gameplay action.
+	var target: Control = nav_buttons.get(active_tab)
+	if enter_page and active_tab == "settings":
+		resource_reset_status.text = "Apenas preferências locais."
+		resource_reset_status.tooltip_text = resource_preferences_warning
+		# The settings page has no tab button; start on the minimap option.
+		target = minimap_orientation
+	if not Navigation.can_focus(target):
+		target = close_button
+	if Navigation.can_focus(target):
+		target.grab_focus()
 
 func close_panels() -> void:
+	withdraw_kind = ""
+	_withdraw_result = ""
 	_shelter_abandon_confirmation.clear()
 	active_tab = ""
 	if modal != null:
@@ -768,6 +1535,7 @@ func prepare_transfer() -> void:
 	if world == null or world.session == null or not _built:
 		return
 	if not _transfer_prepared:
+		deposit_receipt.clear()
 		_sync_quantities = true
 		for kind in quantity_inputs:
 			quantity_inputs[kind].max_value = int(world.session.inventory.get(kind, 0))
@@ -803,7 +1571,6 @@ func _build_skills() -> void:
 		var manual: String = definition.get("manual", "")
 		var callback := _invoke.bind("buy_skill", [id]) if manual.is_empty() else _invoke.bind("study_manual", [manual])
 		skill_buttons[id] = _button(card, Vector2(434, 3), Vector2(119, 24), "", callback)
-		skill_buttons[id].tooltip_text = String(id) + "\n" + String(definition.description)
 	show_skill_tree(active_skill_tree)
 
 func show_skill_tree(tree: String) -> void:
@@ -813,9 +1580,10 @@ func show_skill_tree(tree: String) -> void:
 	active_skill_tree = tree
 	for id in skill_lists:
 		skill_lists[id].get_parent().visible = id == tree
-		skill_tree_buttons[id].modulate = GOLD if id == tree else Color.WHITE
+		_select_button(skill_tree_buttons[id], id == tree)
 	if _built:
 		_refresh_skills()
+		_refresh_action_help()
 
 func _refresh_skills() -> void:
 	var s = world.session
@@ -839,7 +1607,24 @@ func _refresh_skills() -> void:
 			skill_buttons[id].text = "Adquirida ✓" if learned else "Aprender • %d XP" % definition.cost
 		skill_requirements[id].text = "Requer: " + " + ".join(requirements) if not requirements.is_empty() else "Sem pré-requisito • habilidade do sobrevivente"
 		skill_requirements[id].add_theme_color_override("font_color", MUTED if learned else GOLD if not ready else INK)
-		skill_buttons[id].disabled = learned or not ready or s.permadead
+		var description := String(definition.title) + "\n" + String(definition.description) + "\n" + String(skill_buttons[id].text)
+		if learned:
+			skill_buttons[id].disabled = true
+			skill_buttons[id].tooltip_text = description
+			skill_buttons[id].set_meta("action_description", String(definition.title))
+			skill_buttons[id].set_meta("action_reason", "")
+		else:
+			var reason := ""
+			if s.permadead:
+				reason = "Personagem morto."
+			elif not ready:
+				var missing: Array[String] = []
+				if not requirements.is_empty():
+					missing.append(skill_requirements[id].text)
+				if manual.is_empty() and s.xp < int(definition.cost):
+					missing.append("Faltam %d XP." % (int(definition.cost) - s.xp))
+				reason = "\n".join(missing)
+			_action_feedback(skill_buttons[id], description, reason)
 
 func _line_input(parent: Node, at: Vector2, dimensions: Vector2, hint: String) -> LineEdit:
 	var field := LineEdit.new()
@@ -849,6 +1634,7 @@ func _line_input(parent: Node, at: Vector2, dimensions: Vector2, hint: String) -
 	field.placeholder_text = hint
 	field.add_theme_font_size_override("font_size", 11)
 	field.add_theme_color_override("font_color", INK)
+	field.add_theme_stylebox_override("focus", _focus_style())
 	return field
 
 func _build_network() -> void:
@@ -875,6 +1661,7 @@ func _build_network() -> void:
 	join_button = _button(page, Vector2(99, 86), Vector2(92, 25), "Entrar", _network_action.bind("join"))
 	invite_button = _button(page, Vector2(198, 86), Vector2(92, 25), "Convite", _network_action.bind("invite"))
 	disconnect_button = _button(page, Vector2(0, 116), Vector2(290, 25), "Desconectar • personagem permanece", _invoke.bind("disconnect_session", []))
+	_action_role(disconnect_button, "caution")
 	microphone_button = _button(page, Vector2(306, 25), Vector2(274, 26), "Ativar microfone (opcional)", _toggle_microphone)
 	radio_button = _button(page, Vector2(306, 55), Vector2(274, 26), "", _invoke.bind("toggle_radio", []))
 	voice_label = _label(page, Vector2(306, 87), Vector2(274, 57), "", 10)
@@ -928,23 +1715,42 @@ func _refresh_network() -> void:
 	microphone_button.text = "Microfone ativo • desativar" if capturing else "Ativar microfone (opcional)"
 	voice_label.text = "V segurar: proximidade • B segurar: rádio\n%s\nRádio nos dois lados • carga só ao transmitir" % ("TRANSMITINDO" if transmitting else "Sem transmissão • microfone só por opção")
 	radio_button.text = "%s rádio • carga %d%%" % ["Desligar" if s.radio_on else "Ligar", s.radio_charge]
-	radio_button.disabled = not s.radio_on and (int(s.inventory.get("radio", 0)) <= 0 or s.radio_charge <= 0)
-	host_button.disabled = online
-	join_button.disabled = online
-	invite_button.disabled = not online or not world.network.is_host
-	disconnect_button.disabled = not online
+	var radio_reason := ""
+	if not s.radio_on:
+		if int(s.inventory.get("radio", 0)) <= 0:
+			radio_reason = "Nenhum rádio na mochila."
+		elif s.radio_charge <= 0:
+			radio_reason = "Rádio sem carga."
+	_action_feedback(radio_button, radio_button.text + " • carga gasta ao transmitir", radio_reason)
+	var connected_reason := "Desconecte a sessão atual primeiro." if online else ""
+	_action_feedback(host_button, "Hospedar sessão privada • porta UDP e código", connected_reason)
+	_action_feedback(join_button, "Entrar: IP válido do anfitrião, porta UDP e código privado", connected_reason)
+	_action_feedback(invite_button, "Copiar convite com seu IP acessível aos convidados", "Disponível apenas ao anfitrião conectado." if not online or not world.network.is_host else "")
+	_action_feedback(disconnect_button, "Desconectar • personagem permanece", "Nenhuma sessão conectada." if not online else "")
+	_action_feedback(microphone_button, "Microfone opcional • " + ("desativar captura" if capturing else "ativar somente por escolha explícita"))
 
 func _build_stock() -> void:
 	var page: Control = pages.stock
-	stock_title = _label(page, Vector2.ZERO, Vector2(580, 20), "", 11)
-	var list := _scroll(page, Vector2(0, 25), Vector2(290, 119))
+	stock_title = _label(page, Vector2.ZERO, Vector2(300, 20), "", 11)
+	stock_title.size = Vector2(300, 20)
+	select_all_button = _button(page, Vector2(306, 0), Vector2(132, 22), "Selecionar tudo", _set_deposit_selection.bind(true))
+	clear_selection_button = _button(page, Vector2(444, 0), Vector2(132, 22), "Limpar seleção", _set_deposit_selection.bind(false))
+	for button in [select_all_button, clear_selection_button]:
+		button.gui_input.connect(_deposit_shortcut_input.bind(button))
+	var list := _scroll(page, Vector2(0, 48), Vector2(290, 96))
 	for kind in ITEM_NAMES:
-		var row := _row(list)
-		stock_counts[kind] = _label(row, Vector2(0, 3), Vector2(150, 21), "", 10)
+		var row := _row(list, 34.0)
+		stock_rows[kind] = row
+		stock_counts[kind] = _label(row, Vector2(0, 0), Vector2(142, 17), ITEM_NAMES[kind], 11)
+		stock_counts[kind].size = Vector2(142, 17)
+		stock_bag_quantities[kind] = _quantity_label(row, Vector2(0, 17), 72)
+		stock_stored_quantities[kind] = _quantity_label(row, Vector2(74, 17), 68)
 		var spin := SpinBox.new()
 		row.add_child(spin)
-		spin.position = Vector2(145, 0)
+		spin.position = Vector2(145, 5)
 		spin.get_line_edit().add_theme_font_size_override("font_size", 11)
+		spin.get_line_edit().add_theme_stylebox_override("focus", _focus_style())
+		spin.get_line_edit().tooltip_text = "Controle: esquerda/direita ajustam; X zera; A abre a revisão."
 		spin.size = Vector2(76, 25)
 		spin.step = 1
 		spin.min_value = 0
@@ -952,16 +1758,122 @@ func _build_stock() -> void:
 		spin.add_theme_font_size_override("font_size", 11)
 		spin.value_changed.connect(func(_value):
 			if not _sync_quantities:
+				deposit_receipt.clear()
 				_refresh_stock())
 		quantity_inputs[kind] = spin
-		withdraw_buttons[kind] = _button(row, Vector2(225, 0), Vector2(47, 25), "Ret. 1", _invoke.bind("withdraw", [kind]))
-		withdraw_buttons[kind].tooltip_text = "Retirar 1 " + String(ITEM_NAMES[kind]) + " do depósito"
-	var review_list := _scroll(page, Vector2(306, 25), Vector2(274, 119))
+		withdraw_buttons[kind] = _button(row, Vector2(225, 5), Vector2(47, 25), "Ret.", _open_withdraw.bind(kind))
+	_build_resource_filter("stock", list)
+	review_selected = _quantity_label(page, Vector2(306, 25), 91)
+	review_accepted = _quantity_label(page, Vector2(399, 25), 77)
+	review_excess = _quantity_label(page, Vector2(478, 25), 84)
+	review_capacity = _quantity_label(page, Vector2(306, 41), 256)
+	withdraw_quantity = SpinBox.new()
+	page.add_child(withdraw_quantity)
+	withdraw_quantity.position = Vector2(306, 25)
+	withdraw_quantity.size = Vector2(96, 29)
+	withdraw_quantity.min_value = 0
+	withdraw_quantity.max_value = 0
+	withdraw_quantity.step = 1
+	withdraw_quantity.get_line_edit().add_theme_font_size_override("font_size", 11)
+	withdraw_quantity.get_line_edit().add_theme_stylebox_override("focus", _focus_style())
+	withdraw_quantity.get_line_edit().tooltip_text = "Quantidade a retirar; A revisa."
+	withdraw_quantity.value_changed.connect(func(_value):
+		if not _sync_quantities and not withdraw_kind.is_empty():
+			_withdraw_result = ""
+			_refresh_stock())
+	withdraw_quantity.hide()
+	var review_list := _scroll(page, Vector2(306, 59), Vector2(256, 85))
+	review_scroll = review_list.get_parent() as ScrollContainer
+	review_scroll.focus_mode = Control.FOCUS_ALL
+	review_scroll.draw_focus_border = true
+	review_scroll.add_theme_stylebox_override("focus", _focus_style())
+	review_scroll.tooltip_text = "Ler detalhes: cima/baixo rolam; no topo, cima abre seleção rápida; esquerda volta aos itens; direita sai da revisão."
+	review_scroll.gui_input.connect(_review_input)
 	review_label = _label(review_list, Vector2.ZERO, Vector2(250, 100), "", 11)
 	review_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	review_label.custom_minimum_size = Vector2(250, 0)
-	confirm_button = _button(modal, Vector2(402, 209), Vector2(190, 24), "Confirmar depósito", _confirm_deposit)
+	confirm_button = _button(modal, Vector2(402, 209), Vector2(190, 24), "Confirmar depósito", _confirm_stock)
+	_action_role(confirm_button, "primary")
 	confirm_button.visible = false
+
+## Batch shortcuts edit only the draft; the root still owns confirmation.
+func _set_deposit_selection(select_all: bool) -> void:
+	if not _built or active_tab != "stock" or not modal.visible or world == null:
+		return
+	if not withdraw_kind.is_empty():
+		if select_all:
+			withdraw_quantity.value = withdraw_quantity.max_value
+			review_scroll.grab_focus()
+		else:
+			_cancel_withdraw()
+		return
+	deposit_receipt.clear()
+	_sync_quantities = true
+	for kind in quantity_inputs:
+		var spin: SpinBox = quantity_inputs[kind]
+		spin.max_value = int(world.session.inventory.get(kind, 0))
+		spin.value = spin.max_value if select_all else 0
+	_sync_quantities = false
+	_refresh_stock()
+	# Do not leave focus on a now-disabled shortcut or on the confirm button.
+	review_scroll.grab_focus()
+
+func _focus_deposit_shortcut() -> void:
+	if Navigation.can_focus(select_all_button):
+		select_all_button.grab_focus()
+	elif Navigation.can_focus(clear_selection_button):
+		clear_selection_button.grab_focus()
+
+func _deposit_shortcut_input(event: InputEvent, button: Button) -> void:
+	if active_tab != "stock" or not button.has_focus():
+		return
+	if event.is_action_pressed("ui_down"):
+		review_scroll.grab_focus()
+	elif event.is_action_pressed("ui_up"):
+		nav_buttons.stock.grab_focus()
+	elif event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right"):
+		var other := clear_selection_button if button == select_all_button else select_all_button
+		if Navigation.can_focus(other):
+			other.grab_focus()
+	else:
+		return
+	button.accept_event()
+
+## Read-only review navigation: arrows scroll, horizontal directions leave the review.
+func _review_input(event: InputEvent) -> void:
+	if active_tab != "stock" or not review_scroll.has_focus():
+		return
+	var step := 0
+	if event.is_action_pressed("ui_down", true):
+		step = 24
+	elif event.is_action_pressed("ui_up", true):
+		if review_scroll.scroll_vertical == 0 and not event.is_echo():
+			_focus_deposit_shortcut()
+			review_scroll.accept_event()
+			return
+		step = -24
+	elif event.is_action_pressed("ui_page_down", true):
+		step = int(review_scroll.size.y)
+	elif event.is_action_pressed("ui_page_up", true):
+		step = -int(review_scroll.size.y)
+	if step != 0:
+		review_scroll.scroll_vertical += step
+		review_scroll.accept_event()
+	elif event.is_action_pressed("ui_left"):
+		if not withdraw_kind.is_empty():
+			withdraw_quantity.get_line_edit().grab_focus()
+		else:
+			_focus_first_resource("stock")
+		review_scroll.accept_event()
+	elif event.is_action_pressed("ui_right"):
+		if Navigation.can_focus(confirm_button):
+			confirm_button.grab_focus()
+		else:
+			nav_buttons.stock.grab_focus()
+		review_scroll.accept_event()
+	elif event.is_action_pressed("ui_accept"):
+		# Reading must never confirm a transfer, even when the confirm button is enabled.
+		review_scroll.accept_event()
 
 func selected_quantities() -> Dictionary:
 	var selection: Dictionary = {}
@@ -970,30 +1882,302 @@ func selected_quantities() -> Dictionary:
 			selection[kind] = int(quantity_inputs[kind].value)
 	return selection
 
+## The current root callback returns void. Only synchronous local authority can
+## be reconciled safely; remote snapshots are not acknowledgements of a request.
 func _confirm_deposit() -> void:
-	# Never rely on a prior preview as a reservation: root validates current authority.
-	_invoke("confirm_deposit", [selected_quantities()])
+	if not _built or active_tab != "stock" or not modal.visible or confirm_button.disabled or world == null or world.session == null:
+		return
+	var selection := selected_quantities()
+	if selection.is_empty():
+		return
+	if not world.has_method("confirm_deposit"):
+		_invoke("confirm_deposit", [selection])
+		return
+	var s = world.session
+	var before_inventory: Dictionary = s.inventory.duplicate(true)
+	var before_stash: Dictionary = s.stash.duplicate(true)
+	var local: bool = world.authoritative
+	var connected: bool = world.network != null and world.network.active
+	deposit_receipt.clear()
+	world.callv("confirm_deposit", [selection])
+	_receipt_session = world.session
+	if local and world.authoritative and world.session == s:
+		var deposited: Dictionary = {}
+		var remaining: Dictionary = {}
+		var unavailable: Dictionary = {}
+		var consistent := true
+		for kind in quantity_inputs:
+			var wanted := int(selection.get(kind, 0))
+			var moved := int(before_inventory.get(kind, 0)) - int(s.inventory.get(kind, 0))
+			var stored := int(s.stash.get(kind, 0)) - int(before_stash.get(kind, 0))
+			if moved < 0 or moved > wanted or moved != stored:
+				consistent = false
+				break
+			if moved > 0:
+				deposited[kind] = moved
+			var left := mini(wanted - moved, int(s.inventory.get(kind, 0)))
+			if left > 0:
+				remaining[kind] = left
+			if wanted - moved - left > 0:
+				unavailable[kind] = wanted - moved - left
+		if consistent:
+			deposit_receipt = {"status": "observed", "deposited": deposited, "remaining": remaining, "unavailable": unavailable}
+		else:
+			deposit_receipt = {"status": "unknown"}
+	else:
+		deposit_receipt = {"status": "pending" if connected and not local else "unknown"}
+	# Consume the legacy generic root notice before replacing it with truthful feedback.
+	_refresh_notice()
+	_show_notice(_deposit_receipt_summary())
+	refresh()
+	if active_tab == "stock" and modal.visible:
+		review_scroll.scroll_vertical = 0
+		review_scroll.grab_focus()
+
+func _receipt_count(items: Dictionary) -> int:
+	var total := 0
+	for count in items.values():
+		total += int(count)
+	return total
+
+func _deposit_receipt_summary() -> String:
+	match deposit_receipt.get("status", ""):
+		"observed":
+			var moved := _receipt_count(deposit_receipt.deposited)
+			var left := _receipt_count(deposit_receipt.remaining)
+			var missing := _receipt_count(deposit_receipt.unavailable)
+			return "Último: %d depositados / %d na mochila" % [moved, left] + (" / %d indispon." % missing if missing > 0 else "")
+		"pending":
+			return "Pedido sem confirmação do anfitrião."
+		"unknown":
+			return "Resultado do depósito não verificado."
+	return ""
+
+func _deposit_receipt_lines() -> Array[String]:
+	var lines: Array[String] = []
+	if deposit_receipt.is_empty():
+		return lines
+	lines.append("RESULTADO DO ÚLTIMO PEDIDO")
+	if deposit_receipt.status == "observed":
+		for group in ["deposited", "remaining", "unavailable"]:
+			var items: Dictionary = deposit_receipt[group]
+			if items.is_empty():
+				continue
+			lines.append({"deposited": "Depositado:", "remaining": "Da seleção, ficou na mochila:", "unavailable": "Não disponível:"}[group])
+			for kind in items:
+				lines.append("%s ×%d" % [ITEM_NAMES.get(kind, kind), items[kind]])
+		if deposit_receipt.deposited.is_empty():
+			lines.append("Nenhuma unidade depositada.")
+	else:
+		lines.append(_deposit_receipt_summary())
+		lines.append("Confira os saldos atuais; não há recibo individual da rede.")
+	lines.append("")
+	lines.append("NOVA REVISÃO (PREVISÃO)")
+	return lines
+
+## Withdrawal is a separate draft. The existing root API accepts one unit per call.
+func _withdraw_limit(kind: String) -> int:
+	var s = world.session
+	if s.permadead or not s.shelter_built or not s.in_shelter:
+		return 0
+	if not world.authoritative and (world.network == null or not world.network.active):
+		return 0
+	var available := mini(int(s.stash.get(kind, 0)), maxi(0, int(s.capacity) - int(s.bag_count())))
+	return available if world.authoritative else mini(1, available)
+
+func _open_withdraw(kind: String) -> void:
+	if not _built or active_tab != "stock" or not modal.visible or not withdraw_buttons.has(kind) or withdraw_buttons[kind].disabled or _withdraw_limit(kind) <= 0:
+		return
+	withdraw_kind = kind
+	_withdraw_result = ""
+	_sync_quantities = true
+	withdraw_quantity.max_value = _withdraw_limit(kind)
+	withdraw_quantity.value = 1
+	_sync_quantities = false
+	_refresh_stock()
+	withdraw_quantity.get_line_edit().grab_focus()
+
+func _cancel_withdraw() -> void:
+	var previous := withdraw_kind
+	withdraw_kind = ""
+	_withdraw_result = ""
+	_refresh_stock()
+	if withdraw_buttons.has(previous) and Navigation.can_focus(withdraw_buttons[previous]):
+		withdraw_buttons[previous].grab_focus()
+	else:
+		review_scroll.grab_focus()
+
+func _confirm_stock() -> void:
+	if withdraw_kind.is_empty():
+		_confirm_deposit()
+		return
+	if not _built or active_tab != "stock" or not modal.visible or confirm_button.disabled or not world.has_method("withdraw"):
+		return
+	var kind := withdraw_kind
+	var requested := int(withdraw_quantity.value)
+	var limit := mini(requested, _withdraw_limit(kind))
+	if limit <= 0:
+		_refresh_stock()
+		return
+	var s = world.session
+	var local: bool = world.authoritative
+	var moved := 0
+	var verified := true
+	if local:
+		# Capacity is at most 12 in the current model. Revalidate each root call.
+		for i in range(limit):
+			if world.session != s or not world.authoritative or _withdraw_limit(kind) <= 0:
+				break
+			var bag := int(s.inventory.get(kind, 0))
+			var stock := int(s.stash.get(kind, 0))
+			world.call("withdraw", kind)
+			if world.session != s or not world.authoritative:
+				verified = false
+				break
+			var gained := int(s.inventory.get(kind, 0)) - bag
+			var removed := stock - int(s.stash.get(kind, 0))
+			if gained != removed or gained < 0 or gained > 1:
+				verified = false
+				break
+			if gained == 0:
+				break
+			moved += gained
+		_withdraw_result = "Retirados: %d de %d solicitados." % [moved, requested] if verified else "Resultado da retirada não verificado."
+	else:
+		world.call("withdraw", kind)
+		_withdraw_result = "Pedido sem confirmação do anfitrião."
+	_sync_quantities = true
+	withdraw_quantity.value = 0
+	_sync_quantities = false
+	_refresh_notice()
+	_show_notice(_withdraw_result)
+	refresh()
+	if active_tab == "stock" and modal.visible:
+		review_scroll.scroll_vertical = 0
+		review_scroll.grab_focus()
+
+func _refresh_withdraw(access_reason: String) -> void:
+	var choosing := not withdraw_kind.is_empty()
+	withdraw_quantity.visible = choosing
+	for spin: SpinBox in quantity_inputs.values():
+		spin.editable = not choosing
+		spin.get_line_edit().focus_mode = Control.FOCUS_NONE if choosing else Control.FOCUS_ALL
+	for label in [review_selected, review_accepted, review_excess]:
+		label.visible = not choosing
+	select_all_button.text = "Máximo" if choosing else "Selecionar tudo"
+	clear_selection_button.text = "Cancelar retirada" if choosing else "Limpar seleção"
+	confirm_button.text = "Confirmar retirada" if choosing else "Confirmar depósito"
+	if not choosing:
+		return
+	var s = world.session
+	var limit := _withdraw_limit(withdraw_kind)
+	_sync_quantities = true
+	withdraw_quantity.max_value = limit
+	_sync_quantities = false
+	var wanted := int(withdraw_quantity.value)
+	var reason := access_reason
+	if reason.is_empty() and limit == 0:
+		reason = "Sem conexão com o anfitrião." if not world.authoritative and (world.network == null or not world.network.active) else "Mochila cheia ou item esgotado."
+	_action_feedback(select_all_button, "Selecionar o máximo para retirada (não transfere)", reason if not reason.is_empty() else "Quantidade máxima selecionada." if wanted == limit else "")
+	_action_feedback(clear_selection_button, "Cancelar retirada sem alterar o rascunho de depósito", "")
+	_action_feedback(confirm_button, "Retirar %d %s" % [wanted, ITEM_NAMES[withdraw_kind]], reason if not reason.is_empty() else "Escolha uma quantidade." if wanted == 0 else "")
+	review_capacity.text = "Mochila: %d/%d após retirar" % [int(s.bag_count()) + wanted, s.capacity]
+	review_capacity.position.x = 410
+	review_capacity.size.x = 166
+	review_capacity.add_theme_color_override("font_color", INK)
+	var lines: Array[String] = ["RETIRAR: " + String(ITEM_NAMES[withdraw_kind]), "No depósito: %d | Máximo: %d" % [s.stash[withdraw_kind], limit], "Quantidade escolhida: %d" % wanted]
+	if not _withdraw_result.is_empty():
+		lines.append(_withdraw_result)
+	if not reason.is_empty():
+		lines.append(reason)
+	if not world.authoritative:
+		lines.append("Rede: uma unidade por pedido; sem recibo individual.")
+	lines.append("Apenas confirmar transfere.")
+	review_label.text = "\n".join(lines)
+	review_label.custom_minimum_size.y = maxf(100.0, lines.size() * 20.0)
+	footer.text = _withdraw_result if not _withdraw_result.is_empty() else "Retirada: escolha a quantidade e confirme."
+	footer.tooltip_text = review_label.text
 
 func _refresh_stock() -> void:
 	if world == null or not _built:
 		return
 	var s = world.session
+	if _receipt_session != s:
+		deposit_receipt.clear()
+		withdraw_kind = ""
+		_withdraw_result = ""
+		_receipt_session = s
+	var access_reason := ""
+	if s.permadead:
+		access_reason = "Personagem morto."
+	elif not s.shelter_built or not s.in_shelter:
+		access_reason = "Construa e entre no abrigo."
 	_sync_quantities = true
 	for kind in quantity_inputs:
 		quantity_inputs[kind].max_value = int(s.inventory.get(kind, 0))
-		stock_counts[kind].text = "%s  %d → %d" % [ITEM_NAMES[kind], s.inventory.get(kind, 0), s.stash.get(kind, 0)]
-		stock_counts[kind].tooltip_text = stock_counts[kind].text
-		withdraw_buttons[kind].disabled = not s.shelter_built or not s.in_shelter or s.permadead or s.bag_count() >= s.capacity or int(s.stash.get(kind, 0)) == 0
+		_show_quantity(stock_bag_quantities[kind], "Mochila ", int(s.inventory.get(kind, 0)))
+		_show_quantity(stock_stored_quantities[kind], "Dep. ", int(s.stash.get(kind, 0)))
+		var reason := access_reason
+		if reason.is_empty():
+			if s.bag_count() >= s.capacity:
+				reason = "Mochila cheia."
+			elif int(s.stash.get(kind, 0)) == 0:
+				reason = "Nenhuma unidade no depósito."
+			elif not world.authoritative and (world.network == null or not world.network.active):
+				reason = "Sem conexão com o anfitrião."
+		_action_feedback(withdraw_buttons[kind], "Escolher quantidade de " + String(ITEM_NAMES[kind]) + " para retirar", reason)
 	_sync_quantities = false
-	deposit_preview = s.preview_deposit(selected_quantities())
-	stock_title.text = "DEPÓSITO %d/%d slots  /  mochila → guardado  /  escolha quantidades" % [s.stash_count(), s.stash_capacity()]
-	var lines: Array[String] = ["ENTRA NO DEPÓSITO"]
+	_update_resource_filter("stock")
+	var selection := selected_quantities()
+	var can_select_more := false
+	for spin: SpinBox in quantity_inputs.values():
+		if spin.value < spin.max_value:
+			can_select_more = true
+			break
+	if withdraw_kind.is_empty():
+		_action_feedback(select_all_button, "Selecionar todos os recursos, inclusive fora do filtro (não transfere)", "Todos os recursos disponíveis já estão selecionados." if not can_select_more else "")
+		_action_feedback(clear_selection_button, "Limpar toda a seleção, inclusive fora do filtro (não transfere)", "Nenhum recurso selecionado." if selection.is_empty() else "")
+	deposit_preview = s.preview_deposit(selection)
+	_show_capacity(stock_title, "DEPÓSITO", s.stash_count(), s.stash_capacity())
+	var lines: Array[String] = _deposit_receipt_lines()
+	var hidden_selected := 0
+	for kind in selection:
+		if not stock_rows[kind].visible:
+			hidden_selected += int(selection[kind])
+	if hidden_selected > 0:
+		lines.append("Fora do filtro: %d un. incluídas." % hidden_selected)
+	lines.append("ENTRA NO DEPÓSITO")
 	var total := 0
 	for kind in deposit_preview.accepted:
 		var count: int = deposit_preview.accepted[kind]
 		total += count
 		lines.append("%s ×%d" % [ITEM_NAMES.get(kind, kind), count])
-	if total == 0:
+	var selected_total := 0
+	for count in selection.values():
+		selected_total += int(count)
+	var excess_total := 0
+	for count in deposit_preview.excess.values():
+		excess_total += int(count)
+	_show_quantity(review_selected, "Selec. ", selected_total)
+	_show_quantity(review_accepted, "Aceitos ", total)
+	_show_quantity(review_excess, "Exced. ", excess_total)
+	if excess_total > 0:
+		review_excess.add_theme_color_override("font_color", GOLD)
+	review_capacity.position.x = 306
+	review_capacity.size.x = 256
+	var projected := int(s.stash_count()) + total
+	var capacity := int(s.stash_capacity())
+	var free := maxi(0, capacity - projected)
+	if capacity <= 0:
+		review_capacity.text = "Depósito indisponível"
+	elif not access_reason.is_empty():
+		review_capacity.text = "Sem transferência: %d/%d • %d livres" % [projected, capacity, free]
+	else:
+		review_capacity.text = "Após confirmar: %d/%d • %d livres" % [projected, capacity, free]
+	review_capacity.add_theme_color_override("font_color", MUTED if not access_reason.is_empty() else GOLD if free == 0 else INK)
+	if selected_total == 0:
+		lines.append("Selecione pelo menos um item.")
+	elif total == 0:
 		lines.append("Nenhum item cabe nesta seleção.")
 	if not deposit_preview.excess.is_empty():
 		lines.append("EXCEDENTE FICA NA MOCHILA:")
@@ -1005,7 +2189,19 @@ func _refresh_stock() -> void:
 	review_label.text = "\n".join(lines)
 	# A clipped/autowrapped Label inside VBox can otherwise collapse to zero height.
 	review_label.custom_minimum_size.y = maxf(100.0, lines.size() * 16.0)
-	confirm_button.disabled = total == 0 or not s.shelter_built or not s.in_shelter or s.permadead
+	var deposit_reason := access_reason
+	if deposit_reason.is_empty() and total == 0:
+		deposit_reason = "Nenhum item cabe nesta seleção." if not selection.is_empty() else "Selecione pelo menos um item."
+	if withdraw_kind.is_empty():
+		_action_feedback(confirm_button, "Confirmar depósito • %d unidades aceitas" % total, deposit_reason)
+	_refresh_withdraw(access_reason)
+	var focused := get_viewport().gui_get_focus_owner()
+	if active_tab == "stock" and (focused == select_all_button or focused == clear_selection_button) and not Navigation.can_focus(focused):
+		review_scroll.grab_focus()
+	if active_tab == "stock" and withdraw_kind.is_empty():
+		footer.text = _deposit_receipt_summary() if not deposit_receipt.is_empty() else "Revisão não reserva slots • excesso não é descartado." if access_reason.is_empty() else access_reason
+		footer.tooltip_text = "\n".join(_deposit_receipt_lines()) if not deposit_receipt.is_empty() else ""
+	_refresh_action_help()
 
 func _ensure_maps() -> void:
 	if minimap != null or not ResourceLoader.exists("res://codigo/mundo/campaign_map_view.gd"):
@@ -1091,12 +2287,15 @@ func _refresh_maps() -> void:
 
 func _refresh_help() -> void:
 	var record: Dictionary = world.local_record()
+	var retired_hint: String = ""
+	if not world.finished and record.get("status", "active") == "active" and not record.get("sleeping", false) and (world.paused or not active_tab.is_empty()) and world.combat != null and world.combat.has_method("retired_target_hint"):
+		retired_hint = world.combat.retired_target_hint()
 	if world.finished:
 		help_label.text = Copy.HELP_ENDED
 	elif world.paused:
-		help_label.text = Copy.HELP_PAUSED
+		help_label.text = Copy.HELP_PAUSED if retired_hint.is_empty() else Copy.HELP_PAUSED.get_slice("\n", 0) + "\n" + retired_hint
 	elif active_tab == "skills":
-		help_label.text = Copy.HELP_SKILLS
+		help_label.text = Copy.HELP_SKILLS if retired_hint.is_empty() else Copy.HELP_SKILLS.get_slice("\n", 0) + "\n" + retired_hint
 	elif record.get("status", "active") == "downed":
 		help_label.text = Copy.HELP_DOWNED
 	elif record.get("status", "active") == "waiting":
@@ -1107,12 +2306,16 @@ func _refresh_help() -> void:
 		help_label.text = Copy.HELP_SLEEPING
 	elif active_tab.is_empty() and world.combat != null and world.combat.has_method("prompt"):
 		help_label.text = world.combat.prompt() + Copy.HELP_WITH_COMBAT
+	elif not retired_hint.is_empty():
+		help_label.text = "Painel aberto • [Esc] voltar\n" + retired_hint
 	else:
 		help_label.text = Copy.HELP_PLAY
 
 func refresh() -> void:
 	if not _built or world == null or world.session == null:
 		return
+	var previous_focus := get_viewport().gui_get_focus_owner()
+	var had_modal_focus := modal.visible and previous_focus != null and modal.is_ancestor_of(previous_focus)
 	var s = world.session
 	_refresh_details()
 	ally_open_button.visible = _has_ally_api()
@@ -1163,11 +2366,21 @@ func refresh() -> void:
 	if s.infection_stage() in ["severe", "terminal"]:
 		warning_label.text += (" · " if not warning_label.text.is_empty() else "") + ("INFECÇÃO FATAL" if s.infection_stage() == "terminal" else "INFECÇÃO GRAVE")
 	_refresh_critical_state()
+	_show_capacity(inventory_capacity_label, "MOCHILA", s.bag_count(), s.capacity)
 	for kind in inventory_counts:
-		inventory_counts[kind].text = "%s  ×%d" % [ITEM_NAMES[kind], s.inventory.get(kind, 0)]
-		transfer_buttons[kind].disabled = int(s.inventory.get(kind, 0)) == 0 or s.permadead
+		var count := int(s.inventory.get(kind, 0))
+		_show_quantity(inventory_quantities[kind], "×", count)
+		if count == 0:
+			inventory_quantities[kind].text += " • vazio"
+		var reason := ""
+		if s.permadead:
+			reason = "Personagem morto."
+		elif int(s.inventory.get(kind, 0)) == 0:
+			reason = "Nenhuma unidade na mochila."
+		_action_feedback(transfer_buttons[kind], "Passar 1 %s a um aliado próximo" % ITEM_NAMES[kind], reason)
 		if consume_buttons.has(kind):
-			consume_buttons[kind].disabled = int(s.inventory.get(kind, 0)) == 0 or s.permadead
+			_action_feedback(consume_buttons[kind], "Usar: " + String(ITEM_NAMES[kind]), reason)
+	_update_resource_filter("inventory")
 	footer.text = "Mundo ativo • vulnerável. Comer/beber: caminhar sim; correr/lutar não."
 	footer.tooltip_text = ""
 	modal_title.text = "HABILIDADES  /  Campanha pausada" if active_tab == "skills" else "SOBREVIVENTE  /  O mundo continua ativo"
@@ -1179,6 +2392,12 @@ func refresh() -> void:
 		footer.text = "Revisão não reserva slots • excesso não é descartado."
 		if not s.shelter_built or not s.in_shelter:
 			footer.text = "Construa e entre no abrigo para transferir."
+		if not withdraw_kind.is_empty():
+			footer.text = _withdraw_result if not _withdraw_result.is_empty() else "Retirada: escolha a quantidade e confirme."
+			footer.tooltip_text = review_label.text
+		elif not deposit_receipt.is_empty():
+			footer.text = _deposit_receipt_summary()
+			footer.tooltip_text = "\n".join(_deposit_receipt_lines())
 	elif active_tab == "craft":
 		_refresh_craft()
 		footer.text = "DEV · criação grátis • respeita os slots da mochila." if _is_developer_mode() else "Mundo ativo • parado e vulnerável • materiais gastos ao fabricar."
@@ -1190,6 +2409,8 @@ func refresh() -> void:
 		_refresh_shelter()
 		modal_title.text = "ABRIGO  /  Compartilhado por toda a equipe"
 		footer.text = "Mundo ativo • você continua vulnerável. Role para ver todas as ações."
+	elif active_tab == "settings":
+		footer.text = "Preferência pessoal • não altera o mapa-múndi."
 	elif active_tab == "network":
 		_refresh_network()
 		footer.text = network_feedback if not network_feedback.is_empty() else "Rede confiável/LAN/VPN • sem relay/NAT • sem migração do anfitrião."
@@ -1202,3 +2423,12 @@ func refresh() -> void:
 	_refresh_help()
 	_refresh_maps()
 	_refresh_compass()
+	# Live resource/permission changes may disable or remove the focused control.
+	# Do not steal focus on ordinary refreshes or when the world/map is active.
+	if had_modal_focus and modal.visible:
+		var current_focus := get_viewport().gui_get_focus_owner()
+		if not Navigation.can_focus(current_focus) or not modal.is_ancestor_of(current_focus):
+			if previous_focus is Button and _blocked_actions().has(previous_focus):
+				_blocked_action = previous_focus
+			_focus_modal(false)
+	_refresh_action_help()

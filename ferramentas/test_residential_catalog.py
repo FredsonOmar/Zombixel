@@ -18,7 +18,9 @@ class ResidentialCatalogTests(unittest.TestCase):
     def engine_snapshot(self):
         import hashlib
         import shutil
-        root = Path(tempfile.mkdtemp(prefix='residential-catalog-', dir=SCRATCH))
+        temporary = tempfile.TemporaryDirectory(prefix='residential-catalog-', dir=SCRATCH)
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
         for folder in ('ferramentas', 'exports', 'assets/shaders'):
             (root / folder).mkdir(parents=True)
         for folder in ('codigo/mundo/residencial', 'codigo/apresentacao/iluminacao',
@@ -266,10 +268,12 @@ func _capture() -> void:
             captures = [i for i in manifest['images'] if i['category'] == 'cena']
             self.assertEqual(len(captures), 4)
             residential = next(i for i in captures if i['url'] == '/campaign-scene/residential-quality.png')
+            residence=next(m for m in manifest['models'] if m['slug']=='residential-house')
+            self.assertEqual(residence['godot_references'],[{'url':residential['url'],'label':'Cena residencial','kind':'scene'}])
             state.viewer_models = {m['slug']: m for m in manifest['models']}
             page = preview.make_light_page(state)
             light.validate_light_page(page, manifest)
-            self.assertEqual(page.count('src="/viewer/residential-house"'), 1)
+            self.assertEqual(page.count('data-src="/viewer/residential-house"'), 1)
             self.assertEqual(page.count('data-source="' + residential['source'] + '"'), 1)
             self.assertIn('Casa residencial detalhada', page)
             self.assertIn('não reproduz a iluminação do jogo', page)

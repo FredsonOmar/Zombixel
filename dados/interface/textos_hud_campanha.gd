@@ -2,6 +2,15 @@ extends RefCounted
 ## Labels and instructions for the campaign interface.
 
 const ITEM_NAMES := {"food": "Comida", "water": "Água", "medicine": "Kit médico", "scrap": "Sucata", "ammo": "Munição", "cure": "Tratamento", "manual_combat": "Manual • combate", "manual_stealth": "Manual • furtividade", "manual_survival": "Manual • sobrevivência", "manual_workshop": "Manual • oficina", "radio": "Rádio portátil", "paper": "Papel", "pencil": "Lápis", "pen": "Caneta", "map": "Mapa", "bed": "Cama"}
+# Presentation categories only, independent of gameplay rules.
+const RESOURCE_CATEGORIES := {
+	"vitals": ["food", "water", "medicine", "cure"],
+	"combat": ["ammo"],
+	"materials": ["scrap", "radio", "bed"],
+	"maps": ["paper", "pencil", "pen", "map"],
+	"manuals": ["manual_combat", "manual_stealth", "manual_survival", "manual_workshop"]
+}
+const RESOURCE_CATEGORY_NAMES := {"all": "Todos", "vitals": "Consumíveis", "combat": "Combate", "materials": "Materiais e utilidades", "maps": "Cartografia", "manuals": "Manuais", "other": "Outros"}
 const TABS := {"inventory": "Mochila [I]", "stock": "Depósito", "craft": "Criação", "workshop": "Oficina", "network": "Equipe", "skills": "Habilidades [K]"}
 const TREES := {"combat": "Combate", "stealth": "Furtividade", "survival": "Sobrevivência", "workshop": "Oficina"}
 
@@ -15,6 +24,7 @@ const HELP_SLEEPING := "DORMINDO ATÉ A MANHÃ • [T] interromper • ameaças 
 const HELP_WITH_COMBAT := "\nWASD mover • Shift correr • Ctrl agachar • Mouse tiro/empurrão • F interagir • I mochila • M mapa • K habilidades"
 const HELP_PLAY := "WASD mover • Shift correr • Ctrl agachar • Mouse tiro/empurrão • Espaço golpe • R recarga\nF interagir • H abrigo • T dormir • Q/E combate • 1–4 usar • I mochila • O equipe • M mapa • K habilidades"
 const INVENTORY_BUTTON := "Mochila [I]"
+const TAB_NAVIGATION_TOOLTIP := "LB/RB: trocar de aba | B: voltar"
 const INVENTORY_TOOLTIP := "Abrir mochila · [I] ou Menu no controle"
 const CLOSE_TOOLTIP := "Voltar · [Esc] ou B no controle"
 const MAP_SETTINGS := "Configurações do minimapa"

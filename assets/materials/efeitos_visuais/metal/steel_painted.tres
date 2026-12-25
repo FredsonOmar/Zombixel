@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/efeitos_visuais/weathered_steel.gdshader" id="1"]
+
+[resource]
+resource_name = "steel_painted"
+shader = ExtResource("1")
+shader_parameter/paint_coverage = 1.00
+shader_parameter/paint_damage = 0.00
+shader_parameter/corrosion = 0.00
+shader_parameter/steel_roughness = 0.32

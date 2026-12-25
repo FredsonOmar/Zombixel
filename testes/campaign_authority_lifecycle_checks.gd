@@ -24,7 +24,11 @@ func _run() -> void:
 	game.set_physics_process(false)
 	for actor: CharacterBody3D in game.survivors.values(): actor.set_physics_process(false)
 	for enemy: CharacterBody3D in game.enemies: enemy.set_physics_process(false)
+	check(game.checkpoint_path.contains(game.local_identity) and game._new_checkpoint_path("a".repeat(32)) != game._new_checkpoint_path("b".repeat(32)), "independent new campaigns use identity-scoped checkpoint names even in the same second")
+	check(not game._prepare_new_campaign(), "active campaign cannot enter the terminal restart path")
 	check(game.save_campaign(PATH) == OK, "complete authority checkpoint initial creation succeeds")
+	check(FileAccess.file_exists(PATH + game.CHECKPOINT_BACKUP_SUFFIX) and FileAccess.get_file_as_string(PATH) == FileAccess.get_file_as_string(PATH + game.CHECKPOINT_BACKUP_SUFFIX), "first generation creates an exact self-contained recovery copy")
+	check(not FileAccess.file_exists(PATH + game.CHECKPOINT_PENDING_SUFFIX), "successful publication removes transaction intent")
 	var document: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(PATH))
 	check(document.get("model") == "campaign_checkpoint" and document.get("version") == 2 and document.get("campaign") is Dictionary and document.get("authority") is Dictionary and document.get("allies") is Dictionary and not FileAccess.file_exists(PATH + ".host.json"), "one versioned checkpoint contains campaign, allies and private authority in the same atomic generation")
 	if document.get("authority") is Dictionary:
@@ -32,26 +36,291 @@ func _run() -> void:
 		game.combat.magazine = 0
 		check(game.save_campaign(PATH) == OK, "atomic checkpoint replaces an existing complete generation")
 		var previous: String = FileAccess.get_file_as_string(PATH)
+		var backup: String = PATH + game.CHECKPOINT_BACKUP_SUFFIX
+		check(FileAccess.get_file_as_string(backup) == previous, "replacement generation also updates the recovery copy byte for byte")
 		game.session.inventory.ammo = 1
+		DirAccess.remove_absolute(backup)
+		DirAccess.make_dir_absolute(backup)
+		check(game.save_campaign(PATH) != OK and FileAccess.get_file_as_string(PATH) == previous, "blocked recovery target aborts publication without altering the primary checkpoint")
+		check(not game._read_checkpoint_intent(PATH).is_empty(), "interrupted mirror publication leaves a recoverable intent")
+		DirAccess.remove_absolute(backup)
+		game._write_checkpoint(backup, previous)
 		check(game.save_campaign(PATH.get_base_dir()) != OK and FileAccess.get_file_as_string(PATH) == previous, "actual directory write failure preserves previous complete checkpoint bytes")
 		game.combat.magazine = 99
 		check(game.save_campaign(PATH) == ERR_INVALID_DATA and FileAccess.get_file_as_string(PATH) == previous, "invalid detached authority cannot publish half of a new generation")
 		game.combat.magazine = 0
 		check(game.load_campaign(PATH) == OK and game.session.inventory.ammo == 0 and game.combat.magazine == 0, "exact published target reloads matching campaign and authority without stale generation")
+		var broken := FileAccess.open(PATH, FileAccess.WRITE)
+		broken.store_string("{broken")
+		broken.close()
+		game.session.inventory.ammo = 1
+		game._load_selected(PATH)
+		check(game.session.inventory.ammo == 1 and game.notice_text.contains(".backup.json"), "corrupted primary leaves live progress unchanged and offers explicit recovery")
+		game._load_selected(backup)
+		check(game.session.inventory.ammo == 0 and game.combat.magazine == 0 and game.notice_text.contains("Backup recuperado"), "selected backup restores the exact campaign and private ammunition generation")
+		check(game.checkpoint_path != PATH and game.checkpoint_path != backup and game.checkpoint_path.contains("_recovered_"), "recovery allocates a fresh save target without repointing at either source")
+		check(FileAccess.get_file_as_string(PATH) == "{broken" and FileAccess.get_file_as_string(backup) == previous, "recovery preserves corrupted primary and validated backup bytes for inspection")
+		check(game.save_campaign(backup) == ERR_INVALID_PARAMETER and FileAccess.get_file_as_string(backup) == previous, "explicit save to a recovery filename cannot replace its evidence")
+		game._write_checkpoint(PATH, previous)
+		game._write_checkpoint(backup, "{broken")
+		game.session.inventory.ammo = 1
+		check(game.load_campaign(backup) == ERR_PARSE_ERROR and game.session.inventory.ammo == 1, "corrupted backup also rejects without silently loading another generation")
+		game._write_checkpoint(backup, previous)
 		# A stale legacy sidecar is irrelevant to a self-contained envelope.
 		var stale := FileAccess.open(PATH + ".host.json", FileAccess.WRITE)
 		stale.store_string("{}"); stale.close()
 		check(game.load_campaign(PATH) == OK, "new envelope never mixes an obsolete separate sidecar into its generation")
 		DirAccess.remove_absolute(PATH + ".host.json")
+	await _startup_resume_lifecycle()
+	await _coop_checkpoint_lifecycle()
+	_history_lifecycle()
+	_autosave_lifecycle()
 	_observation_xp()
 	_magazine_lifecycle()
 	await _disconnect_lifecycle()
 	await _permanent_load_guard()
-	for path: String in [PATH, PATH + ".host.json"]:
+	for archive: String in game._checkpoint_history_paths(PATH): DirAccess.remove_absolute(archive)
+	for path: String in [PATH, PATH + ".host.json", PATH + game.CHECKPOINT_BACKUP_SUFFIX, PATH + game.CHECKPOINT_PENDING_SUFFIX]:
 		if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
 	game.free()
 	print("RESULT ", JSON.stringify({"passed": passed, "failed": failed}))
 	quit(0 if failed.is_empty() else 1)
+
+func _startup_resume_lifecycle() -> void:
+	var directory := "res://output/validation/startup-resume"
+	DirAccess.make_dir_recursive_absolute(directory)
+	var path: String = directory.path_join("campaign_2026-12-07T12-00-00_fixture_v3.json")
+	var other: String = directory.path_join("unrelated.json")
+	var original_ammo: int = game.session.inventory.ammo
+	game.session.inventory.ammo = 3
+	check(game.save_campaign(path) == OK, "startup fixture writes complete primary checkpoint")
+	var original: String = FileAccess.get_file_as_string(path)
+	var identity: String = game.local_identity
+	check(game._write_checkpoint(path, "") == OK, "simulate a truncated primary at startup")
+	var candidates: Array[String] = game._startup_checkpoint_candidates(path)
+	check(not candidates.is_empty() and candidates[0] == path + game.CHECKPOINT_BACKUP_SUFFIX and not candidates.has(path), "offer recovery directly instead of asking to resume an empty primary")
+	check(FileAccess.get_file_as_string(path).is_empty() and FileAccess.get_file_as_string(path + game.CHECKPOINT_BACKUP_SUFFIX) == original, "recovery discovery leaves both files untouched")
+	check(game._write_checkpoint(path, original) == OK and game._startup_checkpoint_candidates(path)[0] == path, "restored primary takes precedence again")
+	game._write_checkpoint(other, "{}")
+	check(game._latest_campaign_path(directory) == path, "startup discovery selects primary and ignores mirrors history and unrelated JSON")
+	game.session.inventory.ammo = original_ammo
+	var reopened = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	reopened.resume_directory = directory
+	reopened.credentials_path = directory.path_join("credentials.json")
+	reopened.seed_override = 812
+	root.add_child(reopened)
+	reopened.set_physics_process(false)
+	check(not reopened.is_developer_mode() and reopened._startup_choice_pending and reopened.simulation_paused(), "normal startup offers explicit resume before simulation advances")
+	check(reopened.local_identity != identity and reopened.save_campaign(path) == ERR_UNAUTHORIZED and FileAccess.get_file_as_string(path) == original, "pending choice cannot overwrite existing campaign or silently load it")
+	reopened.resume_dialog.hide()
+	reopened._resume_startup_campaign()
+	check(not reopened._startup_choice_pending and reopened.local_identity == identity and reopened.session.inventory.ammo == 3 and reopened.checkpoint_path == path, "confirming continue restores saved identity inventory and primary path")
+	check(FileAccess.get_file_as_string(path) == original, "resume itself does not rewrite the checkpoint")
+	reopened.automatic_persistence = false
+	reopened.free()
+	await process_frame
+	var fresh = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	fresh.resume_directory = directory
+	fresh.credentials_path = directory.path_join("credentials.json")
+	fresh.seed_override = 812
+	root.add_child(fresh)
+	fresh.set_physics_process(false)
+	var fresh_identity: String = fresh.local_identity
+	fresh.resume_dialog.hide()
+	game._write_checkpoint(path, "{broken")
+	fresh._resume_startup_campaign()
+	check(fresh._startup_choice_pending and fresh.simulation_paused() and fresh.local_identity == fresh_identity, "failed startup resume keeps choice pending and fresh world frozen")
+	check(fresh._startup_resume_path == path + game.CHECKPOINT_BACKUP_SUFFIX and fresh.resume_dialog.ok_button_text == "Tentar outra cópia", "corrupted primary offers mirror only after another explicit confirmation")
+	game._write_checkpoint(path, original)
+	await process_frame
+	fresh.resume_dialog.hide()
+	fresh._decline_startup_resume()
+	check(not fresh._startup_choice_pending and not fresh.simulation_paused() and fresh.local_identity == fresh_identity and fresh_identity != identity and fresh.checkpoint_path != path, "new campaign choice preserves an independent identity and target")
+	check(FileAccess.get_file_as_string(path) == original, "declining resume preserves previous save bytes")
+	fresh.automatic_persistence = false
+	fresh.free()
+	# Emulate loss of power after mirror publication but before the primary.
+	game.session.inventory.ammo = 4
+	check(game.save_campaign(path) == OK, "interrupted generation fixture encodes a newer valid campaign")
+	var newer: String = FileAccess.get_file_as_string(path)
+	game.session.inventory.ammo = original_ammo
+	var intent: Dictionary = {"version": 1, "bytes": newer.to_utf8_buffer().size(), "sha256": newer.sha256_text()}
+	game._write_checkpoint(path + game.CHECKPOINT_PENDING_SUFFIX, JSON.stringify(intent))
+	game._write_checkpoint(path, original)
+	check(game._startup_checkpoint_candidates(path)[0] == path + game.CHECKPOINT_BACKUP_SUFFIX, "matching intent promotes the newer mirror over the older primary")
+	var recovering = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	recovering.resume_directory = directory
+	recovering.credentials_path = directory.path_join("credentials.json")
+	recovering.seed_override = 812
+	root.add_child(recovering)
+	recovering.set_physics_process(false)
+	check(recovering._startup_choice_pending and recovering.resume_dialog.ok_button_text == "Recuperar", "interrupted publication is offered explicitly during startup")
+	recovering.resume_dialog.hide()
+	recovering._resume_startup_campaign()
+	check(not recovering._startup_choice_pending and recovering.session.inventory.ammo == 4 and recovering.checkpoint_path != path, "confirmed interrupted generation restores newest mirrored progress into a new target")
+	check(FileAccess.get_file_as_string(path) == original and FileAccess.get_file_as_string(path + game.CHECKPOINT_BACKUP_SUFFIX) == newer, "recovery preserves both source generations")
+	recovering.automatic_persistence = false
+	recovering.free()
+	DirAccess.remove_absolute(path)
+	check(game._latest_campaign_path(directory) == path and game._startup_checkpoint_candidates(path)[0] == path + game.CHECKPOINT_BACKUP_SUFFIX, "startup still discovers an orphan mirror when the primary is missing")
+	for archive: String in game._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
+	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX, path + game.CHECKPOINT_PENDING_SUFFIX, other]:
+		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
+	check(game._latest_campaign_path(directory).is_empty(), "empty startup directory offers no saved campaign")
+	DirAccess.remove_absolute(directory)
+	await process_frame
+
+func _coop_checkpoint_lifecycle() -> void:
+	var world = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	world.automatic_persistence = false
+	world.start_in_developer_mode = false
+	world.seed_override = 812
+	root.add_child(world)
+	world.set_physics_process(false)
+	var path := "res://output/validation/coop-checkpoint-lifecycle.json"
+	world.checkpoint_path = path
+	var guest := "a".repeat(32)
+	var token_hash := "b".repeat(64)
+	check(world.network.import_identity_registry({guest: token_hash}) == OK, "fixture installs an authenticated guest registry")
+	world._peer_joined(2, guest)
+	check(world._coop_checkpoint_remaining < 0.0, "persistence opt-out suppresses roster checkpoint")
+	world.automatic_persistence = true
+	world._peer_joined(2, guest)
+	check(world._coop_checkpoint_remaining == world.COOP_CHECKPOINT_DELAY, "guest admission queues an authoritative checkpoint")
+	world._tick_coop_checkpoint(0.25)
+	world._peer_joined(2, guest)
+	check(world._coop_checkpoint_remaining < world.COOP_CHECKPOINT_DELAY, "rapid roster changes coalesce without extending first deadline")
+	var record: Dictionary = world.campaign.players[guest]
+	record.session.inventory.ammo = 3
+	record.session.replace_weapon("firearm")
+	world.contexts[guest].combat.magazine = 2
+	world.survivors[guest].network_input = {"move": Vector2.ONE}
+	world.survivors[guest].velocity = Vector3.ONE
+	world._peer_left(2, guest)
+	check(not record.connected and record.input.is_empty() and world.survivors[guest].velocity == Vector3.ZERO, "guest departure clears input and motion but retains the individual record")
+	world.paused = true
+	world._tick_coop_checkpoint(world.COOP_CHECKPOINT_DELAY)
+	var saved = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(saved is Dictionary and saved.get("authority", {}).get("registry", {}).get(guest) == token_hash and saved.get("authority", {}).get("magazines", {}).get(guest) == 2, "paused host commits reconnect registry and actual guest magazine")
+	check(saved is Dictionary and not saved.get("campaign", {}).get("players", {}).get(guest, {}).get("connected", true), "departure checkpoint records disconnected guest")
+	check(world._coop_checkpoint_remaining < 0.0, "successful roster checkpoint clears pending work")
+	world._peer_joined(2, guest)
+	check(world.campaign.players[guest].session.inventory.ammo == 3 and world.contexts[guest].combat.magazine == 2, "reconnect retains guest inventory and magazine without granting a starter kit")
+	world.checkpoint_path = path.get_base_dir()
+	world._tick_coop_checkpoint(world.COOP_CHECKPOINT_DELAY)
+	check(world._coop_checkpoint_remaining == world.AUTOSAVE_RETRY_INTERVAL and world.notice_text.contains("cooperativo"), "failed roster checkpoint reports error and schedules retry")
+	world.checkpoint_path = path
+	world._tick_coop_checkpoint(world.AUTOSAVE_RETRY_INTERVAL)
+	check(world._coop_checkpoint_remaining < 0.0, "roster checkpoint retries while paused")
+	world._peer_left(2, guest)
+	check(world.save_campaign(path) == OK and world._coop_checkpoint_remaining < 0.0, "manual checkpoint consumes pending roster save")
+	var host_id: String = world.local_identity
+	world.automatic_persistence = false
+	world.free()
+	await process_frame
+	var reopened = load("res://cenas/principal/expedition_campaign.tscn").instantiate()
+	reopened.automatic_persistence = false
+	reopened.start_in_developer_mode = false
+	reopened.seed_override = 812
+	root.add_child(reopened)
+	reopened.set_physics_process(false)
+	check(reopened.load_campaign(path) == OK and reopened.local_identity == host_id and reopened.network.export_identity_registry().get(guest) == token_hash, "reopened host restores authenticated reconnect registry")
+	check(reopened.campaign.players.has(guest) and not reopened.campaign.players[guest].connected and reopened.contexts[guest].combat.magazine == 2, "reopened guest is offline with preserved magazine")
+	reopened._peer_joined(2, guest)
+	check(reopened.campaign.players[guest].session.inventory.ammo == 3 and reopened.contexts[guest].combat.magazine == 2, "guest resumes exact individual progression after host restart")
+	var forged = JSON.parse_string(FileAccess.get_file_as_string(path))
+	forged.authority.registry[host_id] = token_hash
+	var bad: String = path + ".invalid.json"
+	reopened._write_checkpoint(bad, JSON.stringify(forged))
+	check(reopened.load_campaign(bad) == ERR_INVALID_DATA and reopened.local_identity == host_id, "invalid registry containing host identity is rejected before live mutation")
+	for archive: String in reopened._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
+	for file: String in [path, path + reopened.CHECKPOINT_BACKUP_SUFFIX, path + reopened.CHECKPOINT_PENDING_SUFFIX, bad]:
+		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
+	reopened.free()
+	await process_frame
+
+func _history_lifecycle() -> void:
+	var path := "res://output/validation/history-lifecycle.json"
+	var unrelated: String = path + ".history-not-ours.json"
+	var prior_path: String = game.checkpoint_path
+	var previous_ammo: int = game.session.inventory.ammo
+	game._write_checkpoint(unrelated, "unrelated")
+	for amount: int in range(5):
+		game.session.inventory.ammo = amount
+		check(game.save_campaign(path) == OK and game._checkpoint_history_error == OK, "history generation %d publishes verified primary and archive" % amount)
+	var history: Array[String] = game._checkpoint_history_paths(path)
+	check(history.size() == game.CHECKPOINT_HISTORY_LIMIT, "history retains only three latest distinct generations")
+	if history.size() == game.CHECKPOINT_HISTORY_LIMIT:
+		var oldest: String = history[0]
+		var latest: String = history.back()
+		var original: String = FileAccess.get_file_as_string(oldest)
+		check(FileAccess.get_file_as_string(latest) == FileAccess.get_file_as_string(path), "latest history matches verified primary bytes")
+		check(game.save_campaign(path) == OK and game._checkpoint_history_paths(path) == history, "unchanged save does not consume an additional history generation")
+		game._load_selected(oldest)
+		check(game.session.inventory.ammo == 2 and game.notice_text.contains("Histórico recuperado"), "oldest retained generation restores earlier survivor inventory")
+		check(game.checkpoint_path != oldest and game.checkpoint_path != path and game.checkpoint_path.contains("_recovered_"), "history recovery forks to a new target")
+		check(game.save_campaign(oldest) == ERR_INVALID_PARAMETER and FileAccess.get_file_as_string(oldest) == original, "history source cannot be directly overwritten")
+	check(FileAccess.get_file_as_string(unrelated) == "unrelated", "retention never deletes unrelated files sharing the primary prefix")
+	for archive: String in game._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
+	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX, unrelated]:
+		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
+	game.session.inventory.ammo = previous_ammo
+	game.checkpoint_path = prior_path
+
+func _autosave_lifecycle() -> void:
+	var path := "res://output/validation/autosave-lifecycle.json"
+	var prior_path: String = game.checkpoint_path
+	game.checkpoint_path = path
+	game._autosave_remaining = 1.0
+	game._tick_autosave(2.0)
+	check(not FileAccess.file_exists(path) and game._autosave_remaining == 1.0, "automatic persistence opt-out freezes autosave clock and disk writes")
+	game.automatic_persistence = true
+	game.paused = true
+	game._tick_autosave(2.0)
+	check(not FileAccess.file_exists(path) and game._autosave_remaining == 1.0, "paused simulation does not consume autosave interval")
+	game.paused = false
+	game.authoritative = false
+	game._tick_autosave(2.0)
+	check(not FileAccess.file_exists(path) and game._autosave_remaining == 1.0, "guest never writes authoritative autosave")
+	game.authoritative = true
+	game._developer_mode = true
+	game._tick_autosave(2.0)
+	check(not FileAccess.file_exists(path) and game._autosave_remaining == 1.0, "DEV cannot autosave even if persistence is erroneously enabled")
+	game._developer_mode = false
+	var own: Dictionary = game.local_record()
+	var original_position: Vector3 = own.position
+	# Find a threat-free legal position for the isolated timer fixture.
+	for offset: Vector3 in [Vector3.ZERO, Vector3(30, 0, 0), Vector3(-30, 0, 0), Vector3(0, 0, 30), Vector3(0, 0, -30)]:
+		var point: Vector3 = original_position + offset
+		if game.campaign.layout.bounds.has_point(Vector2(point.x, point.z)) and not game.threat_at(point):
+			own.position = point
+			break
+	game.combat.reload_remaining = 1.0
+	game._tick_autosave(1.0)
+	check(not FileAccess.file_exists(path) and game._autosave_remaining == game.AUTOSAVE_UNSAFE_RECHECK, "reload defers due checkpoint without retrying every frame")
+	game.combat.reload_remaining = 0.0
+	check(game._autosave_safe(), "quiet survivor allows periodic checkpoint")
+	game._tick_autosave(game.AUTOSAVE_UNSAFE_RECHECK)
+	check(FileAccess.file_exists(path) and FileAccess.file_exists(path + game.CHECKPOINT_BACKUP_SUFFIX) and game._autosave_remaining == game.AUTOSAVE_INTERVAL, "safe interval writes complete mirrored checkpoint and rearms timer")
+	var previous: String = FileAccess.get_file_as_string(path)
+	game._tick_autosave(1.0)
+	check(FileAccess.get_file_as_string(path) == previous and game._autosave_remaining == game.AUTOSAVE_INTERVAL - 1.0, "next frame does not repeat completed checkpoint")
+	game._autosave_remaining = 1.0
+	check(game.save_campaign(path) == OK and game._autosave_remaining == game.AUTOSAVE_INTERVAL, "manual checkpoint postpones redundant automatic save")
+	game.checkpoint_path = path.get_base_dir()
+	game._autosave_remaining = 0.0
+	game._tick_autosave(0.1)
+	check(game._autosave_remaining == game.AUTOSAVE_RETRY_INTERVAL and game.notice_text.contains("Falha"), "failed autosave surfaces error and backs off")
+	game.checkpoint_path = path
+	game._tick_autosave(game.AUTOSAVE_RETRY_INTERVAL)
+	check(game._autosave_remaining == game.AUTOSAVE_INTERVAL, "autosave retries after the failure interval and recovers")
+	own.position = original_position
+	game.automatic_persistence = false
+	game.checkpoint_path = prior_path
+	game._autosave_remaining = game.AUTOSAVE_INTERVAL
+	for archive: String in game._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
+	for file: String in [path, path + game.CHECKPOINT_BACKUP_SUFFIX]:
+		if FileAccess.file_exists(file): DirAccess.remove_absolute(file)
 
 func _observation_xp() -> void:
 	var remote := "c".repeat(32)
@@ -100,18 +369,42 @@ func _permanent_load_guard() -> void:
 	isolated._peer_joined(2, guest)
 	check(isolated.save_campaign(path) == OK, "permanent-death fixture saves an earlier living party checkpoint")
 	var record: Dictionary = isolated.campaign.players[guest]
-	record.session.permadead = true
-	record.session.health = 0.0
+	record.session.infection = 100.0
+	record.session.tick(0.1)
 	record.status = "dead"
 	var own_session = isolated.session
 	check(isolated.load_campaign(path) == ERR_UNAUTHORIZED and isolated.session == own_session and isolated.campaign.players[guest].session.permadead, "earlier checkpoint cannot revive a permanently dead guest in the ongoing party")
-	isolated.session.permadead = true
-	isolated.session.health = 0.0
+	check(isolated.load_campaign(path + game.CHECKPOINT_BACKUP_SUFFIX) == ERR_UNAUTHORIZED and isolated.session == own_session, "backup recovery obeys the same live permanent-death guard as primary load")
+	isolated.session.infection = 100.0
+	isolated.session.tick(0.1)
 	isolated.local_record().status = "dead"
 	isolated.campaign.ended = true
 	check(isolated.load_campaign(path) == ERR_UNAUTHORIZED and isolated.campaign.ended and isolated.session.permadead, "ended campaign cannot restore living characters by loading an earlier checkpoint instead of starting another campaign")
+	var previous: String = FileAccess.get_file_as_string(path)
+	isolated.automatic_persistence = true
+	isolated.checkpoint_path = path.get_base_dir()
+	check(not isolated._prepare_new_campaign() and isolated.campaign.ended and FileAccess.get_file_as_string(path) == previous and isolated.notice_text.contains("salvar"), "failed terminal checkpoint blocks new campaign and preserves previous complete bytes")
+	isolated.checkpoint_path = path
+	check(isolated._prepare_new_campaign(), "terminal campaign permits restart only after successful final checkpoint")
+	check(isolated._autosave_terminal_saved, "manual terminal save also prevents repeated automatic terminal saves")
+	isolated._autosave_terminal_saved = false
+	isolated._autosave_remaining = 0.0
+	isolated._tick_autosave(0.1)
+	check(isolated._autosave_terminal_saved and isolated.notice_text.contains("encerrada salva"), "due terminal checkpoint bypasses active danger checks and writes final state")
+	isolated._autosave_remaining = 0.0
+	isolated._tick_autosave(1.0)
+	check(isolated._autosave_remaining == 0.0, "already persisted terminal campaign does not write again every frame")
+	var terminal = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(terminal is Dictionary and terminal.get("campaign", {}).get("ended", false) and terminal.get("campaign", {}).get("players", {}).get(guest, {}).get("status") == "dead", "final checkpoint records terminal party instead of leaving an earlier living generation")
+	isolated.automatic_persistence = false
+	isolated.checkpoint_path = path.get_base_dir()
+	check(isolated._prepare_new_campaign(), "explicit persistence opt-out does not force a terminal disk write")
+	isolated._developer_mode = true
+	check(not isolated._prepare_new_campaign(), "terminal DEV sandbox cannot discard the normal campaign by restarting")
+	for archive: String in isolated._checkpoint_history_paths(path): DirAccess.remove_absolute(archive)
 	isolated.free()
 	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(path + game.CHECKPOINT_BACKUP_SUFFIX)
 	await process_frame
 
 func _magazine_lifecycle() -> void:

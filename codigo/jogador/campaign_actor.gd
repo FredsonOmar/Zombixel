@@ -18,7 +18,97 @@ var footstep_remaining: float = 0.0
 var attack_windup: float = 0.7
 var charge_direction: Vector3 = Vector3.ZERO
 var investigation_arrived: bool = false
+var investigation_noise_strength: float = 0.0
+var investigation_scan_time: float = 0.0
 const STEP_HEIGHT: float = 0.28
+const InfectedSteering = preload("res://codigo/inimigos/infected_steering_3d.gd")
+var infected_steering = InfectedSteering.new()
+const InfectedCombat = preload("res://codigo/inimigos/infected_combat_profile.gd")
+var attack_profile: Dictionary
+var attack_target: CharacterBody3D
+var attack_recovery: float = 0.0
+const InfectedHorde = preload("res://codigo/inimigos/infected_horde_3d.gd")
+var infected_horde = InfectedHorde.new()
+const InfectedIntensity = preload("res://codigo/inimigos/infected_intensity_3d.gd")
+const VoxelSurvivorVisual = preload("res://codigo/jogador/voxel_survivor_visual.gd")
+const VoxelInfectedVisual = preload("res://codigo/jogador/voxel_infected_visual.gd")
+var voxel_visual: Node3D
+# Weak presentation reference only; never keeps a defeated actor alive.
+var finish_support_target: WeakRef
+# Local visual-only contact certificate. Never serialized to snapshots.
+var visual_floor_tick := -1
+var visual_floor_position := Vector3.ZERO
+var visual_floor_normal := Vector3.ZERO
+var visual_floor_shape: CollisionShape3D
+
+func _record_visual_floor_contact() -> void:
+	visual_floor_tick = -1
+	visual_floor_position = global_position
+	visual_floor_normal = Vector3.ZERO
+	visual_floor_shape = null
+	if not is_on_floor():
+		visual_floor_tick = Engine.get_physics_frames()
+		return
+	var normal := get_floor_normal()
+	# Reject contact with other characters. A snap without a reported
+	# world slide collision must fall back to the original ray probe.
+	for i in range(get_slide_collision_count()):
+		var slide := get_slide_collision(i)
+		for j in range(slide.get_collision_count()):
+			var collider := slide.get_collider(j) as CollisionObject3D
+			if is_instance_valid(collider) and (collider.collision_layer&1)!=0 and slide.get_normal(j).dot(normal)>0.9999:
+				visual_floor_normal = normal
+				# Explicit opt-in: the level author certifies an unobstructed
+				# top face. Untagged geometry always uses the ray fallback.
+				if collider is StaticBody3D and collider.get_meta(&"visual_clear_top",false)==true:
+					visual_floor_shape = slide.get_collider_shape(j) as CollisionShape3D
+				visual_floor_tick = Engine.get_physics_frames()
+				return
+var legacy_infected_extras: Array[Sprite3D] = []
+var legacy_weapon_layers := 1
+var legacy_weapon_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+var status_cue: Label3D
+var feedback_detailed := false
+
+# The original label's text and visibility remain the replicated contract.
+# Rendering policy is local, so the client's F1 setting cannot change snapshots.
+func refresh_infected_feedback(detailed: bool) -> void:
+	feedback_detailed = detailed
+	if is_player or not is_instance_valid(status):
+		return
+	var show_name := detailed and active and status.visible and infected_type!="special" and not attack_pending and alert_state!="confirm" and knockdown_time<=0.0
+	var target_layers := 1 if show_name else 0
+	if status.layers!=target_layers:
+		status.layers = target_layers
+	var alpha := 1.0 if show_name else 0.0
+	if status.modulate.a!=alpha:
+		status.modulate.a = alpha
+	if status.outline_modulate.a!=alpha:
+		status.outline_modulate.a = alpha
+	if not is_instance_valid(status_cue):
+		return
+	var cue := ""
+	var tint := Color.WHITE
+	var height := 0.95 if infected_type=="crawler" else 1.60
+	if active and status.visible:
+		if knockdown_time>0.0:
+			cue = "E"
+			tint = Color("#eee5c6")
+			height = 0.48
+		elif attack_pending:
+			cue = "!"
+			tint = Color("#ff9b82")
+		elif alert_state=="confirm":
+			cue = "?"
+			tint = Color("#ffe0a1")
+	if status_cue.text!=cue:
+		status_cue.text = cue
+	if status_cue.modulate!=tint:
+		status_cue.modulate = tint
+	if status_cue.position.y!=height:
+		status_cue.position.y = height
+	if status_cue.visible==cue.is_empty():
+		status_cue.visible = not cue.is_empty()
 
 func _ready() -> void:
 	super._ready()
@@ -26,6 +116,305 @@ func _ready() -> void:
 	floor_constant_speed = true
 	if is_player:
 		health = int(ceil(home.session.health))
+	else:
+		attack_profile = InfectedCombat.for_type(infected_type)
+		# Special infected have two legacy claw billboards.
+		for child in get_children():
+			if child is Sprite3D:
+				legacy_infected_extras.append(child)
+	set_voxel_visual(true)
+	if not is_player:
+		status.pixel_size = 0.0045
+		status.outline_size = 5
+		if infected_type!="special":
+			status_cue = Label3D.new()
+			status_cue.name = "CombatCue"
+			status_cue.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			status_cue.font_size = 32
+			status_cue.pixel_size = 0.0075
+			status_cue.outline_size = 6
+			status_cue.outline_modulate = Color("#191815")
+			status_cue.visible = false
+			add_child(status_cue)
+		refresh_infected_feedback(false)
+
+func set_voxel_visual(enabled: bool) -> void:
+	# The same sprite remains the animation clock and fallback presentation.
+	if sprite == null:
+		return
+	if enabled and voxel_visual == null:
+		if is_player:
+			voxel_visual = VoxelSurvivorVisual.new()
+			voxel_visual.name = "VoxelSurvivor"
+		else:
+			voxel_visual = VoxelInfectedVisual.new()
+			voxel_visual.name = "VoxelInfected"
+			voxel_visual.infected_kind = infected_type
+			var appearance_seed := str(get_meta("id","")).hash()
+			voxel_visual.appearance_variant = posmod(appearance_seed,3)
+			voxel_visual.outfit_variant = posmod(floori(float(appearance_seed)/3.0),4)
+		voxel_visual.actor = self
+		add_child(voxel_visual)
+		if weapon != null:
+			legacy_weapon_layers = weapon.layers
+			legacy_weapon_shadow = weapon.cast_shadow
+	if voxel_visual != null:
+		voxel_visual.visible = enabled
+		voxel_visual.set_physics_process(enabled)
+		if not enabled:
+			voxel_visual.reset_terrain_contact()
+			voxel_visual.reset_secondary_motion()
+	sprite.visible = not enabled
+	for extra in legacy_infected_extras:
+		extra.visible = not enabled
+	var contact_shadow := get_node_or_null("GroundingShadow") as Node3D
+	if contact_shadow != null:
+		contact_shadow.visible = not enabled
+	if weapon != null:
+		weapon.layers = 0 if enabled else legacy_weapon_layers
+		weapon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else legacy_weapon_shadow
+
+func voxel_melee_equipped() -> bool:
+	return home != null and home.session.has_weapon("melee")
+
+func voxel_dodge_pose() -> Vector4:
+	if home == null or home.player != self or home.combat == null or not active or stun_time>0.0 or home.combat.dodge_remaining<=0.0:
+		return Vector4.ZERO
+	var direction: Vector3 = home.combat.dodge_direction
+	return Vector4(direction.x,direction.y,direction.z,clampf(home.combat.dodge_remaining/0.28,0.0,1.0))
+
+func voxel_hurt_phase(fallback: float) -> float:
+	if home != null and home.player == self and stun_time>0.0:
+		return clampf(1.0-stun_time/0.22,0.0,1.0)
+	return fallback
+
+func voxel_context_action_pose() -> Vector2:
+	# Presentation-only: x identifies action, y is normalized progress.
+	if home == null or home.player != self or home.combat == null or not active or stun_time>0.0:
+		return Vector2.ZERO
+	if home.combat.reload_remaining>0.0:
+		return Vector2(1.0,clampf(1.0-home.combat.reload_remaining/maxf(home.session.reload_duration(),0.001),0.0,1.0))
+	if home.combat.mode=="finish" and home.combat.action_remaining>0.0:
+		return Vector2(2.0,clampf(1.0-home.combat.action_remaining/maxf(home.session.execution_duration(),0.001),0.0,1.0))
+	return Vector2.ZERO
+
+func voxel_finish_visual_distance() -> float:
+	if home == null or home.player != self or home.combat.mode!="finish" or not is_instance_valid(home.combat.action_target):
+		return 1.0
+	var offset: Vector3 = home.combat.action_target.global_position-global_position
+	return Vector2(offset.x,offset.z).length()
+
+func voxel_finish_visual_anchor() -> Node3D:
+	if home == null or home.player != self or not active or stun_time>0.0 or home.combat.mode!="finish" or home.combat.action_remaining<=0.0:
+		return null
+	var target = home.combat.action_target
+	if not is_instance_valid(target) or not target.active or not is_instance_valid(target.voxel_visual) or not target.voxel_visual.visible:
+		return null
+	return target.voxel_visual.torso
+
+func voxel_finish_visual_bounds() -> Array[AABB]:
+	var bounds: Array[AABB] = []
+	if home == null or home.player != self or not active:
+		finish_support_target = null
+		return bounds
+	var anchor := voxel_finish_visual_anchor()
+	if is_instance_valid(anchor):
+		finish_support_target = weakref(home.combat.action_target)
+	var support_actor = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(support_actor) or not support_actor.active or not is_instance_valid(support_actor.voxel_visual) or not support_actor.voxel_visual.visible:
+		finish_support_target = null
+		return bounds
+	var target = support_actor.voxel_visual
+	# Retain the occupied support area through cancellation and visual rise.
+	# Release on disappearance, distance, or completed standing transition.
+	if support_actor.global_position.distance_to(global_position)>2.0 or (support_actor.knockdown_time<=0.0 and target.collapse_progress<=0.0):
+		finish_support_target = null
+		return bounds
+	for part: MeshInstance3D in target.enemy_meshes:
+		if is_instance_valid(part) and part.is_visible_in_tree():
+			bounds.append(part.global_transform*part.get_aabb())
+	return bounds
+
+func voxel_finish_predicted_bounds() -> Array[AABB]:
+	# Approximate early rise envelopes from the current articulated mesh.
+	# This predicts rigid pelvis motion, not future joint IK or physics.
+	# Only the tracked finish target is sampled, in a short preparation window.
+	var result: Array[AABB] = []
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target) or not target.active or not is_instance_valid(target.voxel_visual):
+		return result
+	if target.knockdown_time>0.40 or global_position.distance_to(target.global_position)>0.75:
+		return result
+	var rig = target.voxel_visual
+	if rig.infected_kind=="crawler" or not rig.visible or rig.collapse_progress<0.55 or rig.impact_direction.length_squared()<0.001:
+		return result
+	var basis: Basis = rig.body.global_basis
+	var fall: Vector3 = basis.inverse()*rig.impact_direction
+	fall.y = 0.0
+	fall = fall.normalized()
+	var away: Vector3 = basis.inverse()*(target.global_position-global_position)
+	away.y = 0.0
+	if fall.length_squared()<0.001 or away.length_squared()<0.001:
+		return result
+	away = away.normalized()
+	var turn := clampf(fall.signed_angle_to(away,Vector3.UP),-1.85,1.85) if fall.dot(away)<-0.3 else 0.0
+	if rig.rise_clearance_latched:
+		turn = rig.rise_clearance_turn
+	var inverse: Transform3D = rig.pelvis.global_transform.affine_inverse()
+	for future in [0.08,0.16,0.25]:
+		if future<=1.0-rig.collapse_progress:
+			continue
+		var direction := fall.rotated(Vector3.UP,turn*pow(smoothstep(0.0,0.45,future),0.55))
+		var rotation := Basis(Vector3(direction.z,0,-direction.x),PI*0.5*smoothstep(0.0,1.0,1.0-future))
+		var predicted: Transform3D = rig.body.global_transform*Transform3D(rotation,rig.pelvis.position)
+		var sample: Array[AABB] = []
+		var bottom := INF
+		for part: MeshInstance3D in rig.enemy_meshes:
+			if is_instance_valid(part) and part.is_visible_in_tree():
+				var box := (predicted*inverse*part.global_transform)*part.get_aabb()
+				bottom = minf(bottom,box.position.y)
+				sample.append(box)
+		for box in sample:
+			box.position.y += target.global_position.y-bottom+0.003
+			if box.position.y<global_position.y+0.16:
+				result.append(box)
+	return result
+
+func voxel_finish_support_rising() -> bool:
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	return is_instance_valid(target) and target.active and target.knockdown_time<=0.0 and is_instance_valid(target.voxel_visual) and target.voxel_visual.collapse_progress>0.0
+
+func voxel_finish_upper_clearance() -> Vector3:
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target) or not target.active or not is_instance_valid(target.voxel_visual):
+		return Vector3.ZERO
+	if target.knockdown_time>0.18 or (target.knockdown_time<=0.0 and target.voxel_visual.collapse_progress<=0.0):
+		return Vector3.ZERO
+	var away: Vector3 = global_position-target.global_position
+	away.y = 0.0
+	var distance := away.length()
+	if distance<0.001 or distance>1.1:
+		return Vector3.ZERO
+	var weight := 1.0-smoothstep(0.55,1.1,distance)
+	if target.knockdown_time>0.0:
+		weight *= 1.0-smoothstep(0.0,0.18,target.knockdown_time)
+	else:
+		weight *= smoothstep(0.0,0.22,target.voxel_visual.collapse_progress)
+	return away.normalized()*weight
+
+func voxel_finish_uphill_weight() -> float:
+	# Height difference also matters across flat stair treads.
+	if not is_on_floor():
+		return 0.0
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target):
+		return 0.0
+	return smoothstep(0.01,0.08,target.global_position.y-global_position.y)
+
+func voxel_finish_arm_clearance_mix() -> float:
+	# Close head-first recovery needs a tucked elbow rather than the
+	# extended retreat used for other recovery directions.
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target) or not is_instance_valid(target.voxel_visual):
+		return 0.0
+	var away: Vector3 = target.global_position-global_position
+	away.y = 0.0
+	var distance := away.length()
+	if distance<0.001:
+		return 0.0
+	var toward: float = -target.voxel_visual.impact_direction.dot(away.normalized())
+	return smoothstep(0.3,0.8,toward)*(1.0-smoothstep(0.55,0.75,distance))
+
+func voxel_finish_arm_clearance_side() -> float:
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target) or not is_instance_valid(target.voxel_visual) or not is_instance_valid(voxel_visual):
+		return 0.0
+	var rig = target.voxel_visual
+	var away: Vector3 = target.global_position-global_position
+	away.y = 0.0
+	if away.length_squared()<0.000001:
+		return 0.0
+	# Predict the initial head sweep in the same frame as the rise animation.
+	var basis: Basis = rig.body.global_basis
+	var fall: Vector3 = basis.inverse()*rig.impact_direction
+	fall.y = 0.0
+	var safe: Vector3 = basis.inverse()*away.normalized()
+	safe.y = 0.0
+	if fall.length_squared()<0.001 or safe.length_squared()<0.001:
+		return 0.0
+	fall = fall.normalized()
+	var turn: float = rig.rise_clearance_turn if rig.rise_clearance_latched else clampf(fall.signed_angle_to(safe.normalized(),Vector3.UP),-1.85,1.85)
+	var sweep: Vector3 = voxel_visual.body.global_basis.inverse()*(basis*fall.rotated(Vector3.UP,turn*0.30))
+	return signf(sweep.x)
+
+func voxel_finish_support_prebrace() -> bool:
+	# When the head fell away, the legs sweep toward us during recovery.
+	var target = finish_support_target.get_ref() if finish_support_target != null else null
+	if not is_instance_valid(target) or not target.active or not is_instance_valid(target.voxel_visual):
+		return false
+	if target.knockdown_time>0.35 or (target.knockdown_time<=0.0 and target.voxel_visual.collapse_progress<=0.0):
+		return false
+	var away: Vector3 = target.global_position-global_position
+	away.y = 0.0
+	return away.length()<0.75 and away.length_squared()>0.001 and target.voxel_visual.impact_direction.dot(away.normalized())>0.65
+
+func voxel_rise_arm_bounds() -> Array[AABB]:
+	var result: Array[AABB] = []
+	if voxel_rise_clearance_direction()==Vector3.ZERO:
+		return result
+	var player = home.player
+	if not is_instance_valid(player.voxel_visual):
+		return result
+	var rig = player.voxel_visual
+	for i in range(2):
+		for mesh: MeshInstance3D in [rig.shoulders[i].get_node("Sleeve"),rig.forearms[i].get_node("Forearm"),rig.hands[i].get_node("Glove")]:
+			result.append(mesh.global_transform*mesh.get_aabb())
+	return result
+
+func voxel_rise_boot_bounds() -> Array[AABB]:
+	var result: Array[AABB] = []
+	if voxel_rise_clearance_direction()==Vector3.ZERO:
+		return result
+	var player = home.player
+	if not is_instance_valid(player.voxel_visual):
+		return result
+	for foot in player.voxel_visual.feet:
+		var boot: MeshInstance3D = foot.get_node("Boot")
+		result.append(boot.global_transform*boot.get_aabb())
+	return result
+
+func voxel_rise_clearance_direction() -> Vector3:
+	# Only the recently interrupted finish target, not the entire crowd.
+	if home==null or not active or not ("player" in home):
+		return Vector3.ZERO
+	var player = home.player
+	if not is_instance_valid(player) or player==self or not ("finish_support_target" in player):
+		return Vector3.ZERO
+	if player.finish_support_target==null or player.finish_support_target.get_ref()!=self:
+		return Vector3.ZERO
+	var away: Vector3 = global_position-player.global_position
+	away.y = 0.0
+	if away.length()>1.1 or away.length_squared()<0.000001:
+		return Vector3.ZERO
+	return away.normalized()
+
+func voxel_melee_pose_kind() -> String:
+	# Only the survivor whose combat controller is represented by this rig.
+	if home == null or home.player != self:
+		return ""
+	if home.combat.mode == "charge":
+		return "charge"
+	if home.combat.swing_remaining > 0.0:
+		return str(home.combat.swing_kind)
+	return ""
+
+func voxel_attack_phase(fallback: float) -> float:
+	if home != null and home.combat.swing_remaining > 0.0:
+		# Presentation follows the existing combat timer and does not change it.
+		return clampf(1.0-home.combat.swing_remaining/0.38,0.0,1.0)
+	if home != null and home.combat.mode == "charge":
+		return 0.22
+	return fallback
 
 func is_crouching() -> bool:
 	return Input.is_key_pressed(KEY_CTRL) if controlled_locally else network_input.get("crouch", false) == true
@@ -51,8 +440,12 @@ func take_damage(amount: int) -> void:
 			stun_time = 0.22
 			attack_pending = false
 			attack_time = 0.0
-		alert_state = "chase"
-		memory_time = 4.0
+		# Damage alone supplies no attacker position. Never pursue an old/default point.
+		if can_see_player():
+			_remember_visible_target()
+			alert_state = "chase"
+		elif alert_state == "idle":
+			_begin_investigation(global_position, 0.0)
 	sprite.modulate = Color("#ff8d88")
 	if health == 0:
 		active = false
@@ -79,65 +472,110 @@ func can_see_player() -> bool:
 	var ray := PhysicsRayQueryParameters3D.create(global_position + height, home.player.global_position + height, 1)
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
+func _remember_visible_target() -> void:
+	investigation_target = home.player.global_position
+	memory_time = 4.0
+	investigation_arrived = false
+	investigation_noise_strength = 0.0
+	investigation_scan_time = 0.0
+
+func _begin_investigation(origin: Vector3, strength: float) -> void:
+	alert_state = "investigate"
+	investigation_target = origin
+	investigation_arrived = false
+	investigation_scan_time = 0.0
+	investigation_noise_strength = strength
+	# Use actual investigation speed, including crawlers. Bound unreachable trips.
+	var distance: float = Vector2(global_position.x - origin.x, global_position.z - origin.z).length()
+	memory_time = clampf(distance / minf(chase_speed, 0.85) * 1.5 + 6.0, 6.0, 90.0)
+
 func hear_noise(origin: Vector3, radius: float) -> void:
-	if not home.authoritative or not active:
+	if not home.authoritative or not active or not origin.is_finite() or not is_finite(radius) or radius <= 0.0:
 		return
-	var audible: bool = global_position.distance_to(origin) <= radius
-	super.hear_noise(origin, radius)
-	if audible and alert_state == "investigate":
-		# Hearing starts a trip, not a six-second walk irrespective of distance.
-		# Allow a bounded detour budget; a blocked destination still expires.
-		var distance: float = Vector2(global_position.x - origin.x, global_position.z - origin.z).length()
-		memory_time = clampf(distance / 0.85 * 1.5 + 6.0, 6.0, 90.0)
-		investigation_arrived = false
+	var distance: float = global_position.distance_to(origin)
+	if distance > radius or alert_state in ["chase", "confirm"] or attack_pending:
+		return
+	# Remaining audible radius approximates stimulus strength. A quiet step
+	# cannot immediately divert an infected already investigating a loud sound.
+	var strength: float = radius - distance
+	if alert_state == "investigate" and strength < investigation_noise_strength:
+		return
+	_begin_investigation(origin, strength)
+
+func receive_horde_alert(origin: Vector3) -> void:
+	# An ally's alarm is only a local stimulus, not a shared player position.
+	if is_player or not active or not home.authoritative or alert_state != "idle" or attack_pending:
+		return
+	if infected_horde.can_receive(self, origin):
+		_begin_investigation(origin, 1.0)
 
 func _enemy_direction(delta: float) -> Vector3:
 	var visible_target: bool = can_see_player()
 	if visible_target:
-		investigation_target = home.player.global_position
-		memory_time = 4.0
+		_remember_visible_target()
 		if infected_type == "runner" and alert_state != "chase":
 			alert_state = "confirm"
 			confirm_time += delta
 			if confirm_time < 0.55:
 				return Vector3.ZERO
 		alert_state = "chase"
+		infected_horde.observe(self, true)
 	else:
+		infected_horde.observe(self, false)
 		confirm_time = 0.0
 		memory_time = maxf(0.0, memory_time - delta)
+		investigation_noise_strength = maxf(0.0, investigation_noise_strength - delta * 2.0)
 		if alert_state == "confirm" or memory_time == 0.0:
 			alert_state = "idle"
 		elif alert_state == "chase" and not attack_pending:
-			alert_state = "investigate"
+			# Last sighting is a fixed point, never the hidden survivor's current position.
+			_begin_investigation(investigation_target, 0.0)
 	if alert_state == "idle":
+		infected_steering.reset()
 		return Vector3.ZERO
 	var offset: Vector3 = investigation_target - global_position
 	offset.y = 0.0
-	var reach: float = 2.2 if infected_type == "special" else 0.95
-	if visible_target and offset.length() <= reach and cooldown <= 0.0 and not attack_pending:
-		attack_windup = 0.75 if infected_type == "special" else 0.85 if infected_type == "crawler" else 0.6 if infected_type == "runner" else 0.7
+	if visible_target and offset.length() <= float(attack_profile.reach) and cooldown <= 0.0 and not attack_pending:
+		var director = InfectedIntensity.for_target(home.player)
+		director.tick(home.player, delta)
+		if not director.request(self, home.player):
+			infected_steering.reset()
+			return Vector3.ZERO
+		attack_windup = float(attack_profile.windup)
 		attack_time = attack_windup
 		attack_pending = true
-		cooldown = attack_windup + 0.9
-		charge_direction = offset.normalized()
-	if attack_time > 0.0:
-		return charge_direction * 1.7 if infected_type == "special" and attack_time <= 0.24 else Vector3.ZERO
+		cooldown = attack_windup + float(attack_profile.recovery)
+		attack_target = home.player
+		charge_direction = offset.normalized() if offset.length_squared() > 0.01 else aim_direction.normalized()
+		aim_at(global_position + charge_direction)
+		if charge_direction.length_squared() > 0.001:
+			facing = Vector2(charge_direction.dot(Vector3(0.7071,0,-0.7071)),charge_direction.dot(Vector3(0.7071,0,0.7071)))
+	if attack_pending:
+		infected_steering.reset()
+		return charge_direction * float(attack_profile.lunge) if attack_time <= 0.24 else Vector3.ZERO
+	if attack_time > 0.0 or attack_recovery > 0.0:
+		infected_steering.reset()
+		return Vector3.ZERO
 	if offset.length() < 0.35:
-		if not visible_target and alert_state == "investigate" and not investigation_arrived:
-			investigation_arrived = true
-			memory_time = minf(memory_time, 6.0)
+		infected_steering.reset()
+		if not visible_target and alert_state == "investigate":
+			if not investigation_arrived:
+				investigation_arrived = true
+				memory_time = minf(memory_time, 6.0)
+				investigation_noise_strength = 0.0
+			investigation_scan_time += delta
+			if investigation_scan_time >= 0.75:
+				investigation_scan_time -= 0.75
+				aim_at(global_position + aim_direction.rotated(Vector3.UP, PI / 2.0))
 		return Vector3.ZERO
-	var desired: Vector3 = offset.normalized()
-	var start: Vector3 = global_position + Vector3(0, 0.4, 0)
-	var query := PhysicsRayQueryParameters3D.create(start, start + desired, 1)
-	if not get_world_3d().direct_space_state.intersect_ray(query).is_empty():
-		for angle: float in [PI / 3.0, -PI / 3.0, PI / 2.0, -PI / 2.0]:
-			var side: Vector3 = desired.rotated(Vector3.UP, angle)
-			query.to = start + side
-			if get_world_3d().direct_space_state.intersect_ray(query).is_empty():
-				return side
-		return Vector3.ZERO
-	return desired
+	var desired: Vector3 = infected_steering.direction(self, investigation_target, delta)
+	return infected_horde.adjust(self, desired, infected_steering)
+
+func _attack_connects() -> bool:
+	if not is_instance_valid(attack_target) or attack_target != home.player or not attack_target.active:
+		return false
+	var offset := attack_target.global_position - global_position
+	return offset.length() < float(attack_profile.impact) and InfectedCombat.contains(charge_direction, offset, float(attack_profile.arc_dot)) and can_see_player()
 
 func _player_motion() -> Vector3:
 	sprinting = false
@@ -170,15 +608,32 @@ func _player_motion() -> Vector3:
 	elif sprint_requested and not crouching and not sprint_exhausted and home.session.stamina > 0.0 and movement.length_squared() > 0.0:
 		sprinting = true
 		speed *= 1.65
+	if is_on_floor() and home.has_method("flood_mobility"):
+		speed*=home.flood_mobility(global_position)
 	return desired * speed
 
 func _try_step(delta: float) -> void:
+	# Infected can wait for a physical contact before attempting a step.
+	# The player's immediate step response remains unchanged.
+	if not is_player and not is_on_wall():
+		return
 	var motion := Vector3(velocity.x, 0, velocity.z) * delta
 	if not is_on_floor() or velocity.y > 0.1 or motion.length_squared() < 0.000001 or not test_move(global_transform, motion):
 		return
 	var raised: Transform3D = global_transform.translated(Vector3.UP * STEP_HEIGHT)
 	if test_move(global_transform, Vector3.UP * STEP_HEIGHT) or test_move(raised, motion):
 		return
+	if not is_player:
+		# Sample the flat top ahead of the rounded capsule lip, not the edge normal.
+		var probe := global_position + motion + motion.normalized() * 0.26
+		var ray := PhysicsRayQueryParameters3D.create(probe + Vector3.UP * (STEP_HEIGHT + 0.02), probe - Vector3.UP * 0.02, 1)
+		var top := get_world_3d().direct_space_state.intersect_ray(ray)
+		if not top.is_empty() and top.normal.y >= cos(floor_max_angle):
+			var lift: float = top.position.y - global_position.y + 0.005
+			if lift > 0.01 and lift <= STEP_HEIGHT and not test_move(global_transform, Vector3.UP * lift) and not test_move(global_transform.translated(Vector3.UP * lift), motion):
+				global_position.y += lift
+				velocity.y = 0.0
+				return
 	var landing := KinematicCollision3D.new()
 	var advanced: Transform3D = raised.translated(motion)
 	if not test_move(advanced, Vector3.DOWN * (STEP_HEIGHT + 0.02), landing):
@@ -200,6 +655,12 @@ func _physics_process(delta: float) -> void:
 	knockdown_time = maxf(0.0, knockdown_time - delta)
 	if not is_player:
 		attack_time = maxf(0.0, attack_time - delta)
+		attack_recovery = maxf(0.0, attack_recovery - delta)
+		infected_horde.tick(delta)
+		if active and is_instance_valid(home.player) and home.player.has_meta(InfectedIntensity.META):
+			InfectedIntensity.for_target(home.player).tick(home.player, delta)
+		if not attack_pending:
+			attack_target = null
 	footstep_remaining = maxf(0.0, footstep_remaining - delta)
 	var desired := Vector3.ZERO
 	if active:
@@ -211,7 +672,9 @@ func _physics_process(delta: float) -> void:
 				aim_at(global_position + desired)
 			if attack_pending and attack_time <= 0.12:
 				attack_pending = false
-				if is_instance_valid(home.player) and home.player.active and global_position.distance_to(home.player.global_position) < (1.45 if infected_type == "special" else 1.15) and can_see_player():
+				attack_recovery = float(attack_profile.pause)
+				desired = Vector3.ZERO
+				if _attack_connects():
 					last_attacker = home.player
 					if home.has_method("enemy_attack"):
 						home.enemy_attack(self)
@@ -223,6 +686,8 @@ func _physics_process(delta: float) -> void:
 	var before: Vector3 = global_position
 	_try_step(delta)
 	move_and_slide()
+	if not is_player and is_instance_valid(voxel_visual) and voxel_visual.crowd_ground_enabled:
+		_record_visual_floor_contact()
 	var movement: Vector3 = global_position - before
 	var moved: bool = Vector2(movement.x, movement.z).length() > 0.002
 	if is_player:
@@ -236,12 +701,12 @@ func _physics_process(delta: float) -> void:
 			footstep_remaining = 0.5 if sprinting else 0.7
 			var radius: float = 6.0 if sprinting else (0.4 if home.session.has_skill("stealth_1") else 0.8) if crouching else 1.5
 			home.emit_noise(global_position, radius)
-	var state: String = "walk" if moved else "idle"
+	var state := locomotion_state(moved, is_player and sprinting, is_player and crouching)
 	if attack_time > 0.0:
 		state = "attack"
 	if stun_time > 0.0 or knockdown_time > 0.0 or not active:
 		state = "hurt"
-	animate_actor(state, facing)
+	animate_actor(state, facing, Vector2(movement.x, movement.z).length() / maxf(delta, 0.000001))
 	if not is_player:
 		sprite.rotation.z = PI / 2.0 if knockdown_time > 0.0 or not active else 0.0
 		sprite.position.y = 0.28 if knockdown_time > 0.0 or not active else 0.9 if infected_type == "special" else 0.31 if infected_type == "crawler" else 0.61
@@ -252,6 +717,8 @@ func _physics_process(delta: float) -> void:
 			status.visible = false
 		else:
 			status.text = "! GOLPE" if attack_pending else "! CONFIRMANDO" if alert_state == "confirm" else "CAÍDO • [Espaço/E] finalizar" if knockdown_time > 0.0 else ("CORREDOR" if infected_type == "runner" else "RASTEJANTE" if infected_type == "crawler" else "ANDARILHO")
+	if not is_player:
+		refresh_infected_feedback(feedback_detailed)
 	if stun_time <= 0.0:
 		sprite.modulate = Color.WHITE if is_player else Color("#e4b4a0") if infected_type == "runner" else Color("#aab9cb") if infected_type == "crawler" else Color("#c0c8a6")
 	if weapon != null:

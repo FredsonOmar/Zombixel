@@ -1,0 +1,546 @@
+{
+  "version": 1,
+  "status": "preview_only_pending_user_approval",
+  "units": "metres_y_up",
+  "entries": [
+    {
+      "id": "Armario",
+      "model": "res://assets/3d/mapas/environment_3d/emergency_supply_cabinet/armario_emergencia.glb",
+      "sha256": "05bac920e38a5c366afc4b1891472dcc612e0ecb496f91610de9cf9a62bcb4bb",
+      "position": [
+        -3.1,
+        0,
+        -2.3
+      ],
+      "yaw": 0,
+      "collision": {
+        "center": [
+          0,
+          0.7725,
+          0.02
+        ],
+        "size": [
+          0.95,
+          1.545,
+          0.55
+        ]
+      },
+      "clip": "Abrir_e_fechar",
+      "pose": 1.1,
+      "optimized_model": "res://assets/3d/mapas/environment_3d/emergency_supply_cabinet/armario_emergencia_batched.glb",
+      "optimized_sha256": "4370241e8d87071d8cd2472fed0b405decc6c4bd7e063fef38bd882ca9a20678",
+      "source_meshes": 94,
+      "optimized_meshes": 23,
+      "body_shapes": [
+        {
+          "center": [
+            0,
+            0.12,
+            0
+          ],
+          "size": [
+            0.9,
+            0.24,
+            0.414
+          ]
+        },
+        {
+          "center": [
+            0,
+            0.855,
+            -0.195
+          ],
+          "size": [
+            0.88,
+            1.24,
+            0.04
+          ]
+        },
+        {
+          "center": [
+            -0.435,
+            0.855,
+            0
+          ],
+          "size": [
+            0.05,
+            1.24,
+            0.42
+          ]
+        },
+        {
+          "center": [
+            0.435,
+            0.855,
+            0
+          ],
+          "size": [
+            0.05,
+            1.24,
+            0.42
+          ]
+        },
+        {
+          "center": [
+            0,
+            1.5,
+            0
+          ],
+          "size": [
+            0.94,
+            0.08,
+            0.45
+          ]
+        },
+        {
+          "center": [
+            0,
+            0.58,
+            -0.014
+          ],
+          "size": [
+            0.82,
+            0.035,
+            0.36
+          ]
+        },
+        {
+          "center": [
+            0,
+            1.02,
+            -0.014
+          ],
+          "size": [
+            0.82,
+            0.035,
+            0.36
+          ]
+        }
+      ],
+      "moving_collision": {
+        "pivot": "Door_Hinge",
+        "normal_axis": [
+          0,
+          0,
+          1
+        ],
+        "shapes": [
+          {
+            "center": [
+              0.407,
+              0,
+              0
+            ],
+            "size": [
+              0.808,
+              1.185,
+              0.045
+            ]
+          },
+          {
+            "center": [
+              0.7,
+              -0.09,
+              0.087
+            ],
+            "size": [
+              0.045,
+              0.265,
+              0.035
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "Contentor",
+      "model": "res://assets/3d/mapas/environment_3d/municipal_waste_bin/contentor_urbano.glb",
+      "sha256": "e33327f33a4f0af8db4ea66c2c965af7181760284184c135f217c69012fc5643",
+      "position": [
+        3.2,
+        0,
+        -2.35
+      ],
+      "yaw": 0,
+      "collision": {
+        "center": [
+          0,
+          0.595,
+          0
+        ],
+        "size": [
+          1.42,
+          1.19,
+          0.914
+        ]
+      },
+      "clip": "Abrir_e_fechar",
+      "pose": 1.2,
+      "optimized_model": "res://assets/3d/mapas/environment_3d/municipal_waste_bin/contentor_urbano_batched.glb",
+      "optimized_sha256": "9f203f31dc8fc72f8ff7ddbc49c59efb44febf0678ffac987f3035cfb35435a5",
+      "source_meshes": 81,
+      "optimized_meshes": 13,
+      "body_shapes": [
+        {
+          "center": [
+            0,
+            0.2075,
+            0
+          ],
+          "size": [
+            1.35,
+            0.415,
+            0.82
+          ]
+        },
+        {
+          "center": [
+            0,
+            0.73,
+            -0.385
+          ],
+          "size": [
+            1.34,
+            0.65,
+            0.045
+          ]
+        },
+        {
+          "center": [
+            0,
+            0.73,
+            0.385
+          ],
+          "size": [
+            1.34,
+            0.65,
+            0.045
+          ]
+        },
+        {
+          "center": [
+            -0.655,
+            0.73,
+            0
+          ],
+          "size": [
+            0.042,
+            0.65,
+            0.735
+          ]
+        },
+        {
+          "center": [
+            0.655,
+            0.73,
+            0
+          ],
+          "size": [
+            0.042,
+            0.65,
+            0.735
+          ]
+        }
+      ],
+      "moving_collision": {
+        "pivot": "Lid_Hinge",
+        "normal_axis": [
+          0,
+          1,
+          0
+        ],
+        "shapes": [
+          {
+            "center": [
+              0,
+              0.028,
+              0.413
+            ],
+            "size": [
+              1.42,
+              0.056,
+              0.88
+            ]
+          },
+          {
+            "center": [
+              0,
+              0.107,
+              0.777
+            ],
+            "size": [
+              0.53,
+              0.045,
+              0.05
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "Barricada",
+      "model": "res://assets/3d/mapas/environment_3d/improvised_street_barricade/barricada_improvisada.glb",
+      "sha256": "520f4328d11063be507b7acd11695f15f57a8b321681f31b1fa76556f9b7098b",
+      "position": [
+        0,
+        0,
+        -2.8
+      ],
+      "yaw": 0,
+      "collision": {
+        "center": [
+          0.0175,
+          0.69,
+          -0.2775
+        ],
+        "size": [
+          2.555,
+          1.38,
+          1.085
+        ]
+      },
+      "clip": "",
+      "pose": 0,
+      "optimized_model": "res://assets/3d/mapas/environment_3d/improvised_street_barricade/barricada_improvisada_batched.glb",
+      "optimized_sha256": "aeaab276a3eaf2b5c900a572dfcdffadaeb90b67785922ad5a80db5cb385e13c",
+      "source_meshes": 114,
+      "optimized_meshes": 13
+    },
+    {
+      "id": "Caixa",
+      "model": "res://assets/3d/mapas/environment_3d/survival_supply_crate/caixa_suprimentos.glb",
+      "sha256": "a0e7fed162909bae05e2974e53013116677568614da4d70e83dd75187d850fb2",
+      "position": [
+        -2.9,
+        0,
+        0
+      ],
+      "yaw": 0,
+      "collision": {
+        "center": [
+          0,
+          0.297,
+          0
+        ],
+        "size": [
+          1.315,
+          0.594,
+          0.745
+        ]
+      },
+      "clip": "Abrir_e_fechar",
+      "pose": 1.2,
+      "optimized_model": "res://assets/3d/mapas/environment_3d/survival_supply_crate/caixa_suprimentos_batched.glb",
+      "optimized_sha256": "2a04738d52ac2df9f39b972a931788b878a25b10807a2e4fbdb4f471744b7a29",
+      "source_meshes": 88,
+      "optimized_meshes": 18,
+      "body_shapes": [
+        {
+          "center": [
+            0,
+            0.075,
+            0
+          ],
+          "size": [
+            1.16,
+            0.15,
+            0.66
+          ]
+        },
+        {
+          "center": [
+            0,
+            0.335,
+            -0.317
+          ],
+          "size": [
+            1.16,
+            0.37,
+            0.045
+          ]
+        },
+        {
+          "center": [
+            0,
+            0.335,
+            0.317
+          ],
+          "size": [
+            1.16,
+            0.37,
+            0.045
+          ]
+        },
+        {
+          "center": [
+            -0.557,
+            0.335,
+            0
+          ],
+          "size": [
+            0.046,
+            0.37,
+            0.59
+          ]
+        },
+        {
+          "center": [
+            0.557,
+            0.335,
+            0
+          ],
+          "size": [
+            0.046,
+            0.37,
+            0.59
+          ]
+        },
+        {
+          "center": [
+            -0.095,
+            0.29,
+            0
+          ],
+          "size": [
+            0.035,
+            0.28,
+            0.57
+          ]
+        }
+      ],
+      "moving_collision": {
+        "pivot": "Lid_Hinge",
+        "normal_axis": [
+          0,
+          1,
+          0
+        ],
+        "shapes": [
+          {
+            "center": [
+              0,
+              0.026,
+              0.345
+            ],
+            "size": [
+              1.21,
+              0.052,
+              0.72
+            ]
+          },
+          {
+            "center": [
+              -0.36,
+              -0.008,
+              0.345
+            ],
+            "size": [
+              0.07,
+              0.024,
+              0.6
+            ]
+          },
+          {
+            "center": [
+              0.36,
+              -0.008,
+              0.345
+            ],
+            "size": [
+              0.07,
+              0.024,
+              0.6
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "Carrinho",
+      "model": "res://assets/3d/mapas/environment_3d/abandoned_shopping_cart/carrinho_supermercado.glb",
+      "sha256": "336db0922d4dd8fea48097fe6ad213225eaf9f8ab7716c3f785e30490e0d3eab",
+      "position": [
+        2.3,
+        0,
+        0
+      ],
+      "yaw": -20,
+      "collision": {
+        "center": [
+          0,
+          0.5225,
+          -0.0575
+        ],
+        "size": [
+          0.58,
+          1.045,
+          0.935
+        ]
+      },
+      "clip": "Girar_rodas",
+      "pose": 0.25,
+      "optimized_model": "res://assets/3d/mapas/environment_3d/abandoned_shopping_cart/carrinho_supermercado_batched.glb",
+      "optimized_sha256": "8a8f52a035d7412dcad55aa872a9743874939ae643248b440b57bcec78d63821",
+      "source_meshes": 149,
+      "optimized_meshes": 22
+    },
+    {
+      "id": "Banco",
+      "model": "res://assets/3d/mapas/environment_3d/abandoned_street_furniture/banco_abandonado.glb",
+      "sha256": "05c79fe245ec2ba144c06cded9fd01c1c4f54100f5da86eeb5f14363f9ba9558",
+      "position": [
+        -2.3,
+        0,
+        2.2
+      ],
+      "yaw": 0,
+      "collision": {
+        "center": [
+          0,
+          0.455,
+          0
+        ],
+        "size": [
+          1.72,
+          0.91,
+          0.52
+        ]
+      },
+      "clip": "",
+      "pose": 0,
+      "optimized_model": "res://assets/3d/mapas/environment_3d/abandoned_street_furniture/banco_abandonado_batched.glb",
+      "optimized_sha256": "d46637d1d8b20059c001c71ed43bdb5d5b3019844adf81abbbbcd6f65735dc8a",
+      "source_meshes": 61,
+      "optimized_meshes": 8
+    },
+    {
+      "id": "Lixeira",
+      "model": "res://assets/3d/mapas/environment_3d/abandoned_street_furniture/lixeira_praca.glb",
+      "sha256": "0927d7268223549b84aa06a5288b7207185cdc9232910daa2d9b9a60bad083b5",
+      "position": [
+        -0.8,
+        0,
+        2.2
+      ],
+      "yaw": 0,
+      "collision": {
+        "center": [
+          0,
+          0.44125,
+          0.0025
+        ],
+        "size": [
+          0.538,
+          0.8825,
+          0.543
+        ]
+      },
+      "clip": "",
+      "pose": 0,
+      "optimized_model": "res://assets/3d/mapas/environment_3d/abandoned_street_furniture/lixeira_praca_batched.glb",
+      "optimized_sha256": "d5f580117f6e86359774302a82c43f20185e5ef4bda917613ac0a2287efa6782",
+      "source_meshes": 97,
+      "optimized_meshes": 9
+    }
+  ]
+}

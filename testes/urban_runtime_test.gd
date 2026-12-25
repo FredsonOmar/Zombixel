@@ -61,8 +61,33 @@ func _run() -> void:
 	key(KEY_D,false)
 	await frames(2)
 	check(game.player.position.x < 300, "vehicle blocks walking at its foot-plane")
+	# The shelter refuses an unfinished expedition without changing inventory.
+	game.player.position = game.BASE
+	await tap(KEY_F)
+	check(not game.finished and game.player.controls_enabled and game.player.supplies == 0, "shelter refuses early return without locking controls")
 	# Collect through the same F path as normal gameplay, without assigning supplies.
-	for index in range(3):
+	var first: Node2D = game.pickups[0]
+	game.player.position = first.position + Vector2(0,10)
+	await frames(2)
+	var short_press := InputEventKey.new()
+	short_press.physical_keycode = KEY_F
+	short_press.pressed = true
+	var short_release := short_press.duplicate() as InputEventKey
+	short_release.pressed = false
+	if game.has_method("_unhandled_input"):
+		game._unhandled_input(short_press)
+		game._unhandled_input(short_release)
+	await frames(2)
+	check(game.player.supplies == 1 and game.pickups.size() == 3, "urban short press collects exactly once")
+	# Restore fixture only if short press was not supported by the old code.
+	var remaining_loot: int = 3 - game.player.supplies
+	game.player.position = game.pickups[0].position + Vector2(0,10)
+	var echo := short_press.duplicate() as InputEventKey
+	echo.echo = true
+	game._unhandled_input(echo)
+	await frames(2)
+	check(game.player.supplies == 1, "urban echo cannot collect another resource")
+	for index in range(remaining_loot):
 		var item: Node2D = game.pickups[0]
 		game.player.position = item.position + Vector2(0,10)
 		await frames(2)
@@ -91,22 +116,48 @@ func _run() -> void:
 	remaining.position = game.player.position + Vector2(0,12)
 	remaining.cooldown = 0
 	await frames(3)
+	check(game.player.health == 100 and remaining.windup_remaining > 0.0, "enemy warns before contact damage")
+	await frames(14)
+	check(game.player.health == 100, "no damage before windup ends")
+	await frames(1)
 	check(game.player.health == 90, "enemy contact applies damage")
 	remaining.set_physics_process(false)
 	game.player.position = game.BASE
+	game.player.attack_pending = true
+	game.player.attack_time = 0.30
 	await tap(KEY_F)
+	check(not game.player.attack_pending and game.player.attack_time == 0.0, "completion cancels a pending melee attack")
 	check(game.finished and game.won, "F at pharmacy completes supplied expedition")
 	check(not game.player.controls_enabled, "completion locks player controls")
 	var all_stopped := true
 	for item in game.enemies:
 		all_stopped = all_stopped and not item.active
 	check(all_stopped, "completion freezes all enemies")
-	await tap(KEY_R)
+	var final_health: int = game.player.health
+	var final_supplies: int = game.player.supplies
+	game._enemy_struck(10, game.player.position)
+	game._defeated()
+	game.interact_nearest()
+	check(game.won and game.player.health == final_health and game.player.supplies == final_supplies, "late callbacks cannot change a completed victory")
+	var restart_press := InputEventKey.new()
+	restart_press.physical_keycode = KEY_R
+	restart_press.pressed = true
+	var restart_release := restart_press.duplicate() as InputEventKey
+	restart_release.pressed = false
+	game._unhandled_input(restart_press)
+	game._unhandled_input(restart_release)
 	await frames(3)
 	var fresh: Node2D = current_scene
 	check(fresh != game and fresh.player.health == 100 and fresh.player.supplies == 0, "R restarts clean scene")
 	fresh.player.immunity = 0
 	fresh.player.take_damage(100)
 	check(fresh.finished and not fresh.won, "lethal damage opens defeat state")
+	check(fresh.hud.health == 0 and fresh.hud.condition.value == 0 and fresh.hud.banner.visible, "defeat synchronizes health HUD immediately")
+	fresh._finish(true)
+	check(not fresh.won, "late victory cannot replace defeat")
+	await tap(KEY_R)
+	await frames(3)
+	var restarted: Node2D = current_scene
+	check(restarted != fresh and not restarted.finished and restarted.player.health == 100 and restarted.pickups.size() == 4 and restarted.enemies.size() == 3 and not restarted.hud.banner.visible, "defeat restart restores world and clears ending HUD")
 	print("RESULT ",JSON.stringify({"passed":passed,"failed":failures}))
 	quit(0 if failures.is_empty() else 1)

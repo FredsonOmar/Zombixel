@@ -189,6 +189,8 @@ func run() -> void:
     controller.set_process(false)
     check(at_rest(helper) and inventory_ok(helper) and protected_snapshot(scene, helper) == protected_before, "restart preserves sources and begins at exact deterministic rest")
     check(deterministic_steps(controller, helper) == first, "restart reproduces complete original wind sequence")
+    # Release resource snapshots before tearing down their owners.
+    protected_before.clear()
 
     helper_weak = weakref(helper)
     response_weak = weakref(helper.plant_records[0].response)
@@ -222,7 +224,8 @@ func run() -> void:
         check(other.get_node_or_null(NodePath(Adapter.CONTROLLER_NAME)) == null and other.find_children("ResidentialGardenWind", "", true, false).is_empty(), variant + (" opt-out" if variant == "Mixed" else " variant") + " remains outside wind scope")
         if variant == "Mixed":
             check(source_visible(other), "disabled Mixed retains original static source geometry")
-        other.free()
+        other.queue_free()
+        await process_frame
     var rebuilt: Node3D = packed.instantiate() as Node3D
     root.add_child(rebuilt)
     var rebuilt_controller: Node = rebuilt.get_node_or_null(NodePath(Adapter.CONTROLLER_NAME))
@@ -232,7 +235,8 @@ func run() -> void:
         var rebuilt_helper: RefCounted = rebuilt_controller.call("get_wind_helper")
         check(rebuilt_helper != null and inventory_ok(rebuilt_helper) and deterministic_steps(rebuilt_controller, rebuilt_helper) == first, "independent default rebuild reproduces complete deterministic motion")
         rebuilt_helper = null
-    rebuilt.free()
+    rebuilt.queue_free()
+    await process_frame
     check(ProjectSettings.get_setting("application/run/main_scene") == "res://cenas/principal/expedition_campaign.tscn", "campaign entry point remains unchanged")
     print("WIND READBACK: ", "retained CPU uploads only; NOT GPU or visual evidence" if DisplayServer.get_name() == "headless" else "RenderingServer native buffers; visual acceptance remains separate")
-    finish()
+    call_deferred("finish")

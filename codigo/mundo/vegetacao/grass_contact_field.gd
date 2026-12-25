@@ -104,10 +104,12 @@ func advance(delta: float, samples: Array[Dictionary]) -> void:
                     _active[i] = true
     var touched: int = 0
     anchor_conflicts = 0
-    var updated: bool = not _active.is_empty()
+    var updated := false
+    var decay := exp(-Motion.OMEGA * delta) if not _active.is_empty() else 1.0
     for i: int in _active.keys():
         var target_: Vector2 = Motion.target(poses[i].origin, poses[i].basis.y.length() * 0.9, local_samples, offsets[i])
         var next: Array[Vector2] = Motion.step(offsets[i], velocities[i], target_, delta)
+        var previous_offset := offsets[i]
         offsets[i] = next[0]
         velocities[i] = next[1]
         var world_pose: Transform3D = global_transform * poses[i]
@@ -126,15 +128,20 @@ func advance(delta: float, samples: Array[Dictionary]) -> void:
         var constrained: Vector3 = Motion.exclude_capsules(tip,world_pose.origin,bound,world_pose.basis.y.length()*0.9,_contact_samples)
         var height_: float = tip.y-world_pose.origin.y
         var compressed: float = clampf((tip.y-constrained.y)/maxf(height_,0.00001),0.0,1.0)
-        _compression[i] = maxf(compressed,_compression[i]*exp(-Motion.OMEGA*delta))
+        _compression[i] = maxf(compressed,_compression[i] * decay)
         if _compression[i]<0.00001: _compression[i]=0.0
         if target_ == Vector2.ZERO and next[0].length_squared() < 0.0000000001 and next[1].length_squared() < 0.0000000001 and _compression[i]==0.0:
             offsets[i] = Vector2.ZERO
             velocities[i] = Vector2.ZERO
             _active.erase(i)
-        peak_angle = maxf(peak_angle, offsets[i].length())
-        if offsets[i].length() > 0.001 or _compression[i]>0.001:
+        var angle := offsets[i].length()
+        peak_angle = maxf(peak_angle, angle)
+        if angle > 0.001 or _compression[i]>0.001:
             touched += 1
+        # Nearby cells also include stationary tufts. Only upload changed bends or compression.
+        if offsets[i] == previous_offset and _compression[i] == _payload[i * 20 + 18]:
+            continue
+        updated = true
         var local_direction: Vector3 = poses[i].basis.orthonormalized().inverse() * Vector3(offsets[i].x, 0.0, offsets[i].y)
         _payload[i * 20 + 16] = local_direction.x
         _payload[i * 20 + 17] = local_direction.z

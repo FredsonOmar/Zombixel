@@ -33,7 +33,7 @@ OUTPUT = ROOT / "Catalogo visual.html"
 CACHE = ROOT / "output" / "asset_catalog_open"
 STATE_FILE = CACHE / "build-state.json"
 VIEWER_SOURCE = ROOT / "ferramentas" / "interactive_model_viewer.template.html"
-GODOT = Path("C:/Program Files (x86)/Steam/steamapps/common/Godot Engine/godot.windows.opt.tools.64.exe")
+from asset_preview_server import GODOT_DEFAULT as GODOT
 
 
 def catalog_tool_files(root: Path) -> set[Path]:

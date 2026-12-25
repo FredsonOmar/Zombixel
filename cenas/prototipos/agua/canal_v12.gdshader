@@ -1,0 +1,466 @@
+shader_type spatial;
+render_mode unshaded, cull_back, depth_draw_never, shadows_disabled;
+
+uniform sampler2D scene_color : hint_screen_texture, repeat_disable, filter_linear_mipmap;
+uniform sampler2D planar_reflection : repeat_disable, filter_linear;
+uniform bool planar_enabled = false;
+uniform sampler2D flow_field : repeat_disable, filter_linear;
+uniform bool flow_simulation_enabled = false;
+uniform float micro_strength : hint_range(0.0, 1.0) = 0.52;
+uniform float reflection_distortion : hint_range(0.0, 0.15) = 0.032;
+uniform float suspended_sediment : hint_range(0.0, 1.0) = 0.28;
+uniform float contact_foam_strength : hint_range(0.0, 1.0) = 0.65;
+uniform float caustic_strength : hint_range(0.0, 1.0) = 0.42;
+uniform float solar_glint_strength : hint_range(0.0, 1.0) = 0.45;
+uniform float mean_water_level = -0.3475;
+uniform vec4 sun_tint : source_color = vec4(1.0,0.94,0.83,1.0);
+uniform float reflection_softness : hint_range(0.0, 2.0) = 0.75;
+uniform float wind_exposure : hint_range(0.0, 1.0) = 0.55;
+uniform bool trace_refraction = true;
+uniform float rain_intensity : hint_range(0.0, 1.0) = 0.0;
+uniform int refraction_steps : hint_range(4, 10) = 8;
+uniform float contact_darkening : hint_range(0.0, 0.5) = 0.18;
+uniform float surface_chop : hint_range(0.0, 1.0) = 0.44;
+uniform vec3 sediment_extinction = vec3(0.48,0.56,0.85);
+uniform vec4 sediment_tint : source_color = vec4(0.30,0.27,0.17,1.0);
+uniform float sediment_strength : hint_range(0.0, 1.0) = 0.48;
+uniform vec2 current_direction = vec2(0.0, 1.0);
+uniform float current_velocity : hint_range(0.0, 2.0) = 0.42;
+uniform float turbidity : hint_range(0.0, 2.0) = 0.55;
+instance uniform vec4 obstacle = vec4(0.0); // XZ, radius, wake strength
+uniform sampler2D scene_depth : hint_depth_texture, repeat_disable, filter_nearest;
+uniform vec3 absorption = vec3(3.2, 1.35, 0.82);
+uniform vec4 scatter_color : source_color = vec4(0.08, 0.25, 0.28, 1.0);
+uniform vec4 sky_color : source_color = vec4(0.65, 0.75, 0.82, 1.0);
+uniform vec4 horizon_color : source_color = vec4(0.42, 0.48, 0.45, 1.0);
+uniform vec3 sun_direction = vec3(-0.435, 0.788, -0.435);
+uniform float sun_strength : hint_range(0.0, 3.0) = 0.9;
+uniform float flow_speed : hint_range(0.0, 2.0) = 0.45;
+uniform float wave_strength : hint_range(0.0, 1.0) = 0.65;
+uniform float refraction_strength : hint_range(0.0, 1.0) = 0.55;
+uniform float foam_strength : hint_range(0.0, 1.0) = 0.45;
+uniform bool reflections_enabled = true;
+uniform float geometric_amplitude : hint_range(0.0, 0.12) = 0.045;
+uniform float roughness : hint_range(0.02, 0.35) = 0.045;
+uniform float water_ior = 1.333;
+uniform float reflection_distance = 8.0;
+instance uniform vec4 ripple_event = vec4(0.0, 0.0, -1.0, 0.0); // world XZ, age in seconds, strength
+// Full rectangle in world XZ; the same on every chunk.
+instance uniform vec4 bank_bounds = vec4(0.0);
+varying vec3 world_position;
+
+float hash21(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float noise2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0)), f.x), f.y);
+}
+vec3 reconstruct(vec2 uv, float depth, mat4 inverse_projection) {
+	vec4 v = inverse_projection * vec4(uv * 2.0 - 1.0, depth, 1.0);
+	return v.xyz / v.w;
+}
+vec2 project_uv(vec3 v, mat4 projection) {
+	vec4 c = projection * vec4(v, 1.0);
+	return c.xy / c.w * 0.5 + 0.5;
+}
+bool in_screen(vec2 uv) {
+	return all(greaterThan(uv, vec2(0.002))) && all(lessThan(uv, vec2(0.998)));
+}
+// Shared height function for geometry and optical normals. Noncommensurate wave vectors
+// avoid the repeated lattice of the earlier sine-only normal field.
+float shore_fade(vec2 p) {
+	if (bank_bounds.z <= bank_bounds.x || bank_bounds.w <= bank_bounds.y) { return 1.0; }
+	vec2 d = min(p-bank_bounds.xy,bank_bounds.zw-p);
+	return smoothstep(0.24,0.72,min(d.x,d.y));
+}
+// Directional gravity-wave spectrum. Frequencies approximate sqrt(g*k),
+// with the shared artistic time scale applied by the caller.
+vec2 wave_axis() {
+	return normalize(current_direction+vec2(0.00001));
+}
+vec2 spectrum_coords(vec2 p,float t) {
+	vec2 axis = wave_axis();
+	vec2 q = vec2(dot(p,vec2(axis.y,-axis.x)),dot(p,axis));
+	return q-vec2(0.0,t*current_velocity);
+}
+float spectral_height(vec2 q,float seconds,float detail) {
+	float h = sin(dot(q,vec2(0.62,2.11))-seconds*4.64)*0.38;
+	h += sin(dot(q,vec2(-1.21,3.68))-seconds*6.16)*0.24;
+	h += sin(dot(q,vec2(2.74,1.33))-seconds*5.46)*0.16;
+	h += sin(dot(q,vec2(-4.22,2.73))-seconds*7.02)*0.10;
+	h += sin(dot(q,vec2(6.13,5.92))-seconds*9.15)*0.075*detail;
+	h += sin(dot(q,vec2(-8.39,7.63))-seconds*10.55)*0.045*detail;
+	return h;
+}
+float wave_height(vec2 p,float t,float detail) {
+	vec2 q = spectrum_coords(p,t);
+	float envelope = 0.75+0.48*noise2(q*0.29+vec2(4.2,-t*0.11));
+	vec2 warp = vec2(noise2(q*0.31),noise2(q*0.34+17.0))-0.5;
+	return spectral_height(q+warp*0.45,t*1.25,detail)*geometric_amplitude*envelope*shore_fade(p);
+}
+float impact_height(vec2 p,float now) {
+	float age = ripple_event.z;
+	if (ripple_event.w <= 0.0 || age < 0.0 || age > 5.0) { return 0.0; }
+	float d = length(p-ripple_event.xy);
+	float ring = d-age*1.25;
+	return sin(ring*15.0)*exp(-ring*ring*3.0-age*0.9)*ripple_event.w*0.025*shore_fade(p);
+}
+float wake_height(vec2 p,float t) {
+	if (obstacle.z <= 0.0 || obstacle.w <= 0.0) { return 0.0; }
+	vec2 d = p-obstacle.xy;
+	vec2 axis = normalize(current_direction+vec2(0.00001));
+	float down = dot(d,axis);
+	float across = abs(dot(d,vec2(-axis.y,axis.x)));
+	float spread = obstacle.z + max(0.0,down)*0.24;
+	float offset = (across-spread)/0.20;
+	float arms = exp(-offset*offset);
+	float tail = smoothstep(0.0,obstacle.z,down)*exp(-max(0.0,down)*0.42);
+	float bow_offset = (length(d)-obstacle.z-0.10)/0.23;
+	float bow = exp(-bow_offset*bow_offset)*(1.0-smoothstep(-0.3,0.15,down));
+	float waves = sin(down*11.0-t*6.0+across*5.0);
+	return (arms*tail*waves*0.022+bow*0.010)*obstacle.w*shore_fade(p);
+}
+vec4 sample_flow(vec2 p) {
+	if (!flow_simulation_enabled) { return vec4(0.0); }
+	vec2 size = max(bank_bounds.zw-bank_bounds.xy,vec2(0.01));
+	vec2 uv = clamp((p-bank_bounds.xy)/size,vec2(0.0),vec2(1.0));
+	return textureLod(flow_field,uv,0.0);
+}
+float surface_height(vec2 p,float t,float detail,float now) {
+	return wave_height(p,t,detail)+ (flow_simulation_enabled ? sample_flow(p).r : impact_height(p,now)+wake_height(p,t));
+}
+float analytic_height(vec2 p,float t,float detail,float now) {
+	return wave_height(p,t,detail)+(flow_simulation_enabled ? 0.0 : impact_height(p,now)+wake_height(p,t));
+}
+vec2 water_slope(vec2 p,float t,float detail,float now) {
+	// Closed-form spectral slope, using the same phases as the geometric displacement.
+	// The slowly varying warp/envelope derivatives are neglected; near the bank use the
+	// original finite difference to retain the derivative of the shoreline fade.
+	vec2 axis = wave_axis();
+	vec2 q0 = spectrum_coords(p,t);
+	float envelope = 0.75+0.48*noise2(q0*0.29+vec2(4.2,-t*0.11));
+	vec2 warp0 = vec2(noise2(q0*0.31),noise2(q0*0.34+17.0))-0.5;
+	vec2 c = q0+warp0*0.45;
+	float seconds = t*1.25;
+	vec2 k1=vec2(0.62,2.11), k2=vec2(-1.21,3.68), k3=vec2(2.74,1.33);
+	vec2 k4=vec2(-4.22,2.73), k5=vec2(6.13,5.92), k6=vec2(-8.39,7.63);
+	vec2 g = k1*cos(dot(c,k1)-seconds*4.64)*0.38;
+	g += k2*cos(dot(c,k2)-seconds*6.16)*0.24;
+	g += k3*cos(dot(c,k3)-seconds*5.46)*0.16;
+	g += k4*cos(dot(c,k4)-seconds*7.02)*0.10;
+	g += (k5*cos(dot(c,k5)-seconds*9.15)*0.075+k6*cos(dot(c,k6)-seconds*10.55)*0.045)*detail;
+	vec2 gradient = (vec2(axis.y,-axis.x)*g.x+axis*g.y)*geometric_amplitude*envelope*shore_fade(p);
+	if (!flow_simulation_enabled || shore_fade(p)<0.999) {
+		float e = 0.035;
+		float hx = analytic_height(p+vec2(e,0.0),t,detail,now)-analytic_height(p-vec2(e,0.0),t,detail,now);
+		float hz = analytic_height(p+vec2(0.0,e),t,detail,now)-analytic_height(p-vec2(0.0,e),t,detail,now);
+		gradient = vec2(hx,hz)/(2.0*e);
+	}
+	vec2 q = p + vec2(noise2(p*0.81-t*0.17),noise2(p*0.67+t*0.11))*0.95;
+	vec2 fine = vec2(0.7,-0.4)*sin(dot(q,vec2(8.7,-5.1))-t*5.7)*0.055;
+	fine += vec2(-0.3,0.9)*sin(dot(q,vec2(4.3,10.9))-t*6.9)*0.042;
+	// Advected capillary waves at two rotated scales. Filter as the pixel footprint grows.
+	vec2 ad = p-normalize(current_direction+vec2(0.00001))*t*current_velocity;
+	vec2 warp = vec2(noise2(ad*1.47),noise2(ad*1.89+11.0));
+	vec2 q2 = ad+warp*0.38;
+	float m1 = sin(dot(q2,vec2(19.7,12.4))-t*9.3);
+	float m2 = sin(dot(q2,vec2(-13.4,27.6))-t*12.7);
+	float m3 = sin(dot(q2,vec2(35.2,-9.8))-t*15.1);
+	vec2 capillary = vec2(0.68,0.44)*m1+vec2(-0.38,0.79)*m2*0.66+vec2(0.91,-0.26)*m3*0.33;
+	float gust = mix(0.28,1.0,smoothstep(0.18,0.82,noise2(ad*0.35+vec2(t*0.08,4.5)))) * wind_exposure;
+	float micro_filter = detail*detail*detail;
+	// Wind-aligned short ripples, independently advected from the gravity waves.
+	vec2 small = spectrum_coords(p,t*1.8);
+	float w = noise2(small*0.83+vec2(1.7,-t*0.2));
+	float short_phase = dot(small,vec2(8.4,23.1))+w*2.8-t*8.7;
+	float short_cross = dot(small,vec2(-17.4,14.3))-w*1.6-t*10.4;
+	vec2 wind_ripples = vec2(0.36,0.93)*cos(short_phase)*0.052+vec2(-0.78,0.63)*cos(short_cross)*0.029;
+	capillary += wind_ripples/0.045*0.65;
+	return (gradient*(1.0+surface_chop*0.24)+fine*detail*(0.55+gust*0.45)+capillary*0.045*micro_strength*micro_filter*gust)*wave_strength+sample_flow(p).gb;
+}
+// Randomized rainfall in world coordinates; overlapping rings with independent ages.
+vec2 rain_slope(vec2 p,float seconds,float footprint) {
+	vec2 result = vec2(0.0);
+	if (rain_intensity <= 0.001 || footprint > 0.22) { return result; }
+	vec2 q = p*2.4;
+	vec2 cell = floor(q);
+	for (int y=-1;y<=1;y++) {
+		for (int x=-1;x<=1;x++) {
+			vec2 id = cell+vec2(float(x),float(y));
+			float seed = hash21(id+19.7);
+			float clock = seconds*mix(0.7,1.4,seed)+hash21(id+7.4);
+			float cycle = floor(clock);
+			float age = fract(clock);
+			vec2 center = id+vec2(hash21(id+cycle*1.71),hash21(id+cycle*2.43+21.3));
+			vec2 v = (q-center)/2.4;
+			float r = length(v);
+			float ring = r-age*0.33;
+			float envelope = exp(-ring*ring*1250.0)*sin(age*3.14159265)*exp(-age*1.8);
+			float enabled = step(seed,rain_intensity);
+			result += v/max(r,0.01)*sin(ring*95.0)*envelope*enabled;
+		}
+	}
+	return result*0.14*(1.0-smoothstep(0.04,0.18,footprint));
+}
+void vertex() {
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
+	if (NORMAL.y > 0.8) {
+		VERTEX.y += surface_height(wp.xz,TIME*flow_speed,0.0,TIME);
+	}
+	world_position = (MODEL_MATRIX * vec4(VERTEX,1.0)).xyz;
+}
+void fragment() {
+	vec2 p = world_position.xz;
+	float t = TIME * flow_speed;
+	float footprint = max(length(dFdx(p)), length(dFdy(p)));
+	float detail = 1.0 - smoothstep(0.06, 0.30, footprint);
+	vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0,1.0,0.0,0.0)).xyz);
+	if (dot(NORMAL,up_view) < 0.8) { discard; }
+	vec2 slope = water_slope(p,t,detail,TIME)+rain_slope(p,TIME,footprint);
+	vec3 n_world = normalize(vec3(-slope.x,1.0,-slope.y));
+	vec3 n = normalize((VIEW_MATRIX * vec4(n_world,0.0)).xyz);
+	// Orthographic rays are parallel; perspective rays converge at the camera.
+	vec3 eye = PROJECTION_MATRIX[3][3] > 0.5 ? vec3(0.0,0.0,1.0) : normalize(VIEW);
+	vec3 surface = VERTEX;
+	float raw = textureLod(scene_depth, SCREEN_UV, 0.0).r;
+	vec3 bottom = reconstruct(SCREEN_UV,raw,INV_PROJECTION_MATRIX);
+	float thickness = clamp(surface.z-bottom.z,0.0,12.0);
+	// Snell's law: estimate the submerged ray endpoint and project it back to screen.
+	vec3 refracted_ray = refract(-eye,n,1.0/water_ior);
+	float vertical_depth = clamp(world_position.y-(INV_VIEW_MATRIX*vec4(bottom,1.0)).y,0.0,3.0);
+	vec3 ray_world_down = (INV_VIEW_MATRIX*vec4(refracted_ray,0.0)).xyz;
+	float travel = vertical_depth/max(0.15,-ray_world_down.y);
+	vec2 physical_uv = project_uv(surface+refracted_ray*travel,PROJECTION_MATRIX);
+	vec2 refracted_uv = clamp(mix(SCREEN_UV,physical_uv,refraction_strength),vec2(0.002),vec2(0.998));
+	vec3 shifted = reconstruct(refracted_uv,textureLod(scene_depth,refracted_uv,0.0).r,INV_PROJECTION_MATRIX);
+	// Reject foreground silhouettes and samples outside the actual water rectangle.
+	vec3 shifted_world = (INV_VIEW_MATRIX * vec4(shifted,1.0)).xyz;
+	bool has_bounds = bank_bounds.z > bank_bounds.x && bank_bounds.w > bank_bounds.y;
+	bool valid = shifted.z < surface.z - 0.008 && shifted_world.y < world_position.y + 0.015;
+	if (has_bounds) {
+		valid = valid && all(greaterThan(shifted_world.xz,bank_bounds.xy))
+			&& all(lessThan(shifted_world.xz,bank_bounds.zw));
+	}
+	if (!valid) { refracted_uv = SCREEN_UV; shifted = bottom; }
+	// Search the actual depth buffer along the refracted ray, rather than assuming a flat bed.
+	// Keep the guarded single-sample fallback when the ray leaves the visible opaque geometry.
+	if (trace_refraction && raw > 0.000001 && vertical_depth > 0.025) {
+		vec3 optical_ray = normalize(mix(-eye,refracted_ray,refraction_strength));
+		float reach = clamp(max(travel,length(surface-bottom))*1.9+0.12,0.12,4.0);
+		float previous = 0.02;
+		int steps = clamp(refraction_steps,4,10);
+		if (footprint > 0.055) { steps = min(steps,5); }
+		for (int step=1; step<=10; step++) {
+			if (step>steps) { break; }
+			float distance = reach*float(step)/float(steps);
+			vec3 probe = surface+optical_ray*distance;
+			vec2 uv = project_uv(probe,PROJECTION_MATRIX);
+			if (!in_screen(uv)) { break; }
+			float z_sample = textureLod(scene_depth,uv,0.0).r;
+			if (z_sample <= 0.000001) { break; }
+			vec3 hit = reconstruct(uv,z_sample,INV_PROJECTION_MATRIX);
+			vec3 hit_world = (INV_VIEW_MATRIX*vec4(hit,1.0)).xyz;
+			bool submerged = hit_world.y < mean_water_level+0.012;
+			if (has_bounds) {
+				submerged = submerged && all(greaterThan(hit_world.xz,bank_bounds.xy)) && all(lessThan(hit_world.xz,bank_bounds.zw));
+			}
+			if (!submerged) { break; }
+			if (probe.z <= hit.z && hit.z < surface.z-0.006) {
+				float lo = previous;
+				float hi = distance;
+				for (int refine=0; refine<3; refine++) {
+					float mid = (lo+hi)*0.5;
+					vec3 candidate = surface+optical_ray*mid;
+					vec2 cuv = project_uv(candidate,PROJECTION_MATRIX);
+					vec3 ch = reconstruct(cuv,textureLod(scene_depth,cuv,0.0).r,INV_PROJECTION_MATRIX);
+					if (candidate.z <= ch.z) { hi = mid; } else { lo = mid; }
+				}
+				vec2 uv_hit = project_uv(surface+optical_ray*hi,PROJECTION_MATRIX);
+				vec3 final_hit = reconstruct(uv_hit,textureLod(scene_depth,uv_hit,0.0).r,INV_PROJECTION_MATRIX);
+				vec3 final_world = (INV_VIEW_MATRIX*vec4(final_hit,1.0)).xyz;
+				bool final_valid = final_hit.z < surface.z-0.006 && final_world.y < mean_water_level+0.012;
+				if (has_bounds) { final_valid = final_valid && all(greaterThan(final_world.xz,bank_bounds.xy)) && all(lessThan(final_world.xz,bank_bounds.zw)); }
+				if (final_valid) { refracted_uv = uv_hit; shifted = final_hit; }
+				break;
+			}
+			previous = distance;
+		}
+	}
+	// Refraction cannot reconstruct opaque geometry outside the screen.
+	// Fade the displacement near the viewport boundary to avoid stretched edge pixels.
+	vec2 edge_dist = min(SCREEN_UV,vec2(1.0)-SCREEN_UV);
+	vec2 sample_dist = min(refracted_uv,vec2(1.0)-refracted_uv);
+	float edge_weight = smoothstep(0.005,0.075,min(min(edge_dist.x,edge_dist.y),min(sample_dist.x,sample_dist.y)));
+	// Reject highly elongated samples at grazing angles; the screen buffer lacks hidden geometry.
+	float shift_magnitude = length(refracted_uv-SCREEN_UV);
+	float depth_jump = abs(shifted.z-bottom.z);
+	float confidence = (1.0-smoothstep(0.035,0.105,shift_magnitude))*(1.0-0.82*smoothstep(0.22,0.85,depth_jump));
+	edge_weight *= confidence;
+	if (edge_weight < 0.999) {
+		vec2 safe_uv = mix(SCREEN_UV,refracted_uv,edge_weight);
+		vec3 safe_hit = reconstruct(safe_uv,textureLod(scene_depth,safe_uv,0.0).r,INV_PROJECTION_MATRIX);
+		vec3 safe_world = (INV_VIEW_MATRIX*vec4(safe_hit,1.0)).xyz;
+		if (safe_hit.z < surface.z-0.006 && safe_world.y < mean_water_level+0.012) {
+			refracted_uv = safe_uv;
+			shifted = safe_hit;
+		} else {
+			refracted_uv = SCREEN_UV;
+			shifted = bottom;
+		}
+	}
+	thickness = clamp(length(surface-shifted),0.0,12.0);
+	vec3 floor_world = (INV_VIEW_MATRIX * vec4(shifted,1.0)).xyz;
+	float blur = clamp(thickness*turbidity*2.0,0.0,2.5);
+	// Guard filtered color near discontinuities: mipmaps can mix dry silhouettes with water.
+	vec2 pixel = 1.0/VIEWPORT_SIZE;
+	float other_depth = textureLod(scene_depth,clamp(refracted_uv+pixel*2.0,vec2(0.002),vec2(0.998)),0.0).r;
+	vec3 neighbor_hit = reconstruct(clamp(refracted_uv+pixel*2.0,vec2(0.002),vec2(0.998)),other_depth,INV_PROJECTION_MATRIX);
+	float discontinuity = smoothstep(0.035,0.19,abs(neighbor_hit.z-shifted.z));
+	blur *= 1.0-discontinuity*0.85;
+	vec3 transmitted = textureLod(scene_color,refracted_uv,blur).rgb;
+	// Light focusing from the Jacobian of a refracted sun-ray map.
+	// A small independent optical spectrum avoids repeating bright painted lines.
+	float depth_at_hit = clamp(mean_water_level-floor_world.y,0.0,2.0);
+	vec3 sun_dir = normalize(sun_direction);
+	vec3 flat_ray = refract(-sun_dir,vec3(0.0,1.0,0.0),1.0/water_ior);
+	vec2 entry = floor_world.xz-flat_ray.xz*depth_at_hit/max(0.2,-flat_ray.y);
+	vec2 c = spectrum_coords(entry,t);
+	float focus_depth = depth_at_hit*0.58;
+	float ph1 = dot(c,vec2(3.1,4.2))-t*3.9;
+	float ph2 = dot(c,vec2(-4.5,2.6))-t*4.5;
+	float ph3 = dot(c,vec2(2.1,-5.3))-t*4.1;
+	float a = sin(ph1)*0.018;
+	float b = sin(ph2)*0.014;
+	float cc = sin(ph3)*0.009;
+	float jxx = 1.0+focus_depth*(a*9.61+b*20.25+cc*4.41);
+	float jzz = 1.0+focus_depth*(a*17.64+b*6.76+cc*28.09);
+	float jxz = focus_depth*(a*13.02-b*11.7-cc*11.13);
+	float determinant = jxx*jzz-jxz*jxz;
+	float focusing = clamp(1.0/max(0.42,abs(determinant))-1.0,-0.45,1.35);
+	float incident_luma = dot(transmitted,vec3(0.2126,0.7152,0.0722));
+	float sun_access = smoothstep(0.035,0.23,incident_luma)*max(0.0,sun_dir.y)*clamp(sun_strength,0.0,1.0);
+	transmitted *= 1.0+focusing*caustic_strength*sun_access*exp(-depth_at_hit*1.6)*detail;
+	// Depth-dependent suspended particles and a gradual transition from transparent shallows.
+	vec2 sediment_uv = floor_world.xz*0.72-vec2(0.0,t*0.12);
+	float sediment = noise2(sediment_uv)*0.6+noise2(sediment_uv*2.13+9.0)*0.4;
+	// Separate clear-water extinction from suspended mineral matter.
+	// Near-bed material is concentrated in shallow water and disturbed wakes.
+	float shallow = 1.0-smoothstep(0.08,0.65,depth_at_hit);
+	float disturbed = smoothstep(0.025,0.38,sample_flow(p).a);
+	float suspended = sediment_strength*(0.18+0.50*sediment+0.32*shallow+0.45*disturbed);
+	vec3 extinction = absorption*(0.9+sediment*suspended_sediment*0.25)+sediment_extinction*suspended;
+	vec3 transmission = exp(-extinction*thickness);
+	// The opaque scene already contains its shadows; attenuate in-scattered light in dark regions.
+	float bottom_luma = dot(transmitted,vec3(0.2126,0.7152,0.0722));
+	float ambient_scatter = mix(0.48,1.0,smoothstep(0.025,0.28,bottom_luma));
+	// Single-scattering approximation integrated over the water segment.
+	vec3 scatter = mix(scatter_color.rgb,sediment_tint.rgb,clamp(suspended*0.65,0.0,0.65))*(vec3(1.0)-transmission)*ambient_scatter;
+	float sun_phase = 0.65+0.35*max(0.0,dot(-ray_world_down,sun_dir));
+	vec3 water = transmitted*transmission+scatter*sun_phase;
+
+	vec3 ray = reflect(-eye,n);
+	vec3 ray_world = normalize((INV_VIEW_MATRIX * vec4(ray,0.0)).xyz);
+	vec3 reflection = mix(horizon_color.rgb,sky_color.rgb,smoothstep(0.0,0.8,ray_world.y));
+	// Bounded screen-space ray march; off-screen/missing surfaces fall back to sky.
+	if (planar_enabled) {
+		// The reflected camera has opposite handedness along screen X.
+		vec2 uv = vec2(1.0-SCREEN_UV.x,SCREEN_UV.y);
+		vec2 perturb = n.xy-up_view.xy;
+		float grazing = 1.0-clamp(dot(eye,up_view),0.0,1.0);
+		uv += vec2(-perturb.x,perturb.y)*reflection_distortion*(0.65+grazing*0.7);
+		vec2 uv_safe = clamp(uv,vec2(0.003),vec2(0.997));
+		float border = smoothstep(0.0,0.055,min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y)));
+		vec2 texel = 1.0/vec2(textureSize(planar_reflection,0));
+		vec2 spread = texel*reflection_softness*(0.5+wind_exposure+grazing*0.7);
+		vec3 reflected = texture(planar_reflection,uv_safe).rgb*0.5;
+		reflected += texture(planar_reflection,uv_safe+vec2(spread.x,0.0)).rgb*0.125;
+		reflected += texture(planar_reflection,uv_safe-vec2(spread.x,0.0)).rgb*0.125;
+		reflected += texture(planar_reflection,uv_safe+vec2(0.0,spread.y)).rgb*0.125;
+		reflected += texture(planar_reflection,uv_safe-vec2(0.0,spread.y)).rgb*0.125;
+		reflection = mix(reflection,reflected,border);
+	} else if (reflections_enabled && ray_world.y > 0.0) {
+		float prev_gap = -1.0;
+		for (int i=0; i<24; i++) {
+			float distance = 0.10 + float(i)*reflection_distance/24.0;
+			vec3 point = surface + n*0.035 + ray*distance;
+			vec2 uv = project_uv(point,PROJECTION_MATRIX);
+			if (!in_screen(uv)) { break; }
+			float d = textureLod(scene_depth,uv,0.0).r;
+			if (d <= 0.00001) { prev_gap = -1.0; continue; }
+			vec3 hit = reconstruct(uv,d,INV_PROJECTION_MATRIX);
+			float gap = hit.z-point.z;
+			vec3 hit_world = (INV_VIEW_MATRIX*vec4(hit,1.0)).xyz;
+			if (gap >= 0.0 && prev_gap < 0.0 && gap < 0.35 && hit_world.y > world_position.y+0.025) {
+				float edge_fade = smoothstep(0.0,0.08,min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y)));
+				reflection = mix(reflection,textureLod(scene_color,uv,0.0).rgb,edge_fade*0.90);
+				break;
+			}
+			prev_gap = gap;
+		}
+	}
+	// Exact dielectric Fresnel for an air-water boundary.
+	float cos_i = clamp(dot(n,eye),0.001,1.0);
+	float cos_t = sqrt(max(0.0,1.0-(1.0-cos_i*cos_i)/(water_ior*water_ior)));
+	float rs = (cos_i-water_ior*cos_t)/(cos_i+water_ior*cos_t);
+	float rp = (water_ior*cos_i-cos_t)/(water_ior*cos_i+cos_t);
+	float fresnel = 0.5*(rs*rs+rp*rp);
+	// Contact attenuation derived from the unshifted depth sample, not the distorted image.
+	float contact = 1.0-smoothstep(0.015,0.15,vertical_depth);
+	vec3 result = mix(water,reflection,fresnel);
+	result *= 1.0-contact*contact_darkening*(1.0-fresnel);
+	float alignment = max(0.0,dot(ray_world,normalize(sun_direction)));
+	float alpha = max(0.035,roughness+0.018*noise2(p*0.67-t*0.14)+rain_intensity*0.035);
+	// GGX lobe, with footprint-based roughness broadening to suppress sparkles.
+	vec3 light_view = normalize((VIEW_MATRIX*vec4(normalize(sun_direction),0.0)).xyz);
+	vec3 h = normalize(light_view+eye);
+	float nl = max(dot(n,light_view),0.0);
+	float nv = max(dot(n,eye),0.001);
+	float nh = max(dot(n,h),0.0);
+	float vh = max(dot(eye,h),0.0);
+	float a2 = max(0.00004,pow(alpha+footprint*0.18,4.0));
+	float denom = nh*nh*(a2-1.0)+1.0;
+	float d = a2/(3.14159265*denom*denom);
+	float k = (alpha+1.0)*(alpha+1.0)*0.125;
+	float g = (nl/(nl*(1.0-k)+k))*(nv/(nv*(1.0-k)+k));
+	float f = 0.0204+0.9796*pow(1.0-vh,5.0);
+	float radiance = d*g*f/(4.0*nv+0.0001);
+	float glint = (0.16*radiance/(0.16+radiance))*nl;
+	result += sun_tint.rgb*(glint*0.72+pow(alignment,220.0)*0.022)*sun_strength*solar_glint_strength;
+
+	// Sparse, advected patches of foam only where water contacts a bank.
+	float foam = 0.0;
+	if (has_bounds) {
+		vec2 inside = min(p-bank_bounds.xy,bank_bounds.zw-p);
+		float edge = max(0.0,min(inside.x,inside.y)-0.24);
+		float patch = noise2(p*vec2(3.8,2.2)+vec2(0.0,-t*0.85));
+		float lace = noise2(p*8.5+vec2(t*0.18,-t*1.5));
+		float band = 1.0-smoothstep(0.025,0.12+patch*0.13,edge);
+		float streaks = noise2(p*vec2(7.3,1.1)-wave_axis()*t*1.5);
+		foam = band*smoothstep(0.58,0.87,patch*0.53+lace*0.25+streaks*0.22)*foam_strength;
+	}
+	// Thin foam breaks into moving cells rather than a continuous painted edge.
+	if (obstacle.z > 0.0 && obstacle.w > 0.0) {
+		vec2 d = p-obstacle.xy;
+		vec2 axis = normalize(current_direction+vec2(0.00001));
+		float down = dot(d,axis);
+		float across = abs(dot(d,vec2(-axis.y,axis.x)));
+		float tail = smoothstep(0.05,0.45,down)*exp(-max(down,0.0)*0.65);
+		float offset = (across-obstacle.z-max(down,0.0)*0.24)/0.12;
+		float arms = exp(-offset*offset);
+		float streak = smoothstep(0.48,0.83,noise2(p*vec2(6.0,3.0)-axis*t*1.6));
+		foam = max(foam,tail*arms*streak*0.72*obstacle.w);
+	}
+	float stored_foam = sample_flow(p).a;
+	float flow_lace = noise2(p*vec2(12.2,8.3)-normalize(current_direction+vec2(0.00001))*t*1.35);
+	foam = max(foam, smoothstep(0.015,0.38,stored_foam) * mix(0.35,1.0,smoothstep(0.27,0.76,flow_lace))*contact_foam_strength);
+	float bubbles = noise2(p*23.0+vec2(0.0,-t*1.7));
+	foam *= mix(0.34,1.0,smoothstep(0.28,0.72,bubbles));
+	foam *= 1.0-smoothstep(0.08,0.27,footprint)*0.32;
+	result = mix(result,mix(vec3(0.50,0.54,0.48),vec3(0.78,0.79,0.71),smoothstep(0.18,0.88,bubbles)),foam);
+	ALBEDO = max(result,vec3(0.0));
+	ALPHA = 1.0;
+}

@@ -33,7 +33,10 @@ var _regions: Dictionary = {}
 var _building_containers: Dictionary = {}
 var _roads: Array = []
 var _street_cells: Dictionary = {}
+var _street_geometry: Array = []
+var _street_geometry_dirty: bool = true
 var _interior_cells: Dictionary = {}
+var _interior_geometry: Dictionary = {}
 var _faded_buildings: Dictionary = {}
 
 func configure(world_layout: RefCounted) -> void:
@@ -53,7 +56,10 @@ func configure(world_layout: RefCounted) -> void:
 	_building_containers = {}
 	_roads = []
 	_street_cells = {}
+	_street_geometry.clear()
+	_street_geometry_dirty = true
 	_interior_cells = {}
+	_interior_geometry.clear()
 	_faded_buildings = {}
 	if layout == null:
 		return
@@ -106,6 +112,14 @@ func nearby_poi_ids(position: Vector3) -> Array[String]:
 		result.append(id)
 	return result
 
+## Resolve the nearest physical floor only within the recording tolerance.
+## Mid-stair/airborne positions do not select a floor.
+static func floor_at_height(relative_height: float) -> int:
+	if not is_finite(relative_height):
+		return -1
+	var index: int = roundi(relative_height / FLOOR_HEIGHT)
+	return index if index >= 0 and absf(relative_height - index * FLOOR_HEIGHT) <= 0.75 else -1
+
 func visit(position: Vector3) -> int:
 	var key: String = exploration_cell(position)
 	if key.is_empty():
@@ -115,8 +129,8 @@ func visit(position: Vector3) -> int:
 		var building: Dictionary = _buildings[id]
 		var origin: Vector2 = Vector2(building.position.x, building.position.z)
 		var point: Vector2 = Vector2(position.x, position.z)
-		var floor_index: int = floori((position.y - float(building.position.y) + 0.05) / FLOOR_HEIGHT)
-		if absf(position.y - float(building.position.y) - floor_index * FLOOR_HEIGHT) > 0.75:
+		var floor_index: int = floor_at_height(position.y - float(building.position.y))
+		if floor_index < 0:
 			continue
 		for room: Dictionary in building.rooms:
 			if int(room.floor) == floor_index and room.rect.has_point(point - origin):
@@ -126,7 +140,10 @@ func visit(position: Vector3) -> int:
 				if not _interior_cells.has(room_key):
 					_interior_cells[room_key] = {}
 				var cell: Vector2i = Vector2i(((point - origin - room.rect.position) / TRACE_SIZE).floor())
-				_interior_cells[room_key]["%d,%d" % [cell.x, cell.y]] = true
+				var cell_key: String = "%d,%d" % [cell.x, cell.y]
+				if not _interior_cells[room_key].has(cell_key):
+					_interior_cells[room_key][cell_key] = true
+					_interior_geometry.erase(room_key)
 	if visited.has(key):
 		return 0
 	visited[key] = true
@@ -157,11 +174,16 @@ func _record_street(position: Vector3) -> void:
 		var key: String = str(index)
 		if not _street_cells.has(key):
 			_street_cells[key] = {}
-		_street_cells[key][str(mini(floori(distance / TRACE_SIZE), ceili(length / TRACE_SIZE) - 1))] = true
+		var cell: String = str(mini(floori(distance / TRACE_SIZE), ceili(length / TRACE_SIZE) - 1))
+		if not _street_cells[key].has(cell):
+			_street_cells[key][cell] = true
+			_street_geometry_dirty = true
 
 ## World-space curb polylines, clipped to individually occupied 2m sections.
 ## Never interpolate gaps between samples (teleports, carry loss or snapshots).
 func get_recorded_streets() -> Array:
+	if not _street_geometry_dirty:
+		return _street_geometry.duplicate(true)
 	var result: Array = []
 	for key: String in _street_cells:
 		var road: Dictionary = _roads[int(key)]
@@ -185,7 +207,9 @@ func get_recorded_streets() -> Array:
 			var b: Vector2 = road.a + along * minf((last + 1) * TRACE_SIZE, length)
 			result.append(PackedVector2Array([a + side, b + side]))
 			result.append(PackedVector2Array([a - side, b - side]))
-	return result
+	_street_geometry = result
+	_street_geometry_dirty = false
+	return _street_geometry.duplicate(true)
 
 func get_discovered_pois() -> Dictionary:
 	var result: Dictionary = {}
@@ -242,6 +266,11 @@ func get_recorded_interiors(building_id: String, floor_index: int) -> Array:
 		var room: Dictionary = definition.room
 		if definition.building != building_id or int(room.floor) != floor_index:
 			continue
+		if _interior_geometry.has(key):
+			var cached: Dictionary = _interior_geometry[key].duplicate(true)
+			cached.looted = _building_looted(building_id)
+			result.append(cached)
+			continue
 		var areas: Array[Rect2] = []
 		var walls: Array[PackedVector2Array] = []
 		for cell_key: String in _interior_cells[key]:
@@ -274,7 +303,9 @@ func get_recorded_interiors(building_id: String, floor_index: int) -> Array:
 				var clipped: PackedVector2Array = _clip_axis_line(a, b, wall_patch)
 				if clipped.size() == 2:
 					walls.append(PackedVector2Array([clipped[0] + origin, clipped[1] + origin]))
-		result.append({"room": str(room.id), "floor": floor_index, "areas": areas, "walls": walls, "looted": _building_looted(building_id)})
+		var record: Dictionary = {"room": str(room.id), "floor": floor_index, "areas": areas, "walls": walls, "looted": _building_looted(building_id)}
+		_interior_geometry[key] = record
+		result.append(record.duplicate(true))
 	return result
 
 func _clip_axis_line(a: Vector2, b: Vector2, rect: Rect2) -> PackedVector2Array:
@@ -398,8 +429,16 @@ func apply_dict(data: Dictionary) -> Error:
 	observations = state.observations.duplicate(true)
 	waypoints = targets
 	active_destination = int(state.get("active_destination", -1))
-	_street_cells = state.get("street_cells", {}).duplicate(true)
-	_interior_cells = state.get("interior_cells", {}).duplicate(true)
+	var restored_streets: Dictionary = state.get("street_cells", {})
+	if _street_cells != restored_streets:
+		_street_cells = restored_streets.duplicate(true)
+		_street_geometry_dirty = true
+	var restored_interiors: Dictionary = state.get("interior_cells", {})
+	if _interior_cells != restored_interiors:
+		for key: String in _interior_geometry.keys():
+			if _interior_cells.get(key, {}) != restored_interiors.get(key, {}):
+				_interior_geometry.erase(key)
+		_interior_cells = restored_interiors.duplicate(true)
 	_minimap_rotates = state.get("minimap_rotates", false)
 	_faded_buildings = state.get("faded_buildings", {}).duplicate(true)
 	if data.version < 3:

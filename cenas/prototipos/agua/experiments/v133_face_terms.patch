@@ -1,0 +1,430 @@
+diff --git a/cenas/prototipos/agua/campaign_flood_grid.gd b/cenas/prototipos/agua/campaign_flood_grid.gd
+index 18f19c6c..ca73a9bd 100644
+--- a/cenas/prototipos/agua/campaign_flood_grid.gd
++++ b/cenas/prototipos/agua/campaign_flood_grid.gd
+@@ -88,6 +88,10 @@ var fast_inline_infiltration:=true
+ var fast_tracer_endpoints:=false
+ var fast_empty_entrainment:=false
+ var fast_soil_locals:=true
++var fast_face_depth_cache:=false
++var fast_face_tracer_locals:=false
++var face_depths:=PackedFloat64Array()
++var face_heads:=PackedFloat64Array()
+ var seam_key: Dictionary={}
+ var seam_origins:=PackedByteArray()
+ var fast_foam_shelter:=true
+@@ -534,13 +538,22 @@ func _step(sub: float, weather: bool) -> void:
+ 			seam_origins[seam.x]=1
+ 	# Lazy per-substep cache: water is read-only throughout face transfer.
+ 	if fast_face_terms: face_power.fill(-1.0)
++	# Water and floor are read-only here. Cache only the original left sum
++	# and depth, never subtract two precomputed surface heads.
++	if fast_face_depth_cache:
++		face_depths.resize(water.size())
++		face_heads.resize(water.size())
++		for i in water.size():
++			var depth:=water[i]/AREA
++			face_depths[i]=depth
++			face_heads[i]=floor_heights[i]+depth
+ 	for face in faces:
+ 		var a := face.x
+ 		var b := face.y
+ 		var wa:=water[a]
+ 		var wb:=water[b]
+ 		if fast_solver and wa<=0.0 and wb<=0.0: continue
+-		var h := floor_heights[a]+wa/AREA-floor_heights[b]-wb/AREA
++		var h := (face_heads[a]-floor_heights[b]-face_depths[b]) if fast_face_depth_cache else (floor_heights[a]+wa/AREA-floor_heights[b]-wb/AREA)
+ 		if absf(h)<0.000000001:
+ 			continue
+ 		var donor := a if h>0 else b
+@@ -559,14 +572,17 @@ func _step(sub: float, weather: bool) -> void:
+ 		var amount := minf(donor_water*0.25,power*sqrt(absf(h)/DX)*DX*sub)
+ 		delta[donor]-=amount
+ 		delta[receiver]+=amount
+-		if sediment_enabled and (not fast_wet_updates or suspended[donor]!=0.0 or foam_mass[donor]!=0.0):
+-			var fraction:=amount/donor_water
+-			var kg:=suspended[donor]*fraction
+-			var bubbles:=foam_mass[donor]*fraction
+-			sediment_delta[donor]-=kg
+-			sediment_delta[receiver]+=kg
+-			foam_delta[donor]-=bubbles
+-			foam_delta[receiver]+=bubbles
++		if sediment_enabled:
++			var donor_sediment:=suspended[donor] if fast_face_tracer_locals else 0.0
++			var donor_foam:=foam_mass[donor] if fast_face_tracer_locals else 0.0
++			if not fast_wet_updates or ((donor_sediment!=0.0 or donor_foam!=0.0) if fast_face_tracer_locals else (suspended[donor]!=0.0 or foam_mass[donor]!=0.0)):
++				var fraction:=amount/donor_water
++				var kg:=(donor_sediment if fast_face_tracer_locals else suspended[donor])*fraction
++				var bubbles:=(donor_foam if fast_face_tracer_locals else foam_mass[donor])*fraction
++				sediment_delta[donor]-=kg
++				sediment_delta[receiver]+=kg
++				foam_delta[donor]-=bubbles
++				foam_delta[receiver]+=bubbles
+ 		if track_flow:
+ 			var direction: Vector2
+ 			if fast_solver:
+diff --git a/cenas/prototipos/agua/check_campaign_flood_face_depth_cache.gd b/cenas/prototipos/agua/check_campaign_flood_face_depth_cache.gd
+new file mode 100644
+index 00000000..3e79687f
+--- /dev/null
++++ b/cenas/prototipos/agua/check_campaign_flood_face_depth_cache.gd
+@@ -0,0 +1,95 @@
++extends SceneTree
++const WORLD:=preload("res://codigo/mundo/world_layout.gd")
++const GRID:=preload("res://cenas/prototipos/agua/campaign_flood_grid.gd")
++var checks:=0
++var failures:=0
++func _initialize() -> void: call_deferred("run")
++func check(ok: bool,label: String) -> void:
++	checks+=1
++	if not ok: failures+=1
++	print("PASS " if ok else "FAIL ",label)
++func median(samples: Array) -> float:
++	samples.sort()
++	return (float(samples[samples.size()/2-1])+float(samples[samples.size()/2]))*0.5
++func run() -> void:
++	var layout=WORLD.new()
++	layout.generate(812)
++	for fixture in [[Vector2(-1432,-948),Vector2i(96,48)],[Vector2(-2867,-1966),Vector2i(128,128)],[Vector2(-1424,-944),Vector2i(1,32)]]:
++		var a=GRID.new(layout,fixture[0],fixture[1])
++		var b=GRID.new(layout,fixture[0],fixture[1])
++		a.fast_face_depth_cache=false
++		b.fast_face_depth_cache=true
++		for grid in [a,b]:
++			grid.contact_enabled=true
++			grid.enable_sediments()
++			grid.enable_soil_weather()
++			grid.enable_canopy_weather()
++			grid.profile_step_phases=true
++		var label:=str(fixture[1])
++		var states_equal:=true
++		var flow_equal:=true
++		var conserved:=true
++		var sediment_seen:=false
++		var foam_seen:=false
++		for phase in ["dry","sparse","storm","inundated","recession"]:
++			if phase=="sparse":
++				for i in range(0,a.water.size(),31):
++					if a.solid[i]!=0: continue
++					for grid in [a,b]: grid.inject(i,0.025)
++			if phase=="storm":
++				for grid in [a,b]: grid.set_rainfall(500.0)
++			if phase=="inundated":
++				for i in a.water.size():
++					if a.solid[i]!=0: continue
++					for grid in [a,b]:
++						grid.inject(i,0.012+0.018*(i%7))
++						if i%3==0:
++							grid.add_sediment(i,0.004)
++							# Seed a nonzero visual tracer without altering water or sediment.
++							grid.foam_mass[i]=grid.water[i]*0.15
++						if i%113==0: grid.set_drain(i,0.01)
++			if phase=="recession":
++				for grid in [a,b]: grid.set_rainfall(0.0)
++			var times: Array=[[],[]]
++			var phases: Array=[[[],[],[]],[[],[],[]]]
++			for step in 48:
++				for index in ([0,1] if step%2==0 else [1,0]):
++					var grid=a if index==0 else b
++					var start:=Time.get_ticks_usec()
++					grid.advance_weather(0.1)
++					times[index].append(float(Time.get_ticks_usec()-start)/1000.0)
++					phases[index][0].append(float(grid.phase_rain_us)/1000.0)
++					phases[index][1].append(float(grid.phase_faces_us)/1000.0)
++					phases[index][2].append(float(grid.phase_cells_us)/1000.0)
++				states_equal=states_equal and a.export_state()==b.export_state()
++				flow_equal=flow_equal and a.flow==b.flow
++				conserved=conserved and absf(b.diagnostics().error_m3)<0.000001 and absf(b.sediment_budget().error_kg)<0.00000001 and b.diagnostics().solid_m3==0.0
++				for i in b.water.size():
++					sediment_seen=sediment_seen or b.suspended[i]>0.0
++					foam_seen=foam_seen or b.foam_mass[i]>0.0
++			print("BENCH ",label," ",phase," old=",median(times[0])," new=",median(times[1]))
++			for index in 2:
++				print("PHASE ",index," rain/reset=",median(phases[index][0])," faces=",median(phases[index][1])," cells=",median(phases[index][2]))
++		check(states_equal,"all 240 exported states identical "+label)
++		check(flow_equal,"all 240 flow buffers identical "+label)
++		check(conserved,"water and sediment budgets conserved "+label)
++		check(sediment_seen and foam_seen,"nonzero tracers exercised "+label)
++		var state: Dictionary=b.export_state()
++		var resumed=GRID.new(layout,fixture[0],fixture[1])
++		check(resumed.restore_state(state),"checkpoint restore "+label)
++		resumed.contact_enabled=true
++		b.advance_weather(0.1)
++		resumed.advance_weather(0.1)
++		check(resumed.export_state()==b.export_state() and resumed.flow==b.flow,"exact continuation "+label)
++		# Compare fallbacks from a common checkpoint, including no-weather advance.
++		var common: Dictionary=b.export_state()
++		for mode in [0,1,2]:
++			check(a.restore_state(common) and b.restore_state(common),"fallback checkpoint "+label+" "+str(mode))
++			for grid in [a,b]:
++				grid.fast_wet_updates=mode!=0
++				grid.soil_weather=mode!=1
++				if mode==2: grid.advance(0.1)
++				else: grid.advance_weather(0.1)
++			check(a.export_state()==b.export_state() and a.flow==b.flow,"fallback exact "+label+" "+str(mode))
++	print("V133 FACE DEPTH CACHE RESULT checks=",checks," failures=",failures)
++	quit(0 if failures==0 else 1)
+diff --git a/cenas/prototipos/agua/check_campaign_flood_face_depth_profile.gd b/cenas/prototipos/agua/check_campaign_flood_face_depth_profile.gd
+new file mode 100644
+index 00000000..3a92b8ac
+--- /dev/null
++++ b/cenas/prototipos/agua/check_campaign_flood_face_depth_profile.gd
+@@ -0,0 +1,157 @@
++extends SceneTree
++const WORLD:=preload("res://codigo/mundo/world_layout.gd")
++class TestStream extends "res://codigo/sistema/streamed_environment.gd":
++	func _prefetch_landmarks(_centers: Dictionary) -> void: pass
++	func _landmarks(_chunk: Node3D,_key: Vector2i) -> void: pass
++	func _shrubs(_chunk: Node3D,_key: Vector2i) -> void: pass
++var checks:=0
++var failures:=0
++func _initialize() -> void: call_deferred("run")
++func check(ok: bool,label: String) -> void:
++	checks+=1
++	if not ok: failures+=1
++	print("PASS " if ok else "FAIL ",label)
++func median(a: Array) -> float:
++	a.sort()
++	var mid:=a.size()/2
++	return (float(a[mid-1])+float(a[mid]))*0.5 if a.size()%2==0 else float(a[mid])
++func snapshot(a: Node3D, g: RefCounted, geometry: bool) -> Array:
++	var out: Array=[g.export_state(),g.flow.to_byte_array(),a.field.get_data(),a.flow_image.get_data(),a.tracer_image.get_data(),a.soil_image.get_data(),a.rain_detail_region,a.rain_instance_count(),a.residual_drip_instance_count()]
++	for key in a.chunks:
++		var holder: Node3D=a.chunks[key]
++		var water: MeshInstance3D=holder.get_node("FloodSurface")
++		out.append(water.custom_aabb)
++		if geometry:
++			out.append(water.mesh.surface_get_arrays(0))
++			var rain: MultiMeshInstance3D=holder.get_node_or_null("RainVisual")
++			if rain!=null:
++				out.append([rain.visible,rain.multimesh.instance_count,rain.multimesh.mesh.surface_get_arrays(0),rain.multimesh.buffer if DisplayServer.get_name()!="headless" else PackedFloat32Array(),rain.custom_aabb if DisplayServer.get_name()!="headless" else AABB()])
++	return out
++func reset_rain(a: Node3D,g: RefCounted,initial: Dictionary,flow: PackedVector2Array,bounds: Array,cold: bool) -> bool:
++	if not g.restore_state(initial): return false
++	g.flow=flow.duplicate()
++	g.set_rainfall(0.0)
++	a.refresh_field()
++	var k:=0
++	for holder in a.chunks.values():
++		var water: MeshInstance3D=holder.get_node("FloodSurface")
++		water.custom_aabb=bounds[k]
++		k+=1
++		if cold:
++			var rain: Node=holder.get_node_or_null("RainVisual")
++			if rain!=null: rain.free()
++			water.set_meta("detail_cache",{})
++	if cold:
++		a.rain_cells.clear()
++		a.shared_rain_quad=null
++	return not a.rain_detail_active and a.rain_instance_count()==0
++func run() -> void:
++	var layout=WORLD.new()
++	layout.generate(812)
++	var args:=OS.get_cmdline_user_args()
++	for fixture in [[Vector2(-1432,-948),Vector2i(96,48),"urban"],[Vector2(-2891,-1990),Vector2i(128,128),"forest"]]:
++		if not args.is_empty() and args[0]!=fixture[2]: continue
++		var at: Vector2=fixture[0]
++		var dims: Vector2i=fixture[1]
++		var label:=str(dims)
++		var center:=at+Vector2(dims)*0.25
++		var focus:=Vector3(center.x,layout.height_at(center),center.y)
++		var stream:=TestStream.new()
++		stream.layout=layout
++		root.add_child(stream)
++		stream.refresh(focus)
++		check(stream.enable_local_flood(at,dims),"resident window "+label)
++		var g=stream.flood_grid
++		var a=stream.flood_renderer
++		a.set_process(false)
++		g.contact_enabled=true
++		g.enable_soil_weather()
++		g.enable_canopy_weather()
++		g.enable_sediments()
++		for i in g.water.size():
++			if g.solid[i]!=0: continue
++			g.inject(i,0.025+0.01*(i%7))
++			if i%3==0:
++				g.add_sediment(i,0.004)
++				g.foam_mass[i]=g.water[i]*0.15
++		g.advance_weather(0.1)
++		a.refresh_field()
++		var initial: Dictionary=g.export_state()
++		var flow: PackedVector2Array=g.flow.duplicate()
++		var bounds: Array=[]
++		for holder in a.chunks.values(): bounds.append(holder.get_node("FloodSurface").custom_aabb)
++		var cam:=Camera3D.new()
++		root.add_child(cam)
++		cam.position=focus+Vector3(12,18,20)
++		cam.look_at(focus)
++		cam.projection=Camera3D.PROJECTION_ORTHOGONAL
++		cam.size=24.0
++		cam.current=true
++		var env:=Environment.new()
++		env.background_mode=Environment.BG_COLOR
++		env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
++		env.ambient_light_energy=0.8
++		cam.environment=env
++		root.use_taa=false
++		a.profile_water=true
++		a.profile_refresh_phases=true
++		g.profile_step_phases=true
++		var times: Dictionary={}
++		var peaks: Dictionary={}
++		var exact:=true
++		var balanced:=true
++		var pairs:=0
++		for trial in 24:
++			var reference: Array=[]
++			for mode in ([0,1] if trial%2==0 else [1,0]):
++				g.fast_face_depth_cache=mode==1
++				check(reset_rain(a,g,initial,flow,bounds,true),"cold reset "+label)
++				var before_builds: int=a.rain_builds
++				var before_detail: int=a.detail_builds
++				for step in 7:
++					var phase: String="cold" if step==0 else ("warm" if step==1 else ("stop" if step==6 else "steady"))
++					if step==1:
++						check(reset_rain(a,g,initial,flow,bounds,false),"warm reset "+label)
++						before_builds=a.rain_builds
++						before_detail=a.detail_builds
++					g.set_rainfall(0.0 if phase=="stop" else 500.0)
++					var start:=Time.get_ticks_usec()
++					g.advance_weather(0.1)
++					var solver_us:=Time.get_ticks_usec()-start
++					a.refresh_field()
++					var cycle:=float(Time.get_ticks_usec()-start)/1000.0
++					var values: Array=[cycle,solver_us/1000.0,a.field_us/1000.0,a.refresh_pack_us/1000.0,a.refresh_rain_sync_us/1000.0,a.refresh_rain_detail_us/1000.0,a.refresh_canopy_us/1000.0,g.phase_faces_us/1000.0,g.phase_cells_us/1000.0]
++					var tag:=phase+"_"+str(mode)
++					if not times.has(tag): times[tag]=[[],[],[],[],[],[],[],[],[]]
++					for k in values.size(): times[tag][k].append(values[k])
++					if not peaks.has(tag) or cycle>peaks[tag][0]: peaks[tag]=values
++					if step==0: check(a.rain_builds-before_builds==a.chunks.size() and a.detail_builds>before_detail and a.rain_detail_active,"cold resources built "+label)
++					if step==1: check(a.rain_builds==before_builds and a.detail_builds==before_detail and a.rain_detail_active,"warm resources reused "+label)
++					var snap:=snapshot(a,g,step==0 or step==1 or step==6)
++					if reference.size()<=step: reference.append(snap)
++					else:
++						exact=exact and reference[step]==snap
++						pairs+=1
++					balanced=balanced and absf(g.diagnostics().error_m3)<0.000001 and absf(g.sediment_budget().error_kg)<0.00000001
++					if DisplayServer.get_name()!="headless": await RenderingServer.frame_post_draw
++				check(a.rain_instance_count()==0 and not a.rain_detail_active,"stop clears visual rain "+label)
++		for phase in ["cold","warm","steady","stop"]:
++			for mode in 2:
++				var tag: String=phase+"_"+str(mode)
++				var data: Array=times[tag]
++				var stats: Array=[]
++				for series in data: stats.append(median(series))
++				var samples: Array=data[0]
++				var over:=0
++				for value in samples:
++					if value>100.0: over+=1
++				print("CYCLE ",label," ",phase," mode=",mode," n=",samples.size()," median cycle/solver/refresh/pack/sync/detail/canopy/faces/cells=",stats," p95=",samples[ceili(samples.size()*0.95)-1]," max=",samples[-1]," over100=",over," peak=",peaks[tag])
++		check(exact and pairs==168,"paired state/fields/geometry exact "+label+" pairs="+str(pairs))
++		check(balanced,"all balances conserved "+label)
++		if DisplayServer.get_name()!="headless":
++			check(a.texture.get_image().get_data()==a.field.get_data() and a.flow_texture.get_image().get_data()==a.flow_image.get_data() and a.tracer_texture.get_image().get_data()==a.tracer_image.get_data() and a.soil_texture.get_image().get_data()==a.soil_image.get_data(),"GPU fields exact "+label)
++		stream.disable_local_flood()
++		stream.free()
++		cam.free()
++	print("V133 FACE DEPTH PROFILE RESULT checks=",checks," failures=",failures)
++	quit(0 if failures==0 else 1)
+diff --git a/cenas/prototipos/agua/check_campaign_flood_face_tracer_locals.gd b/cenas/prototipos/agua/check_campaign_flood_face_tracer_locals.gd
+new file mode 100644
+index 00000000..633350fa
+--- /dev/null
++++ b/cenas/prototipos/agua/check_campaign_flood_face_tracer_locals.gd
+@@ -0,0 +1,95 @@
++extends SceneTree
++const WORLD:=preload("res://codigo/mundo/world_layout.gd")
++const GRID:=preload("res://cenas/prototipos/agua/campaign_flood_grid.gd")
++var checks:=0
++var failures:=0
++func _initialize() -> void: call_deferred("run")
++func check(ok: bool,label: String) -> void:
++	checks+=1
++	if not ok: failures+=1
++	print("PASS " if ok else "FAIL ",label)
++func median(samples: Array) -> float:
++	samples.sort()
++	return (float(samples[samples.size()/2-1])+float(samples[samples.size()/2]))*0.5
++func run() -> void:
++	var layout=WORLD.new()
++	layout.generate(812)
++	for fixture in [[Vector2(-1432,-948),Vector2i(96,48)],[Vector2(-2867,-1966),Vector2i(128,128)],[Vector2(-1424,-944),Vector2i(1,32)]]:
++		var a=GRID.new(layout,fixture[0],fixture[1])
++		var b=GRID.new(layout,fixture[0],fixture[1])
++		a.fast_face_tracer_locals=false
++		b.fast_face_tracer_locals=true
++		for grid in [a,b]:
++			grid.contact_enabled=true
++			grid.enable_sediments()
++			grid.enable_soil_weather()
++			grid.enable_canopy_weather()
++			grid.profile_step_phases=true
++		var label:=str(fixture[1])
++		var states_equal:=true
++		var flow_equal:=true
++		var conserved:=true
++		var sediment_seen:=false
++		var foam_seen:=false
++		for phase in ["dry","sparse","storm","inundated","recession"]:
++			if phase=="sparse":
++				for i in range(0,a.water.size(),31):
++					if a.solid[i]!=0: continue
++					for grid in [a,b]: grid.inject(i,0.025)
++			if phase=="storm":
++				for grid in [a,b]: grid.set_rainfall(500.0)
++			if phase=="inundated":
++				for i in a.water.size():
++					if a.solid[i]!=0: continue
++					for grid in [a,b]:
++						grid.inject(i,0.012+0.018*(i%7))
++						if i%3==0:
++							grid.add_sediment(i,0.004)
++							# Seed a nonzero visual tracer without altering water or sediment.
++							grid.foam_mass[i]=grid.water[i]*0.15
++						if i%113==0: grid.set_drain(i,0.01)
++			if phase=="recession":
++				for grid in [a,b]: grid.set_rainfall(0.0)
++			var times: Array=[[],[]]
++			var phases: Array=[[[],[],[]],[[],[],[]]]
++			for step in 48:
++				for index in ([0,1] if step%2==0 else [1,0]):
++					var grid=a if index==0 else b
++					var start:=Time.get_ticks_usec()
++					grid.advance_weather(0.1)
++					times[index].append(float(Time.get_ticks_usec()-start)/1000.0)
++					phases[index][0].append(float(grid.phase_rain_us)/1000.0)
++					phases[index][1].append(float(grid.phase_faces_us)/1000.0)
++					phases[index][2].append(float(grid.phase_cells_us)/1000.0)
++				states_equal=states_equal and a.export_state()==b.export_state()
++				flow_equal=flow_equal and a.flow==b.flow
++				conserved=conserved and absf(b.diagnostics().error_m3)<0.000001 and absf(b.sediment_budget().error_kg)<0.00000001 and b.diagnostics().solid_m3==0.0
++				for i in b.water.size():
++					sediment_seen=sediment_seen or b.suspended[i]>0.0
++					foam_seen=foam_seen or b.foam_mass[i]>0.0
++			print("BENCH ",label," ",phase," old=",median(times[0])," new=",median(times[1]))
++			for index in 2:
++				print("PHASE ",index," rain/reset=",median(phases[index][0])," faces=",median(phases[index][1])," cells=",median(phases[index][2]))
++		check(states_equal,"all 240 exported states identical "+label)
++		check(flow_equal,"all 240 flow buffers identical "+label)
++		check(conserved,"water and sediment budgets conserved "+label)
++		check(sediment_seen and foam_seen,"nonzero tracers exercised "+label)
++		var state: Dictionary=b.export_state()
++		var resumed=GRID.new(layout,fixture[0],fixture[1])
++		check(resumed.restore_state(state),"checkpoint restore "+label)
++		resumed.contact_enabled=true
++		b.advance_weather(0.1)
++		resumed.advance_weather(0.1)
++		check(resumed.export_state()==b.export_state() and resumed.flow==b.flow,"exact continuation "+label)
++		# Compare fallbacks from a common checkpoint, including no-weather advance.
++		var common: Dictionary=b.export_state()
++		for mode in [0,1,2]:
++			check(a.restore_state(common) and b.restore_state(common),"fallback checkpoint "+label+" "+str(mode))
++			for grid in [a,b]:
++				grid.fast_wet_updates=mode!=0
++				grid.soil_weather=mode!=1
++				if mode==2: grid.advance(0.1)
++				else: grid.advance_weather(0.1)
++			check(a.export_state()==b.export_state() and a.flow==b.flow,"fallback exact "+label+" "+str(mode))
++	print("V133 FACE TRACER LOCALS RESULT checks=",checks," failures=",failures)
++	quit(0 if failures==0 else 1)

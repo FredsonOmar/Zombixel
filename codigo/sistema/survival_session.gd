@@ -38,18 +38,25 @@ func deposit() -> void:
 		inventory[kind] = 0
 
 func begin_outing() -> void:
+	if not in_shelter:
+		return
 	in_shelter = false
 	resting = false
 	expedition += 1
 	condition_index = (expedition - 1) % 3
 
 func return_home() -> void:
+	# A repeated arrival is not a new transition and must not cancel rest.
+	if in_shelter:
+		return
 	in_shelter = true
 	resting = false
 	deposit()
 
 func consume(kind: String) -> bool:
 	if kind not in ["food", "water", "medicine"]:
+		return false
+	if (kind == "food" and hunger >= 100.0) or (kind == "water" and thirst >= 100.0) or (kind == "medicine" and health >= 100.0):
 		return false
 	var source: Dictionary = stash if in_shelter else inventory
 	if source[kind] <= 0:
@@ -76,14 +83,20 @@ func tick(delta: float) -> void:
 	if not in_shelter or resting:
 		minute = fposmod(minute + delta * 1.5, 1440.0)
 	if not in_shelter:
+		# Integrate each health rate only over the time its condition holds.
+		var healing_seconds := clampf(minf((hunger - 50.0) / 0.10, (thirst - 50.0) / 0.16), 0.0, delta)
+		var starvation_seconds := delta - clampf(minf(hunger / 0.10, thirst / 0.16), 0.0, delta)
 		hunger = maxf(0.0, hunger - delta * 0.10)
 		thirst = maxf(0.0, thirst - delta * 0.16)
-		if hunger > 50.0 and thirst > 50.0:
-			health = minf(100.0, health + delta * 0.25)
-	elif resting:
-		health = minf(100.0, health + delta * 2.0)
-	if hunger <= 0.0 or thirst <= 0.0:
-		health = maxf(0.0, health - delta * 0.8)
+		health = minf(100.0, health + healing_seconds * 0.25)
+		health = maxf(0.0, health - starvation_seconds * 0.8)
+	else:
+		# Shelter needs stay constant: simultaneous recovery and starvation
+		# combine before applying the health bounds, regardless of tick size.
+		var health_rate := 2.0 if resting else 0.0
+		if hunger <= 0.0 or thirst <= 0.0:
+			health_rate -= 0.8
+		health = clampf(health + delta * health_rate, 0.0, 100.0)
 
 func is_night() -> bool:
 	return minute >= 1080.0 or minute < 360.0
@@ -157,7 +170,7 @@ func save_to(path: String) -> Error:
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
-	file.store_string(JSON.stringify(document))
+	file.store_string(JSON.stringify(document, "", true, true))
 	file.flush()
 	var write_error := file.get_error()
 	file.close()

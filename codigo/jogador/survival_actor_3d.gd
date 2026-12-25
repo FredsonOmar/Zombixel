@@ -17,6 +17,10 @@ var home: Node3D
 var knockdown_time := 0.0
 var balance_damage := 0
 
+func _lateral_walk_cadence_scale() -> float:
+	# The campaign's articulated rig uses this sprite as its animation clock.
+	return 1.0
+
 func _ready() -> void:
 	super._ready()
 	home = get_parent().get_parent()
@@ -269,6 +273,7 @@ func _physics_process(delta: float) -> void:
 	velocity = desired * speed
 	var before := global_position
 	move_and_slide()
+	var travel_distance := Vector2(global_position.x - before.x, global_position.z - before.z).length()
 	var moved := global_position.distance_to(before) > 0.002
 	if is_player and sprinting:
 		sprinting = moved and stun_time <= 0 and attack_time <= 0
@@ -277,12 +282,12 @@ func _physics_process(delta: float) -> void:
 			if home.stamina <= 0:
 				sprint_exhausted = true
 				home._show_notice("Vigor esgotado. Caminhe; solte Shift antes de correr de novo.")
-	var state := "walk" if moved else "idle"
+	var state := locomotion_state(travel_distance > 0.002, is_player and sprinting, is_player and Input.is_key_pressed(KEY_CTRL))
 	if attack_time > 0:
 		state = "attack"
 	if stun_time > 0:
 		state = "hurt"
-	animate_actor(state, facing)
+	animate_actor(state, facing, travel_distance / maxf(delta, 0.000001))
 	if weapon != null:
 		weapon.visible = attack_time <= 0
 		weapon.position = Vector3(aim_direction.x * 0.30, 0.48, aim_direction.z * 0.30)

@@ -147,7 +147,7 @@ func build():
             light.validate_light_page(page, manifest)
             routes = light.asset_routes(root, manifest)
             for slug in CARTOGRAPHY_IDS:
-                self.assertEqual(page.count('src="/viewer/' + slug + '"'), 1)
+                self.assertEqual(page.count('data-src="/viewer/' + slug + '"'), 1)
                 self.assertIn('/glb/' + slug + '.glb', routes)
             images = [i for i in manifest['images'] if i['source'].startswith('assets/cartography/')]
             self.assertEqual(len(images), 6)

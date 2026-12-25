@@ -1,0 +1,45 @@
+extends SceneTree
+const Smooth = preload("res://assets/3d/mapas/colecao_vila_ripple_compartment_smooth.gd")
+var checks := 0
+var failures := 0
+func check(label: String,ok: bool) -> void:
+	checks += 1
+	failures += int(not ok)
+	print("PASS " if ok else "FAIL ",label)
+func feed(b: Smooth.SurfaceBudget,cpu: float,gpu: float,n: int,cap: int=3) -> void:
+	for i in range(n):
+		b.observe(cpu,gpu,.05,1000.0,10.0,cap)
+func _initialize() -> void:
+	var b := Smooth.SurfaceBudget.new()
+	check("CPU is conservative starting mode",b.mode==0)
+	feed(b,3000,2,4)
+	check("short CPU spike cannot switch",b.mode==0)
+	feed(b,3000,2,5)
+	check("sustained CPU pressure with GPU headroom promotes",b.mode==1)
+	feed(b,3000,2,5)
+	check("cooldown prevents immediate promotion",b.mode==1)
+	feed(b,3000,2,40)
+	check("persistent CPU pressure selects raw cell mode",b.mode==3)
+	feed(b,100,2,30)
+	check("sufficient CPU and GPU headroom hold mode",b.mode==3)
+	feed(b,2000,8.5,30)
+	check("moderate GPU load blocks promotion but does not demote",b.mode==3)
+	feed(b,100,15,90)
+	check("sustained GPU pressure returns to CPU",b.mode==0)
+	feed(b,3000,2,90,2)
+	check("configured cap respected",b.mode==2)
+	feed(b,3000,2,1,1)
+	check("lower cap applied immediately",b.mode==1)
+	feed(b,3000,NAN,90)
+	check("missing GPU timing returns to safe CPU",b.mode==0)
+	feed(b,NAN,2,90)
+	check("missing CPU timing never promotes",b.mode==0)
+	feed(b,3000,2,90)
+	b.observe(2000,2,.05,0,10,3)
+	check("invalid budget resets to CPU",b.mode==0)
+	b.observe(3000,2,10,1000,10,3)
+	check("single long stall cannot switch",b.mode==0)
+	b.reset()
+	check("reset clears timing and pressure",b.mode==0 and b.cpu_mean==0 and b.gpu_mean==0 and b.pressure==0 and b.cooldown==0)
+	print("RIPPLE_SURFACE_AUTO_CHECKS=",checks," FAILURES=",failures)
+	quit(0 if checks==15 and failures==0 else 1)

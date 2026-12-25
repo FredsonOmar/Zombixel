@@ -1,0 +1,46 @@
+extends SceneTree
+const Smooth = preload("res://assets/3d/mapas/colecao_vila_ripple_compartment_smooth.gd")
+var checks := 0
+var failures := 0
+func check(label: String,ok: bool) -> void:
+	checks += 1
+	failures += int(not ok)
+	print("PASS " if ok else "FAIL ",label)
+func feed(b: Smooth.TemporalBudget,cpu: float,gpu: float,n: int,cap: int=3) -> void:
+	for i in range(n):
+		b.observe(cpu,gpu,.05,1000.0,10.0,cap)
+func _initialize() -> void:
+	var b := Smooth.TemporalBudget.new()
+	check("starts without temporal interpolation",b.mode==0)
+	feed(b,100,1,20)
+	check("short headroom does not promote",b.mode==0)
+	feed(b,100,1,15)
+	check("sustained headroom promotes linear",b.mode==1)
+	feed(b,100,1,15)
+	check("cooldown prevents immediate promotion",b.mode==1)
+	feed(b,100,1,120)
+	check("sustained headroom selects conservative",b.mode==3)
+	feed(b,800,8,80)
+	check("moderate load holds quality",b.mode==3)
+	feed(b,2000,2,150)
+	check("CPU overload demotes to baseline",b.mode==0)
+	feed(b,100,1,170,2)
+	check("configured cap respected",b.mode==2)
+	feed(b,100,1,1,1)
+	check("lower cap applies immediately",b.mode==1)
+	feed(b,100,15,80)
+	check("GPU overload removes temporal cost",b.mode==0)
+	feed(b,100,1,170)
+	feed(b,100,NAN,150)
+	check("missing GPU timing removes optional interpolation",b.mode==0)
+	feed(b,NAN,1,170)
+	check("missing CPU timing never promotes",b.mode==0)
+	feed(b,100,1,170)
+	b.observe(100,1,.05,0,10,3)
+	check("invalid limit resets policy",b.mode==0)
+	b.observe(100,1,10,1000,10,3)
+	check("single stall does not trigger promotion",b.mode==0)
+	b.reset()
+	check("reset clears history",b.mode==0 and b.cpu_mean==0 and b.gpu_mean==0 and b.dwell==0 and b.cooldown==0)
+	print("RIPPLE_TEMPORAL_AUTO_CHECKS=",checks," FAILURES=",failures)
+	quit(0 if checks==15 and failures==0 else 1)

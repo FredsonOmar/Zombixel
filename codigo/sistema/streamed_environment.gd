@@ -8,6 +8,9 @@ const RADIUS: int = 1
 const MAX_CHUNKS: int = 72
 const MAX_ALLIES: int = 32 # Matches the persistent NPC validation bound, not party balance.
 const MAX_SHARED_CHUNKS: int = (MAX_SURVIVORS + MAX_ALLIES) * 9
+# Only CPU terrain samples are prepared outside the active 3x3 residency.
+const TERRAIN_PREFETCH_LIMIT: int = 32
+const TERRAIN_PREFETCH_BUDGET_US: int = 2000
 const ARCHITECTURE = preload("res://codigo/mundo/building_architecture.gd")
 const GrassField = preload("res://codigo/mundo/vegetacao/grass_contact_field.gd")
 const ShrubModel = preload("res://codigo/mundo/vegetacao/campaign_shrub_model.gd")
@@ -15,6 +18,12 @@ const LandmarkManifest = preload("res://codigo/mundo/landmark_manifest.gd")
 const StreamedMaterials = preload("res://codigo/mundo/streamed_materials.gd")
 const DadosPassarela = preload("res://dados/mundo/passarela_metalica.gd")
 
+const FloodGrid = preload("res://cenas/prototipos/agua/campaign_flood_grid.gd")
+const FloodAdapter = preload("res://cenas/prototipos/agua/campaign_flood_stream_adapter.gd")
+const FloodCheckpoint = preload("res://cenas/prototipos/agua/campaign_flood_checkpoint.gd")
+var flood_grid: RefCounted
+var flood_renderer: Node3D
+var flood_weather_enabled := false
 var layout: RefCounted
 var focus: Vector3 = Vector3.ZERO
 var chunks: Dictionary = {}
@@ -22,7 +31,13 @@ var building_nodes: Dictionary = {}
 var _materials: Dictionary = {}
 var _seed: int = -1
 var _source: int = -1
+var _generation: int = -1
 var _focus_chunks: Array = []
+var _terrain_prefetch: Dictionary = {}
+var _terrain_queue: Array[Vector2i] = []
+var terrain_prefetch_hits: int = 0
+var terrain_prefetch_rows: int = 0
+var terrain_prefetch_last_us: int = 0
 var grass_fields: Dictionary = {}
 var grass_contact_samples: Array[Dictionary] = []
 var shrub_fields: Dictionary = {}
@@ -30,6 +45,97 @@ var _shrub_model = ShrubModel.new()
 var _shrub_clock: float = 0.0
 var _landmark_scenes: Dictionary = {}
 var _pending_landmark_paths: Dictionary = {}
+
+## Explicit opt-in for a bounded land-only hydraulic experiment.
+## Existing campaign water, saves and networking remain untouched.
+func enable_local_flood(at: Vector2, dimensions: Vector2i) -> bool:
+	if layout == null or not at.is_finite() or dimensions.x <= 0 or dimensions.y <= 0 or dimensions.x > 16384 or dimensions.y > 16384 or dimensions.x * dimensions.y > 16384:
+		return false
+	if not at.is_equal_approx((at / FloodGrid.DX).round() * FloodGrid.DX):
+		return false
+	var area := Rect2(at, Vector2(dimensions) * FloodGrid.DX)
+	if not layout.bounds.encloses(area):
+		return false
+	for body: Dictionary in layout.water:
+		if body.rect.intersects(area):
+			return false
+	install_flood_checkpoint({"grid":FloodGrid.new(layout, at, dimensions),"weather":false})
+	return true
+
+func export_flood_checkpoint() -> Dictionary:
+	return FloodCheckpoint.encode(flood_grid,flood_weather_enabled) if flood_grid!=null else {}
+
+# Only install a candidate already validated against the replacement layout.
+func install_flood_checkpoint(candidate: Dictionary) -> void:
+	disable_local_flood()
+	if candidate.is_empty(): return
+	flood_grid=candidate.grid
+	flood_weather_enabled=candidate.weather
+	flood_renderer = FloodAdapter.new()
+	add_child(flood_renderer)
+	flood_renderer.setup(flood_grid)
+	flood_renderer.sync(chunks)
+
+func disable_local_flood() -> void:
+	flood_weather_enabled = false
+	if is_instance_valid(flood_renderer):
+		flood_renderer.free()
+	flood_renderer = null
+	flood_grid = null
+
+func advance_local_flood(delta: float) -> void:
+	if flood_grid == null or not is_finite(delta) or delta <= 0.0:
+		return
+	flood_grid.advance(delta)
+	flood_renderer.refresh_field()
+
+# Explicit opt-in. Rainfall is mm/hour of simulated elapsed seconds.
+func configure_local_flood_weather(mm_per_hour: float) -> bool:
+	if flood_grid == null or not flood_grid.set_rainfall(mm_per_hour):
+		return false
+	flood_weather_enabled = true
+	return true
+
+# Optional local storm schedule consumed by the existing solo campaign physics tick.
+func start_local_storm(peak_mm_h: float,duration: float,wind_m_s: Vector2) -> bool:
+	if flood_grid==null or not is_finite(peak_mm_h) or peak_mm_h<0.0 or peak_mm_h>FloodGrid.MAX_RAIN_MM_H or not is_finite(duration) or duration<10.0 or duration>86400.0 or not wind_m_s.is_finite() or wind_m_s.length()>20.0:
+		return false
+	if not flood_grid.enable_soil_weather() or not flood_grid.start_storm(peak_mm_h,duration,wind_m_s):
+		return false
+	flood_grid.enable_canopy_weather()
+	flood_weather_enabled=true
+	return true
+
+func configure_flood_reflections(active: bool,sun: DirectionalLight3D=null) -> bool:
+	if not is_instance_valid(flood_renderer): return false
+	flood_renderer.set_automatic_planar(active,sun)
+	return true
+
+func set_flood_sky_lights(sun: DirectionalLight3D,moon: DirectionalLight3D) -> void:
+	if is_instance_valid(flood_renderer):
+		flood_renderer.sky_sun=sun
+		flood_renderer.sky_moon=moon
+
+func set_flood_reflection_actors(actors: Array) -> void:
+	if is_instance_valid(flood_renderer) and flood_renderer.automatic_planar:
+		flood_renderer.set_reflection_actors(actors)
+
+func enable_flood_contacts() -> bool:
+	if flood_grid==null:
+		return false
+	flood_grid.contact_enabled=true
+	return true
+
+func flood_mobility(foot: Vector3) -> float:
+	return flood_grid.contact_speed(foot) if flood_grid!=null else 1.0
+
+func advance_local_flood_weather(dt: float) -> int:
+	if flood_grid == null or not flood_weather_enabled:
+		return 0
+	var steps: int = flood_grid.advance_weather(dt)
+	if steps > 0 and not flood_renderer.chunks.is_empty():
+		flood_renderer.refresh_field()
+	return steps
 
 func _exit_tree() -> void:
 	# Godot keeps a reference for each request until load_threaded_get consumes it.
@@ -61,9 +167,18 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 		return
 	if _materials.is_empty():
 		_materials = StreamedMaterials.create()
-	force = force or _seed != int(layout.seed_value) or _source != layout.get_instance_id()
+	if flood_grid != null and flood_grid.layout != layout:
+		disable_local_flood()
+	force = force or _seed != int(layout.seed_value) or _source != layout.get_instance_id() or _generation != int(layout.generation_version)
 	_seed = int(layout.seed_value)
 	_source = layout.get_instance_id()
+	_generation = int(layout.generation_version)
+	if force:
+		_terrain_prefetch.clear()
+		_terrain_queue.clear()
+		terrain_prefetch_hits = 0
+		terrain_prefetch_rows = 0
+		terrain_prefetch_last_us = 0
 	if not positions.is_empty():
 		focus = positions[0]
 	var centers: Dictionary = {}
@@ -74,6 +189,8 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 			continue
 		centers[layout.chunk_key(p)] = true
 	var focus_chunks: Array = centers.keys()
+	# The set of occupied chunks, not the order of the actors, determines residency.
+	focus_chunks.sort()
 	if not force and focus_chunks == _focus_chunks:
 		# Position and floor can change inside the same chunk.
 		_update_cutaways()
@@ -103,7 +220,101 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 	for key: Vector2i in wanted:
 		if not chunks.has(key):
 			_build_chunk(key)
+	if is_instance_valid(flood_renderer):
+		flood_renderer.sync(chunks)
+	_schedule_terrain_prefetch(positions, centers, wanted)
 	_update_cutaways()
+
+func _schedule_terrain_prefetch(positions: Array[Vector3], centers: Dictionary, wanted: Dictionary) -> void:
+	# Project and validate each focus once, outside the candidate loop.
+	var valid_points: Array[Vector2] = []
+	for at: Vector3 in positions:
+		var point := Vector2(at.x, at.z)
+		if point.is_finite() and layout.bounds.has_point(point):
+			valid_points.append(point)
+	var candidates: Dictionary = {}
+	for center: Vector2i in centers:
+		for x in range(center.x - RADIUS - 1, center.x + RADIUS + 2):
+			for z in range(center.y - RADIUS - 1, center.y + RADIUS + 2):
+				var key := Vector2i(x, z)
+				if wanted.has(key) or candidates.has(key):
+					continue
+				if not layout.bounds.has_point(Vector2(key) * layout.CHUNK + Vector2.ONE):
+					continue
+				var rect := Rect2(Vector2(key) * layout.CHUNK, Vector2.ONE * layout.CHUNK)
+				var distance: float = INF
+				for p: Vector2 in valid_points:
+					distance = minf(distance, p.distance_squared_to(p.clamp(rect.position, rect.end)))
+				candidates[key] = distance
+	var ordered: Array = candidates.keys()
+	ordered.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		if candidates[a] != candidates[b]:
+			return candidates[a] < candidates[b]
+		return a < b)
+	ordered.resize(mini(ordered.size(), TERRAIN_PREFETCH_LIMIT))
+	var selected: Dictionary = {}
+	for key: Vector2i in ordered:
+		selected[key] = true
+	for key: Vector2i in _terrain_prefetch.keys():
+		if not selected.has(key):
+			_terrain_prefetch.erase(key)
+	_terrain_queue.clear()
+	for key: Vector2i in ordered:
+		if not _terrain_prefetch.has(key):
+			_terrain_prefetch[key] = _new_terrain_samples()
+		if int(_terrain_prefetch[key].next_row) < 9:
+			_terrain_queue.append(key)
+	set_process(not _terrain_queue.is_empty())
+
+func _process(_delta: float) -> void:
+	if _terrain_queue.is_empty():
+		set_process(false)
+		return
+	if layout == null or _source != layout.get_instance_id() or _seed != int(layout.seed_value) or _generation != int(layout.generation_version):
+		_terrain_queue.clear()
+		_terrain_prefetch.clear()
+		set_process(false)
+		return
+	var start: int = Time.get_ticks_usec()
+	# Yield between rows, not whole chunks. A single row can exceed the soft budget.
+	while not _terrain_queue.is_empty() and Time.get_ticks_usec() - start < TERRAIN_PREFETCH_BUDGET_US:
+		var key: Vector2i = _terrain_queue[0]
+		var samples: Dictionary = _terrain_prefetch[key]
+		_sample_terrain_row(samples, Vector2(key) * layout.CHUNK)
+		terrain_prefetch_rows += 1
+		if int(samples.next_row) == 9:
+			_terrain_queue.pop_front()
+	terrain_prefetch_last_us = Time.get_ticks_usec() - start
+	if _terrain_queue.is_empty():
+		set_process(false)
+
+func _new_terrain_samples() -> Dictionary:
+	return {"vertices": PackedVector3Array(), "colors": PackedColorArray(), "next_row": 0}
+
+func _sample_terrain_row(samples: Dictionary, origin: Vector2) -> void:
+	var x: int = samples.next_row
+	var vertices: PackedVector3Array = samples.vertices
+	var colors: PackedColorArray = samples.colors
+	for z in range(9):
+		var p: Vector2 = origin + Vector2(x, z) * 16.0
+		vertices.append(Vector3(p.x, layout.height_at(p), p.y))
+		if layout.generation_version >= 2:
+			colors.append(layout.terrain_color(p))
+	samples.vertices = vertices
+	samples.colors = colors
+	samples.next_row = x + 1
+
+func _take_terrain_samples(rect: Rect2) -> Dictionary:
+	var key: Vector2i = layout.chunk_key(rect.position)
+	var samples: Dictionary = _terrain_prefetch.get(key, _new_terrain_samples())
+	if int(samples.next_row) > 0:
+		terrain_prefetch_hits += 1
+	_terrain_prefetch.erase(key)
+	_terrain_queue.erase(key)
+	# Never delay collision when an actor reaches a chunk before prefetch completes.
+	while int(samples.next_row) < 9:
+		_sample_terrain_row(samples, rect.position)
+	return samples
 
 func _mesh(parent: Node3D, label: String, mesh: Mesh, at: Vector3, material: Material) -> MeshInstance3D:
 	var instance: MeshInstance3D = MeshInstance3D.new()
@@ -152,7 +363,8 @@ func _build_chunk(key: Vector2i) -> void:
 		var clipped: Rect2 = road_rect.intersection(rect)
 		if clipped.has_area():
 			var material: Material = _materials.shallow if road.get("type", "road") == "trail" else _materials.asphalt
-			_rect_box(chunk, "Road", clipped, 0.006, 0.012, material, false)
+			var road_mesh := _rect_box(chunk, "Road", clipped, 0.006, 0.012, material, false)
+			road_mesh.set_meta("flood_road_surface", true)
 	_water_and_cliffs(chunk, rect)
 	for building: Dictionary in layout.chunk_data(key).buildings:
 		_build_building(chunk, building)
@@ -175,15 +387,10 @@ func _terrain(chunk: Node3D, rect: Rect2) -> void:
 		if water.type == "drainage_channel" and water.rect.intersects(rect):
 			channel = water.rect
 			break
-	var vertices := PackedVector3Array()
-	var colors := PackedColorArray()
-	# Sample each grid point once, then emit the original two triangles per cell.
-	for x in range(9):
-		for z in range(9):
-			var p: Vector2 = rect.position + Vector2(x, z) * 16.0
-			vertices.append(Vector3(p.x, layout.height_at(p), p.y))
-			if colored:
-				colors.append(layout.terrain_color(p))
+	# Prefetched and synchronous samples use the same grid and triangle order.
+	var samples: Dictionary = _take_terrain_samples(rect)
+	var vertices: PackedVector3Array = samples.vertices
+	var colors: PackedColorArray = samples.colors
 	for x in range(8):
 		for z in range(8):
 			var a: int = x * 9 + z
@@ -475,6 +682,8 @@ func _tall_grass(chunk: Node3D, key: Vector2i) -> void:
 	grass_fields[key] = field
 
 func advance_grass(delta: float, samples: Array[Dictionary]) -> void:
+	if is_instance_valid(flood_renderer):
+		flood_renderer.advance_contacts(delta,samples)
 	grass_contact_samples.assign(samples)
 	for field: MultiMeshInstance3D in grass_fields.values():
 		field.advance(delta, samples)

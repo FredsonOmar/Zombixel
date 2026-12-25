@@ -84,7 +84,9 @@ func run() -> void:
     var first: bool = script.apply(scene)
     var second: bool = script.apply(scene)
     check(first and second and scene.find_children("ResidentialMediumBotany","",true,false).size()==1 and scene.get_node(ROOT_PATH)==holder and snapshot(scene)==before,"repeated application preserves exact scene/resource identities without duplication")
-    scene.free()
+    before.clear()
+    scene.queue_free()
+    await process_frame
     var rebuilt: Node3D = packed.instantiate() as Node3D
     rebuilt.set("garden_variant", "Original")
     root.add_child(rebuilt)
@@ -96,6 +98,10 @@ func run() -> void:
         var again: Dictionary = inspect(rebuilt,other)
         rebuilt_ok=bool(again.ok) and again.leaves==result.leaves and again.stem_segments==result.stem_segments and again.low==result.low and again.high==result.high
     check(rebuilt_ok,"independent canonical rebuild preserves exact authored counts and geometry bounds")
-    rebuilt.free()
+    current_scene = rebuilt
+    call_deferred("finish")
+
+func finish() -> void:
+    await process_frame
     print("RESIDENTIAL MEDIUM BOTANY CHECKS: %d | FAILURES: %d"%[checks,failures])
     quit(1 if failures else 0)

@@ -19,6 +19,12 @@ var elevation: float = 37.0
 var view_size: float = 20.6
 var dragging: bool = false
 var interior_view: String = "Exterior"
+var door_status: Label
+var selected_door: Node3D
+var room_lighting: Node
+var power_status: Label
+var room_weathering: Node
+var weather_status: Label
 
 func _ready() -> void:
 	materials = load("res://codigo/mundo/residencial/residential_materials.gd").create()
@@ -30,6 +36,8 @@ func _ready() -> void:
 			mesh.material_override = paving
 	site.get_node("Road").material_override = load("res://codigo/mundo/residencial/residential_materials.gd").create_ground_material(materials.asphalt, 0.5, 1.3)
 	residence = load("res://codigo/mundo/residencial/residential_house_detail.gd").build(self, materials)
+	room_lighting = load("res://codigo/mundo/residencial/residential_room_lighting.gd").install(residence)
+	room_weathering = load("res://codigo/mundo/residencial/residential_room_weathering.gd").install(residence)
 	landscape = load("res://codigo/mundo/residencial/residential_landscape_detail.gd").build(self, materials, 17321)
 	load("res://codigo/mundo/residencial/residential_botanical_detail.gd").build(self, 17321)
 	if not load("res://codigo/mundo/residencial/residential_garden_composition.gd").apply(self):
@@ -124,9 +132,12 @@ func set_interior_view(mode: String) -> void:
 		push_error("Unknown residential floor view: " + mode)
 		return
 	interior_view = mode
+	selected_door = null
+	if is_instance_valid(door_status):
+		door_status.text = ""
 	# Inspection-only cutaway of the real assembly; collisions remain intact.
 	for child: Node in residence.get_children():
-		if child is Node3D and child.name not in ["Interior", "Furniture"]:
+		if child is Node3D and child.name not in ["Interior", "Furniture", "WindowAssemblies"]:
 			child.visible = mode == "Exterior" or (mode == "GroundFloor" and child.name == "GarageDoor")
 	for assembly: String in ["Interior", "Furniture"]:
 		var group: Node3D = residence.get_node_or_null(assembly)
@@ -135,6 +146,8 @@ func set_interior_view(mode: String) -> void:
 		for child: Node in group.get_children():
 			if child is Node3D:
 				child.visible = mode == "Exterior" or (child.name in ["GroundFloor", "Garage"] and mode == "GroundFloor") or (child.name == "UpperFloor" and mode == "UpperFloor") or child.name == "Stairs"
+	for window in residence.get_node("WindowAssemblies").get_children():
+		window.visible = mode == "Exterior" or window.floor_name == mode
 	if mode == "Exterior":
 		reset_view()
 	else:
@@ -143,6 +156,116 @@ func set_interior_view(mode: String) -> void:
 		view_size = 22.0 if mode == "GroundFloor" else 15.8
 		target = Vector3(8.0, 1.0, 0.0) if mode == "GroundFloor" else Vector3(7.5, 3.6, -3.5)
 		update_camera()
+
+# Inspect the visible leaf in the selected cutaway; hidden floor colliders
+# intentionally remain active, so selection uses screen-space geometry.
+func toggle_door_at_cursor(action: String = "toggle") -> void:
+	if interior_view == "Exterior" or not is_instance_valid(camera):
+		return
+	var pointer: Vector2 = get_viewport().get_mouse_position()
+	var best: Node3D = null
+	var best_distance: float = 18.0
+	for door in get_tree().get_nodes_in_group("residential_swing_doors"):
+		if not residence.is_ancestor_of(door) or not door.is_visible_in_tree():
+			continue
+		var a: Vector2 = camera.unproject_position(door.to_global(Vector3(0, 1.05, 0)))
+		var b: Vector2 = camera.unproject_position(door.to_global(Vector3(0.85, 1.05, 0)))
+		var distance: float = pointer.distance_to(Geometry2D.get_closest_point_to_segment(pointer, a, b))
+		if distance < best_distance:
+			best_distance = distance
+			best = door
+	selected_door = best
+	if best == null:
+		door_status.text = "Nenhuma porta sob o cursor"
+		return
+	match action:
+		"lock":
+			if not best.call("set_locked", not best.get("locked")):
+				door_status.text = "Feche a porta antes de trancar"
+				selected_door = null
+		"ajar": best.call("toggle_ajar")
+		_: best.call("toggle")
+
+func interact_window(action: String) -> void:
+	if not is_instance_valid(camera):
+		return
+	var pointer: Vector2 = get_viewport().get_mouse_position()
+	var best: Node3D
+	var distance: float = 24.0
+	for window in residence.get_node("WindowAssemblies").get_children():
+		if not window.is_visible_in_tree():
+			continue
+		var d: float = pointer.distance_to(camera.unproject_position(window.global_position))
+		if d < distance:
+			best = window
+			distance = d
+	if best == null:
+		return
+	match action:
+		"break": best.set_broken(not best.broken)
+		"curtain": best.toggle_curtain()
+		"wear": best.set_wear(0.0 if best.wear > 0.0 else 1.0)
+		_: best.toggle()
+
+func toggle_light_at_cursor(action: String = "switch") -> void:
+	if interior_view == "Exterior" or not is_instance_valid(room_lighting):
+		return
+	var pointer: Vector2 = get_viewport().get_mouse_position()
+	var best: String = ""
+	var best_distance: float = 20.0
+	for key: String in room_lighting.switches:
+		var fixture: Node3D = room_lighting.switches[key]
+		if action == "breaker":
+			fixture = room_lighting.breaker_handles[key]
+		if not fixture.is_visible_in_tree():
+			continue
+		var distance: float = pointer.distance_to(camera.unproject_position(fixture.global_position))
+		if distance < best_distance:
+			best_distance = distance
+			best = key
+	if not best.is_empty():
+		match action:
+			"breaker", "breaker_switch": room_lighting.toggle_breaker(best)
+			"fault": room_lighting.set_fault(best, not room_lighting.faults[best])
+			"unstable": room_lighting.set_unstable(best, not room_lighting.unstable[best])
+			_: room_lighting.toggle_circuit(best)
+		update_power_status()
+
+func update_power_status() -> void:
+	if not is_instance_valid(power_status) or not is_instance_valid(room_lighting):
+		return
+	var count: int = 0
+	var isolated: int = 0
+	var fault_count: int = 0
+	var backup: int = 0
+	for key: String in room_lighting.requested:
+		if room_lighting.is_energized(key):
+			count += 1
+		if not room_lighting.breaker_closed[key]:
+			isolated += 1
+		if room_lighting.faults[key]:
+			fault_count += 1
+	for unit: Dictionary in room_lighting.emergency:
+		if unit.light.visible:
+			backup += 1
+	power_status.text = "Energia: %s | %d/10 ativos | %d isolados | %d falhas | %d emergenciais" % ["Ligada" if room_lighting.powered else "Desligada", count, isolated, fault_count, backup]
+
+var power_status_timer: float = 0.0
+
+func _process(_delta: float) -> void:
+	power_status_timer += _delta
+	if power_status_timer >= 0.25:
+		power_status_timer = 0.0
+		update_power_status()
+	if not is_instance_valid(door_status) or not is_instance_valid(selected_door):
+		return
+	if interior_view == "Exterior" or not selected_door.is_visible_in_tree():
+		selected_door = null
+		door_status.text = ""
+		return
+	var fraction: float = selected_door.call("openness")
+	var state: String = "Trancada" if selected_door.get("locked") else "Obstruída" if selected_door.get("obstructed") else "Destrancada"
+	door_status.text = "Porta: %d%% aberta | %s" % [roundi(fraction * 100.0), state]
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
@@ -156,6 +279,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		update_camera()
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
+			KEY_F: toggle_door_at_cursor("ajar" if event.shift_pressed else "toggle")
+			KEY_L: toggle_door_at_cursor("lock")
+			KEY_E: toggle_light_at_cursor()
+			KEY_B: toggle_light_at_cursor("breaker_switch" if event.shift_pressed else "breaker")
+			KEY_G: toggle_light_at_cursor("fault")
+			KEY_X: toggle_light_at_cursor("unstable")
+			KEY_J: interact_window("break" if event.shift_pressed else "open")
+			KEY_C: interact_window("curtain")
+			KEY_N: interact_window("wear")
+			KEY_M:
+				if is_instance_valid(room_weathering):
+					room_weathering.set_profile((room_weathering.profile + 1) % 3)
+					update_weather_status()
+			KEY_P:
+				room_lighting.set_power(not room_lighting.powered)
+				update_power_status()
 			KEY_R: set_interior_view("Exterior")
 			KEY_I:
 				var next: String = "GroundFloor" if interior_view == "Exterior" else "UpperFloor" if interior_view == "GroundFloor" else "Exterior"
@@ -167,6 +306,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT: dragging = false
+
+func update_weather_status() -> void:
+	if is_instance_valid(weather_status) and is_instance_valid(room_weathering):
+		weather_status.text = "M: estado dos interiores | %s" % ["Conservado", "Desgastado", "Abandonado"][room_weathering.profile]
 
 func _build_controls() -> void:
 	controls = CanvasLayer.new()
@@ -182,3 +325,62 @@ func _build_controls() -> void:
 	label.add_theme_constant_override("shadow_offset_y", 1)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	controls.add_child(label)
+	var door_hint := Label.new()
+	door_hint.position = Vector2(10, 320)
+	door_hint.text = "Portas: cursor + F abrir/fechar | Shift+F entreabrir | L trancar/destrancar"
+	door_hint.add_theme_font_size_override("font_size", 11)
+	door_hint.add_theme_color_override("font_color", Color("e5e7de"))
+	door_hint.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	door_hint.add_theme_constant_override("shadow_offset_x", 1)
+	door_hint.add_theme_constant_override("shadow_offset_y", 1)
+	door_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls.add_child(door_hint)
+	door_status = Label.new()
+	door_status.position = Vector2(10, 302)
+	door_status.add_theme_font_size_override("font_size", 11)
+	door_status.add_theme_color_override("font_color", Color("e5e7de"))
+	door_status.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	door_status.add_theme_constant_override("shadow_offset_x", 1)
+	door_status.add_theme_constant_override("shadow_offset_y", 1)
+	door_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls.add_child(door_status)
+	power_status = Label.new()
+	power_status.position = Vector2(10, 284)
+	power_status.add_theme_font_size_override("font_size", 11)
+	power_status.add_theme_color_override("font_color", Color("e5e7de"))
+	power_status.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	power_status.add_theme_constant_override("shadow_offset_x", 1)
+	power_status.add_theme_constant_override("shadow_offset_y", 1)
+	power_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls.add_child(power_status)
+	update_power_status()
+	var power_hint := Label.new()
+	power_hint.position = Vector2(10, 266)
+	power_hint.text = "E: luz | P: energia | B: quadro | Shift+B: disjuntor via interruptor | G: falha | X: oscilacao"
+	power_hint.add_theme_font_size_override("font_size", 11)
+	power_hint.add_theme_color_override("font_color", Color("e5e7de"))
+	power_hint.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	power_hint.add_theme_constant_override("shadow_offset_x", 1)
+	power_hint.add_theme_constant_override("shadow_offset_y", 1)
+	power_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls.add_child(power_hint)
+	weather_status = Label.new()
+	weather_status.position = Vector2(10, 248)
+	weather_status.add_theme_font_size_override("font_size", 11)
+	weather_status.add_theme_color_override("font_color", Color("e5e7de"))
+	weather_status.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	weather_status.add_theme_constant_override("shadow_offset_x", 1)
+	weather_status.add_theme_constant_override("shadow_offset_y", 1)
+	weather_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls.add_child(weather_status)
+	update_weather_status()
+	var window_hint := Label.new()
+	window_hint.position = Vector2(10,230)
+	window_hint.text = "J: janela | Shift+J: quebrar/repor vidro | C: cortina | N: desgaste (cursor na janela)"
+	window_hint.add_theme_font_size_override("font_size",11)
+	window_hint.add_theme_color_override("font_color",Color("e5e7de"))
+	window_hint.add_theme_color_override("font_shadow_color",Color(0,0,0,0.9))
+	window_hint.add_theme_constant_override("shadow_offset_x",1)
+	window_hint.add_theme_constant_override("shadow_offset_y",1)
+	window_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	controls.add_child(window_hint)

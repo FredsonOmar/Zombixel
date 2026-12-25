@@ -68,6 +68,7 @@ func test_action_controls(hud, world) -> void:
 	check(hud.shelter_progress_label.text.contains("Há infectados") and not hud.shelter_progress_label.text.contains("1 infectados"), "authoritative boolean threat is shown as presence, never a fabricated infected count")
 	world.context.infected = 0
 	check(hud.shelter_buttons.craft_bed.disabled and hud.shelter_buttons.repair_barricade.disabled, "even optimistic authority flags cannot make unconfigured recipes free")
+	check(hud.action_help_panel.visible and hud.shelter_buttons.craft_bed.tooltip_text.contains("Receita"), "shelter exposes unconfigured recipe in contextual help")
 	world.context.bed_recipe = {"scrap": 2}
 	world.context.repair_recipe = {"scrap": 3}
 	hud.refresh()
@@ -82,6 +83,7 @@ func test_action_controls(hud, world) -> void:
 	world.context.entry_attacked = true
 	hud.refresh()
 	check(hud.shelter_buttons.repair_barricade.disabled and hud.shelter_entry_label.text.contains("ataque"), "attacked entry blocks repair with visible explanation")
+	check(hud.shelter_buttons.repair_barricade.tooltip_text.contains("ataque"), "repair help identifies current attack")
 	await reveal(hud, hud.shelter_buttons.repair_barricade)
 	var count: int = world.calls.size()
 	await click_control(hud.shelter_buttons.repair_barricade)
@@ -100,6 +102,7 @@ func test_action_controls(hud, world) -> void:
 	for button: Button in hud.shelter_buttons.values():
 		all_disabled = all_disabled and button.disabled
 	check(all_disabled and hud.shelter_reason_label.text.contains("morte"), "dead local record disables every shelter action with explanation even if root flags are stale")
+	check(hud.action_help_label.text.contains("Sobrevivente indisponível"), "dead survivor restriction is visible without hover")
 	world.survivor_status = "active"
 	world.session.permadead = true
 	hud.refresh()
@@ -115,10 +118,12 @@ func test_abandon_confirmation(hud, world) -> void:
 	check(not button.disabled, "empty shared depot allows entering abandonment confirmation")
 	await click_control(button)
 	check(world.calls.size() == count and button.text.contains("Confirmar") and hud.shelter_abandon_label.text.contains("cama"), "first abandonment click shows explicit consequence confirmation without root mutation")
+	check(button.tooltip_text.contains("cama") and button.tooltip_text.contains("barricadas"), "abandon confirmation help explains consequences")
 	world.context.stash_count = 1
 	# Leave stale can_abandon=true deliberately; HUD must fail closed on occupied depot.
 	await click_control(button)
 	check(world.calls.size() == count and button.disabled and not button.text.contains("Confirmar") and hud.shelter_abandon_label.text.contains("1"), "stale confirmation is invalidated by newly occupied stash even before refresh")
+	check(button.tooltip_text.contains("depósito"), "abandon help explains occupied depot")
 	world.context.stash_count = 0
 	hud.refresh()
 	await reveal(hud, button)
@@ -127,6 +132,11 @@ func test_abandon_confirmation(hud, world) -> void:
 	world.context.building = "house-b"
 	hud.refresh()
 	check(not button.text.contains("Confirmar"), "moving to another building invalidates abandonment confirmation")
+	await click_control(button)
+	hud.show_tab("inventory")
+	hud.show_tab("shelter")
+	await reveal(hud, button)
+	check(not button.text.contains("Confirmar") and world.calls.size() == count, "changing tabs cancels pending abandonment without root command")
 	await click_control(button)
 	hud.close_panels()
 	hud.show_tab("shelter")

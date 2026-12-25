@@ -1,0 +1,195 @@
+shader_type spatial;
+render_mode blend_mix, cull_disabled, diffuse_burley;
+uniform sampler2D state_field : filter_linear, repeat_disable;
+uniform vec2 grid_size;
+uniform sampler2D scene_color : hint_screen_texture, filter_linear_mipmap, repeat_disable;
+uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
+uniform bool screen_reflections = true;
+uniform int optical_debug = 0; // 1 = validated reflection hits, 2 = refracted samples
+uniform vec3 extinction = vec3(1.6, 0.83, 0.54); // m^-1, illustrative turbid freshwater
+uniform vec3 scatter = vec3(0.075, 0.115, 0.085);
+uniform float clock=0.0;
+uniform float rain_mm_h=0.0;
+uniform vec2 world_origin;
+uniform bool rain_ripples=true;
+uniform bool natural_weather=false;
+uniform bool flow_enabled=false;
+uniform sampler2D flow_field : filter_linear, repeat_disable;
+uniform sampler2D exposure_field : filter_nearest, repeat_disable;
+varying vec2 field_uv;
+varying vec2 pos;
+float hash21(vec2 p){vec3 q=fract(vec3(p.xyx)*0.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float noise2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y);}
+float waves(vec2 p){return noise2(p*3.2+vec2(0.24,-0.67)*clock)*0.6+noise2(p*6.9+vec2(-0.33,-0.18)*clock)*0.4;}
+// Staggered random impacts in world space. Analytic radial slope, bounded lifespan.
+vec2 impact_slope(vec2 p,float t,float rate,float footprint){
+	vec2 scaled=p*3.0;
+	vec2 cell=floor(scaled);
+	vec2 sum=vec2(0.0);
+	float intensity=smoothstep(0.0,100.0,rate);
+	for(int y=-1;y<=1;y++){
+		for(int x=-1;x<=1;x++){
+			vec2 id=cell+vec2(float(x),float(y));
+			float phase=hash21(id+vec2(29.7,15.1));
+			float cycle=floor(t*1.7+phase);
+			float age=fract(t*1.7+phase)/1.7;
+			vec2 seed=id+vec2(cycle*17.31,cycle*9.71);
+			if(hash21(seed+vec2(21.7,7.9))>intensity){continue;}
+			vec2 center=(id+vec2(hash21(seed),hash21(seed+vec2(8.3,61.7))))/3.0;
+			vec2 d=p-center;
+			float r=length(d);
+			float ring=r-age*0.48;
+			float envelope=exp(-ring*ring/0.0012)*sin(3.14159*clamp(age/0.588,0.0,1.0));
+			sum+=d/max(r,0.001)*cos(ring*95.0)*envelope*0.065;
+		}
+	}
+	return clamp(sum,vec2(-0.13),vec2(0.13))*(1.0-smoothstep(0.014,0.065,footprint));
+}
+float head(vec2 uv,float fallback){
+	vec4 s=textureLod(state_field,uv,0.0);
+	ivec2 c=clamp(ivec2(uv*grid_size),ivec2(0),ivec2(grid_size)-1);
+	return texelFetch(state_field,c,0).a<0.5?s.b+s.r:fallback;
+}
+void vertex(){
+	field_uv=UV;
+	pos=VERTEX.xz;
+	vec4 s=textureLod(state_field,field_uv,0.0);
+	float center=s.b+s.r;
+	vec2 e=1.0/grid_size;
+	float dx=head(field_uv+vec2(e.x,0),center)-head(field_uv-vec2(e.x,0),center);
+	float dz=head(field_uv+vec2(0,e.y),center)-head(field_uv-vec2(0,e.y),center);
+	VERTEX.y=center+0.004+(waves(pos)-0.5)*0.003*smoothstep(0.008,0.06,s.r);
+	NORMAL=normalize(vec3(-clamp(dx,-0.065,0.065),1.0,-clamp(dz,-0.065,0.065)));
+}
+
+// Forward+ reversed-Z reconstruction. Do not sample hidden or foreground geometry.
+vec3 reconstruct(vec2 uv, float depth, mat4 inv_projection) {
+	vec4 v = inv_projection * vec4(uv * 2.0 - 1.0, depth, 1.0);
+	return v.xyz / v.w;
+}
+vec2 project_uv(vec3 p, mat4 projection) {
+	vec4 clip = projection * vec4(p, 1.0);
+	return clip.xy / clip.w * 0.5 + 0.5;
+}
+bool on_screen(vec2 uv) {
+	return all(greaterThan(uv,vec2(0.002))) && all(lessThan(uv,vec2(0.998)));
+}
+// Trace only the visible opaque scene. A missed/off-screen ray falls back to PBR.
+vec3 trace_reflection(vec3 start, vec3 ray, float surface_y, mat4 proj, mat4 inv_proj, mat4 inv_view) {
+	float previous_t = 0.06;
+	float previous_gap = -1.0;
+	for (int i = 0; i < 24; i++) {
+		float t = 0.12 + float(i) * 0.12 + float(i*i) * 0.009;
+		vec3 p = start + ray * t;
+		if (p.z >= -0.02) { break; }
+		vec2 uv = project_uv(p,proj);
+		if (!on_screen(uv)) { break; }
+		float d = textureLod(scene_depth,uv,0.0).r;
+		if (d <= 0.000001) { previous_gap = -1.0; previous_t = t; continue; }
+		vec3 opaque = reconstruct(uv,d,inv_proj);
+		float gap = opaque.z - p.z;
+		if (gap >= 0.0 && previous_gap < 0.0) {
+			float lo = previous_t;
+			float hi = t;
+			for (int j = 0; j < 5; j++) {
+				float m = (lo + hi) * 0.5;
+				vec3 q = start + ray * m;
+				vec2 u = project_uv(q,proj);
+				vec3 hit = reconstruct(u,textureLod(scene_depth,u,0.0).r,inv_proj);
+				if (hit.z > q.z) { hi = m; } else { lo = m; }
+			}
+			vec3 q = start + ray * hi;
+			vec2 u = project_uv(q,proj);
+			vec3 hit = reconstruct(u,textureLod(scene_depth,u,0.0).r,inv_proj);
+			float height = (inv_view * vec4(hit,1.0)).y - surface_y;
+			float error = length(hit-q);
+			if (height > 0.035 && error < 0.10 && on_screen(u)) {
+				float edge = min(min(u.x,u.y),min(1.0-u.x,1.0-u.y));
+				float confidence = smoothstep(0.005,0.045,edge)*(1.0-smoothstep(5.0,7.8,hi))*(1.0-smoothstep(0.03,0.10,error));
+				return vec3(u,confidence);
+			}
+		}
+		previous_t = t;
+		previous_gap = gap;
+	}
+	return vec3(0.0);
+}
+void fragment(){
+	vec4 s=texture(state_field,field_uv);
+	ivec2 c=clamp(ivec2(field_uv*grid_size),ivec2(0),ivec2(grid_size)-1);
+	if(s.r<0.002||texelFetch(state_field,c,0).a>0.5){discard;}
+	float raw=textureLod(scene_depth,SCREEN_UV,0.0).r;
+	vec3 bottom=reconstruct(SCREEN_UV,raw,INV_PROJECTION_MATRIX);
+	vec3 world=(INV_VIEW_MATRIX*vec4(VERTEX,1.0)).xyz;
+	float real_depth=raw>0.000001?world.y-(INV_VIEW_MATRIX*vec4(bottom,1.0)).y:s.r;
+	// A visible bank or raised road can sit higher than the sampled hydraulic bed.
+	if(real_depth<0.0005){discard;}
+	float depth=min(s.r,real_depth);
+	float cover=smoothstep(0.002,0.010,depth);
+	float rain_coverage=smoothstep(0.0015,0.006,depth);
+	float exposed=texture(exposure_field,field_uv).r;
+	if(rain_mm_h>0.0&&exposed>0.5){cover=max(cover,rain_coverage*0.8);}
+	if(natural_weather){
+		vec2 edge=min(field_uv,vec2(1.0)-field_uv)*grid_size*0.5;
+		cover*=smoothstep(0.0,2.0,min(edge.x,edge.y));
+	}
+	float amp=smoothstep(0.009,0.06,depth)*(1.0-smoothstep(0.06,0.25,max(length(dFdx(pos)),length(dFdy(pos)))));
+	float e=0.04;
+	vec2 slope=vec2(waves(pos+vec2(e,0))-waves(pos-vec2(e,0)),waves(pos+vec2(0,e))-waves(pos-vec2(0,e)))*amp*0.045;
+	vec2 impact=vec2(0.0);
+	if(rain_ripples&&rain_mm_h>0.0&&exposed>0.5){
+		impact=impact_slope(pos+world_origin,clock,rain_mm_h,max(length(dFdx(pos)),length(dFdy(pos))))*smoothstep(0.002,0.012,depth);
+	}
+	if(flow_enabled){
+		vec2 flow=texture(flow_field,field_uv).rg;
+		float speed=length(flow);
+		vec2 direction=flow/max(speed,0.0001);
+		vec2 p=pos-flow*mod(clock,120.0)*0.55;
+		float ripple=(noise2(p*8.0)*0.65+noise2(p*15.0)*0.35-0.5)*2.0;
+		float aa=1.0-smoothstep(0.015,0.10,max(length(dFdx(pos)),length(dFdy(pos))));
+		slope+=direction*ripple*0.022*smoothstep(0.005,0.22,speed)*aa;
+	}
+	slope+=impact;
+	NORMAL=normalize(NORMAL+mat3(VIEW_MATRIX)*vec3(-slope.x,0,-slope.y));
+	vec3 eye=PROJECTION_MATRIX[3][3]>0.5?vec3(0.0,0.0,1.0):normalize(VIEW);
+	float f=0.02037+0.97963*pow(1.0-max(dot(NORMAL,eye),0.0),5.0);
+	vec3 ray=refract(-eye,NORMAL,1.0/1.333);
+	float down=-(INV_VIEW_MATRIX*vec4(ray,0.0)).y;
+	float travel=depth/max(down,0.15);
+	vec2 refracted=project_uv(VERTEX+ray*travel,PROJECTION_MATRIX);
+	vec2 off=(refracted-SCREEN_UV)/(1.0/VIEWPORT_SIZE);
+	refracted=SCREEN_UV+off*min(1.0,4.0/max(length(off),0.001))*(1.0/VIEWPORT_SIZE);
+	float refract_ok=0.0;
+	if(on_screen(refracted)){
+		float rd=textureLod(scene_depth,refracted,0.0).r;
+		vec3 hit=reconstruct(refracted,rd,INV_PROJECTION_MATRIX);
+		vec3 wh=(INV_VIEW_MATRIX*vec4(hit,1.0)).xyz;
+		vec2 hu=field_uv+(wh.xz-world.xz)/(grid_size*0.5);
+		// Never pull dry banks, solid obstacles or foreground silhouettes underwater.
+		if(rd>0.000001&&hit.z<VERTEX.z-0.001&&wh.y<world.y&&abs(wh.y-(world.y-depth))<0.12&&all(greaterThanEqual(hu,vec2(0.0)))&&all(lessThanEqual(hu,vec2(1.0)))){
+			vec4 state=texture(state_field,hu);
+			if(state.r>0.002&&state.a<0.25){refract_ok=1.0;}
+		}
+	}
+	vec2 sample_uv=mix(SCREEN_UV,refracted,refract_ok*cover);
+	vec3 transmission=exp(-extinction*travel);
+	vec3 background=textureLod(scene_color,sample_uv,0.0).rgb;
+	vec3 transmitted=background*transmission+scatter*(1.0-transmission);
+	vec3 hit=vec3(0.0);
+	if(screen_reflections&&depth>0.007&&cover>0.1){
+		hit=trace_reflection(VERTEX,reflect(-eye,NORMAL),world.y,PROJECTION_MATRIX,INV_PROJECTION_MATRIX,INV_VIEW_MATRIX);
+	}
+	vec3 reflected=textureLod(scene_color,hit.xy,0.8).rgb;
+	// Emission transports already-lit scene radiance; retain environmental specular
+	// for rays without validated screen-space hits.
+	ALBEDO=vec3(0.0);
+	EMISSION=transmitted*(1.0-f)+reflected*f*hit.z;
+	ROUGHNESS=mix(0.12,0.22,amp)+0.07*smoothstep(0.0,150.0,rain_mm_h);
+	SPECULAR=0.5*(1.0-hit.z);
+	ALPHA=cover;
+	if(optical_debug>0){
+		SPECULAR=0.0;
+		EMISSION=optical_debug==3?(length(impact)>0.006?vec3(1.0,1.0,0.0):vec3(0.0)):optical_debug==1?(hit.z>0.08?vec3(1.0,0.0,1.0):vec3(0.0)):(refract_ok>0.5?vec3(0.0,1.0,1.0):vec3(0.0));
+		ALPHA=1.0;
+	}
+}

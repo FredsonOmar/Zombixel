@@ -15,7 +15,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import asset_preview_server as preview
 import open_asset_catalog as legacy
@@ -63,6 +63,20 @@ def engine_fingerprint(root):
     return digest.hexdigest()
 
 
+def godot_reference_specs(slug):
+    """Only explicit associations from the capture driver, never name similarity."""
+    if slug in preview.MODEL_PREVIEWS:
+        return [(f"/godot-reference/{slug}/{i:02d}.png",
+                 f"asset-preview-model-frames/{slug}-{i:02d}.png",f"Giro Godot: {i*30} graus")
+                for i in range(preview.MODEL_TURN_FRAMES)]
+    if slug=="campaign-hospital":
+        return [("/campaign-scene/campaign-hospital-exterior.png",None,"Hospital: exterior"),
+                ("/campaign-scene/campaign-hospital-corridor.png",None,"Hospital: corredor")]
+    if slug=="residential-house":
+        return [("/campaign-scene/residential-quality.png",None,"Cena residencial")]
+    return []
+
+
 def inspect_exports(root, export_root, inventory):
     """Reconcile IDs, GLB integrity, images, source categories and hashes."""
     entries=inventory.get('models',[])
@@ -75,7 +89,7 @@ def inspect_exports(root, export_root, inventory):
         meshes=preview.validate_glb(data)
         if meshes!=entry['meshes'] or hashlib.sha256(data).hexdigest()!=entry['sha256']:
             raise ValueError('Export divergente: '+entry['slug'])
-        models.append({**{k:v for k,v in entry.items() if k!='gzip'},'path':path.relative_to(root).as_posix(),'url':'/glb/'+entry['slug']+'.glb'})
+        models.append({**{k:v for k,v in entry.items() if k!='gzip'},'path':path.relative_to(root).as_posix(),'url':'/glb/'+entry['slug']+'.glb','statistics':preview.glb_statistics(data),'materials':preview.glb_material_inventory(data)})
     categories=preview.classify_images(root)
     images=[]
     for item in categories:
@@ -84,11 +98,28 @@ def inspect_exports(root, export_root, inventory):
             preview.validate_svg(path.read_bytes())
         else:
             with Image.open(path) as image: image.verify()
-        images.append({**item,'path':item['source'],'url':'/asset/'+item['source'].removeprefix('assets/'),'sha256':sha(path)})
+        images.append({**item,'path':item['source'],'url':'/asset/'+quote(item['source'].removeprefix('assets/')),'sha256':sha(path)})
     for source,url,relative in preview.scene_capture_specs(root):
         path=export_root/relative
         with Image.open(path) as image: image.verify()
         images.append({'source':source,'category':'cena','path':path.relative_to(root).as_posix(),'url':url,'sha256':sha(path)})
+    captures={item["url"]:item for item in images if item["category"]=="cena"}
+    for model in models:
+        references=[]
+        for url,relative,label in godot_reference_specs(model["slug"]):
+            if relative is None:
+                if url in captures:
+                    references.append({"url":url,"label":label,"kind":"scene"})
+                continue
+            path=export_root/relative
+            if not path.is_file():
+                continue
+            with Image.open(path) as image:
+                if image.format!="PNG":raise ValueError("Godot reference must be PNG")
+                image.verify()
+            references.append({"url":url,"label":label,"kind":"turntable",
+                               "path":path.relative_to(root).as_posix(),"sha256":sha(path)})
+        model["godot_references"]=references
     return {'models':models,'images':images,'image_categories':categories,'export_root':export_root.relative_to(root).as_posix(),'source_hashes':source_hashes(root),'unit':inventory.get('unit','runtime prop / campaign kind')}
 
 
@@ -113,7 +144,7 @@ def asset_routes(root,manifest):
         elif item['source'] in captures:
             allowed_url,allowed_path=captures[item['source']]
         else:
-            allowed_url='/asset/'+item['source'].removeprefix('assets/')
+            allowed_url='/asset/'+quote(item['source'].removeprefix('assets/'))
             allowed_path=root/item['source']
             allowed_path.resolve().relative_to((root/'assets').resolve())
         if path!=allowed_path.resolve() or item['url']!=allowed_url:
@@ -122,6 +153,24 @@ def asset_routes(root,manifest):
         if sha(path)!=item['sha256']: raise ValueError('Asset alterado: '+str(path))
         if path.suffix.lower()=='.svg': preview.validate_svg(path.read_bytes())
         routes[item['url']]=path
+    for model in manifest["models"]:
+        allowed={url:(relative,label) for url,relative,label in godot_reference_specs(model["slug"])}
+        seen=set()
+        for ref in model.get("godot_references",[]):
+            url=ref["url"]
+            if url not in allowed or url in seen:raise ValueError("Unexpected Godot reference")
+            seen.add(url)
+            relative,label=allowed[url]
+            if ref["label"]!=label:raise ValueError("Invalid Godot reference label")
+            if relative is None:
+                if ref["kind"]!="scene" or url not in routes:raise ValueError("Missing scene reference")
+                continue
+            path=root/ref["path"]
+            expected=export_root/relative
+            if (ref["kind"]!="turntable" or path.is_symlink() or path.resolve()!=expected
+                    or not path.is_file() or sha(path)!=ref["sha256"]):
+                raise ValueError("Invalid Godot turntable reference")
+            routes[url]=expected
     return routes
 
 
@@ -135,7 +184,10 @@ def validate_light_page(page,manifest):
         def handle_starttag(self,tag,attributes):
             attrs=dict(attributes)
             panel=next((v for _,v in reversed(self.stack) if v),None)
-            if tag=='iframe':self.frames.append(attrs.get('src'))
+            if tag=='iframe':
+                if attrs.get('src') or attrs.get('srcdoc') or 'hidden' not in attrs or not attrs.get('data-src'):
+                    raise ValueError('Preview iframe must be deferred')
+                self.frames.append(attrs['data-src'])
             if tag=='img':self.images.append((attrs,panel))
             if attrs.get('role')=='tab':self.tabs.append(attrs.get('aria-controls'))
             if attrs.get('role')=='tabpanel':self.panels.append(attrs.get('id'))
@@ -197,6 +249,125 @@ def prepare_catalog(root=ROOT):
         return {'rebuilt':True,'engine_rebuilt':engine_rebuilt,'path':str(page_path),'manifest':legacy.read_cached_state(state_path)}
 
 
+def materials_panel(model):
+    from urllib.parse import quote
+    materials=model.get("materials",[])
+    if not materials:
+        return '<section class="material-inspection"><h2>Materiais PBR</h2><p>Nenhum material explicitamente definido no GLB.</p></section>'
+    def fmt(value):
+        if isinstance(value,list):
+            return " / ".join(fmt(v) for v in value)
+        if isinstance(value,(int,float)):
+            return f"{value:.3g}".replace(".",",")
+        return str(value)
+    sections=[]
+    names={"base_color":"Albedo / cor base","metallic_roughness":"Metalicidade (B) / rugosidade (G)",
+           "normal":"Normal","occlusion":"Oclus\u00e3o (R)","emissive":"Emiss\u00e3o"}
+    for material in materials:
+        rows=[("RGBA linear",material["base_color"]),("Metalicidade",material["metallic"]),
+              ("Rugosidade",material["roughness"]),("Emiss\u00e3o RGB",material["emissive"]),
+              ("Escala normal",material["normal_scale"]),("For\u00e7a de oclus\u00e3o",material["occlusion_strength"]),
+              ("Modo alfa",material["alpha_mode"]),("Dupla face","Sim" if material["double_sided"] else "N\u00e3o")]
+        if material["alpha_cutoff"] is not None:
+            rows.append(("Corte alfa",material["alpha_cutoff"]))
+        if material["extensions"]:
+            rows.append(("Extens\u00f5es glTF",", ".join(material["extensions"])))
+        props="".join(f'<dt>{html.escape(k)}</dt><dd>{html.escape(fmt(v))}</dd>' for k,v in rows)
+        maps=[]
+        for key,label in names.items():
+            info=material["maps"][key]
+            label=html.escape(label)
+            if info is None:
+                maps.append(f'<li><strong>{label}</strong><small>Sem mapa</small></li>')
+                continue
+            image=""
+            if info["preview"]:
+                url="/material-image/"+quote(model["slug"],safe="")+"/"+str(info["image"])
+                image=f'<img loading="lazy" src="{html.escape(url)}" alt="{label}">'
+            description=f'Textura {info["texture"]} / UV{info["texcoord"]}'
+            if info["name"]:
+                description+=" / "+info["name"]
+            if not info["preview"]:
+                description+=" / sem pr\u00e9via raster"
+            maps.append(f'<li><strong>{label}</strong>{image}<small>{html.escape(description)}</small></li>')
+        sections.append(f'<details class="pbr-material"><summary>{html.escape(material["name"])}</summary>'
+                        '<dl>'+props+'</dl><ul class="pbr-maps">'+''.join(maps)+'</ul></details>')
+    return ('<section class="material-inspection"><h2>Materiais PBR</h2>'
+            '<p>Valores do GLB; mapas brutos, n\u00e3o a apar\u00eancia final iluminada no Godot. '
+            'Fatores padr\u00e3o glTF s\u00e3o exibidos quando omitidos.</p>'+''.join(sections)+'</section>')
+
+
+def statistics_panel(model):
+    """Only escaped metadata; no additional asset fetch or renderer."""
+    stats=model.get("statistics",{})
+    def number(key):
+        value=stats.get(key)
+        return format(value,",").replace(",",".") if isinstance(value,int) else "\u2014"
+    bounds=stats.get("bounds_m")
+    dimensions=(" \u00d7 ".join(f"{v:.3f}".replace(".",",") for v in bounds)+" m"
+                if bounds is not None else "Indispon\u00edvel")
+    rows=[("Dimens\u00f5es X \u00d7 Y \u00d7 Z",dimensions),
+          ("Malhas (inst\u00e2ncias)",number("mesh_instances")),
+          ("Primitivas",number("primitives")),("V\u00e9rtices por primitiva",number("vertices")),
+          ("Tri\u00e2ngulos",number("triangles")),("Materiais no GLB",number("materials")),
+          ("Texturas no GLB",number("textures")),("Arquivo GLB",number("bytes")+" bytes"),
+          ("ID",model["slug"]),("Origem",model.get("source") or "\u2014")]
+    details="".join(f'<dt>{html.escape(label)}</dt><dd>{html.escape(value)}</dd>' for label,value in rows)
+    return ('<aside class="technical-panel" aria-label="Dados t\u00e9cnicos"><h2>Dados t\u00e9cnicos</h2>'
+            '<dl>'+details+'</dl><p>Caixa envolvente est\u00e1tica conservadora; '
+            'pode superestimar malhas rotacionadas. Contagens da cena GLB, n\u00e3o do runtime Godot.</p>'+materials_panel(model)+'</aside>')
+
+
+def inspection_template(template):
+    """Expose existing viewer camera controls only in the expanded view."""
+    original='<div class="views"><button data-view="reset">Reiniciar</button></div>'
+    controls=('<div class="views" role="group" aria-label="Câmera do modelo">'
+              '<button type="button" data-view="three-quarter">Perspectiva</button>'
+              '<button type="button" data-view="front">Frontal</button>'
+              '<button type="button" data-view="top">Superior</button>'
+              '<button type="button" data-view="reset">Reiniciar</button></div>')
+    if template.count(original)!=1:
+        raise ValueError('Controles de inspeção 3D indisponíveis no template')
+    style=('<style>.views{display:flex!important;position:absolute;bottom:12px;left:50%;'
+           'transform:translateX(-50%);flex-wrap:wrap;justify-content:center;gap:6px;'
+           'width:max-content;max-width:96%;padding:6px;background:#ffffffed;'
+           'border:1px solid #c2c8c4;border-radius:6px}'
+           '.views button{padding:7px 10px;color:#26362e;background:#fff;border:1px solid #89968e;'
+           'border-radius:4px;font:inherit;cursor:pointer}'
+           '.views button[aria-pressed="true"]{background:#315b49;color:#fff}'
+           '.views button:focus-visible{outline:2px solid #315b49;outline-offset:2px}'
+           '.viewer{right:240px}.technical-panel{position:absolute;right:0;top:0;bottom:0;width:240px;overflow:auto;'
+           'padding:14px;border-left:1px solid #c2c8c4;background:#f5f7f6;color:#26362e}'
+           '.technical-panel h2{font-size:1rem;margin:0 0 10px}.technical-panel dl{margin:0}'
+           '.technical-panel dt{font-size:.8rem;color:#526057;margin-top:9px}'
+           '.technical-panel dd{margin:2px 0 0;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}'
+           '.technical-panel p{font-size:.76rem;line-height:1.4;color:#526057}'
+           '.material-inspection{margin-top:14px;border-top:1px solid #c2c8c4;padding-top:12px}'
+           '.pbr-material{margin-bottom:8px;padding:8px;background:#fff;border:1px solid #c2c8c4;border-radius:5px}'
+           '.pbr-material summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}'
+           '.pbr-maps{padding:0;list-style:none;margin:8px 0 0}.pbr-maps li{margin-top:8px;border-top:1px solid #ddd;padding-top:6px}'
+           '.pbr-maps strong,.pbr-maps small{display:block;overflow-wrap:anywhere}.pbr-maps img{display:block;width:100%;max-height:130px;object-fit:contain;margin:5px 0;background:#ddd}'
+           '@media(max-width:600px){.viewer{right:0;bottom:42%}.technical-panel{top:58%;width:100%;'
+           'border-left:0;border-top:1px solid #c2c8c4}.technical-panel dl{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px}'
+           '.technical-panel dt{margin:0}.technical-panel dd{margin:0}}</style>')
+    return template.replace(original,controls).replace('</style><main>','</style>'+style+'<main>',1)
+
+
+def comparison_template(template):
+    """Signal viewer completion to the same-origin comparison parent."""
+    script="""<script>
+    const compareStatus=document.getElementById('status');
+    const compareObserver=new MutationObserver(()=>{
+      if(compareStatus.hidden||compareStatus.classList.contains('error')){
+        compareObserver.disconnect();
+        parent.postMessage({type:'catalog-compare-ready'},location.origin);
+      }
+    });
+    compareObserver.observe(compareStatus,{attributes:true,attributeFilter:['hidden','class']});
+    </script>"""
+    return template.replace('</html>',script+'</html>',1)
+
+
 def create_server(root,page,manifest):
     """Exact allowlist, per-window capability cookie, no directory serving."""
     from http.cookies import SimpleCookie
@@ -206,7 +377,15 @@ def create_server(root,page,manifest):
     for name in ('viewer.js','vendor.js'):
         routes['/ui/'+name]=UI/name
     template=(UI/'viewer.html').read_text(encoding='utf-8')
+    expanded_template=inspection_template(template)
+    compare_template=comparison_template(template)
     models={m['slug']:m for m in manifest['models']}
+    material_images={}
+    for slug,model in models.items():
+        for material in model.get("materials",[]):
+            for info in material["maps"].values():
+                if info and info["preview"]:
+                    material_images[f"/material-image/{slug}/{info['image']}"]=(routes[model["url"]],info["image"])
     token=secrets.token_urlsafe(32)
     cookie_name='godot2_catalog_session'
 
@@ -226,7 +405,7 @@ def create_server(root,page,manifest):
             self.end_headers()
             if self.command!='HEAD':
                 try:self.wfile.write(body)
-                except (ConnectionResetError,BrokenPipeError):pass
+                except (ConnectionError,BrokenPipeError):self.close_connection=True
         def do_GET(self):
             host='127.0.0.1:'+str(self.server.server_address[1])
             if self.headers.get('Host')!=host or self.headers.get('Origin', 'http://'+host)!='http://'+host or self.headers.get('Sec-Fetch-Site')=='cross-site':
@@ -244,9 +423,21 @@ def create_server(root,page,manifest):
             if path.startswith('/viewer/') and path.removeprefix('/viewer/') in models:
                 slug=path.removeprefix('/viewer/')
                 data=json.dumps({slug:models[slug]},ensure_ascii=False).replace('<','\\u003c')
-                self.send(template.replace('__MODEL_JSON__',data).encode(),'text/html; charset=utf-8');return
-            if path in routes:
-                file=routes[path]
+                query=parse_qs(url.query)
+                document=(expanded_template.replace('</main>',statistics_panel(models[slug])+'</main>',1)
+                          if query.get('inspect')==['1'] else compare_template if query.get('compare')==['1'] else template)
+                self.send(document.replace('__MODEL_JSON__',data).encode(),'text/html; charset=utf-8');return
+            if path in material_images:
+                file,index=material_images[path]
+                try:
+                    if not file.is_file() or file.is_symlink() or file.resolve()!=file:
+                        raise ValueError("Invalid image source")
+                    data,mime=preview.glb_image(file.read_bytes(),index)
+                except (OSError,ValueError,KeyError,IndexError):
+                    self.send(b'Not found','text/plain',404);return
+                self.send(data,mime);return
+            if url.path in routes:
+                file=routes[url.path]
                 # Original allowlist paths were resolved and verified at open.
                 # Reject replacement by a symlink or redirection after opening.
                 if not file.is_file() or file.is_symlink() or file.resolve()!=file:

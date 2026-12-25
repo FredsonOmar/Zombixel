@@ -10,6 +10,13 @@ func check(ok: bool, label: String) -> void:
 	print(("PASS " if ok else "FAIL ") + label)
 func frames(n: int = 8) -> void:
 	for _i: int in range(n): await process_frame
+	# Fixed FPS advances simulation faster than the real ENet send clock.
+	if n >= 5 and is_instance_valid(host_game) and is_instance_valid(host_game.network):
+		var net = host_game.network
+		var deadline := Time.get_ticks_msec() + 3500
+		while net.active and (not net._snapshot_pending.is_empty() or not net._snapshot_inflight.is_empty()) and Time.get_ticks_msec() < deadline:
+			OS.delay_msec(8)
+			await process_frame
 func spawn():
 	var view := SubViewport.new()
 	view.size = Vector2i(640, 360)
