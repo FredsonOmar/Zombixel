@@ -4,11 +4,11 @@
 
 | Código | Peso | Status | Título | Branch | Issue |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `TASK-001` | **Leve** | `open` | Iluminação — legibilidade ao entardecer | `task/001-ilumina-o-legibilidade-ao-entard` | — |
-| `TASK-002` | **Média** | `open` | Água — material visual para o canal | `task/002-gua-material-visual-para-o-canal` | — |
-| `TASK-003` | **Pesada** | `open` | Vegetação — leitura e resposta da grama alta | `task/003-vegeta-o-leitura-e-resposta-da-g` | — |
-| `TASK-004` | **Média** | `open` | Personagem — leitura da caminhada do sobrevivente | `task/004-personagem-leitura-da-caminhada` | — |
-| `TASK-005` | **Pesada** | `open` | Assets do mapa — banco e jardineira para a vila | `task/005-assets-do-mapa-banco-e-jardineir` | — |
+| `TASK-001` | **Leve** | `merged` | Iluminação — legibilidade ao entardecer | `task/001-ilumina-o-legibilidade-ao-entard` | — |
+| `TASK-002` | **Média** | `merged` | Água — material visual para o canal | `task/002-gua-material-visual-para-o-canal` | — |
+| `TASK-003` | **Pesada** | `merged` | Vegetação — leitura e resposta da grama alta | `task/003-vegeta-o-leitura-e-resposta-da-g` | — |
+| `TASK-004` | **Média** | `merged` | Personagem — leitura da caminhada do sobrevivente | `task/004-personagem-leitura-da-caminhada` | — |
+| `TASK-005` | **Pesada** | `merged` | Assets do mapa — banco e jardineira para a vila | `task/005-assets-do-mapa-banco-e-jardineir` | — |
 
 ---
 
