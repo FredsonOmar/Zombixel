@@ -122,9 +122,19 @@ func tick(delta: float) -> void:
 						var gap: Vector3 = target - body.global_position
 						var forward: Vector3 = world.survivors[record.owner].velocity
 						forward.y = 0.0
-						var behind := gap.dot(forward.normalized() if forward.length_squared() > 0.04 else direction)
+						var moving_owner := forward.length_squared() > 0.04
+						var behind := gap.dot(forward.normalized() if moving_owner else direction)
 						var spacing := maxf(1.8, float(state.config.arrival_tolerance))
-						direction *= clampf((behind - spacing) / (2.6 * delta), 0.0, 1.0)
+						var room := behind - spacing
+						var advance := clampf(room / (2.6 * delta), 0.0, 1.0)
+						if not moving_owner and (world.get("network") == null or not world.network.active):
+							# Leave a lateral route free. Brake only behind the stationary player.
+							if behind <= 0.0 or absf(gap.dot(direction.cross(Vector3.UP))) >= 0.85:
+								advance = 1.0
+							else:
+								# Keep a minimum approach speed so the last step reaches formation.
+								advance = minf(advance, maxf(0.2, room / (spacing * 0.5)))
+						direction *= advance
 						if direction == Vector3.ZERO: motion_status[id] = "following"
 					else:
 						direction = _pass_allies(id, body, direction)
