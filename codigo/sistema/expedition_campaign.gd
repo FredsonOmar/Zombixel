@@ -813,16 +813,20 @@ func _show_bag_recovery(result: Dictionary) -> void:
 			remaining_units += 1
 	if recovered_units == 0:
 		if remaining_units == 0:
-			_show_notice("Mochila indispon?vel.")
+			_show_notice("Mochila indisponível.")
 		elif not remaining.is_empty() and session.bag_count() >= session.capacity:
-			_show_notice("Mochila cheia. Os itens continuam na mochila ca?da.")
+			_show_notice("Mochila cheia. Os itens continuam na mochila caída.")
 		elif remaining.is_empty():
-			_show_notice("Libere o espa?o da arma equipada para recuperar a arma da mochila ca?da.")
+			_show_notice("Libere o espaço da arma equipada para recuperar a arma da mochila caída.")
 		else:
-			_show_notice("Os itens continuam na mochila ca?da.")
+			_show_notice("Os itens continuam na mochila caída.")
 		return
-	var notice := "Mochila recuperada." if remaining_units == 0 else "Recupera??o parcial. Ainda h? itens na mochila ca?da."
-	_show_notice(notice)
+	if remaining_units == 0:
+		_show_notice("Mochila recuperada.")
+	elif remaining_units == 1:
+		_show_notice("Recuperação parcial. Resta 1 item na mochila caída.")
+	else:
+		_show_notice("Recuperação parcial. Restam %d itens na mochila caída." % remaining_units)
 
 func _interact(identity: String) -> void:
 	var npc: String = _nearest_npc_ally(identity)
