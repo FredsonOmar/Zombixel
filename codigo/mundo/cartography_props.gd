@@ -46,20 +46,21 @@ static func _mesh(parent: Node3D, label: String, mesh: Mesh, material: Material,
 static func _build_paper(parent: Node3D, folded: bool) -> void:
 	var material := _material(Color("#eee3c8"))
 	material.albedo_texture = load(PAPER_BACKGROUND)
+	material.vertex_color_use_as_albedo = folded
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var xs := PackedFloat32Array([-0.18, -0.09, 0.0, 0.09, 0.18]) if folded else PackedFloat32Array([-0.14, -0.05, 0.045, 0.14])
 	var ys := PackedFloat32Array([0.014, 0.060, 0.017, 0.057, 0.012]) if folded else PackedFloat32Array([0.007, 0.009, 0.005, 0.011])
 	var depth: float = 0.25 if folded else 0.37
-	_mesh(parent, "Sheet", _paper_mesh(xs, ys, depth, 0.0015), material)
+	_mesh(parent, "Sheet", _paper_mesh(xs, ys, depth, 0.0015, folded), material)
 	if folded:
 		var layers := Node3D.new()
 		layers.name = "LayerEdges"
 		parent.add_child(layers)
 		for index in range(2):
-			_mesh(layers, "PaperLeaf%d" % index, _paper_mesh(xs, ys, depth - 0.0015 * (index + 1), 0.0012), material, Vector3(0.0, -0.0026 * (index + 1), -0.001 * (index + 1)))
+			_mesh(layers, "PaperLeaf%d" % index, _paper_mesh(xs, ys, depth - 0.0015 * (index + 1), 0.0012, true), material, Vector3(0.0, -0.0026 * (index + 1), -0.001 * (index + 1)))
 
-static func _paper_mesh(xs: PackedFloat32Array, ys: PackedFloat32Array, depth: float, thickness: float) -> ArrayMesh:
+static func _paper_mesh(xs: PackedFloat32Array, ys: PackedFloat32Array, depth: float, thickness: float, folded: bool) -> ArrayMesh:
 	# Connected faceted sheet shell. Every accordion ridge is a true 3D edge;
 	# the sparse depth subdivisions add shallow crumple/curl without busy center art.
 	var top: Array[Vector3] = []
@@ -105,6 +106,13 @@ static func _paper_mesh(xs: PackedFloat32Array, ys: PackedFloat32Array, depth: f
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	if folded:
+		# Tint the central valley only. The two raised folds keep the paper tone.
+		var crease := Color("#81a39c").srgb_to_linear()
+		var colors := PackedColorArray()
+		for uv_point in uvs:
+			colors.append(crease if is_equal_approx(uv_point.x, 0.5) else Color.WHITE)
+		arrays[Mesh.ARRAY_COLOR] = colors
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
