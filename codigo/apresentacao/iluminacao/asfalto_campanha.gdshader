@@ -18,7 +18,10 @@ void fragment() {
 	vec3 mancha = texture(pavimento, eixo * 0.031).rgb;
 	float desgaste = smoothstep(0.045, 0.26, dot(mancha, vec3(0.299, 0.587, 0.114)));
 	vec3 grao = mix(base, agregado, 0.18 + 0.60 * desgaste);
-	float filme = clamp(umidade, 0.0, 1.0) * mix(0.72, 1.0, desgaste);
+	float chuva = clamp(umidade, 0.0, 1.0);
+	// O desgaste modula a transicao sem mudar os extremos seco e saturado.
+	float variacao = mix(-0.36, 0.36, desgaste) * chuva * (1.0 - chuva);
+	float filme = (chuva + variacao) * mix(0.72, 1.0, desgaste);
 	ALBEDO = cor.rgb * grao * mix(0.83, 1.17, desgaste) * (1.0 - 0.48 * filme * (1.7 - 0.7 * filme));
 	ROUGHNESS = mix(mix(0.95, 0.60, desgaste), 0.24, filme);
 	METALLIC = 0.0;
