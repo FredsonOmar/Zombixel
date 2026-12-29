@@ -13,7 +13,10 @@ func invalidate() -> void:
 	last_origin = Vector2i.MAX
 
 func covered(p: Vector2) -> bool:
-	for footprint: Rect2 in roofs:
+	return _covered_by(p, roofs)
+
+func _covered_by(p: Vector2, candidates: Array[Rect2]) -> bool:
+	for footprint: Rect2 in candidates:
 		if footprint.has_point(p):
 			return true
 	return false
@@ -27,11 +30,12 @@ func _init() -> void:
 
 func _populate(origin: Vector2i, buildings: Dictionary) -> void:
 	roofs.clear()
+	var window := Rect2(Vector2(origin), Vector2.ONE * WIDTH)
 	for building: Node3D in buildings.values():
 		var plan: Dictionary = building.get_meta("plan")
 		var center := Vector2(building.position.x, building.position.z)
 		var footprint := Rect2(center - plan.size * 0.5, plan.size).grow(0.25)
-		if footprint.intersects(Rect2(Vector2(origin), Vector2.ONE * WIDTH)):
+		if footprint.intersects(window):
 			roofs.append(footprint)
 	if multimesh == null:
 		var streak := BoxMesh.new()
@@ -42,12 +46,19 @@ func _populate(origin: Vector2i, buildings: Dictionary) -> void:
 		multimesh.instance_count = WIDTH * WIDTH
 	position = Vector3(origin.x, 0, origin.y)
 	var count := 0
+	var column_roofs: Array[Rect2] = []
 	for x in WIDTH:
+		column_roofs.clear()
+		var left := origin.x + x
+		# Keep the exact point check for roofs that cover only part of a column.
+		for roof: Rect2 in roofs:
+			if roof.position.x < left + 1 and roof.end.x > left:
+				column_roofs.append(roof)
 		for z in WIDTH:
 			var cell := origin + Vector2i(x, z)
 			var bits := hash(cell)
 			var offset := Vector2(bits & 255, (bits >> 8) & 255) / 256.0
-			if covered(Vector2(cell) + offset):
+			if not column_roofs.is_empty() and _covered_by(Vector2(cell) + offset, column_roofs):
 				continue
 			var at := Vector3(x + offset.x, float((bits >> 16) & 65535) / 65536.0, z + offset.y)
 			multimesh.set_instance_transform(count, Transform3D(Basis.IDENTITY, at))
