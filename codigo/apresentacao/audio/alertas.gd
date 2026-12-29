@@ -11,6 +11,12 @@ signal warned(kind: int, source: Node3D, obstructed: bool)
 @export var centered := false
 @export_range(-60, 0) var level_db := -12.0
 @export var pickup_sound: AudioStream
+# Presentation only. Keep pickup and impact repetitions independent.
+const CONTACT_PITCH := [1.0, 1.018, 0.986, 1.01, 0.98]
+var _pickup_index := 0
+var _impact_index := 0
+var _last_pickup: AudioStream
+var _last_impact: AudioStream
 var contact := AudioStreamPlayer3D.new()
 var caption := ""
 var caption_time := 0.0
@@ -37,12 +43,24 @@ func _ready() -> void:
 	for k in [1, 2, 3, 4]:
 		defaults[k] = Profile.make(k)
 
+# For the existing impact emitter before play(). Never starts a voice.
+func impact_pitch(sample: AudioStream) -> float:
+	if not enabled or get_parent().network.active or sample == null:
+		return 1.0
+	_impact_index = (_impact_index + 1) % CONTACT_PITCH.size() if sample == _last_impact else 0
+	_last_impact = sample
+	return CONTACT_PITCH[_impact_index]
+
 func collected(point: Vector3) -> void:
 	var g = get_parent()
 	if not enabled or not g.authoritative or g.network.active or g.simulation_paused() or g.campaign.ended:
 		return
 	contact.stop()
-	contact.stream = pickup_sound if pickup_sound != null else defaults[4]
+	var sample: AudioStream = pickup_sound if pickup_sound != null else defaults[4]
+	_pickup_index = (_pickup_index + 1) % CONTACT_PITCH.size() if sample == _last_pickup else 0
+	_last_pickup = sample
+	contact.stream = sample
+	contact.pitch_scale = CONTACT_PITCH[_pickup_index]
 	contact.global_position = point
 	contact.volume_db = level_db - 5.0
 	contact.panning_strength = 0.0 if centered else 1.0
@@ -50,6 +68,10 @@ func collected(point: Vector3) -> void:
 
 func silence(reset: bool) -> void:
 	contact.stop()
+	_last_pickup = null
+	_pickup_index = 0
+	_impact_index = 0
+	_last_impact = null
 	caption = ""
 	caption_time = 0.0
 	voice.stop()
