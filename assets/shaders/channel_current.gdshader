@@ -121,6 +121,11 @@ void fragment(){
     float patchiness=.5+.24*sin(3.7*z+p.x*5.)+.16*cos(b)+.1*sin(a*3.1);
     patchiness *= .54+.75*noise2d(vec2(p.x,z)*.96);
     float width=.035+(.19+.12*wind)*patchiness;
+    if(!river){
+        // Let the bank foam widen and narrow with the current and passing ripples.
+        float bank_flow = (drift - .675) * .16;
+        width *= 1.0 + bank_flow + .06 * min(wake, 1.0);
+    }
     float foam=(1.-smoothstep(width*.35,width,edge))*smoothstep(.24,.72,patchiness);
     foam=clamp(foam+wake+splash*.33,0.,1.);
     ALBEDO=mix(color,vec3(.72,.82,.77),foam);
