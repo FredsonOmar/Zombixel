@@ -21,6 +21,7 @@ var investigation_arrived: bool = false
 var investigation_noise_strength: float = 0.0
 var investigation_scan_time: float = 0.0
 var _search_last_sighting := false
+var _noise_turn_pending := false
 const STEP_HEIGHT: float = 0.28
 const InfectedSteering = preload("res://codigo/inimigos/infected_steering_3d.gd")
 var infected_steering = InfectedSteering.new()
@@ -483,6 +484,7 @@ func _remember_visible_target() -> void:
 	investigation_scan_time = 0.0
 
 func _begin_investigation(origin: Vector3, strength: float, last_sighting: bool = false) -> void:
+	_noise_turn_pending = false
 	_search_last_sighting = last_sighting
 	alert_state = "investigate"
 	investigation_target = origin
@@ -504,7 +506,15 @@ func hear_noise(origin: Vector3, radius: float) -> void:
 	var strength: float = radius - distance
 	if alert_state == "investigate" and strength < investigation_noise_strength:
 		return
+	var refocus := not is_player and alert_state == "investigate" and (investigation_arrived or _noise_turn_pending)
+	if refocus and not _search_last_sighting:
+		var shift := origin - investigation_target
+		shift.y = 0.0
+		# Keep the scan and its remaining time for repeats at the same spot.
+		if shift.length_squared() <= 0.02:
+			return
 	_begin_investigation(origin, strength)
+	_noise_turn_pending = refocus
 
 func receive_horde_alert(origin: Vector3) -> void:
 	# An ally's alarm is only a local stimulus, not a shared player position.
@@ -564,6 +574,9 @@ func _edge_route(desired: Vector3, delta: float) -> Vector3:
 
 func _enemy_direction(delta: float) -> Vector3:
 	var visible_target: bool = can_see_player()
+	# Resolve sight before a nearby sound can change the field of view.
+	var turn_to_noise := _noise_turn_pending
+	_noise_turn_pending = false
 	if not is_on_floor() or (visible_target and alert_state != "chase") or (not visible_target and (alert_state != "investigate" or investigation_target != _bypass_goal or memory_time <= delta)):
 		_bypass.clear()
 	if visible_target:
@@ -621,6 +634,8 @@ func _enemy_direction(delta: float) -> Vector3:
 		if not visible_target and alert_state == "investigate":
 			if not investigation_arrived:
 				investigation_arrived = true
+				if turn_to_noise and not _search_last_sighting:
+					aim_at(investigation_target)
 				memory_time = minf(memory_time, 1.5 if _search_last_sighting else 6.0)
 				investigation_noise_strength = 0.0
 			var previous_scan := investigation_scan_time
