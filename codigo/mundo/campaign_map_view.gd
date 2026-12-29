@@ -20,6 +20,7 @@ const INTERIOR_WALL_INK := Color("e3eadb")
 const PAPER_LEGEND_ORDER := ["house", "shop", "workshop", "clinic", "hospital"]
 const PAPER_LEGEND_SIZE := 12
 const DESTINATION_LABEL := "Destino"
+const DESTINATION_ARRIVAL_RADIUS := 2.0
 const DESTINATION_FONT_SIZE := 12
 
 var model: RefCounted:
@@ -341,7 +342,12 @@ func _draw() -> void:
 		else:
 			var destination: Vector2 = model.waypoints[model.active_destination]
 			var distance := Vector2(player_position.x, player_position.z).distance_to(destination)
-			message = "%d m em linha reta" % roundi(distance) if is_finite(distance) else "Destino ativo"
+			if not is_finite(distance):
+				message = "Destino ativo"
+			elif distance <= DESTINATION_ARRIVAL_RADIUS:
+				message = "Você está junto ao destino"
+			else:
+				message = "%d m em linha reta" % roundi(distance)
 	_text(self, Vector2(24, 318), message, INK, 10)
 	if has_physical_map and not replacement_pending:
 		_draw_paper_legend()
