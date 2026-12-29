@@ -713,7 +713,7 @@ func _apply_command(identity: String, payload: Dictionary) -> void:
 				var supplies = record.session
 				var stocked: bool = supplies.shelter_built and supplies.in_shelter and int(supplies.stash[kind]) > 0
 				if (kind == "food" and supplies.hunger >= 100.0) or (kind == "water" and supplies.thirst >= 100.0):
-					_show_notice("Voc? j? est? alimentado." if kind == "food" else "Voc? j? est? hidratado.")
+					_show_notice("Você já está alimentado." if kind == "food" else "Você já está hidratado.")
 				elif int(supplies.inventory[kind]) <= 0 and not stocked:
 					_show_notice("Sem comida disponível." if kind == "food" else "Sem água disponível.")
 		"interact": _interact(identity)
