@@ -53,12 +53,29 @@ func run() -> void:
 			var local: Vector3 = decoration.to_local(sign.global_position)
 			readable_anchor = readable_anchor and not decoration.mesh.get_aabb().grow(0.01).has_point(local)
 		check(readable_anchor, "facade signage is not embedded in opaque canopy or fascia " + kind)
+		var entry := roof.get_node_or_null("HospitalEntry") as Node3D
+		check((entry != null) == (kind == "hospital"), "exclusive hospital wayfinding " + kind)
+		if entry:
+			check(not sign.visible, "only the canopy carries the hospital name")
+			var offset: Vector3 = entry.global_position - plan.entrance
+			check(is_zero_approx(offset.x) and offset.z > 0 and offset.y > 3, "canopy marks actual entrance above the door")
+			check(entry.find_children("*", "CollisionObject3D", true, false).is_empty(), "hospital entrance remains unobstructed")
+			check(entry.get_node("HospitalName").text == plan.title, "canopy preserves hospital name")
+			var title: Label3D = entry.get_node("HospitalName")
+			var panel: MeshInstance3D = entry.get_node("NamePanel")
+			var face: Vector3 = panel.to_local(title.global_position)
+			check(face.z > panel.mesh.get_aabb().end.z and title.basis.is_equal_approx(panel.basis), "title clears the inclined panel")
+			check(title.font_size * title.pixel_size >= 0.8 and not title.shaded and not title.no_depth_test, "night lettering keeps scale, contrast and occlusion")
+			var glyph: StandardMaterial3D = entry.get_node("HBar").material_override
+			check(glyph.emission_enabled and glyph.emission_energy_multiplier > 0 and entry.get_node("HStem").material_override == glyph, "hospital H has a luminous finish")
+			check(glyph != stream._materials.paint and not stream._materials.paint.emission_enabled, "shared paint remains unlit by the sign")
+			check(entry.has_node("HBar") and entry.has_node("HStem"), "hospital letter visible from above")
 		stream.focus = plan.position
 		stream._update_cutaways()
-		check(not roof.is_visible_in_tree(), "all roof geometry hides together for interior cutaway " + kind)
+		check(not roof.is_visible_in_tree() and (not entry or not entry.is_visible_in_tree()), "all roof geometry hides together for interior cutaway " + kind)
 		stream.focus = plan.entrance + Vector3(0, 0, 12)
 		stream._update_cutaways()
-		check(roof.is_visible_in_tree(), "exterior roof returns after leaving " + kind)
+		check(roof.is_visible_in_tree() and (not entry or entry.is_visible_in_tree()), "exterior roof returns after leaving " + kind)
 	var house_signatures: Dictionary = {}
 	for plan: Dictionary in layout.buildings:
 		if plan.type != "house": continue

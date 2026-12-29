@@ -330,7 +330,9 @@ func _refresh_world_labels() -> void:
 	if hud == null: return
 	var detailed: bool = hud.get("details_visible") == true
 	for label: Label3D in environment_stream.find_children("*", "Label3D", true, false):
-		label.modulate.a = 1.0 if detailed else 0.0
+		var physical: bool = label.has_meta("physical_sign") and authoritative and not _developer_mode and is_instance_valid(network) and not network.active
+		label.modulate.a = 1.0 if detailed or physical else 0.0
+		label.outline_modulate.a = label.modulate.a
 	for node: Node3D in container_nodes.values():
 		for label: Label3D in node.find_children("*", "Label3D", true, false):
 			label.modulate.a = 1.0 if detailed or node.position.distance_to(player.position) < 2.5 else 0.0

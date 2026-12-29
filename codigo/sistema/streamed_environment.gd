@@ -475,7 +475,10 @@ func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 			for z: float in [crossing.rect.position.y, crossing.rect.end.y - 0.25]:
 				var rail: Rect2 = Rect2(crossing.rect.position.x, z, crossing.rect.size.x, 0.25).intersection(rect)
 				if rail.has_area():
-					_rect_box(chunk, "BridgeParapet", rail, 0.6, 1.2, _materials.metal)
+					var guarda := _rect_box(chunk, "BridgeParapet", rail, 0.6, 1.2, _materials.metal)
+					const Baliza := preload("res://codigo/apresentacao/baliza_ponte.gd")
+					if Baliza.aplicavel(get_parent(), rail, crossing.rect):
+						Baliza.new().instalar(get_parent(), guarda, crossing.rect)
 	for cliff: Rect2 in layout.cliffs:
 		var clipped: Rect2 = cliff.intersection(rect)
 		if clipped.has_area():
@@ -546,6 +549,7 @@ func _build_building(chunk: Node3D, plan: Dictionary) -> void:
 		sign.position = Vector3(0, 2.4, plan.size.y * 0.5 + 2.45)
 	elif plan.type == "clinic":
 		sign.position = Vector3(0, 2.75, plan.size.y * 0.5 + 0.3)
+	sign.visible = not building.has_node("Roof/HospitalEntry/HospitalName")
 	building.add_child(sign)
 	if plan.type == "hospital":
 		_box(building, "MedicalCross", Vector3(5, 2.0, 24.2), Vector3(0.3, 1.2, 0.1), _materials.paint, false)
