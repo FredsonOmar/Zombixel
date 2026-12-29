@@ -18,7 +18,12 @@ var contact_height:float=0.8
 var contact_foot:Vector3=Vector3.ZERO
 var last_sample:Dictionary={}
 
+const Weather = preload("res://codigo/mundo/vegetacao/foliage_weather.gd")
+var weather_materials := {}
+var sight := {}
+
 func configure(template:Dictionary) -> void:
+    var bounds := AABB()
     template_id=int(template.id)
     plant={"source":{"root":self,"source_plant_id":template_id},"edges":[],"leaves":[],"buckets":{},"root":null,"angle":[],"speed":[],"points":[],"rotation":[],"active_leaves":{},"radius":template.radius}
     var sources:Dictionary={}
@@ -26,9 +31,20 @@ func configure(template:Dictionary) -> void:
         var source:Dictionary=template.buckets[key]
         var poses:Array[Transform3D]=[]
         poses.assign(source.poses)
-        var node:MultiMeshInstance3D=Builder._batch(self,key,source.mesh,poses,source.material)
+        if not weather_materials.has(source.material):
+            weather_materials[source.material] = Weather.canopy(source.material, global_position)
+        var node: MultiMeshInstance3D = Builder._batch(self,key,source.mesh,poses,weather_materials[source.material])
+        node.extra_cull_margin = 0.25
+        if not template.has("sight_bounds"):
+            var mesh_box: AABB = source.mesh.get_aabb()
+            for pose in poses:
+                var part := pose * mesh_box
+                bounds = bounds.merge(part) if bounds.has_surface() else part
         sources[key]=node.get_instance_id()
         plant.buckets[node.get_instance_id()]={"source":node,"poses":poses,"current":[],"copy":null,"visible":true}
+    if not template.has("sight_bounds"):
+        template.sight_bounds = bounds.grow(0.06)
+    sight = {"shrub": self, "bounds": template.sight_bounds, "fade": 0.0}
     for source:Dictionary in template.edges:
         var edge:Dictionary=source.duplicate(true)
         var bucket:Dictionary=plant.buckets[sources[source.bucket]]

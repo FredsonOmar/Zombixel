@@ -3,6 +3,74 @@ extends MultiMeshInstance3D
 const Motion = preload("res://codigo/mundo/vegetacao/grass_contact_math.gd")
 const Planting = preload("res://codigo/mundo/residencial/residential_layered_planting.gd")
 const CELL := 2.0
+const GrassClumps = preload("res://assets/residential_quality/plants/grass_medium_02/grass_medium_02_1k.gltf")
+const MAPS := "res://assets/residential_quality/plants/grass_medium_02/textures/grass_medium_02_"
+static var clumps: Array[Mesh] = []
+var detail: MultiMeshInstance3D
+var _detail_slots := {}
+
+func _understory() -> void:
+    if clumps.is_empty():
+        var source := GrassClumps.instantiate()
+        for child in source.find_children("*", "MeshInstance3D", true, false):
+            clumps.append(child.mesh)
+        source.free()
+        clumps.sort_custom(func(a: Mesh, b: Mesh) -> bool: return a.surface_get_arrays(0)[Mesh.ARRAY_INDEX].size() < b.surface_get_arrays(0)[Mesh.ARRAY_INDEX].size())
+    var kind := posmod(floori(poses[0].origin.x * 0.17 + poses[0].origin.z * 0.13), 2)
+    var mat := ShaderMaterial.new()
+    mat.shader = preload("res://assets/shaders/grass_understory.gdshader")
+    mat.set_shader_parameter("pigment", preload(MAPS + "albedo_alpha_1k.png"))
+    mat.set_shader_parameter("relief", preload(MAPS + "nor_gl_1k.jpg"))
+    mat.set_shader_parameter("arm", preload(MAPS + "arm_1k.jpg"))
+    var box := clumps[kind].get_aabb()
+    var width := maxf(box.size.x, box.size.z)
+    mat.set_shader_parameter("blade_scale", Vector3(0.78 / width, 0.48 / box.size.y, 0.78 / width))
+    mat.set_shader_parameter("root_bound", 0.63)
+    # Break each 128 m field into tight groups for frustum and distance culling.
+    var groups := {}
+    for i in poses.size():
+        var root := poses[i].origin
+        var cover := sin(root.x * 0.43) * cos(root.z * 0.53)
+        if i % 3 == 2 and cover < 0.25:
+            continue
+        var cell := Vector2i(floori(root.x / 12.0), floori(root.z / 12.0))
+        if not groups.has(cell):
+            groups[cell] = []
+        groups[cell].append(i)
+    for indices: Array in groups.values():
+        var mm := MultiMesh.new()
+        mm.transform_format = MultiMesh.TRANSFORM_3D
+        mm.use_custom_data = true
+        mm.mesh = clumps[kind]
+        mm.instance_count = indices.size()
+        var bounds := AABB(poses[indices[0]].origin, Vector3.ZERO)
+        for j in indices.size():
+            var index: int = indices[j]
+            mm.set_instance_transform(j, poses[index])
+            _detail_slots[index] = [mm,j]
+            bounds = bounds.expand(poses[index].origin)
+        mm.custom_aabb = bounds.grow(1.5)
+        var batch := MultiMeshInstance3D.new()
+        batch.name = "CapimMedio"
+        batch.multimesh = mm
+        batch.visibility_range_end = 48.0
+        batch.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+        batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        batch.material_override = mat
+        add_child(batch)
+        detail = batch
+
+func set_weather(state: Vector3) -> void:
+    material_override.set_shader_parameter("weather", state)
+    detail.material_override.set_shader_parameter("weather", state)
+
+func _sync_detail(i: int) -> void:
+    if not _detail_slots.has(i):
+        return
+    var slot: Array = _detail_slots[i]
+    var offset := i * 20 + 16
+    slot[0].set_instance_custom_data(slot[1],Color(_payload[offset],_payload[offset+1],_payload[offset+2],0.0))
+
 var poses: Array[Transform3D] = []
 var colors: Array[Color] = []
 var offsets: Array[Vector2] = []
@@ -68,6 +136,7 @@ func configure(source_poses: Array[Transform3D], source_colors: Array[Color]) ->
     material_override = material
     gi_mode = GeometryInstance3D.GI_MODE_DISABLED
     custom_aabb = mm.custom_aabb
+    _understory()
     if DisplayServer.get_name() == "headless":
         set_meta("headless_instance_upload", _payload.duplicate())
 
@@ -89,6 +158,9 @@ func advance(delta: float, samples: Array[Dictionary]) -> void:
     material_override.set_shader_parameter("capsule_count",samples.size())
     material_override.set_shader_parameter("capsule_feet",feet)
     material_override.set_shader_parameter("capsule_heights",heights)
+    detail.material_override.set_shader_parameter("capsule_count",samples.size())
+    detail.material_override.set_shader_parameter("capsule_feet",feet)
+    detail.material_override.set_shader_parameter("capsule_heights",heights)
     var local_samples: Array[Dictionary] = []
     for sample: Dictionary in samples:
         var converted: Dictionary = sample.duplicate()
@@ -146,6 +218,7 @@ func advance(delta: float, samples: Array[Dictionary]) -> void:
         _payload[i * 20 + 16] = local_direction.x
         _payload[i * 20 + 17] = local_direction.z
         _payload[i * 20 + 18] = _compression[i]
+        _sync_detail(i)
     if updated:
         multimesh.buffer = _payload
         if DisplayServer.get_name() == "headless":
@@ -157,6 +230,7 @@ func reset_contact() -> void:
     _contact_samples.clear()
     anchor_conflicts = 0
     material_override.set_shader_parameter("capsule_count",0)
+    detail.material_override.set_shader_parameter("capsule_count",0)
     for i in poses.size():
         offsets[i] = Vector2.ZERO
         velocities[i] = Vector2.ZERO
@@ -164,6 +238,7 @@ func reset_contact() -> void:
         _payload[i * 20 + 17] = 0.0
         _payload[i * 20 + 18] = 0.0
         _compression[i] = 0.0
+        _sync_detail(i)
     multimesh.buffer = _payload
     if DisplayServer.get_name() == "headless":
         set_meta("headless_instance_upload", _payload.duplicate())

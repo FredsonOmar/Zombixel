@@ -35,6 +35,7 @@ var local_ambience: Node
 var local_steps: Node
 var _ambience_clock: float = 0.0
 var environment_stream: Node3D
+var foliage_weather := preload("res://codigo/mundo/vegetacao/foliage_weather.gd").new()
 var local_identity: String = ""
 var authoritative: bool = true
 var map_open: bool = false
@@ -519,6 +520,7 @@ func _update_grass_contact(delta: float) -> void:
 	var rain := precipitation()
 	environment_stream.set_rain(rain, player.global_position, delta)
 	environment_stream.water_fx.advance(delta, samples, campaign.layout, wind, rain)
+	foliage_weather.advance(self, delta, wind, rain)
 
 # Same seed and elapsed time everywhere, including after load and fast travel.
 @export_range(-1.0, 1.0) var water_rain: float = -1.0
