@@ -34,7 +34,11 @@ void vertex() {
     // World-space fronts cross patch seams. Apply before the final capsule projection.
     if (above_root && weather.y > 0.0) {
         vec2 p = MODEL_MATRIX[3].xz;
-        vec2 current = gust(p) + 0.13 * weather.y * sin(dot(p, vec2(5.1, 7.9)) + weather.x * 7.4) * vec2(FLOW.y, -FLOW.x);
+        // Curve the moving front across the wind, continuously over world-space roots.
+        vec2 lateral = vec2(FLOW.y, -FLOW.x);
+        float offset_along_flow = 1.35 * sin(dot(p, lateral) * 0.34);
+        vec2 current = gust(p + FLOW * offset_along_flow)
+            + 0.13 * weather.y * sin(dot(p, vec2(5.1, 7.9)) + weather.x * 7.4) * lateral;
         vec3 breeze = vec3(current.x, 0.0, current.y);
         float weight = VERTEX.y * VERTEX.y * (1.0 - smoothstep(0.0, 0.6, angle));
         VERTEX.xz += vec2(dot(MODEL_MATRIX[0].xyz, breeze), dot(MODEL_MATRIX[2].xyz, breeze)) * (0.24 * weight);
