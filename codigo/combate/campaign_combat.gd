@@ -143,11 +143,12 @@ func _play_cue(voice: AudioStreamPlayer3D, node_name: String, stream: AudioStrea
 	voice.stop()
 	voice.stream = stream
 	voice.global_position = point
+	# A pooled voice can alternate between impacts and other effects.
 	voice.pitch_scale = 1.0
-	if stream in [SFX_LIGHT, SFX_HEAVY, SFX_COUNTER, SFX_SHOT_FLESH, SFX_SHOT_SURFACE, SFX_PUSH, SFX_EXECUTION]:
+	if world.player.controlled_locally and stream in [SFX_LIGHT, SFX_HEAVY, SFX_COUNTER, SFX_SHOT_FLESH, SFX_SHOT_SURFACE, SFX_PUSH, SFX_EXECUTION]:
 		var campaign_node := world.get_parent()
 		var cues := campaign_node.get_node_or_null("AcousticCues") if campaign_node != null else null
-		if cues != null and cues.has_method("impact_pitch"):
+		if cues != null and cues.has_method("impact_pitch") and campaign_node.network != null and not campaign_node.network.active:
 			voice.pitch_scale = cues.impact_pitch(stream)
 	voice.play()
 	set_process(true)
