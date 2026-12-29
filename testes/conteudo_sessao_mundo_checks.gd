@@ -40,7 +40,10 @@ func _run() -> void:
 	if sessao == null or mundo == null or full_script == null or layout_script == null:
 		_finish()
 		return
-	_check_data_only(sessao, SESSAO_NAMES)
+	var session_data_names: Array[String] = SESSAO_NAMES.duplicate()
+	session_data_names.append("CONSTRUCTION_COSTS")
+	_check_data_only(sessao, session_data_names)
+	check(sessao.get_script_constant_map().get("CONSTRUCTION_COSTS") == {"bed": {"scrap": 2}, "barricade": {"scrap": 1}, "repair": {"scrap": 1}}, "construction costs require two scrap for a bed and one for a barricade or repair")
 	_check_data_only(mundo, MUNDO_NAMES)
 	var full: Variant = full_script.new()
 	var layout: Variant = layout_script.new()
