@@ -1,6 +1,7 @@
 extends RefCounted
 ## Labels and instructions for the campaign interface.
 
+const CONTAINER_NAMES := {"medical": "Suprimentos médicos", "pantry": "Despensa", "toolbox": "Ferramentas"}
 const ITEM_NAMES := {"food": "Comida", "water": "Água", "medicine": "Kit médico", "scrap": "Sucata", "ammo": "Munição", "cure": "Tratamento", "manual_combat": "Manual • combate", "manual_stealth": "Manual • furtividade", "manual_survival": "Manual • sobrevivência", "manual_workshop": "Manual • oficina", "radio": "Rádio portátil", "paper": "Papel", "pencil": "Lápis", "pen": "Caneta", "map": "Mapa", "bed": "Cama"}
 # Presentation categories only, independent of gameplay rules.
 const RESOURCE_CATEGORIES := {

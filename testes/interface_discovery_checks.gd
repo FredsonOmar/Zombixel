@@ -70,6 +70,14 @@ func _run() -> void:
 	game.campaign.set_position(game.local_identity, game.player.position)
 	game.refresh_stream(true)
 	check(game.container_nodes.has(box_id), "streamed container available")
+	var holder: Node3D = game.container_nodes[box_id]
+	var prompt: Label3D = holder.get_node("Prompt")
+	var labels := {"medical": "Suprimentos médicos", "pantry": "Despensa", "toolbox": "Ferramentas", "other": "Vasculhar"}
+	for kind in labels:
+		game._update_container_presentation(holder, {"kind": kind, "remaining": {"water": 1}})
+		check(prompt.text == "[F] " + str(labels[kind]), "localized container " + kind)
+	game._update_container_presentation(holder, {"kind": "pantry", "remaining": {}})
+	check(prompt.text == "[F] Vazio", "empty prompt")
 	record.loot[box_id].remaining = {"water": 1}
 	s.inventory.food += s.capacity - s.bag_count()
 	game._interact(game.local_identity)

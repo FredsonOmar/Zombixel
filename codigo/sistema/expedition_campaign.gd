@@ -337,6 +337,7 @@ func _refresh_world_labels() -> void:
 	for node: Node3D in container_nodes.values():
 		for label: Label3D in node.find_children("*", "Label3D", true, false):
 			label.modulate.a = 1.0 if detailed or node.position.distance_to(player.position) < 2.5 else 0.0
+			label.outline_modulate.a = label.modulate.a
 	for enemy: CharacterBody3D in enemies:
 		enemy.refresh_infected_feedback(detailed)
 
@@ -1359,11 +1360,10 @@ func refresh_stream(force: bool = false) -> void:
 			contents.name = "Contents"
 			holder.add_child(contents)
 			var label := Label3D.new()
-			label.text = "[F] " + str(record.kind).capitalize()
-			label.position.y = 1.0
+			label.position.y = 2.45
 			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			label.font_size = 24
-			label.pixel_size = 0.007
+			label.font_size = 36
+			label.pixel_size = 0.012
 			label.name = "Prompt"
 			holder.add_child(label)
 			actors.add_child(holder)
@@ -1390,7 +1390,8 @@ func _update_container_presentation(holder: Node3D, record: Dictionary) -> void:
 	holder.get_node("Lid").rotation_degrees.x = 108.0 if empty else 0.0
 	var contents: Node3D = holder.get_node("Contents")
 	contents.visible = not empty
-	holder.get_node("Prompt").text = "[F] Vazio" if empty else "[F] " + str(record.kind).capitalize()
+	const Labels = preload("res://dados/interface/textos_hud_campanha.gd")
+	holder.get_node("Prompt").text = "[F] Vazio" if empty else "[F] " + str(Labels.CONTAINER_NAMES.get(record.kind, "Vasculhar"))
 	var signature: String = JSON.stringify(record.remaining)
 	if holder.get_meta("contents_signature", "") == signature: return
 	holder.set_meta("contents_signature", signature)
