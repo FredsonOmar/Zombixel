@@ -934,23 +934,29 @@ func _impact() -> void:
 	else:
 		target = _target()
 	var label: String = "Golpe pesado" if swing_kind == "heavy" else "Contra-ataque" if swing_kind == "counter" else "Golpe leve"
-	_feedback(label + (" • Acerto" if is_instance_valid(target) else " • Errou"))
 	if swing_kind != "heavy" or is_instance_valid(target):
 		_wear("melee", 9.0 if swing_kind == "heavy" else 4.0, committed_melee_wear_scale)
 	committed_melee_wear_scale = 1.0
 	if is_instance_valid(target):
 		var contact := _contact_point(target)
-		_play_sound(SFX_HEAVY if swing_kind == "heavy" else SFX_COUNTER if swing_kind == "counter" else SFX_LIGHT, contact)
-		match swing_kind:
-			"heavy": _show_impact(contact, Color(1.0, 0.55, 0.18), 0.55, 0.24)
-			"counter": _show_impact(contact, Color(0.55, 0.9, 1.0), 0.42, 0.20)
-			_: _show_impact(contact, Color(1.0, 0.92, 0.65), 0.32, 0.16)
 		var telegraphed: bool = target.attack_pending and (target.infected_type != "special" or target.attack_time > 0.24)
 		# The actor's base hit reaction may replace a longer existing stun or
 		# knockdown. A new contact must never help an enemy recover sooner.
 		var prior_stun: float = target.stun_time
 		var prior_down: float = target.knockdown_time
+		var health_before_contact: int = target.health
 		target.receive_melee(55 if swing_kind == "heavy" else 25)
+		if target.health >= health_before_contact:
+			_feedback(label + " • Errou")
+			_play_sound(SFX_MISS, world.player.global_position + Vector3.UP * 0.4)
+			swing_target = null
+			return
+		_feedback(label + " • Acerto")
+		_play_sound(SFX_HEAVY if swing_kind == "heavy" else SFX_COUNTER if swing_kind == "counter" else SFX_LIGHT, contact)
+		match swing_kind:
+			"heavy": _show_impact(contact, Color(1.0, 0.55, 0.18), 0.55, 0.24)
+			"counter": _show_impact(contact, Color(0.55, 0.9, 1.0), 0.42, 0.20)
+			_: _show_impact(contact, Color(1.0, 0.92, 0.65), 0.32, 0.16)
 		if target.active:
 			target.stun_time = maxf(target.stun_time, prior_stun)
 			_down_at_least(target, prior_down)
@@ -970,6 +976,7 @@ func _impact() -> void:
 			_feedback(label + " • Abate")
 			world.damage_enemy(target, 0)
 	else:
+		_feedback(label + " • Errou")
 		_play_sound(SFX_MISS, world.player.global_position + Vector3.UP * 0.4)
 	swing_target = null
 
