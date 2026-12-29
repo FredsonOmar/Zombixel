@@ -2272,6 +2272,9 @@ func _refresh_stock() -> void:
 	if withdraw_kind.is_empty():
 		_action_feedback(confirm_button, "Confirmar depósito • %d unidades aceitas" % total, deposit_reason)
 	_refresh_withdraw(access_reason)
+	var solo: bool = world.authoritative and (world.network == null or not world.network.active)
+	if solo and withdraw_kind.is_empty() and selected_total > 0 and access_reason.is_empty():
+		confirm_button.text = "Depositar %d de %d" % [total, selected_total]
 	var focused := get_viewport().gui_get_focus_owner()
 	if active_tab == "stock" and (focused == select_all_button or focused == clear_selection_button) and not Navigation.can_focus(focused):
 		review_scroll.grab_focus()
