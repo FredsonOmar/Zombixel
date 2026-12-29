@@ -1068,6 +1068,26 @@ func _handle_shelter_action(identity: String, action: String) -> void:
 			ok = record.session.add_item("bed") == 1 if _developer_mode else record.session.craft_bed(campaign.construction_rules.bed)
 			const Labels = preload("res://dados/interface/textos_hud_campanha.gd")
 			message = Labels.BED_CRAFTED if ok else "Receita da cama ainda não definida." if campaign.construction_rules.bed.is_empty() else "Cama: materiais ou espaço insuficientes."
+			if not ok and not _developer_mode and identity == local_identity and (network == null or not network.active):
+				var recipe: Dictionary = campaign.construction_rules.bed
+				if not record.session.permadead and record.session.health > 0.0 and not recipe.has("bed") and campaign._cost_valid(recipe, false):
+					var missing: PackedStringArray = []
+					var spent := 0
+					for kind: String in recipe:
+						var count := int(recipe[kind])
+						spent += count
+						var deficit := count - int(record.session.inventory.get(kind, 0))
+						if deficit > 0:
+							missing.append("%s ×%d" % [Labels.ITEM_NAMES.get(kind, kind), deficit])
+					if not missing.is_empty():
+						message = "Falta para fabricar cama: %s." % ", ".join(missing)
+					elif record.session.bag_count() - spent + 1 > record.session.capacity:
+						message = "Sem espaço na mochila para a cama."
+					# The shelter panel already recalculates the deficit from live inventory.
+					_shelter_feedback.erase(identity)
+					_show_notice(message)
+					_refresh_shared_props()
+					return
 		"place_bed":
 			ok = campaign.place_bed(identity, _bed_target(identity))
 			message = "Cama colocada no prédio." if ok else "Carregue uma cama e mire um piso livre dentro do prédio."
