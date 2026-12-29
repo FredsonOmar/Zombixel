@@ -24,6 +24,17 @@ const FloodCheckpoint = preload("res://cenas/prototipos/agua/campaign_flood_chec
 var flood_grid: RefCounted
 var flood_renderer: Node3D
 var flood_weather_enabled := false
+
+var rainfall := preload("res://codigo/apresentacao/campaign_rain.gd").new()
+var water_fx := preload("res://codigo/apresentacao/water_response.gd").new()
+
+func _init() -> void:
+	add_child(water_fx)
+	add_child(rainfall)
+
+func set_rain(amount: float, at: Vector3, delta: float) -> void:
+	rainfall.advance(amount, at, delta, building_nodes)
+
 var layout: RefCounted
 var focus: Vector3 = Vector3.ZERO
 var chunks: Dictionary = {}
@@ -196,6 +207,7 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 		_update_cutaways()
 		return
 	_focus_chunks = focus_chunks
+	rainfall.invalidate()
 	_prefetch_landmarks(centers)
 	var wanted: Dictionary = {}
 	for center: Vector2i in focus_chunks:
@@ -363,8 +375,14 @@ func _build_chunk(key: Vector2i) -> void:
 		var clipped: Rect2 = road_rect.intersection(rect)
 		if clipped.has_area():
 			var material: Material = _materials.shallow if road.get("type", "road") == "trail" else _materials.asphalt
-			var road_mesh := _rect_box(chunk, "Road", clipped, 0.006, 0.012, material, false)
-			road_mesh.set_meta("flood_road_surface", true)
+			var pieces: Array[Rect2] = [clipped]
+			for river: Dictionary in layout.water:
+				if river.type == "river" and river.rect.intersects(clipped):
+					pieces = _subtract(clipped, river.rect)
+					break
+			for piece: Rect2 in pieces:
+				var road_mesh := _rect_box(chunk, "Road", piece, 0.006, 0.012, material, false)
+				road_mesh.set_meta("flood_road_surface", true)
 	_water_and_cliffs(chunk, rect)
 	for building: Dictionary in layout.chunk_data(key).buildings:
 		_build_building(chunk, building)
@@ -382,11 +400,13 @@ func _terrain(chunk: Node3D, rect: Rect2) -> void:
 	var surface: SurfaceTool = SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var colored: bool = layout.generation_version >= 2
+	var river := {}
 	var channel := Rect2()
 	for water: Dictionary in layout.water:
 		if water.type == "drainage_channel" and water.rect.intersects(rect):
 			channel = water.rect
-			break
+		elif water.type == "river" and water.rect.intersects(rect):
+			river = water
 	# Prefetched and synchronous samples use the same grid and triangle order.
 	var samples: Dictionary = _take_terrain_samples(rect)
 	var vertices: PackedVector3Array = samples.vertices
@@ -397,6 +417,17 @@ func _terrain(chunk: Node3D, rect: Rect2) -> void:
 			var b: int = a + 9
 			var c: int = a + 1
 			var d: int = b + 1
+			if not river.is_empty():
+				var tile := Rect2(Vector2(vertices[a].x, vertices[a].z), Vector2.ONE * 16.0)
+				var wet: Rect2 = tile.intersection(river.rect)
+				if wet.has_area():
+					for piece: Rect2 in _subtract(tile, wet):
+						_add_bank_surface(surface, piece)
+					var step := int(layout.BED_STEP)
+					for ix in range(int(wet.position.x), int(wet.end.x), step):
+						for iz in range(int(wet.position.y), int(wet.end.y), step):
+							_add_bank_surface(surface, Rect2(ix, iz, step, step), river)
+					continue
 			if channel.has_area():
 				var cell := Rect2(Vector2(vertices[a].x, vertices[a].z), Vector2(16.0, 16.0))
 				if cell.intersects(channel):
@@ -420,14 +451,15 @@ func _terrain(chunk: Node3D, rect: Rect2) -> void:
 	var ground: MeshInstance3D = _mesh(chunk, "Terrain", mesh, Vector3.ZERO, material)
 	ground.create_trimesh_collision()
 
-func _add_bank_surface(surface: SurfaceTool, bank: Rect2) -> void:
+func _add_bank_surface(surface: SurfaceTool, bank: Rect2, river: Dictionary = {}) -> void:
 	var a := bank.position
 	var b := Vector2(bank.end.x, a.y)
 	var c := Vector2(a.x, bank.end.y)
 	for p: Vector2 in [a, b, c, b, bank.end, c]:
 		surface.set_uv(p / 8.0)
 		surface.set_color(layout.terrain_color(p))
-		surface.add_vertex(Vector3(p.x, layout.height_at(p), p.y))
+		var y: float = layout.height_at(p) if river.is_empty() else layout._bed_vertex(p, river)
+		surface.add_vertex(Vector3(p.x, y, p.y))
 
 func _subtract(rect: Rect2, opening: Rect2) -> Array[Rect2]:
 	var cut: Rect2 = rect.intersection(opening)
@@ -442,6 +474,26 @@ func _subtract(rect: Rect2, opening: Rect2) -> Array[Rect2]:
 			result.append(piece)
 	return result
 
+# At a chunk cut, a side can cover a pixel between adjacent tops.
+# Keep that coverage, but shade the internal faces like the water above.
+func _river_mesh(bounds: Rect2, part: Rect2) -> Mesh:
+	var box := BoxMesh.new()
+	box.size = Vector3(part.size.x, 0.025, part.size.y)
+	if part == bounds:
+		return box
+	var arrays := box.get_mesh_arrays()
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	for i in normals.size():
+		var n := normals[i]
+		var cut_x := (n.x < -0.9 and part.position.x > bounds.position.x) or (n.x > 0.9 and part.end.x < bounds.end.x)
+		var cut_z := (n.z < -0.9 and part.position.y > bounds.position.y) or (n.z > 0.9 and part.end.y < bounds.end.y)
+		if cut_x or cut_z:
+			normals[i] = Vector3.UP
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	var result := ArrayMesh.new()
+	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return result
+
 func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 	for water: Dictionary in layout.water:
 		var clipped: Rect2 = water.rect.intersection(rect)
@@ -449,6 +501,12 @@ func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 			continue
 		if water.type == "drainage_channel":
 			_drainage_channel(chunk, clipped)
+		elif water.type == "river":
+			var center := clipped.get_center()
+			var current := ShaderMaterial.new()
+			water_fx.bind(current, water.rect, water.id, layout.crossings)
+			current.set_shader_parameter("water_color", _materials.water.albedo_color)
+			_mesh(chunk, "WaterSurface", _river_mesh(water.rect, clipped), Vector3(center.x, -0.035, center.y), current)
 		else:
 			_rect_box(chunk, "WaterSurface", clipped, -0.035, 0.025, _materials.water, false)
 		var barriers: Array[Rect2] = [clipped]
@@ -469,9 +527,13 @@ func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 		if crossing.type == "footbridge":
 			_footbridge_ramps(chunk, crossing.rect.get_center())
 			continue
-		_rect_box(chunk, "BridgeDeck" if crossing.type == "bridge" else "ShallowFord", clipped, -0.1, 0.2,
-			_materials.concrete if crossing.type == "bridge" else _materials.shallow)
+		if crossing.type == "shallow":
+			continue # The sloping terrain is the ford collider.
+		var deck := _rect_box(chunk, "BridgeDeck", clipped, -0.1, 0.2, _materials.concrete)
 		if crossing.type == "bridge":
+			# The flat terrain and the deck otherwise occupy the same plane.
+			# Move the render child only. Leave StaticBody and shape at y=0.
+			deck.position.y += 0.012
 			for z: float in [crossing.rect.position.y, crossing.rect.end.y - 0.25]:
 				var rail: Rect2 = Rect2(crossing.rect.position.x, z, crossing.rect.size.x, 0.25).intersection(rect)
 				if rail.has_area():
@@ -485,15 +547,24 @@ func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 			_rect_box(chunk, "CliffFace", clipped, 6.0, 12.0, _materials.roof)
 
 func _drainage_channel(chunk: Node3D, rect: Rect2) -> void:
-	_rect_box(chunk, "ChannelWater", rect, -0.36, 0.025, _materials.water, false)
-	_rect_box(chunk, "ChannelBed", rect, -0.71, 0.12, _materials.shallow)
 	const LINING := 0.24
+	var surface := ShaderMaterial.new()
+	surface.shader = preload("res://assets/shaders/channel_current.gdshader")
+	surface.set_shader_parameter("inner_half_size", rect.size * 0.5 - Vector2.ONE * LINING)
+	surface.set_shader_parameter("water_color", _materials.water.albedo_color)
+	water_fx.bind(surface, rect, "", [])
+	var water := _rect_box(chunk, "ChannelWater", rect, -0.36, 0.025, surface, false)
+	var damp := ShaderMaterial.new()
+	damp.shader = preload("res://assets/shaders/channel_damp.gdshader")
+	var line := preload("res://codigo/apresentacao/channel_waterline.gd").new()
+	line.bind_surface(water, damp)
+	_rect_box(chunk, "ChannelBed", rect, -0.71, 0.12, _materials.shallow)
 	for x: float in [rect.position.x, rect.end.x - LINING]:
 		var edge := Rect2(x, rect.position.y, LINING, rect.size.y)
-		_rect_box(chunk, "ChannelBank", edge, -0.34, 0.66, _materials.concrete, false)
+		_rect_box(chunk, "ChannelBank", edge, -0.34, 0.66, _materials.concrete, false).material_overlay = damp
 	for z: float in [rect.position.y, rect.end.y - LINING]:
 		var edge := Rect2(rect.position.x + LINING, z, rect.size.x - 2.0 * LINING, LINING)
-		_rect_box(chunk, "ChannelBank", edge, -0.34, 0.66, _materials.concrete, false)
+		_rect_box(chunk, "ChannelBank", edge, -0.34, 0.66, _materials.concrete, false).material_overlay = damp
 
 func _footbridge_ramps(chunk: Node3D, center: Vector2) -> void:
 	var rise := DadosPassarela.DECK_HEIGHT

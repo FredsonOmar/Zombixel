@@ -1,0 +1,129 @@
+shader_type spatial;
+render_mode depth_draw_never;
+
+uniform sampler2D scene : hint_screen_texture, filter_linear, repeat_disable;
+uniform sampler2D depth_map : hint_depth_texture, filter_nearest, repeat_disable;
+uniform vec2 inner_half_size;
+uniform vec2 center;
+uniform vec4 water_color : source_color;
+uniform bool river = false;
+uniform vec4 bridges[3];
+uniform vec4 impacts[8];
+uniform float wind = 0.0;
+uniform float rain = 0.0;
+uniform float speed = 0.48;
+uniform float reflection_strength = 1.0;
+uniform float distortion = 1.0;
+varying vec2 pos;
+
+void vertex(){
+    // Keep the existing waterline above the zero-height banks.
+    if(river){ VERTEX.y += 0.045; }
+    pos = (MODEL_MATRIX * vec4(VERTEX,1.0)).xz;
+}
+
+float clearance(vec2 p, vec4 bounds){
+    vec2 d = bounds.zw - abs(p-bounds.xy);
+    return min(d.x,d.y);
+}
+
+float distance_z(vec2 uv, mat4 inv){
+    float d = texture(depth_map,uv).r;
+    #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+    d = d*2.0-1.0;
+    #endif
+    vec4 v = inv * vec4(uv*2.0-1.0,d,1.0);
+    return -v.z/v.w;
+}
+
+float hash(vec2 p){
+    vec3 a = fract(p.xyx*vec3(.1031,.1030,.0973));
+    a += dot(a,a.yzx+33.33);
+    return fract((a.x+a.y)*a.z);
+}
+
+float noise2d(vec2 p){
+    vec2 i=floor(p);
+    vec2 q=fract(p);
+    q=q*q*(3.0-2.0*q);
+    return mix(mix(hash(i),hash(i+vec2(1,0)),q.x),
+               mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),q.x),q.y);
+}
+
+void fragment(){
+    float edge = clearance(pos,vec4(center,inner_half_size));
+    if(river){
+        for(int i=0;i<3;i++){
+            if(bridges[i].z>0.0 && clearance(pos,bridges[i])>=0.0){discard;}
+        }
+    }else if(edge<0.0){discard;}
+    vec2 p = pos-center;
+    float t = TIME*speed;
+    float z = p.y-t;
+    float drift = noise2d(vec2(p.x*.79,z*.46))+0.35*noise2d(vec2(p.x*2.1,z*2.4));
+    float warp = 4.5*drift+1.3*sin(p.x*.54+z*.43)+.52*sin(z*.93-p.x*.63);
+    float a = 4.6*z+warp+1.8*sin(p.x*1.6+z*.7);
+    float b = 12.0*z+2.2*warp+3.7*p.x+sin(z*2.1-p.x*3.0)+t*1.8;
+    float c = 2.4*p.x+1.3*p.y-TIME*3.2;
+    vec2 slope = vec2(.036*cos(a)+.022*sin(b),.054*sin(a)+.032*cos(b));
+    slope += wind*vec2(.075,.04)*cos(c+sin(b*.2));
+    float wake = 0.0;
+    for(int i=0;i<8;i++){
+        vec4 f=impacts[i];
+        if(f.w>0.0){
+            vec2 q=pos-f.xy;
+            float r=length(q);
+            float phase=r-f.z*1.45;
+            float ring=exp(-42.0*phase*phase)*f.w;
+            slope+=q/max(.001,r)*ring*.24*sin(phase*24.0);
+            wake+=ring*.72;
+        }
+    }
+    vec2 cell=floor(pos*2.0);
+    float seed=hash(cell);
+    float age=fract(TIME*(1.1+seed)+seed);
+    vec2 drop=fract(pos*2.0)-.5+vec2(seed-.5,hash(cell+3.0)-.5)*.24;
+    float dist=length(drop)-age*.36;
+    float splash=rain*smoothstep(.12,.65,seed)*exp(-1400.0*dist*dist)*(1.0-age);
+    slope+=drop/max(.001,length(drop))*splash*.23;
+    vec3 n=normalize(mat3(VIEW_MATRIX)*vec3(slope.x,1.0,slope.y));
+    NORMAL=n;
+    float fresnel=.025+.975*pow(1.0-clamp(dot(n,VIEW),0.0,1.0),5.0);
+    float gap=max(0.0,distance_z(SCREEN_UV,INV_PROJECTION_MATRIX)+VERTEX.z);
+    float depth=min(river ? 4.0 : 2.0,gap);
+    vec2 uv=clamp(SCREEN_UV+distortion*(mat3(VIEW_MATRIX)*vec3(slope.x,0.,slope.y)).xy*.046*min(depth*3.,1.),vec2(.001),vec2(.999));
+    if(distance_z(uv,INV_PROJECTION_MATRIX)<-VERTEX.z){uv=SCREEN_UV;}
+    vec3 bed=texture(scene,uv).rgb;
+    vec3 tint=mix(vec3(.075,.205,.157),water_color.rgb*.62,smoothstep(.1,1.4,depth));
+    tint*=0.90+.16*drift+.048*sin(a)+.04*cos(b)+.06*sin(p.x*.6+sin(z*.4));
+    vec3 color=mix(bed,tint,1.0-exp(-depth*vec3(3.6,2.3,2.0)));
+    vec3 ray=reflect(-VIEW,n);
+    // March against opaque depth; keep environment lighting for off-screen misses.
+    float prev=0.0;
+    for(int i=1;i<=24;i++){
+        float step_len=.04*float(i*i);
+        vec3 v=VERTEX+ray*step_len;
+        if(v.z>=-.05){break;}
+        vec4 clip=PROJECTION_MATRIX*vec4(v,1.0);
+        vec2 at=clip.xy/clip.w*.5+.5;
+        float border=min(min(at.x,at.y),min(1.-at.x,1.-at.y));
+        if(border<=0.){break;}
+        float hit_depth=distance_z(at,INV_PROJECTION_MATRIX);
+        float diff=-v.z-hit_depth;
+        if(prev<0. && diff>=0. && diff<.2+.07*float(i)){
+            vec3 hit = PROJECTION_MATRIX[3][3] > 0.5 ? vec3(v.xy,-hit_depth) : v*(hit_depth/-v.z);
+            float above = (mat3(INV_VIEW_MATRIX)*(hit-VERTEX)).y;
+            color=mix(color,texture(scene,at).rgb,smoothstep(.015,.12,above)*reflection_strength*smoothstep(0.,.055,border)*(.16+.72*fresnel));
+            break;
+        }
+        prev=diff;
+    }
+    float patchiness=.5+.24*sin(3.7*z+p.x*5.)+.16*cos(b)+.1*sin(a*3.1);
+    patchiness *= .54+.75*noise2d(vec2(p.x,z)*.96);
+    float width=.035+(.19+.12*wind)*patchiness;
+    float foam=(1.-smoothstep(width*.35,width,edge))*smoothstep(.24,.72,patchiness);
+    foam=clamp(foam+wake+splash*.33,0.,1.);
+    ALBEDO=mix(color,vec3(.72,.82,.77),foam);
+    ROUGHNESS=mix(.15+.08*wind,.76,foam);
+    SPECULAR=.36;
+}

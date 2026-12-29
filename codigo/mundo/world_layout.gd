@@ -655,7 +655,46 @@ func vegetation_data(key: Vector2i) -> Array[Vector3]:
 	_vegetation[key] = trees
 	return trees
 
+# The river is aligned to this grid, including both edges of the ford.
+const BED_STEP := 4.0
+const RIVER_LEVEL := 0.0225
+
+func _bed_vertex(p: Vector2, river: Dictionary) -> float:
+	var rect: Rect2 = river.rect
+	var bank := minf(p.x - rect.position.x, rect.end.x - p.x)
+	var drop := 2.4
+	for crossing: Dictionary in crossings:
+		if crossing.water == river.id and crossing.type == "shallow":
+			var ford: Rect2 = crossing.rect
+			var distance := maxf(ford.position.y - p.y, p.y - ford.end.y)
+			drop = lerpf(0.30, drop, smoothstep(0.0, 12.0, distance))
+			break
+	return -drop * smoothstep(0.0, 16.0, bank)
+
+func river_bed_at(p: Vector2, river: Dictionary) -> float:
+	# Match the diagonal in StreamedEnvironment, even between grid vertices.
+	var origin := (p / BED_STEP).floor() * BED_STEP
+	var uv := (p - origin) / BED_STEP
+	var b := _bed_vertex(origin + Vector2.RIGHT * BED_STEP, river)
+	var c := _bed_vertex(origin + Vector2.DOWN * BED_STEP, river)
+	if uv.x + uv.y <= 1.0:
+		return _bed_vertex(origin, river) * (1.0 - uv.x - uv.y) + b * uv.x + c * uv.y
+	return _bed_vertex(origin + Vector2.ONE * BED_STEP, river) * (uv.x + uv.y - 1.0) + b * (1.0 - uv.y) + c * (1.0 - uv.x)
+
+func river_depth_at(p: Vector2) -> float:
+	for river: Dictionary in water:
+		if river.type == "river" and river.rect.has_point(p):
+			return RIVER_LEVEL - river_bed_at(p, river)
+	return 0.0
+
 func height_at(p: Vector2) -> float:
+	for river: Dictionary in water:
+		if river.type == "river" and river.rect.has_point(p):
+			# Navigation and save validation use the walkable deck, not the bottom.
+			for crossing: Dictionary in crossings:
+				if crossing.type == "bridge" and crossing.water == river.id and crossing.rect.has_point(p):
+					return 0.0
+			return river_bed_at(p, river)
 	# Same 16m triangles used by the streamed terrain collision, including off-grid samples.
 	var base: Vector2 = (p / 16.0).floor() * 16.0
 	var t: Vector2 = (p - base) / 16.0

@@ -1,0 +1,117 @@
+extends Node3D
+
+# A single transient field per streamed world. No state in saves.
+var materials: Array[WeakRef] = []
+var waves: Array[Vector4] = []
+var cursor := 0
+var cooldown := 0.0
+var drops: Array[MeshInstance3D] = []
+var ages: Array[float] = []
+var velocities: Array[Vector3] = []
+var rain := 0.0
+var wind := 0.0
+
+func _init() -> void:
+	waves.resize(8)
+	waves.fill(Vector4.ZERO)
+
+func bounds(rect: Rect2) -> Vector4:
+	var mid := rect.get_center()
+	return Vector4(mid.x,mid.y,rect.size.x*0.5,rect.size.y*0.5)
+
+func bind(mat: ShaderMaterial, rect: Rect2, id: String, crossings: Array) -> void:
+	mat.set_shader_parameter("center",rect.get_center())
+	if not id.is_empty():
+		mat.shader = preload("res://assets/shaders/channel_current.gdshader")
+		mat.set_shader_parameter("river",true)
+		mat.set_shader_parameter("inner_half_size",rect.size*0.5)
+		var bridges: Array[Vector4] = []
+		for item: Dictionary in crossings:
+			if item.water != id:
+				continue
+			if item.type == "bridge":
+				bridges.append(bounds(item.rect))
+		bridges.resize(3)
+		mat.set_shader_parameter("bridges",bridges)
+	materials.append(weakref(mat))
+	_upload(mat)
+
+func _upload(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("impacts",waves)
+	mat.set_shader_parameter("rain",rain)
+	mat.set_shader_parameter("wind",wind)
+
+func _splash(at: Vector3, power: float) -> void:
+	if drops.is_empty():
+		var sphere := SphereMesh.new()
+		sphere.radius = 0.022
+		sphere.height = 0.075
+		sphere.radial_segments = 6
+		sphere.rings = 3
+		var white := StandardMaterial3D.new()
+		white.albedo_color = Color(0.78,0.92,0.96)
+		sphere.material = white
+		for i in 32:
+			var node := MeshInstance3D.new()
+			node.mesh = sphere
+			node.visible = false
+			add_child(node)
+			drops.append(node)
+			ages.append(-1.0)
+			velocities.append(Vector3.ZERO)
+	for j in 4:
+		var index := cursor*4+j
+		var angle := cursor*2.4+j*PI/2
+		drops[index].position = at
+		drops[index].visible = true
+		ages[index] = 0.0
+		velocities[index] = Vector3(cos(angle),1.3+j*0.19,sin(angle))*power
+
+func advance(dt: float, samples: Array[Dictionary], layout: RefCounted, gust: float, amount: float) -> void:
+	wind = clampf(gust,0,1)
+	rain = clampf(amount,0,1)
+	for i in drops.size():
+		if ages[i] < 0.0:
+			continue
+		ages[i] += dt
+		drops[i].position += velocities[i]*dt - Vector3.UP*4.9*dt*dt
+		velocities[i].y -= 9.8*dt
+		if velocities[i].y < -4.9*ages[i]:
+			drops[i].visible = false
+			ages[i] = -1.0
+	for i in waves.size():
+		if waves[i].w > 0.0:
+			waves[i].z += dt
+			waves[i].w = maxf(0,waves[i].w-dt*0.85)
+	cooldown -= dt
+	if cooldown <= 0.0:
+		for sample in samples:
+			var foot: Vector3 = sample.foot
+			var p := Vector2(foot.x,foot.z)
+			var speed := Vector2(sample.velocity.x,sample.velocity.z).length()
+			if speed < 0.25:
+				continue
+			for area: Dictionary in layout.water:
+				if area.type not in ["river","drainage_channel"] or not area.rect.has_point(p):
+					continue
+				var y := 0.0225 if area.type == "river" else -0.3475
+				if foot.y > y + 0.15 or foot.y < y - (0.38 if area.type == "river" else 0.15):
+					continue
+				var dry := false
+				for crossing: Dictionary in layout.crossings:
+					if crossing.water == area.id and crossing.type != "shallow" and crossing.rect.has_point(p):
+						dry = true
+				if dry:
+					continue
+				var power := clampf(speed*0.24,0.38,1.0)
+				waves[cursor] = Vector4(p.x,p.y,0,power)
+				_splash(Vector3(p.x,y,p.y),power)
+				cursor = (cursor+1)%8
+				cooldown = 0.24
+				break
+	for i in range(materials.size()-1,-1,-1):
+		var mat := materials[i].get_ref() as ShaderMaterial
+		if mat == null:
+			materials.remove_at(i)
+		else:
+			_upload(mat)

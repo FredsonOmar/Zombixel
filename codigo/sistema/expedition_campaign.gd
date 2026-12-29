@@ -515,6 +515,21 @@ func _update_grass_contact(delta: float) -> void:
 	if not network.active:
 		environment_stream.set_flood_reflection_actors(survivors.values()+enemies)
 	environment_stream.advance_grass(delta, samples)
+	var wind := 1.0 if condition_index() == 1 else 0.15
+	var rain := precipitation()
+	environment_stream.set_rain(rain, player.global_position, delta)
+	environment_stream.water_fx.advance(delta, samples, campaign.layout, wind, rain)
+
+# Same seed and elapsed time everywhere, including after load and fast travel.
+@export_range(-1.0, 1.0) var water_rain: float = -1.0
+
+func precipitation() -> float:
+	if water_rain >= 0.0:
+		return clampf(water_rain, 0.0, 1.0)
+	if condition_index() != 1:
+		return 0.0
+	var minute := fposmod(float(campaign.elapsed_minutes), 360.0)
+	return smoothstep(120.0, 135.0, minute) * (1.0 - smoothstep(165.0, 180.0, minute))
 
 func sync_actor(identity: String) -> void:
 	if not survivors.has(identity):
