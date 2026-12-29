@@ -35,7 +35,34 @@ static func can_focus(control: Control) -> bool:
 	return is_instance_valid(control) and control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE and not (control is BaseButton and control.disabled)
 
 static func connect_tab_row(buttons: Array) -> void:
-	for index: int in buttons.size():
-		var button: Button = buttons[index]
-		button.focus_neighbor_left = button.get_path_to(buttons[posmod(index - 1, buttons.size())])
-		button.focus_neighbor_right = button.get_path_to(buttons[(index + 1) % buttons.size()])
+	# The HUD builds this row once, before the modal is shown.
+	for button: Button in buttons:
+		button.visibility_changed.connect(_refresh_tab_row.bind(buttons))
+		button.gui_input.connect(_tab_row_input.bind(button, buttons))
+	_refresh_tab_row(buttons)
+
+static func _refresh_tab_row(buttons: Array) -> void:
+	var eligible: Array[Button] = []
+	for button in buttons:
+		if not is_instance_valid(button):
+			continue
+		if can_focus(button):
+			eligible.append(button)
+		else:
+			button.focus_neighbor_left = NodePath()
+			button.focus_neighbor_right = NodePath()
+	for index: int in eligible.size():
+		var button: Button = eligible[index]
+		button.focus_neighbor_left = button.get_path_to(eligible[posmod(index - 1, eligible.size())])
+		button.focus_neighbor_right = button.get_path_to(eligible[(index + 1) % eligible.size()])
+
+static func _tab_row_input(event: InputEvent, button: Button, buttons: Array) -> void:
+	if event is InputEventMouse or not button.has_focus():
+		return
+	if not (event.is_action_pressed("ui_left", true) or event.is_action_pressed("ui_right", true)):
+		return
+	# Disabled state can change without a visibility signal. Update paths
+	# before native focus traversal so the stick keeps its usual repeat rate.
+	_refresh_tab_row(buttons)
+	if button.focus_neighbor_left == NodePath("."):
+		button.accept_event()
