@@ -9,6 +9,7 @@ var hostiles: Array[CharacterBody3D] = []
 var motion_status: Dictionary = {}
 var _bound_state
 var _routes: Dictionary = {}
+const FOLLOW_RETRY_SECONDS := 0.5
 var _threat_memory: Dictionary = {}
 const THREAT_MEMORY_SECONDS := 3.0
 # Noise is uncertain, not a confirmed enemy or a new standing order.
@@ -90,6 +91,11 @@ func tick(delta: float) -> void:
 		var record: Dictionary = state.records[id]
 		var body = nodes[id]
 		var direction := Vector3.ZERO
+		var cached: Dictionary = _routes.get(id, {})
+		if cached.has("retry"):
+			cached.retry -= delta
+			if cached.retry <= 0.0 or record.state not in ["following", "returning"]:
+				_routes.erase(id)
 		motion_status[id] = str(record.state)
 		if record.state in ["following", "returning"]:
 			var owner = world.survivors.get(record.owner)
@@ -132,20 +138,37 @@ func tick(delta: float) -> void:
 	_sync_guards()
 
 func _route_direction(id: String, from: Vector3, target: Vector3) -> Vector3:
-	if not _routes.has(id) or _routes[id].target.distance_to(target) > 1.0:
+	var follows_player: bool = state.records[id].state in ["following", "returning"]
+	if follows_player and from.distance_to(target) <= float(state.config.arrival_tolerance):
+		return Vector3.ZERO
+	var cached: Dictionary = _routes.get(id, {})
+	if follows_player and cached.has("retry") and cached.target.distance_to(target) <= 1.0:
+		motion_status[id] = cached.reason
+		return Vector3.ZERO
+	if cached.is_empty() or cached.has("retry") or cached.target.distance_to(target) > 1.0:
 		var path := _travel_route(from, target)
 		if path.is_empty():
 			var layout = world.campaign.layout
 			motion_status[id] = "blocked_upper_floor" if absf(target.y - layout.height_at(Vector2(target.x, target.z))) > 1.0 or absf(from.y - layout.height_at(Vector2(from.x, from.z))) > 1.0 else "blocked_route"
+			if follows_player:
+				_routes[id] = {"target": target, "retry": FOLLOW_RETRY_SECONDS, "reason": motion_status[id]}
 			return Vector3.ZERO
 		_routes[id] = {"target": target, "path": path, "cursor": 1}
 	var route: Dictionary = _routes[id]
 	var points: PackedVector3Array = route.path
 	while int(route.cursor) < points.size():
 		var waypoint: Vector3 = points[int(route.cursor)]
+		# A small arrival tolerance can be tighter than the usual waypoint radius.
+		if follows_player and int(route.cursor) == points.size() - 1 and waypoint == target and Vector2(from.x - waypoint.x, from.z - waypoint.z).length() > float(state.config.arrival_tolerance): break
 		if Vector2(from.x - waypoint.x, from.z - waypoint.z).length() >= 0.25 or absf(from.y - waypoint.y) > 0.45: break
 		route.cursor += 1
 	if int(route.cursor) >= points.size():
+		if follows_player:
+			# Replan once. A fresh route stores the exact target, so it cannot recurse again.
+			if route.target != target:
+				_routes.erase(id)
+				return _route_direction(id, from, target)
+			_routes[id] = {"target": target, "retry": FOLLOW_RETRY_SECONDS, "reason": "blocked_route"}
 		motion_status[id] = "blocked_route"
 		return Vector3.ZERO
 	var next: Vector3 = points[int(route.cursor)] - from
