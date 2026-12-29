@@ -431,7 +431,14 @@ func _draw_cartography() -> void:
 	_canvas.draw_line(player, tip, PLAYER, 1.5)
 	_canvas.draw_polyline(PackedVector2Array([tip - forward.normalized().rotated(-0.65) * 4, tip, tip - forward.normalized().rotated(0.65) * 4]), PLAYER, 1.5)
 	if _controller_active and not replacement_pending:
-		_canvas.draw_arc(_controller_cursor, 9.0, 0, TAU, 24, Color("386882"), 1.5, true)
+		for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			var bracket := PackedVector2Array([
+				_controller_cursor + corner * Vector2(4, 9),
+				_controller_cursor + corner * 9.0,
+				_controller_cursor + corner * Vector2(9, 4),
+			])
+			_canvas.draw_polyline(bracket, Color("10231d"), 4.0, true)
+			_canvas.draw_polyline(bracket, Color("fff7db"), 2.0, true)
 	# Last pass keeps the direction visible above recorded geometry.
 	if edge_marker.get("offscreen", false):
 		_draw_destination_arrow(edge_marker)
@@ -609,7 +616,7 @@ func _map_label_layout(visible_ids: Array[String], symbol_scales: Dictionary, ed
 	if has_pending_destination and not minimap:
 		occupied.append(Rect2(world_to_map(pending_destination) - Vector2.ONE * 9.0, Vector2.ONE * 18.0))
 	if _controller_active and not replacement_pending:
-		occupied.append(Rect2(_controller_cursor - Vector2.ONE * 10.0, Vector2.ONE * 20.0))
+		occupied.append(Rect2(_controller_cursor - Vector2.ONE * 11.0, Vector2.ONE * 22.0))
 	var inset: Rect2 = map_content_rect.grow(-3.0)
 	var ids: Array[String] = []
 	for id: String in visible_ids:
