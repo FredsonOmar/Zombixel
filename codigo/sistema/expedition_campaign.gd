@@ -779,7 +779,16 @@ func _loot_notice(result: Dictionary) -> String:
 	for kind in taken:
 		var title := str(Labels.ITEM_NAMES.get(kind, "")).strip_edges()
 		items.append("%s ×%d" % [title if not title.is_empty() else "Item sem nome", taken[kind]])
-	return "Vasculhado. %s." % ", ".join(items) + ("" if remaining.is_empty() else " Restam itens no contêiner.")
+	var notice := "Vasculhado. %s." % ", ".join(items)
+	if remaining.is_empty():
+		return notice
+	var units_left := 0
+	for count in remaining.values():
+		units_left += int(count)
+	notice += " Resta 1 item no contêiner." if units_left == 1 else " Restam %d itens no contêiner." % units_left
+	if session.bag_count() >= session.capacity:
+		notice += " Mochila cheia."
+	return notice
 
 func _interact(identity: String) -> void:
 	var npc: String = _nearest_npc_ally(identity)
