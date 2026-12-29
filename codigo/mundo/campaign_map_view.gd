@@ -570,6 +570,8 @@ func _destination_label_rect(occupied: Array[Rect2], inset: Rect2) -> Rect2:
 	if minimap or replacement_pending or not model.has_active_destination():
 		return Rect2()
 	var pin: Vector2 = world_to_map(model.waypoints[model.active_destination])
+	if not map_content_rect.has_point(pin):
+		return Rect2()
 	var width := get_theme_default_font().get_string_size(DESTINATION_LABEL, HORIZONTAL_ALIGNMENT_LEFT, -1, DESTINATION_FONT_SIZE).x
 	var extent := Vector2(ceilf(width) + 10, 19)
 	var offset := extent * 0.5 + Vector2.ONE * 12.0
