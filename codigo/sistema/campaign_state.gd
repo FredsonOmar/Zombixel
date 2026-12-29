@@ -5229,12 +5229,28 @@ func barricade_team_maintenance_status(identities: Array, id: String) -> Diction
 	return result
 
 func repair_barricade(identity: String, id: String) -> bool:
+	return repair_barricade_result(identity, id).ok
+
+## Execute once. The notice describes this action, not the cost of all remaining batches.
+func repair_barricade_result(identity: String, id: String) -> Dictionary:
 	var status: Dictionary = barricade_maintenance_status(identity, id)
+	var result := {"ok": status.can_repair, "reason": status.reason, "notice": ""}
 	if not status.can_repair:
-		return false
+		match status.reason:
+			"full_integrity":
+				result.notice = "Barricada com vida máxima."
+			"materials_required":
+				const Labels = preload("res://dados/interface/textos_hud_campanha.gd")
+				var missing: PackedStringArray = []
+				for kind: String in status.batch_cost:
+					var deficit := int(status.batch_cost[kind]) - int(players[identity].session.inventory.get(kind, 0))
+					if deficit > 0:
+						missing.append("%s ×%d" % [Labels.ITEM_NAMES.get(kind, kind), deficit])
+				result.notice = "Falta para reparar: %s." % ", ".join(missing)
+		return result
 	_pay(identity, "repair")
 	barricades[id].health = minf(BARRICADE_MAX_INTEGRITY, barricades[id].health + BARRICADE_REPAIR_POINTS)
-	return true
+	return result
 
 func damage_barricade(id: String, amount: float) -> void:
 	if not ended and barricades.has(id) and barricades[id].closed and is_finite(amount) and amount > 0.0:
