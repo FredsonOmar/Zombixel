@@ -17,6 +17,9 @@ var _sound_memory: Dictionary = {}
 const SOUND_MEMORY_SECONDS := 2.0
 const LOUD_NOISE_RADIUS := 10.0
 const ALLY_HEARING_CAP := 12.0
+# Missing = never seen, true = direct contact, false = lost contact.
+var _lia_contact: Dictionary = {}
+var _lia_notice_until := 0
 var _blocked_notices: Dictionary = {}
 
 func _ready() -> void: refresh()
@@ -36,6 +39,8 @@ func dispose() -> void:
 	hostiles.clear()
 	motion_status.clear()
 	_routes.clear()
+	_lia_contact.clear()
+	_lia_notice_until = 0
 	_threat_memory.clear()
 	_sound_memory.clear()
 
@@ -48,6 +53,7 @@ func refresh() -> void:
 		if not state.records.has(id):
 			nodes[id].queue_free()
 			nodes.erase(id)
+			_lia_contact.erase(id)
 			_threat_memory.erase(id)
 			_sound_memory.erase(id)
 			_routes.erase(id)
@@ -596,12 +602,38 @@ func _sound_caution(id: String, body, desired: Vector3) -> Vector3:
 	motion_status[id] = "investigating_noise"
 	return desired * 0.5
 
+func _update_lia_contact(reports: Array[String]) -> void:
+	var network := world.get("network") as Node
+	if is_instance_valid(network) and network.active:
+		_lia_contact.clear()
+		return
+	for id: String in _lia_contact.keys():
+		if not nodes.has(id) or not state.records.has(id) or not nodes[id].active or not state.records[id].event.is_empty() or state.records[id].owner != world.local_identity:
+			_lia_contact.erase(id)
+		elif id not in reports:
+			_lia_contact[id] = false
+	for id: String in reports:
+		var record: Dictionary = state.records[id]
+		if id != "lia_recruit" and record.name != "Lia": continue
+		if record.owner != world.local_identity: continue
+		# Consume the transition even when another message owns the notice slot.
+		var regained: bool = _lia_contact.has(id) and not _lia_contact[id]
+		_lia_contact[id] = true
+		if not regained: continue
+		var now := Time.get_ticks_msec()
+		if now < _lia_notice_until: continue
+		var hud = world.get("hud")
+		if is_instance_valid(hud) and now < hud._notice_until: continue
+		_lia_notice_until = now + (hud.NOTICE_DURATION_MSEC if is_instance_valid(hud) else 4000)
+		_notice("Lia: Vi um infectado de novo!")
+
 func _share_sightings() -> void:
 	var reports: Array[String] = []
 	for id: String in _threat_memory:
 		var memory: Dictionary = _threat_memory[id]
 		if nodes.has(id) and state.records.has(id) and memory.remaining == THREAT_MEMORY_SECONDS and not memory.get("shared", false) and state.records[id].event.is_empty() and nodes[id].active:
 			reports.append(id)
+	_update_lia_contact(reports)
 	if reports.is_empty(): return
 	reports.sort()
 	for id: String in nodes:
