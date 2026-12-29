@@ -644,8 +644,16 @@ func _enemy_direction(delta: float) -> Vector3:
 			var previous_scan := investigation_scan_time
 			investigation_scan_time += delta
 			if _search_last_sighting:
-				# Pause on the approach bearing, then check each side once.
-				if investigation_scan_time >= 1.0 and previous_scan < 1.0:
+				var scan_controller := home.get("controller") as Node
+				var scan_network := scan_controller.get("network") as Node if is_instance_valid(scan_controller) else null
+				if home.authoritative and is_instance_valid(scan_network) and not scan_network.active:
+					# Apply only this tick's arc, easing to rest at both bearings.
+					var first := smoothstep(0.25, 0.5, investigation_scan_time) - smoothstep(0.25, 0.5, previous_scan)
+					var second := smoothstep(0.5, 1.0, investigation_scan_time) - smoothstep(0.5, 1.0, previous_scan)
+					var turn := (first - 2.0 * second) * PI / 4.0
+					if turn != 0.0:
+						aim_at(global_position + aim_direction.rotated(Vector3.UP, turn))
+				elif investigation_scan_time >= 1.0 and previous_scan < 1.0:
 					aim_at(global_position + aim_direction.rotated(Vector3.UP, -PI / 2.0))
 				elif investigation_scan_time >= 0.5 and previous_scan < 0.5:
 					aim_at(global_position + aim_direction.rotated(Vector3.UP, PI / 4.0))
