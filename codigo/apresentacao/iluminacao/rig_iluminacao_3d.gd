@@ -222,6 +222,57 @@ func apply_profile(value: Perfil) -> void:
 
 var _rain_amount := 0.0
 var _solo_visibility := false
+const PLAYER_CLOTH_MAX_ENERGY := 0.022
+var _cloth_target: Node3D
+var _player_cloth: StandardMaterial3D
+
+func _release_player_cloth() -> void:
+	if is_instance_valid(_cloth_target) and _player_cloth != null:
+		for part: MeshInstance3D in _cloth_target.find_children("*", "MeshInstance3D", true, false):
+			for i in range(part.get_surface_override_material_count()):
+				if part.get_surface_override_material(i) == _player_cloth:
+					part.set_surface_override_material(i, null)
+	_cloth_target = null
+	_player_cloth = null
+
+func _sync_player_cloth(owner: Variant, minute: float, wet: float, solo: bool) -> void:
+	# Fade in from 23:00 to midnight and out from 05:00 to 06:00.
+	var t := fposmod(minute + 60.0, 1440.0)
+	var target: Node3D
+	if solo and t > 0.0 and t < 420.0 and is_instance_valid(owner) and "player" in owner:
+		var player := owner.player as Node3D
+		if is_instance_valid(player):
+			target = player.get_node_or_null("VoxelSurvivor") as Node3D
+	if not is_instance_valid(target) or not target.is_node_ready():
+		if _player_cloth != null or is_instance_valid(_cloth_target):
+			_release_player_cloth()
+		return
+	if target != _cloth_target:
+		_release_player_cloth()
+		_cloth_target = target
+		# Meshes and their source materials are shared across survivors.
+		var cloth: StandardMaterial3D
+		for part: MeshInstance3D in target.find_children("*", "MeshInstance3D", true, false):
+			if part.mesh == null or part.material_override != null:
+				continue
+			for i in range(part.mesh.get_surface_count()):
+				if part.get_surface_override_material(i) != null:
+					continue
+				var source := part.get_active_material(i) as StandardMaterial3D
+				if source == null or source.resource_name != "cloth" or source.emission_enabled:
+					continue
+				if cloth == null:
+					cloth = source
+					_player_cloth = cloth.duplicate() as StandardMaterial3D
+					_player_cloth.emission_enabled = true
+					_player_cloth.emission = Color(0.73, 0.88, 1.0)
+				if source == cloth:
+					part.set_surface_override_material(i, _player_cloth)
+	if _player_cloth != null:
+		var weight := smoothstep(0.0, 60.0, t) * (1.0 - smoothstep(360.0, 420.0, t))
+		var energy := weight * lerpf(0.014, PLAYER_CLOTH_MAX_ENERGY, wet)
+		if not is_equal_approx(_player_cloth.emission_energy_multiplier, energy):
+			_player_cloth.emission_energy_multiplier = energy
 
 func set_time(minute: float, rain: float = 0.0, solo_visibility := false) -> void:
 	_sync_cutaway_shadows(minute)
@@ -235,6 +286,8 @@ func set_time(minute: float, rain: float = 0.0, solo_visibility := false) -> voi
 	var seed: int = context.seed
 	var has_campaign: bool = context.active
 	var wet := clampf(rain, 0.0, 1.0)
+	# The local survivor can change even while the clock is paused.
+	_sync_player_cloth(owner, wrapped, wet, solo_visibility)
 	if (is_equal_approx(wrapped, _minute) and absf(clock - _weather_clock) < 0.00001
 			and seed == _weather_seed and has_campaign == _weather_has_campaign
 			and is_equal_approx(wet, _rain_amount) and solo_visibility == _solo_visibility):
