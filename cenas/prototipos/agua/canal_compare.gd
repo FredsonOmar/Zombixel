@@ -97,10 +97,9 @@ func _ready() -> void:
 	_wetness = WETNESS.new(Vector2(_v23_origin.x,_v23_origin.z))
 	var detailed_bank := ShaderMaterial.new()
 	detailed_bank.shader = BANK_V20
-	var texture_root := "res://assets/residential_quality/textures/dirty_concrete/dirty_concrete"
-	detailed_bank.set_shader_parameter("concrete_albedo",load(texture_root+"_diff_1k.jpg"))
-	detailed_bank.set_shader_parameter("concrete_normal",load(texture_root+"_nor_gl_1k.jpg"))
-	detailed_bank.set_shader_parameter("concrete_roughness",load(texture_root+"_rough_1k.jpg"))
+	detailed_bank.set_shader_parameter("concrete_albedo",load("res://assets/residential_quality/textures/dirty_concrete/dirty_concrete_diff_1k.jpg"))
+	detailed_bank.set_shader_parameter("concrete_normal",load("res://assets/residential_quality/textures/dirty_concrete/dirty_concrete_nor_gl_1k.jpg"))
+	detailed_bank.set_shader_parameter("concrete_roughness",load("res://assets/residential_quality/textures/dirty_concrete/dirty_concrete_rough_1k.jpg"))
 	_build_channel(_left_origin, old_water, detailed_bank, ground)
 	_build_channel(_v23_origin, WATER, detailed_bank, ground)
 	var center := Vector2(_v23_origin.x, _v23_origin.z)
