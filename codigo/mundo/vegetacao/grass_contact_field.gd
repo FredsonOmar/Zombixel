@@ -4,7 +4,6 @@ const Motion = preload("res://codigo/mundo/vegetacao/grass_contact_math.gd")
 const Planting = preload("res://codigo/mundo/residencial/residential_layered_planting.gd")
 const CELL := 2.0
 const GrassClumps = preload("res://assets/residential_quality/plants/grass_medium_02/grass_medium_02_1k.gltf")
-const MAPS := "res://assets/residential_quality/plants/grass_medium_02/textures/grass_medium_02_"
 static var clumps: Array[Mesh] = []
 var detail: MultiMeshInstance3D
 var _detail_slots := {}
@@ -19,9 +18,9 @@ func _understory() -> void:
     var kind := posmod(floori(poses[0].origin.x * 0.17 + poses[0].origin.z * 0.13), 2)
     var mat := ShaderMaterial.new()
     mat.shader = preload("res://assets/shaders/grass_understory.gdshader")
-    mat.set_shader_parameter("pigment", preload(MAPS + "albedo_alpha_1k.png"))
-    mat.set_shader_parameter("relief", preload(MAPS + "nor_gl_1k.jpg"))
-    mat.set_shader_parameter("arm", preload(MAPS + "arm_1k.jpg"))
+    mat.set_shader_parameter("pigment", preload("res://assets/residential_quality/plants/grass_medium_02/textures/grass_medium_02_albedo_alpha_1k.png"))
+    mat.set_shader_parameter("relief", preload("res://assets/residential_quality/plants/grass_medium_02/textures/grass_medium_02_nor_gl_1k.jpg"))
+    mat.set_shader_parameter("arm", preload("res://assets/residential_quality/plants/grass_medium_02/textures/grass_medium_02_arm_1k.jpg"))
     var box := clumps[kind].get_aabb()
     var width := maxf(box.size.x, box.size.z)
     mat.set_shader_parameter("blade_scale", Vector3(0.78 / width, 0.48 / box.size.y, 0.78 / width))
