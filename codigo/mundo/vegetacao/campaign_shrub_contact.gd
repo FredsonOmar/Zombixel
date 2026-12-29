@@ -3,6 +3,7 @@ extends Node3D
 ## The source residential controller and its visitor remain unchanged.
 const Builder = preload("res://codigo/mundo/residencial/residential_garden_structure.gd")
 const RenderProperties = preload("res://codigo/mundo/residencial/residential_garden_wind.gd").RENDER_PROPERTIES
+const CONTACT_HYSTERESIS := 0.05 # Local metres, applied only after the reach check.
 var template_id:int=-1
 var plant:Dictionary={}
 var contact_queries:int=0
@@ -60,19 +61,35 @@ func configure(template:Dictionary) -> void:
 
 func advance_samples(delta:float,samples:Array[Dictionary]) -> void:
     if delta<=0.0:return
-    var selected:Dictionary={}
-    var nearest:float=INF
-    for sample:Dictionary in samples:
-        var p:Vector3=to_local(sample.foot)
-        var distance_:float=Vector2(p.x,p.z).length()
-        if distance_<nearest:
-            nearest=distance_
-            selected=sample
-    var near_:bool=not selected.is_empty() and nearest<=float(plant.radius)+float(selected.radius)+0.2
-    if not is_instance_valid(plant.root):
-        if not near_:return
-        _activate_plant(plant)
-    if not selected.is_empty():
+    var previous_id: String = last_sample.get("id", "")
+    var previous_index := -1
+    var previous_distance := INF
+    var nearest := INF
+    var selected_index := -1
+    for i in samples.size():
+        var sample: Dictionary = samples[i]
+        var p: Vector3 = to_local(sample.foot)
+        var distance_: float = Vector2(p.x, p.z).length()
+        if distance_ > float(plant.radius) + float(sample.radius) + 0.2:
+            continue
+        if distance_ < nearest:
+            nearest = distance_
+            selected_index = i
+        if not previous_id.is_empty() and sample.get("id", "") == previous_id:
+            previous_index = i
+            previous_distance = distance_
+    # Prefer the same survivor, but always use this tick's capsule and position.
+    if previous_index >= 0 and previous_distance <= nearest + CONTACT_HYSTERESIS:
+        selected_index = previous_index
+    var near_ := selected_index >= 0
+    if not near_:
+        last_sample.clear()
+        if not is_instance_valid(plant.root):
+            return
+    else:
+        if not is_instance_valid(plant.root):
+            _activate_plant(plant)
+        var selected: Dictionary = samples[selected_index]
         contact_foot=selected.foot
         contact_radius=float(selected.radius)
         contact_height=float(selected.height)
