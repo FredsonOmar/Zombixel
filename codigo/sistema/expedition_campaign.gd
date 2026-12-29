@@ -470,7 +470,7 @@ func _physics_process(delta: float) -> void:
 	_update_ambience(delta)
 	local_steps.update_survivors(survivors, campaign.players, campaign.layout, player.global_position, delta, paused or skills_open or remote_panels.values().has("skills") or campaign.ended, authoritative)
 	_update_grass_contact(delta)
-	scene_lighting.set_time(campaign.minute)
+	scene_lighting.set_time(campaign.minute, precipitation(), authoritative and not network.active)
 	if is_instance_valid(environment_stream):
 		environment_stream.set_flood_sky_lights(scene_lighting.sun,scene_lighting.moon)
 	if dark_overlay != null:

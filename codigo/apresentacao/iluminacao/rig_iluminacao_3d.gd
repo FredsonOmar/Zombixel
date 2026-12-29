@@ -27,6 +27,7 @@ var weather_cloudiness: float = 0.5
 var _weather_overcast: float = 0.0
 var storm_strength: float = 0.0
 var night_atmosphere_weight: float = 0.0
+var _sky_moon_direction := Vector3.ZERO
 var _clear_moon_energy: float = 0.0
 var lunar_phase: float = 0.5
 var lunar_rise: float = 0.0
@@ -88,9 +89,6 @@ func setup(parent: Node3D) -> void:
 	world_environment.name = "WorldEnvironment"
 	environment = Environment.new()
 	apply_profile(profile)
-	var sky := Sky.new()
-	sky.sky_material = sky_material
-	environment.sky = sky
 	world_environment.environment = environment
 	parent.add_child(world_environment)
 	sun = DirectionalLight3D.new()
@@ -222,7 +220,10 @@ func apply_profile(value: Perfil) -> void:
 		moon.light_volumetric_fog_energy = profile.volumetric_moon_energy
 	_minute = -1.0
 
-func set_time(minute: float) -> void:
+var _rain_amount := 0.0
+var _solo_visibility := false
+
+func set_time(minute: float, rain: float = 0.0, solo_visibility := false) -> void:
 	_sync_cutaway_shadows(minute)
 	var owner: Variant = _fog_owner.get_ref() if _fog_owner != null else null
 	if is_instance_valid(owner):
@@ -233,7 +234,10 @@ func set_time(minute: float) -> void:
 	var clock: float = context.clock
 	var seed: int = context.seed
 	var has_campaign: bool = context.active
-	if is_equal_approx(wrapped, _minute) and absf(clock - _weather_clock) < 0.00001 and seed == _weather_seed and has_campaign == _weather_has_campaign:
+	var wet := clampf(rain, 0.0, 1.0)
+	if (is_equal_approx(wrapped, _minute) and absf(clock - _weather_clock) < 0.00001
+			and seed == _weather_seed and has_campaign == _weather_has_campaign
+			and is_equal_approx(wet, _rain_amount) and solo_visibility == _solo_visibility):
 		_sync_cloud_shadows(wrapped)
 		_sync_cloud_sky()
 		_sync_window_dust()
@@ -243,6 +247,8 @@ func set_time(minute: float) -> void:
 		_sync_sheltered_haze()
 		_sync_local_reflections(wrapped)
 		return
+	_rain_amount = wet
+	_solo_visibility = solo_visibility
 	_minute = wrapped
 	_weather_clock = clock
 	_weather_seed = seed
@@ -250,6 +256,8 @@ func set_time(minute: float) -> void:
 	weather_cloudiness = _weather_at(wrapped)
 	if has_campaign and profile.weather_cloudiness_override < 0.0:
 		weather_cloudiness = _multiday_weather(clock,seed)
+	# Rain closes the cloud deck without replacing the seeded dry front.
+	weather_cloudiness = lerpf(weather_cloudiness, 1.0, wet)
 	var phase: float = (wrapped - 360.0) / 720.0
 	var height: float = sin(phase * PI)
 	if absf(height) < 0.00001:
@@ -282,7 +290,7 @@ func set_time(minute: float) -> void:
 		storm_strength = smoothstep(0.76,0.98,weather_cloudiness) * sun_gate
 		_cloud_gap_scatter = smoothstep(0.55,0.75,weather_cloudiness) * (1.0-smoothstep(0.83,0.98,weather_cloudiness)) * sun_gate
 	sun.light_volumetric_fog_energy = profile.volumetric_sun_energy * lerpf(1.0,profile.cloud_gap_scatter_multiplier,_cloud_gap_scatter)
-	sun.light_energy *= lerpf(1.0, profile.weather_overcast_direct, overcast)
+	sun.light_energy *= lerpf(1.0, profile.weather_overcast_direct, overcast) * (1.0 - 0.20 * wet)
 	sun.light_angular_distance = lerpf(profile.sun_angular_distance, profile.sun_angular_distance * 2.5, overcast)
 	_sync_contact_penumbra(height,overcast)
 	sun.visible = sun.light_energy > 0.001
@@ -307,6 +315,15 @@ func set_time(minute: float) -> void:
 	_clear_moon_energy = moon.light_energy
 	night_atmosphere_weight = smoothstep(0.12,0.48,-height) if profile.night_atmosphere_enabled else 0.0
 	moon.light_energy *= lerpf(1.0,profile.night_overcast_moon_transmission,night_atmosphere_weight*smoothstep(0.25,1.0,weather_cloudiness))
+	_sky_moon_direction = moon.global_basis.z.normalized()
+	moon.shadow_opacity = 0.10 if solo_visibility else 1.0
+	if solo_visibility:
+		# Fill only the playable scene, leaving the sky's phase and disc intact.
+		# Use both solar components so cloud shadow splitting cannot pulse the fill.
+		var dim := 1.0 - smoothstep(0.0, maxf(0.001, profile.sun_energy_low * 0.5), _unattenuated_sun_energy)
+		var fill := profile.moon_energy * lerpf(0.65, 0.47, night_atmosphere_weight) * dim
+		moon.light_energy = maxf(moon.light_energy, fill)
+		moon.rotation_degrees.x = minf(moon.rotation_degrees.x, -18.0)
 	_sync_nocturnal_contact(-height,weather_cloudiness)
 	moon.visible = moon.light_energy > 0.001
 	var horizon: Color = profile.sky_horizon_base.lerp(profile.sky_day_horizon, (1.0 - high_sun) * daylight)
@@ -338,7 +355,7 @@ func set_time(minute: float) -> void:
 		environment.ssil_radius = lerpf(profile.ssil_radius,profile.ssil_night_radius,night)
 		environment.ssil_normal_rejection = lerpf(profile.ssil_normal_rejection,profile.ssil_night_normal_rejection,night)
 		environment.ssil_sharpness = lerpf(profile.ssil_sharpness,profile.ssil_night_sharpness,night)
-	environment.background_energy_multiplier = lerpf(profile.background_energy_night, profile.background_energy_day, daylight)
+	environment.background_energy_multiplier = lerpf(profile.background_energy_night, profile.background_energy_day, daylight) * (1.0 - 0.35 * wet)
 	# Fixed clock exposure remains the baseline. Optional bounded adaptation is
 	# context-driven, never metered from loot, emissive pixels, or the HUD.
 	_exposure_base=lerpf(profile.exposure_night, profile.exposure_day, daylight)
@@ -539,7 +556,7 @@ func _sync_cloud_sky() -> void:
 		"sun_energy":_unattenuated_sun_energy, "sun_angle":deg_to_rad(profile.sun_angle_max),
 		"cloud_visibility":maxf(smoothstep(0.18,0.42,sun.global_basis.z.y),night_atmosphere_weight),
 		"night_weight":night_atmosphere_weight,
-		"moon_dir":moon.global_basis.z.normalized(),
+		"moon_dir":_sky_moon_direction,
 		"moon_color":moon.light_color,
 		"moon_sky_energy":_clear_moon_energy,
 		"moon_disc_energy":profile.night_moon_disc_energy,

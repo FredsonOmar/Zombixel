@@ -33,6 +33,7 @@ func _init() -> void:
 	add_child(rainfall)
 
 func set_rain(amount: float, at: Vector3, delta: float) -> void:
+	StreamedMaterials.set_wetness(_materials, amount)
 	rainfall.advance(amount, at, delta, building_nodes)
 
 var layout: RefCounted
