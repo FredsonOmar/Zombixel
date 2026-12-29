@@ -827,7 +827,10 @@ func _show_bag_recovery(result: Dictionary) -> void:
 func _interact(identity: String) -> void:
 	var npc: String = _nearest_npc_ally(identity)
 	if not npc.is_empty():
-		if identity == local_identity: hud.show_tab("allies")
+		if identity == local_identity:
+			if is_instance_valid(ally_runtime):
+				ally_runtime.face_conversation(identity, npc)
+			hud.show_tab("allies")
 		else: _ally_feedback[identity] = "Converse com " + str(allies.records[npc].name) + " em Aliados [J]."
 		return
 	var record: Dictionary = campaign.players[identity]

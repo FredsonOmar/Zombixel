@@ -11,6 +11,8 @@ var runtime: Node3D
 var owner_identity := ""
 var attack_target: CharacterBody3D
 var _walking_pose := false
+var _glance_remaining := 0.0
+var _glance_facing := Vector2.ZERO
 
 func _ready() -> void:
 	is_player = false
@@ -26,6 +28,21 @@ func _ready() -> void:
 func _physics_process(_delta: float) -> void:
 	pass
 
+func _can_glance() -> bool:
+	return active and is_on_floor() and not _walking_pose and not attack_pending and attack_time <= 0.0 and cooldown <= 0.0 and stun_time <= 0.0 and knockdown_time <= 0.0 and Vector2(velocity.x, velocity.z).is_zero_approx()
+
+func glance_at(point: Vector3) -> void:
+	if not _can_glance(): return
+	var offset := point - global_position
+	offset.y = 0.0
+	if offset.is_zero_approx(): return
+	_glance_facing = _project_facing(offset.normalized())
+	_glance_remaining = 0.8
+	animate_actor("idle", _glance_facing)
+
+func _project_facing(direction: Vector3) -> Vector2:
+	return Vector2(direction.dot(Vector3(0.7071, 0, -0.7071)), direction.dot(Vector3(0.7071, 0, 0.7071)))
+
 func drive(delta: float, direction: Vector3, speed: float) -> void:
 	cooldown = maxf(0.0, cooldown - delta)
 	stun_time = maxf(0.0, stun_time - delta)
@@ -37,7 +54,7 @@ func drive(delta: float, direction: Vector3, speed: float) -> void:
 		desired = Vector3.ZERO
 	if desired.length_squared() > 0.001:
 		aim_direction = desired.normalized()
-		facing = Vector2(aim_direction.dot(Vector3(0.7071, 0, -0.7071)), aim_direction.dot(Vector3(0.7071, 0, 0.7071)))
+		facing = _project_facing(aim_direction)
 	velocity.x = desired.x * speed
 	velocity.z = desired.z * speed
 	velocity.y = -0.2 if is_on_floor() else velocity.y - 20.0 * delta
@@ -51,7 +68,12 @@ func drive(delta: float, direction: Vector3, speed: float) -> void:
 	if stun_time > 0 or knockdown_time > 0 or not active: clip = "hurt"
 	_walking_pose = clip == "walk"
 	var travel_speed := travel / maxf(delta, 0.000001)
-	animate_actor(clip, facing, travel_speed)
+	# A glance only overrides the idle sprite, never the actual aim or orders.
+	if _glance_remaining > 0.0:
+		_glance_remaining = maxf(0.0, _glance_remaining - delta)
+		if clip != "idle" or not direction.is_zero_approx() or not _can_glance():
+			_glance_remaining = 0.0
+	animate_actor(clip, _glance_facing if _glance_remaining > 0.0 else facing, travel_speed)
 	sprite.rotation.z = PI / 2 if knockdown_time > 0 or not active else 0.0
 	sprite.position.y = 0.25 if knockdown_time > 0 or not active else 0.61
 

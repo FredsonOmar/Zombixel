@@ -381,7 +381,24 @@ func interact(identity: String) -> String:
 		if d <= distance and _los(owner.global_position, point):
 			closest = id
 			distance = d
+	if not closest.is_empty():
+		face_conversation(identity, closest)
 	return closest
+
+# Use the already accepted participant. Opening the allies tab alone is not a conversation.
+func face_conversation(identity: String, id: String) -> void:
+	if not nodes.has(id) or not state.records.has(id): return
+	var record: Dictionary = state.records[id]
+	if id != "lia_recruit" and record.name != "Lia": return
+	if record.owner != identity or record.state not in ["following", "waiting"]: return
+	if not _running() or identity != world.local_identity: return
+	var network := world.get("network") as Node
+	if is_instance_valid(network) and network.active: return
+	var owner = world.survivors.get(identity)
+	if not is_instance_valid(owner) or not owner.active: return
+	if _threat_memory.has(id) or _sound_memory.has(id): return
+	if motion_status.get(id, record.state) not in ["following", "waiting"]: return
+	nodes[id].glance_at(owner.global_position)
 
 func _shelter_point() -> Variant:
 	if world.campaign.shelter.is_empty(): return null
