@@ -20,6 +20,7 @@ var charge_direction: Vector3 = Vector3.ZERO
 var investigation_arrived: bool = false
 var investigation_noise_strength: float = 0.0
 var investigation_scan_time: float = 0.0
+var _search_last_sighting := false
 const STEP_HEIGHT: float = 0.28
 const InfectedSteering = preload("res://codigo/inimigos/infected_steering_3d.gd")
 var infected_steering = InfectedSteering.new()
@@ -474,13 +475,15 @@ func can_see_player() -> bool:
 	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
 func _remember_visible_target() -> void:
+	_search_last_sighting = false
 	investigation_target = home.player.global_position
 	memory_time = 4.0
 	investigation_arrived = false
 	investigation_noise_strength = 0.0
 	investigation_scan_time = 0.0
 
-func _begin_investigation(origin: Vector3, strength: float) -> void:
+func _begin_investigation(origin: Vector3, strength: float, last_sighting: bool = false) -> void:
+	_search_last_sighting = last_sighting
 	alert_state = "investigate"
 	investigation_target = origin
 	investigation_arrived = false
@@ -505,7 +508,8 @@ func hear_noise(origin: Vector3, radius: float) -> void:
 
 func receive_horde_alert(origin: Vector3) -> void:
 	# An ally's alarm is only a local stimulus, not a shared player position.
-	if is_player or not active or not home.authoritative or alert_state != "idle" or attack_pending:
+	var scanning := alert_state == "investigate" and _search_last_sighting and investigation_arrived
+	if is_player or not active or not home.authoritative or (alert_state != "idle" and not scanning) or attack_pending:
 		return
 	if infected_horde.can_receive(self, origin):
 		_begin_investigation(origin, 1.0)
@@ -578,10 +582,14 @@ func _enemy_direction(delta: float) -> Vector3:
 		memory_time = maxf(0.0, memory_time - delta)
 		investigation_noise_strength = maxf(0.0, investigation_noise_strength - delta * 2.0)
 		if alert_state == "confirm" or memory_time == 0.0:
+			if _search_last_sighting:
+				_search_last_sighting = false
+				investigation_arrived = false
+				investigation_scan_time = 0.0
 			alert_state = "idle"
 		elif alert_state == "chase" and not attack_pending:
 			# Last sighting is a fixed point, never the hidden survivor's current position.
-			_begin_investigation(investigation_target, 0.0)
+			_begin_investigation(investigation_target, 0.0, true)
 	if alert_state == "idle":
 		infected_steering.reset()
 		return Vector3.ZERO
@@ -613,10 +621,17 @@ func _enemy_direction(delta: float) -> Vector3:
 		if not visible_target and alert_state == "investigate":
 			if not investigation_arrived:
 				investigation_arrived = true
-				memory_time = minf(memory_time, 6.0)
+				memory_time = minf(memory_time, 1.5 if _search_last_sighting else 6.0)
 				investigation_noise_strength = 0.0
+			var previous_scan := investigation_scan_time
 			investigation_scan_time += delta
-			if investigation_scan_time >= 0.75:
+			if _search_last_sighting:
+				# Pause on the approach bearing, then check each side once.
+				if investigation_scan_time >= 1.0 and previous_scan < 1.0:
+					aim_at(global_position + aim_direction.rotated(Vector3.UP, -PI / 2.0))
+				elif investigation_scan_time >= 0.5 and previous_scan < 0.5:
+					aim_at(global_position + aim_direction.rotated(Vector3.UP, PI / 4.0))
+			elif investigation_scan_time >= 0.75:
 				investigation_scan_time -= 0.75
 				aim_at(global_position + aim_direction.rotated(Vector3.UP, PI / 2.0))
 		return Vector3.ZERO
