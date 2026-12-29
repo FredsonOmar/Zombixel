@@ -882,14 +882,16 @@ func _present_survivor(state: String, travel: Vector2, delta: float) -> void:
 		# Vary the existing idle timing without moving the feet or scaling the atlas.
 		sprite.speed_scale = 1.0 + _rest_weight * (0.32 * _effort + 0.16 * (2.0 * chest - 1.0) + 0.06 * shift)
 	# Optional identity pivot at the waist, axes aligned with the actor. Never rotate the fall root.
+	# Ease only the output so reversing mid-transition keeps the same progress.
+	var duck_pose := smoothstep(0.0, 1.0, _duck)
 	var torso := get_node_or_null("FallPivot/Presence") as Node3D
 	var slope := Vector2(normal.x, normal.z).limit_length(0.5) if free else Vector2.ZERO
 	if torso:
-		torso.position = Vector3(0.012 * shift, 0.014 * chest - 0.16 * _duck, 0.0)
+		torso.position = Vector3(0.012 * shift, 0.014 * chest - 0.16 * duck_pose, 0.0)
 		var tilt := 0.065 * _lean + 0.12 * slope
 		torso.rotation = Vector3(tilt.y, 0.0, -tilt.x - 0.018 * shift)
 	presence_changed.emit({"state":state if active else "down", "grounded":grounded,
-		"normal":normal, "travel":travel, "aim":_attention, "crouch":_duck, "lean":_lean,
+		"normal":normal, "travel":travel, "aim":_attention, "crouch":duck_pose, "lean":_lean,
 		"abdomen":_rest_weight * _breath_at(_breath_phase), "chest":chest,
 		"shoulders":_rest_weight * _breath_at(_breath_phase - 0.08), "balance":shift,
 		"effort":_effort, "reload":active and home.combat.reload_remaining > 0.0})
