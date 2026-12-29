@@ -792,7 +792,14 @@ func _physics_process(delta: float) -> void:
 	if stun_time > 0.0 or knockdown_time > 0.0 or not active:
 		state = "hurt"
 	if is_instance_valid(sprite):
-		animate_actor(state, facing, Vector2(movement.x, movement.z).length() / maxf(delta, 0.000001))
+		var travel := Vector2(movement.x, movement.z)
+		var reversing := sprite.speed_scale < 0.0
+		animate_actor(state, facing, travel.length() / maxf(delta, 0.000001))
+		if is_player and GAIT_SPEEDS.has(state):
+			# Keep aim fixed. Hysteresis prevents flicker near a diagonal retreat.
+			var alignment := travel.normalized().dot(Vector2(aim_direction.x, aim_direction.z))
+			if alignment < (-0.4 if reversing else -0.6):
+				sprite.speed_scale = -absf(sprite.speed_scale)
 	if is_player:
 		_present_survivor(state, Vector2(movement.x, movement.z), delta)
 	if not is_player:
