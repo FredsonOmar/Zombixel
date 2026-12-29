@@ -19,6 +19,8 @@ const INTERIOR_PATCH_INK := Color("42675a")
 const INTERIOR_WALL_INK := Color("e3eadb")
 const PAPER_LEGEND_ORDER := ["house", "shop", "workshop", "clinic", "hospital"]
 const PAPER_LEGEND_SIZE := 12
+const DESTINATION_LABEL := "Destino"
+const DESTINATION_FONT_SIZE := 12
 
 var model: RefCounted:
 	set(value):
@@ -361,7 +363,8 @@ func _draw_cartography() -> void:
 	var edge_marker: Dictionary = get_minimap_destination_marker()
 	var visible_ids: Array[String] = get_visible_poi_ids()
 	var symbol_scales: Dictionary = _paper_symbol_scales(visible_ids)
-	var labels: Array[Dictionary] = _poi_label_layout(visible_ids, symbol_scales, edge_marker)
+	var lettering := _map_label_layout(visible_ids, symbol_scales, edge_marker)
+	var labels: Array[Dictionary] = lettering.places
 	if not minimap:
 		# Keep normal ink on top when two real positions are inseparable at this scale.
 		visible_ids.sort_custom(func(a: String, b: String) -> bool:
@@ -383,6 +386,10 @@ func _draw_cartography() -> void:
 				_world_rect(footprint, color, false)
 		if minimap:
 			_draw_interior(get_minimap_interior_records(id), color)
+	var tag: Rect2 = lettering.destination
+	if tag.has_area():
+		_canvas.draw_rect(tag, INK)
+		_text(_canvas, tag.position + Vector2(5, 14), DESTINATION_LABEL, Color("fff3ce"), DESTINATION_FONT_SIZE)
 	# Names are a separate pass: geometry cannot paint over an earlier label.
 	for label: Dictionary in labels:
 		var label_rect: Rect2 = label.rect
@@ -557,12 +564,34 @@ func _poi_ink(poi: Dictionary) -> Color:
 ## there is no room for a name. Navigation always takes priority over lettering.
 func get_poi_label_layout() -> Array[Dictionary]:
 	var visible_ids: Array[String] = get_visible_poi_ids()
-	return _poi_label_layout(visible_ids, _paper_symbol_scales(visible_ids), get_minimap_destination_marker())
+	return _map_label_layout(visible_ids, _paper_symbol_scales(visible_ids), get_minimap_destination_marker()).places
 
-func _poi_label_layout(visible_ids: Array[String], symbol_scales: Dictionary, edge: Dictionary) -> Array[Dictionary]:
+func _destination_label_rect(occupied: Array[Rect2], inset: Rect2) -> Rect2:
+	if minimap or replacement_pending or not model.has_active_destination():
+		return Rect2()
+	var pin: Vector2 = world_to_map(model.waypoints[model.active_destination])
+	var width := get_theme_default_font().get_string_size(DESTINATION_LABEL, HORIZONTAL_ALIGNMENT_LEFT, -1, DESTINATION_FONT_SIZE).x
+	var extent := Vector2(ceilf(width) + 10, 19)
+	var offset := extent * 0.5 + Vector2.ONE * 12.0
+	# Keep the tag close to the pin, including along the paper edges.
+	for direction: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.RIGHT, Vector2.LEFT,
+			Vector2(1, -1), Vector2(-1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		var origin := pin + direction * offset - extent * 0.5
+		var candidate := Rect2(origin.round().clamp(inset.position, inset.end - extent), extent)
+		var blocked := false
+		for reserved: Rect2 in occupied:
+			if reserved.intersects(candidate.grow(1.0)):
+				blocked = true
+				break
+		if not blocked:
+			return candidate
+	return Rect2()
+
+func _map_label_layout(visible_ids: Array[String], symbol_scales: Dictionary, edge: Dictionary) -> Dictionary:
 	var labels: Array[Dictionary] = []
+	var lettering := {"places": labels, "destination": Rect2()}
 	if not has_physical_map or model == null or model.layout == null:
-		return labels
+		return lettering
 	var occupied: Array[Rect2] = []
 	var player: Vector2 = world_to_map(Vector2(player_position.x, player_position.z))
 	occupied.append(Rect2(player - Vector2.ONE * 11.0, Vector2.ONE * 22.0))
@@ -582,6 +611,10 @@ func _poi_label_layout(visible_ids: Array[String], symbol_scales: Dictionary, ed
 			occupied.append(symbol)
 		if inset.has_point(world_to_map(Vector2(poi.position.x, poi.position.z))):
 			ids.append(id)
+	var tag := _destination_label_rect(occupied, inset)
+	if tag.has_area():
+		lettering.destination = tag
+		occupied.append(tag.grow(1.0))
 	ids.sort_custom(func(a: String, b: String) -> bool:
 		var first: Dictionary = _display.pois[a]
 		var second: Dictionary = _display.pois[b]
@@ -624,7 +657,7 @@ func _poi_label_layout(visible_ids: Array[String], symbol_scales: Dictionary, ed
 				labels.append({"id": id, "title": title, "rect": rect, "leader_from": leader_from, "leader_to": leader_to})
 				occupied.append(rect.grow(2.0))
 				break
-	return labels
+	return lettering
 
 ## Paper leaders are cardinal, so their padded bounding box is the exact
 ## conservative corridor. Coincident symbol bounds share the same origin.
