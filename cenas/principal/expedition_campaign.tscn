@@ -1,7 +1,18 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://codigo/sistema/expedition_campaign.gd" id="1_world"]
+
+[ext_resource type="Script" path="res://codigo/sistema/critical_pulse.gd" id="2_pulse"]
+[ext_resource type="Script" path="res://codigo/apresentacao/audio/alertas.gd" id="s_danger"]
 
 [node name="PoeiraEAbrigoCampaign" type="Node3D"]
 script = ExtResource("1_world")
 start_in_developer_mode = false
+
+[node name="CriticalPulse" type="AudioStreamPlayer" parent="."]
+process_physics_priority = -1
+script = ExtResource("2_pulse")
+
+[node name="AcousticCues" type="Node3D" parent="."]
+process_physics_priority = 2
+script = ExtResource("s_danger")

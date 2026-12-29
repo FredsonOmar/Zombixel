@@ -805,6 +805,8 @@ func _interact(identity: String) -> void:
 			nearest = id
 	if nearest != "":
 		var result: Dictionary = campaign.loot(identity, nearest)
+		if identity == local_identity and not result.get("taken", {}).is_empty() and has_node("AcousticCues"):
+			$AcousticCues.collected(container_nodes[nearest].global_position)
 		if identity == local_identity: _show_notice("Vasculhado. %s • excedentes ficam no contêiner." % str(result.get("taken", {})))
 
 func _bind_shelter_callbacks() -> void:

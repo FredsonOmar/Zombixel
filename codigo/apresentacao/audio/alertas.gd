@@ -1,0 +1,161 @@
+extends Node3D
+## Solo presentation only. Read the actor telegraphs after AI and movement.
+const Profile = preload("res://dados/audio/perfil_alertas.gd")
+enum Cue { QUIET, PURSUIT, CONFIRM, STRIKE }
+signal warned(kind: int, source: Node3D, obstructed: bool)
+@export var pursuit: AudioStream
+@export var confirm: AudioStream
+@export var strike: AudioStream
+@export var tension_layer: AudioStream
+@export var enabled := true
+@export var centered := false
+@export_range(-60, 0) var level_db := -12.0
+@export var pickup_sound: AudioStream
+var contact := AudioStreamPlayer3D.new()
+var caption := ""
+var caption_time := 0.0
+var voice := AudioStreamPlayer3D.new()
+var bed := AudioStreamPlayer.new()
+var history := {}
+var cooldown := 0.0
+var owner_id := 0
+var priority := 0
+var intensity := 0.0
+var remaining := 0.0
+var session_id := 0
+var defaults := {}
+
+func _ready() -> void:
+	add_child(contact)
+	contact.unit_size = 2.0
+	contact.max_distance = Profile.RANGE
+	add_child(voice)
+	add_child(bed)
+	voice.unit_size = 3.0
+	voice.max_distance = Profile.RANGE
+	voice.max_db = 0
+	for k in [1, 2, 3, 4]:
+		defaults[k] = Profile.make(k)
+
+func collected(point: Vector3) -> void:
+	var g = get_parent()
+	if not enabled or not g.authoritative or g.network.active or g.simulation_paused() or g.campaign.ended:
+		return
+	contact.stop()
+	contact.stream = pickup_sound if pickup_sound != null else defaults[4]
+	contact.global_position = point
+	contact.volume_db = level_db - 5.0
+	contact.panning_strength = 0.0 if centered else 1.0
+	contact.play()
+
+func silence(reset: bool) -> void:
+	contact.stop()
+	caption = ""
+	caption_time = 0.0
+	voice.stop()
+	bed.stop()
+	intensity = 0
+	remaining = 0
+	owner_id = 0
+	if reset:
+		history.clear()
+		cooldown = 0
+		priority = 0
+		session_id = 0
+
+func _physics_process(delta: float) -> void:
+	var g = get_parent()
+	if not enabled or not g.authoritative or g.network.active or g.session == null or g.campaign.ended or not is_instance_valid(g.player) or not g.player.active or g.session.health <= 0:
+		silence(true)
+		return
+	if session_id != g.session.get_instance_id():
+		silence(true)
+		session_id = g.session.get_instance_id()
+	var record: Dictionary = g.local_record()
+	if record.status != "active" or record.sleeping or not str(record.get("carried_by", "")).is_empty():
+		silence(true)
+		return
+	if g.simulation_paused():
+		silence(false)
+		return
+	caption_time -= delta
+	if caption_time <= 0.0:
+		caption = ""
+	var origin: Vector3 = g.player.global_position
+	var states := {}
+	var best := Cue.QUIET
+	var nearest := Profile.RANGE
+	var target
+	var pressure := 0.0
+	cooldown = maxf(0, cooldown - delta)
+	remaining -= delta
+	for enemy in g.enemies:
+		if not is_instance_valid(enemy) or not enemy.is_inside_tree() or not enemy.active or enemy.health <= 0 or enemy.stun_time > 0 or enemy.knockdown_time > 0:
+			continue
+		var distance := origin.distance_to(enemy.global_position)
+		if distance >= Profile.RANGE:
+			continue
+		var kind := Cue.QUIET
+		if enemy.attack_pending:
+			kind = Cue.STRIKE
+		elif enemy.alert_state == "confirm":
+			kind = Cue.CONFIRM
+		elif enemy.alert_state == "chase":
+			kind = Cue.PURSUIT
+		if kind == Cue.QUIET:
+			continue
+		var id: int = enemy.get_instance_id()
+		states[id] = kind
+		pressure = maxf(pressure, 1.0 - distance / Profile.RANGE)
+		if id == owner_id:
+			voice.global_position = enemy.global_position + Vector3.UP
+		if kind == history.get(id, 0) or (kind == Cue.PURSUIT and history.has(id)):
+			continue
+		if kind > best or (kind == best and distance < nearest):
+			target = enemy
+			nearest = distance
+			best = kind
+	history = states
+	if remaining <= 0 or not states.has(owner_id):
+		voice.stop()
+		owner_id = 0
+	if best > 0 and (cooldown <= 0 or best > priority):
+		_emit_warning(target, best, origin)
+	# Only the optional ambience yields to warnings. No changes to other buses.
+	if cooldown > 0 or g.get_node("CriticalPulse").playing:
+		pressure *= 0.22
+	intensity = move_toward(intensity, pressure, delta * (4.0 if pressure > 0 else 0.8))
+	if bed.stream != tension_layer:
+		bed.stop()
+		bed.stream = tension_layer
+	if intensity <= 0 or tension_layer == null:
+		bed.stop()
+	else:
+		bed.volume_db = -26.0 + linear_to_db(intensity)
+		if not bed.playing:
+			bed.play()
+
+func _emit_warning(enemy, kind: int, origin: Vector3) -> void:
+	var point: Vector3 = enemy.global_position + Vector3.UP
+	var ray := PhysicsRayQueryParameters3D.create(origin + Vector3.UP, point, 1, [get_parent().player.get_rid(), enemy.get_rid()])
+	var blocked := not get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
+	voice.stop()
+	voice.global_position = point
+	voice.panning_strength = 0.0 if centered else 1.0
+	voice.volume_db = level_db - (8.0 if blocked else 0.0)
+	voice.attenuation_filter_cutoff_hz = 1250.0 if blocked else 12000.0
+	voice.attenuation_filter_db = -16.0 if blocked else -3.0
+	var sample: AudioStream = [null, pursuit, confirm, strike][kind]
+	voice.stream = sample if sample != null else defaults[kind]
+	voice.play()
+	owner_id = enemy.get_instance_id()
+	priority = kind
+	cooldown = Profile.GAP
+	remaining = minf(0.35, voice.stream.get_length()) if voice.stream.get_length() > 0 else 0.35
+	var lateral := (point - origin).dot(get_parent().camera.global_basis.x)
+	var side := "à esquerda" if lateral < -0.75 else "à direita" if lateral > 0.75 else "perto"
+	caption = ["", "Perseguição", "Alerta", "Golpe"][kind] + " " + side
+	if blocked:
+		caption += " · som abafado"
+	caption_time = 0.85
+	warned.emit(kind, enemy, blocked)

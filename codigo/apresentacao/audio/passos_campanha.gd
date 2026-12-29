@@ -78,6 +78,9 @@ static func advance(track: Dictionary, position: Vector3, delta: float, running:
 
 func update_survivors(survivors: Dictionary, records: Dictionary, layout, listener: Vector3, delta: float, paused: bool, authoritative: bool) -> void:
 	if paused:
+		for emitter in _pool:
+			if emitter.playing:
+				emitter.stop()
 		_tracks.clear()
 		return
 	for id in _tracks.keys():
@@ -86,7 +89,7 @@ func update_survivors(survivors: Dictionary, records: Dictionary, layout, listen
 	for id in survivors:
 		var actor: CharacterBody3D = survivors[id]
 		var record: Dictionary = records.get(id, {})
-		if not is_instance_valid(actor) or not actor.is_inside_tree() or not actor.active or record.get("sleeping", false) or not str(record.get("carried_by", "")).is_empty() or actor.global_position.distance_to(listener) > Profile.RANGE:
+		if not is_instance_valid(actor) or not actor.is_inside_tree() or not actor.active or record.get("status", "active") != "active" or record.get("sleeping", false) or not str(record.get("carried_by", "")).is_empty() or actor.global_position.distance_to(listener) > Profile.RANGE:
 			_tracks.erase(id)
 			continue
 		var p := actor.global_position

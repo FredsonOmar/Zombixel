@@ -77,6 +77,18 @@ func run() -> void:
 	check(sound._tracks["a"].get("surface") == "madeira", "actual ray and actor movement")
 	sound.update_survivors(actors, records, layout, Vector3.ZERO, 0.1, true, true)
 	check(sound._tracks.is_empty(), "pause clears actor tracks")
+	for emitter in sound._pool:
+		check(not emitter.playing, "pause silences " + emitter.name)
+	records.a.status = "downed"
+	actor.position.x += 0.9
+	sound.update_survivors(actors, records, layout, Vector3.ZERO, 0.1, false, true)
+	check(sound._tracks.is_empty(), "downed actor cannot accumulate steps")
+	records.a.status = "active"
+	sound.update_survivors(actors, records, layout, Vector3.ZERO, 0.1, false, true)
+	check(not sound._tracks.a.has("surface"), "resume starts at rest")
+	actor.position.x += 0.95
+	sound.update_survivors(actors, records, layout, Vector3.ZERO, 0.1, false, true)
+	check(sound._tracks.a.get("surface") == "madeira", "first complete stride after resume")
 	for emitter in sound._pool: emitter.stop()
 	actor.queue_free()
 	ground.queue_free()
