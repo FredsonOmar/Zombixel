@@ -252,6 +252,9 @@ func _clamp_cursor(point: Vector2) -> Vector2:
 func handle_controller(event: InputEventJoypadButton) -> bool:
 	if minimap or not has_physical_map or not is_visible_in_tree() or not event.pressed or model == null or model.layout == null:
 		return false
+	if event.button_index == JOY_BUTTON_RIGHT_SHOULDER and not replacement_pending:
+		start_controller()
+		return true
 	if event.button_index not in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_A, JOY_BUTTON_X]:
 		return false
 	if not _controller_active:
