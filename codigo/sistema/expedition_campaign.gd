@@ -1028,9 +1028,17 @@ func _handle_shelter_action(identity: String, action: String) -> void:
 			message = "Abrigo abandonado; cama devolvida, barricadas preservadas." if ok else "Retire todos os itens do depósito, entre no abrigo e reserve espaço para devolver a cama."
 		"reinforce_entry", "repair_barricade":
 			var entry: Dictionary = _nearest_entry(identity)
+			var repair_notice := ""
 			if not entry.is_empty():
-				ok = campaign.set_barricade(identity, entry.id, entry.entrance) if action == "reinforce_entry" else campaign.repair_barricade(identity, entry.id)
+				if action == "reinforce_entry":
+					ok = campaign.set_barricade(identity, entry.id, entry.entrance)
+				else:
+					var result: Dictionary = campaign.repair_barricade_result(identity, entry.id)
+					ok = result.ok
+					repair_notice = result.notice
 			message = "Entrada reforçada." if ok and action == "reinforce_entry" else "Barricada reparada. Resistência: 100/100 HP." if ok else "Receita de reparo ainda não definida." if action == "repair_barricade" and campaign.construction_rules.repair.is_empty() else "Entrada sob ataque: elimine ou afaste os atacantes antes de reparar." if not entry.is_empty() and _entry_under_attack(entry.id) else "Aproxime-se da entrada; confira materiais e dano da barricada."
+			if not repair_notice.is_empty():
+				message = repair_notice
 	var shortfall := ""
 	if not ok and action == "repair_barricade" and identity == local_identity and (network == null or not network.active):
 		if campaign._cost_valid(campaign.construction_rules.repair, false):
