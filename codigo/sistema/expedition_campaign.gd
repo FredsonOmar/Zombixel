@@ -709,6 +709,13 @@ func _apply_command(identity: String, payload: Dictionary) -> void:
 				if identity == local_identity: _show_notice("Comida/água: caminhe ou pare, fora do combate.")
 			elif record.session.consume(kind):
 				sync_actor(identity)
+			elif identity == local_identity and (network == null or not network.active) and kind in ["food", "water"]:
+				var supplies = record.session
+				var stocked: bool = supplies.shelter_built and supplies.in_shelter and int(supplies.stash[kind]) > 0
+				if (kind == "food" and supplies.hunger >= 100.0) or (kind == "water" and supplies.thirst >= 100.0):
+					_show_notice("Voc? j? est? alimentado." if kind == "food" else "Voc? j? est? hidratado.")
+				elif int(supplies.inventory[kind]) <= 0 and not stocked:
+					_show_notice("Sem comida disponível." if kind == "food" else "Sem água disponível.")
 		"interact": _interact(identity)
 		"build":
 			_handle_shelter_action(identity, "activate_shelter")
