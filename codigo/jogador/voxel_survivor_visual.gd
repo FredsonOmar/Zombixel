@@ -1,6 +1,10 @@
 extends Node3D
 ## Native, lit 3D presentation. Gameplay capsule and legacy sprite clock are unchanged.
 ## Local +Z is forward. Each articulated segment uses shared, textured mesh surfaces.
+const CampaignSteps = preload("res://codigo/apresentacao/audio/passos_campanha.gd")
+const SPINE_HEIGHT := 0.09
+var _landing_track := {}
+var _landing_time := 0.0
 var actor: CharacterBody3D
 var body: Node3D
 var pelvis: Node3D
@@ -101,7 +105,7 @@ func _ready() -> void:
 		_box(Vector3(0,0.086,0), Vector3(0.30,0.035,0.21), BAG_DARK),
 		_box(Vector3(0,0.086,0.115), Vector3(0.055,0.028,0.025), METAL)])
 	hip_mesh = pelvis.get_node("BeltAndHips") as Node3D
-	torso = _joint(pelvis, "Spine", Vector3(0,0.09,0))
+	torso = _joint(pelvis, "Spine", Vector3(0,SPINE_HEIGHT,0))
 	_part(torso, "Jacket", [
 		_box(Vector3(0,0.18,0), Vector3(0.34,0.36,0.225), JACKET),
 		_box(Vector3(0,0.32,0), Vector3(0.37,0.10,0.23), JACKET_LIGHT),
@@ -380,6 +384,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		var velocity_sample := motion_delta/maxf(delta,0.0001)
 		_update_secondary_motion(velocity_sample,yaw,state,phase,delta)
+	_update_landing(state,delta)
 	apply_pose(state,phase,yaw,delta,actor.active)
 	if actor.active and actor.is_on_floor():
 		if state=="walk" and sprite.speed_scale<0.0 and pivot_handoff_time<=0.0:
@@ -779,7 +784,38 @@ func _survivor_arm_pose(state: String,phase: float,index: int,alive: bool,crouch
 		elbow -= inertia_angles.x*0.40
 	return Vector2(arm,clampf(elbow,-1.35,-0.05))
 
+func _update_landing(state: String, delta: float) -> void:
+	if not actor.has_method("voxel_crouch_weight"):
+		return
+	var context := actor.get("home") as Node
+	var game := context.get("controller") as Node if is_instance_valid(context) else null
+	if not actor.active or not actor.controlled_locally or not is_instance_valid(game) or game.player != actor or not game.authoritative or not is_instance_valid(game.network) or game.network.active:
+		_reset_landing()
+		return
+	if game.simulation_paused():
+		return
+	# Reuse the campaign contact rule without consuming the sound emitter's track.
+	if _landing_track.is_empty() and actor.is_on_floor():
+		_landing_track.air_time = 0.0
+	var landed := CampaignSteps._landed(_landing_track,actor,delta)
+	var combat = game.combat
+	if not actor.is_on_floor() or state not in ["idle","walk","run","crouch_idle","crouch_walk"] or combat == null or combat.reload_remaining > 0.0 or combat.swing_remaining > 0.0 or combat.dodge_remaining > 0.0 or combat.mode in ["charge","finish","stealth","struggle"]:
+		_landing_time = 0.0
+	elif landed:
+		_landing_time = 0.18
+	_landing_time = maxf(0.0,_landing_time - delta)
+	var t := 0.18 - _landing_time
+	var load := smoothstep(0.0,0.05,t) * (1.0 - smoothstep(0.05,0.18,t))
+	torso.position.y = SPINE_HEIGHT - 0.035 * load
+
+func _reset_landing() -> void:
+	_landing_track.clear()
+	_landing_time = 0.0
+	if is_instance_valid(torso):
+		torso.position.y = SPINE_HEIGHT
+
 func reset_secondary_motion() -> void:
+	_reset_landing()
 	_clear_idle_turn()
 	motion_initialized = false
 	filtered_velocity = Vector3.ZERO
