@@ -230,14 +230,13 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 	# Free before building replacements: no one-frame accumulation of stale colliders/nodes.
 	for key: Vector2i in chunks.keys():
 		if force or not wanted.has(key):
-			for building: Dictionary in layout.chunk_data(key).buildings:
-				building_nodes.erase(building.id)
 			_plant_jobs.erase(key)
 			chunks[key].free()
 			chunks.erase(key)
 			grass_fields.erase(key)
 			shrub_fields.erase(key)
-	# A layout swap can have different IDs in the same chunks.
+	# free() invalidates child buildings immediately. Prune once before IDs can be reused,
+	# even when the current layout differs from the one that created the chunks.
 	for id: String in building_nodes.keys():
 		if not is_instance_valid(building_nodes[id]):
 			building_nodes.erase(id)
