@@ -2154,11 +2154,21 @@ func _refresh_withdraw(access_reason: String) -> void:
 	var wanted := int(withdraw_quantity.value)
 	var reason := access_reason
 	if reason.is_empty() and limit == 0:
-		reason = "Sem conexão com o anfitrião." if not world.authoritative and (world.network == null or not world.network.active) else "Mochila cheia ou item esgotado."
+		if not world.authoritative and (world.network == null or not world.network.active):
+			reason = "Sem conexão com o anfitrião."
+		elif int(s.stash.get(withdraw_kind, 0)) <= 0:
+			reason = "Nenhuma unidade no depósito."
+		else:
+			reason = "Mochila cheia."
 	_action_feedback(select_all_button, "Selecionar o máximo para retirada (não transfere)", reason if not reason.is_empty() else "Quantidade máxima selecionada." if wanted == limit else "")
 	_action_feedback(clear_selection_button, "Cancelar retirada sem alterar o rascunho de depósito", "")
 	_action_feedback(confirm_button, "Retirar %d %s" % [wanted, ITEM_NAMES[withdraw_kind]], reason if not reason.is_empty() else "Escolha uma quantidade." if wanted == 0 else "")
-	review_capacity.text = "Mochila: %d/%d após retirar" % [int(s.bag_count()) + wanted, s.capacity]
+	if not confirm_button.disabled:
+		confirm_button.text = "Retirar %d" % wanted
+	if reason.is_empty():
+		review_capacity.text = "Mochila: %d/%d após retirar" % [int(s.bag_count()) + wanted, s.capacity]
+	else:
+		review_capacity.text = "Mochila: %d/%d" % [s.bag_count(), s.capacity]
 	review_capacity.position.x = 410
 	review_capacity.size.x = 166
 	review_capacity.add_theme_color_override("font_color", INK)
