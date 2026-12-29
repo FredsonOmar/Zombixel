@@ -509,12 +509,63 @@ func receive_horde_alert(origin: Vector3) -> void:
 	if infected_horde.can_receive(self, origin):
 		_begin_investigation(origin, 1.0)
 
+var _bypass: Array[Vector3] = []
+var _bypass_goal := Vector3.ZERO
+
+# Probe a short, supported L around a low edge. Never move the body here.
+func _edge_route(desired: Vector3, delta: float) -> Vector3:
+	var raised := global_transform.translated(Vector3.UP * 0.015)
+	var chasing := alert_state == "chase"
+	var hit := KinematicCollision3D.new()
+	var probe := desired * (chase_speed * delta + 0.015)
+	var obstacle := chasing and test_move(raised, probe, hit) and hit.get_collider() is StaticBody3D and hit.get_normal().y < cos(floor_max_angle)
+	if obstacle and _wide_step(probe):
+		_bypass.clear()
+		return desired
+	if chasing and not _bypass.is_empty() and (_bypass_goal - global_position).dot(desired) <= 0.0:
+		_bypass.clear()
+	if _bypass.is_empty() and (obstacle or (not chasing and is_on_wall())):
+		var front := -hit.get_normal() if obstacle else -get_wall_normal()
+		front.y = 0.0
+		front = front.normalized()
+		if front.dot(desired) > 0.0 and test_move(raised, front * 0.12):
+			var side := Vector3.UP.cross(front)
+			if side.dot(desired) < 0:
+				side = -side
+			for sign_value: float in [1.0, -1.0]:
+				var lateral := side * sign_value * 0.9 - front * 0.06
+				var corner := raised.translated(lateral)
+				var across := front * 0.95
+				if test_move(raised, lateral) or test_move(corner, across):
+					continue
+				if not test_move(corner, Vector3.DOWN * 0.04) or not test_move(corner.translated(across), Vector3.DOWN * 0.04):
+					continue
+				_bypass_goal = investigation_target
+				_bypass.append(corner.origin)
+				_bypass.append(corner.origin + across)
+				break
+	while not _bypass.is_empty():
+		var leg := _bypass[0] - global_position
+		leg.y = 0
+		if leg.length() < (maxf(0.025, chase_speed * delta * 0.65) if chasing else 0.025):
+			_bypass.pop_front()
+			continue
+		var next := leg.normalized() * (probe.length() if chasing else 0.04)
+		if test_move(raised, next) or not test_move(raised.translated(next), Vector3.DOWN * 0.04):
+			_bypass.clear()
+			break
+		return leg.normalized()
+	return Vector3.ZERO if obstacle else desired
+
 func _enemy_direction(delta: float) -> Vector3:
 	var visible_target: bool = can_see_player()
+	if not is_on_floor() or (visible_target and alert_state != "chase") or (not visible_target and (alert_state != "investigate" or investigation_target != _bypass_goal or memory_time <= delta)):
+		_bypass.clear()
 	if visible_target:
 		_remember_visible_target()
 		if infected_type == "runner" and alert_state != "chase":
 			alert_state = "confirm"
+			aim_at(investigation_target)
 			confirm_time += delta
 			if confirm_time < 0.55:
 				return Vector3.ZERO
@@ -568,8 +619,12 @@ func _enemy_direction(delta: float) -> Vector3:
 				investigation_scan_time -= 0.75
 				aim_at(global_position + aim_direction.rotated(Vector3.UP, PI / 2.0))
 		return Vector3.ZERO
-	var desired: Vector3 = infected_steering.direction(self, investigation_target, delta)
-	return infected_horde.adjust(self, desired, infected_steering)
+	# During a confirmed sprint, probe the actual capsule before anticipating a wall.
+	var desired: Vector3 = offset.normalized() if visible_target and infected_type == "runner" and infected_steering.side == 0.0 and not is_on_wall() else infected_steering.direction(self, investigation_target, delta)
+	desired = infected_horde.adjust(self, desired, infected_steering)
+	if infected_type == "runner" and alert_state in ["investigate", "chase"] and is_on_floor():
+		return _edge_route(desired, delta)
+	return desired
 
 func _attack_connects() -> bool:
 	if not is_instance_valid(attack_target) or attack_target != home.player or not attack_target.active:
@@ -612,10 +667,26 @@ func _player_motion() -> Vector3:
 		speed*=home.flood_mobility(global_position)
 	return desired * speed
 
+# A rounded capsule first touches a step on its steep lip. Only ease
+# the slope limit when a full foothold exists behind that same lip.
+func _wide_step(motion: Vector3) -> bool:
+	var hit := KinematicCollision3D.new()
+	if not test_move(global_transform, motion, hit) or not hit.get_collider() is StaticBody3D:
+		return false
+	var normal := hit.get_normal()
+	if normal.y >= cos(floor_max_angle) or normal.y < 0.5:
+		return false
+	var inward := -Vector3(normal.x, 0, normal.z).normalized()
+	var point := hit.get_position() + inward * 0.48
+	var from := Vector3(point.x, global_position.y + STEP_HEIGHT, point.z)
+	var ray := PhysicsRayQueryParameters3D.create(from, from - Vector3.UP * STEP_HEIGHT, 1)
+	var top := get_world_3d().direct_space_state.intersect_ray(ray)
+	return not top.is_empty() and top.collider == hit.get_collider() and top.normal.y >= cos(floor_max_angle) and top.position.y > global_position.y + 0.005
+
 func _try_step(delta: float) -> void:
 	# Infected can wait for a physical contact before attempting a step.
 	# The player's immediate step response remains unchanged.
-	if not is_player and not is_on_wall():
+	if not is_player and infected_type != "runner" and not is_on_wall():
 		return
 	var motion := Vector3(velocity.x, 0, velocity.z) * delta
 	if not is_on_floor() or velocity.y > 0.1 or motion.length_squared() < 0.000001 or not test_move(global_transform, motion):
@@ -623,14 +694,14 @@ func _try_step(delta: float) -> void:
 	var raised: Transform3D = global_transform.translated(Vector3.UP * STEP_HEIGHT)
 	if test_move(global_transform, Vector3.UP * STEP_HEIGHT) or test_move(raised, motion):
 		return
-	if not is_player:
+	if not is_player and infected_type != "runner":
 		# Sample the flat top ahead of the rounded capsule lip, not the edge normal.
 		var probe := global_position + motion + motion.normalized() * 0.26
 		var ray := PhysicsRayQueryParameters3D.create(probe + Vector3.UP * (STEP_HEIGHT + 0.02), probe - Vector3.UP * 0.02, 1)
 		var top := get_world_3d().direct_space_state.intersect_ray(ray)
 		if not top.is_empty() and top.normal.y >= cos(floor_max_angle):
 			var lift: float = top.position.y - global_position.y + 0.005
-			if lift > 0.01 and lift <= STEP_HEIGHT and not test_move(global_transform, Vector3.UP * lift) and not test_move(global_transform.translated(Vector3.UP * lift), motion):
+			if lift > 0.005 + safe_margin + absf(velocity.y) * delta and lift <= STEP_HEIGHT and not test_move(global_transform, Vector3.UP * lift) and not test_move(global_transform.translated(Vector3.UP * lift), motion):
 				global_position.y += lift
 				velocity.y = 0.0
 				return
@@ -644,7 +715,10 @@ func _try_step(delta: float) -> void:
 	var rise: float = destination.y - global_position.y
 	if rise > 0.005 and rise <= STEP_HEIGHT:
 		# Swept capsule checks prevent climbing walls or passing through ceilings.
-		global_position = destination
+		if is_player:
+			global_position = destination
+		else:
+			global_position.y = destination.y
 		velocity.y = 0.0
 
 func _physics_process(delta: float) -> void:
@@ -684,8 +758,18 @@ func _physics_process(delta: float) -> void:
 	velocity.z = desired.z
 	velocity.y = -0.5 if is_on_floor() else maxf(-35.0, velocity.y - 18.0 * delta)
 	var before: Vector3 = global_position
+	var slope := floor_max_angle
+	if not is_player and infected_type == "runner" and is_on_floor() and desired.length_squared() > 0.0 and _wide_step(desired * delta):
+		floor_max_angle = PI / 3.0
 	_try_step(delta)
+	var stepped := is_player and global_position != before
+	if stepped:
+		velocity = Vector3.DOWN * 0.5
 	move_and_slide()
+	if stepped:
+		velocity.x = desired.x
+		velocity.z = desired.z
+	floor_max_angle = slope
 	if not is_player and is_instance_valid(voxel_visual) and voxel_visual.crowd_ground_enabled:
 		_record_visual_floor_contact()
 	var movement: Vector3 = global_position - before
