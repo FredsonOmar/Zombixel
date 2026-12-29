@@ -1374,6 +1374,10 @@ func reload() -> void:
 		return
 	if magazine >= 4:
 		_feedback("Carregador cheio")
+		var controller := world.get("controller") as Node
+		var network := controller.get("network") as Node if is_instance_valid(controller) else null
+		if world.player.controlled_locally and is_instance_valid(network) and not network.active:
+			world._show_notice("Carregador cheio")
 		return
 	if int(world.session.inventory.get("ammo", 0)) <= 0:
 		_feedback("Sem munição de reserva")
