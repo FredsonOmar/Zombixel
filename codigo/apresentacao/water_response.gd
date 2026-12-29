@@ -119,6 +119,9 @@ func advance(dt: float, samples: Array[Dictionary], layout: RefCounted, gust: fl
 					continue
 				var power := clampf(speed*0.24,0.38,1.0)
 				_splash(Vector3(p.x,y,p.y),power)
+				# Below the splash minimum, keep slow ford ripples sensitive to speed.
+				if in_ford:
+					power *= 0.55 + 0.45 * smoothstep(0.25, 0.38 / 0.24, speed)
 				_ripple(p,power)
 				if in_ford:
 					# A softer ring between consecutive wet steps, without extra drops.
