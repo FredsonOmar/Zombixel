@@ -356,22 +356,25 @@ func _mesh(parent: Node3D, label: String, mesh: Mesh, at: Vector3, material: Mat
 	parent.add_child(instance)
 	return instance
 
+func _box_body(parent: Node3D, label: String, at: Vector3, size: Vector3) -> StaticBody3D:
+	var body: StaticBody3D = StaticBody3D.new()
+	body.name = label + "Body"
+	body.position = at
+	body.collision_layer = 1
+	body.collision_mask = 0
+	parent.add_child(body)
+	var shape: BoxShape3D = BoxShape3D.new()
+	shape.size = size
+	var collider: CollisionShape3D = CollisionShape3D.new()
+	collider.shape = shape
+	body.add_child(collider)
+	return body
+
 func _box(parent: Node3D, label: String, at: Vector3, size: Vector3, material: Material, collision: bool = true) -> MeshInstance3D:
 	var holder: Node3D = parent
 	var local: Vector3 = at
 	if collision:
-		var body: StaticBody3D = StaticBody3D.new()
-		body.name = label + "Body"
-		body.position = at
-		body.collision_layer = 1
-		body.collision_mask = 0
-		parent.add_child(body)
-		var shape: BoxShape3D = BoxShape3D.new()
-		shape.size = size
-		var collider: CollisionShape3D = CollisionShape3D.new()
-		collider.shape = shape
-		body.add_child(collider)
-		holder = body
+		holder = _box_body(parent, label, at, size)
 		local = Vector3.ZERO
 	var mesh: BoxMesh = BoxMesh.new()
 	mesh.size = size
@@ -719,8 +722,8 @@ func _vegetation(chunk: Node3D, _rect: Rect2, key: Vector2i) -> void:
 			_tree_meshes["trunk"] = cylinder
 		var trunk: CylinderMesh = _tree_meshes["trunk"]
 		_mesh(tree, "Trunk", trunk, Vector3(0, 1.4, 0), _materials.bark)
-		var trunk_collision: MeshInstance3D = _box(tree, "TreeCollision", Vector3(0, 1.4, 0), Vector3(0.4, 2.8, 0.4), _materials.bark)
-		trunk_collision.visible = false
+		# The cylinder already draws the trunk. Only its physical box is needed.
+		_box_body(tree, "TreeCollision", Vector3(0, 1.4, 0), Vector3(0.4, 2.8, 0.4))
 		for cloud: Vector4 in [Vector4(-0.55, 3.1, 0, 1), Vector4(0.45, 3.25, 0.15, 1.05), Vector4(0, 4, -0.05, 0.9), Vector4(-0.2, 2.8, -0.5, 0.8)]:
 			if not _tree_meshes.has(cloud.w):
 				var sphere := SphereMesh.new()
