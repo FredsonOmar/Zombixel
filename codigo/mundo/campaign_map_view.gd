@@ -17,8 +17,8 @@ const PAPER_MIN_SYMBOL_SCALE := 0.38
 const PAPER_STREET_INK := Color("77654e")
 const INTERIOR_PATCH_INK := Color("42675a")
 const INTERIOR_WALL_INK := Color("e3eadb")
-const PAPER_LEGEND := [
-	["house", "Casa"], ["shop", "Comércio"], ["workshop", "Oficina"], ["clinic", "Saúde"], ["", "Outro"]]
+const PAPER_LEGEND_ORDER := ["house", "shop", "workshop", "clinic", "hospital"]
+const PAPER_LEGEND_SIZE := 12
 
 var model: RefCounted:
 	set(value):
@@ -333,7 +333,7 @@ func _draw() -> void:
 	var message: String = navigation_notice
 	if message.is_empty():
 		message = "Seleção aguardando confirmação" if has_pending_destination else "Sem destino ativo" if model == null or not model.has_active_destination() else "Destino ativo · sem rota automática"
-	_text(self, Vector2(24, 316), message, INK, 10)
+	_text(self, Vector2(24, 318), message, INK, 10)
 	if has_physical_map and not replacement_pending:
 		_draw_paper_legend()
 
@@ -494,13 +494,32 @@ func _draw_paper_symbol(canvas: CanvasItem, at: Vector2, kind: String, color: Co
 		canvas.draw_colored_polygon(points, color)
 
 func _draw_paper_legend() -> void:
-	var x: float = 28.0
-	for entry: Array in PAPER_LEGEND:
-		_draw_paper_symbol(self, Vector2(x, 299), entry[0], INK, false)
-		_text(self, Vector2(x + 7, 302), entry[1], INK, 9)
-		x += 14.0 + get_theme_default_font().get_string_size(entry[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
-	_draw_paper_symbol(self, Vector2(x + 5, 299), "", Color("756650"), true)
-	_text(self, Vector2(x + 12, 302), "Saqueado", INK, 9)
+	# Use the same discovery snapshot as the labels, never the world catalog.
+	var known: Dictionary = {}
+	var looted_example: Dictionary = {}
+	for poi: Dictionary in _display.pois.values():
+		var poi_type := str(poi.type)
+		known[poi_type] = str(poi.title)
+		if poi.looted and looted_example.is_empty():
+			looted_example = poi
+	if known.is_empty():
+		_text(self, Vector2(24, 303), "Nenhum local registrado", INK, PAPER_LEGEND_SIZE)
+		return
+
+	# Three columns above the navigation notice, two beside it.
+	var slot := 0
+	for kind: String in PAPER_LEGEND_ORDER:
+		if not known.has(kind):
+			continue
+		var at := Vector2(31 + (slot % 3) * 190, 299)
+		if slot >= 3:
+			at = Vector2(255 + (slot - 3) * 175, 315)
+		_draw_paper_symbol(self, at, kind, INK, false, 1.5)
+		_text(self, at + Vector2(11, 4), known[kind], INK, PAPER_LEGEND_SIZE)
+		slot += 1
+	if not looted_example.is_empty():
+		_draw_paper_symbol(self, Vector2(487, 284), str(looted_example.type), _poi_ink(looted_example), true, 1.5)
+		_text(self, Vector2(498, 288), "Saqueado", INK, PAPER_LEGEND_SIZE)
 
 ## Only recorded interiors on the player's current physical level.
 func get_minimap_interior_records(id: String) -> Array:
