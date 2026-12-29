@@ -851,6 +851,9 @@ var _previous_speed := Vector2.ZERO
 var _duck := 0.0
 var _attention := Vector3.ZERO
 
+func voxel_crouch_weight() -> float:
+	return smoothstep(0.0, 1.0, _duck)
+
 func _breath_at(phase: float) -> float:
 	var t := fposmod(phase, 1.0)
 	return smoothstep(0.0, 0.58, t) if t < 0.58 else 1.0 - smoothstep(0.58, 1.0, t)
@@ -883,7 +886,7 @@ func _present_survivor(state: String, travel: Vector2, delta: float) -> void:
 		sprite.speed_scale = 1.0 + _rest_weight * (0.32 * _effort + 0.16 * (2.0 * chest - 1.0) + 0.06 * shift)
 	# Optional identity pivot at the waist, axes aligned with the actor. Never rotate the fall root.
 	# Ease only the output so reversing mid-transition keeps the same progress.
-	var duck_pose := smoothstep(0.0, 1.0, _duck)
+	var duck_pose := voxel_crouch_weight()
 	var torso := get_node_or_null("FallPivot/Presence") as Node3D
 	var slope := Vector2(normal.x, normal.z).limit_length(0.5) if free else Vector2.ZERO
 	if torso:

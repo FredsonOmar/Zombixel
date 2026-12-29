@@ -417,7 +417,9 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	initial_pose = false
 	var moving := state in ["walk","run","crouch_walk"]
 	var running := state == "run"
-	var crouched := state in ["crouch_walk","crouch_idle"]
+	var crouch_weight := 1.0 if state in ["crouch_walk","crouch_idle"] else 0.0
+	if alive and state in ["idle","walk","run","crouch_idle","crouch_walk"] and is_instance_valid(actor) and actor.is_on_floor() and actor.has_method("voxel_crouch_weight"):
+		crouch_weight = actor.voxel_crouch_weight()
 	if moving and alive and not snap_pose and is_instance_valid(actor) and actor.is_on_floor():
 		if idle_pivot_valid:
 			pivot_handoff_index = 1-idle_turn_foot
@@ -435,11 +437,11 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	var swing := sin(t) if moving else 0.0
 	var upper_swing := (swing*locomotion_weight if motion_initialized else swing) if alive else 0.0
 	var lift := cos(t) if moving else 0.0
-	var amplitude := 0.88 if running else 0.30 if crouched else 0.58
+	var amplitude := lerpf(0.88 if running else 0.58,0.30,crouch_weight)
 	# Match the pose excursion to measured motion, not just the selected clip.
 	var stride_weight := 1.0
 	if moving and motion_initialized:
-		var reference := 5.94 if running else 1.8 if crouched else 3.6
+		var reference := lerpf(5.94 if running else 3.6,1.8,crouch_weight)
 		stride_weight = sqrt(clampf(filtered_velocity.length()/reference,0.0,1.0))
 	var support_height := 0.0
 	# On a large locomotion turn, shorten the stride while the visual body
@@ -458,7 +460,7 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	# Solve pelvis height from the lowest boot after the joint interpolation.
 	body.rotation.z = lerp_angle(body.rotation.z,-PI*0.5 if not alive else 0.0,blend)
 	body.position.y = lerpf(body.position.y,0.19 if not alive else 0.0,blend)
-	var lean := 0.32 if crouched else 0.17 if running else 0.06 if moving else 0.0
+	var lean := lerpf(0.17 if running else 0.06 if moving else 0.0,0.32,crouch_weight)
 	var dodge_load := 0.0
 	var dodge_local := Vector3.ZERO
 	if state=="dodge" and alive and is_instance_valid(actor) and actor.has_method("voxel_dodge_pose"):
@@ -473,10 +475,10 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 			hurt_load = smoothstep(0.0,0.14,damage_phase)*(1.0-smoothstep(0.32,1.0,damage_phase))
 	# Rotate the visible belt opposite the shoulder girdle. The actual pelvis
 	# joint remains in the sagittal IK plane so planted feet are not displaced.
-	var hip_twist := upper_swing*(0.09 if running else 0.035 if crouched else 0.06) if moving else 0.0
+	var hip_twist := upper_swing*lerpf(0.09 if running else 0.06,0.035,crouch_weight) if moving else 0.0
 	if is_instance_valid(hip_mesh):
 		hip_mesh.rotation.y = lerpf(hip_mesh.rotation.y,hip_twist,blend)
-	var twist := -upper_swing*(0.15 if running else 0.055 if crouched else 0.10) if moving else 0.0
+	var twist := -upper_swing*lerpf(0.15 if running else 0.10,0.055,crouch_weight) if moving else 0.0
 	if state == "idle" or state == "crouch_idle":
 		lean += sin(t)*0.012
 		twist += sin(t+0.9)*0.012
@@ -540,8 +542,8 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 	for i in range(2):
 		var side := -1.0 if i == 0 else 1.0
 		var gait := swing * side * stride_weight
-		var hip := gait * amplitude - (0.85 if crouched else 0.0)
-		var knee := maxf(0.0,-gait) * (0.95 if running else 0.60) + (1.55 if crouched else 0.05)
+		var hip := gait * amplitude - 0.85*crouch_weight
+		var knee := maxf(0.0,-gait) * (0.95 if running else 0.60) + lerpf(0.05,1.55,crouch_weight)
 		if action.x==2.0:
 			var bend := smoothstep(0.10,0.45,action.y)
 			var finish_load := smoothstep(0.55,0.92,action.y)
@@ -559,8 +561,8 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 			knee += dodge_load*1.20+stagger*2.0
 		if idle_turn_active and i==idle_turn_foot:
 			var step_lift := sin(PI*clampf(idle_turn_elapsed/IDLE_TURN_STEP_TIME,0.0,1.0))
-			hip -= step_lift*(0.08 if crouched else 0.18)
-			knee += step_lift*(0.28 if crouched else 0.65)
+			hip -= step_lift*lerpf(0.18,0.08,crouch_weight)
+			knee += step_lift*lerpf(0.65,0.28,crouch_weight)
 		# Keep the authored gait separate from the terrain solution so IK never
 		# feeds its previous correction back into the next animation sample.
 		var leg_blend := maxf(blend,1.0-exp(-maxf(delta,0.0)*30.0)) if idle_turn_active or dodge_load>0.0 else blend
@@ -571,7 +573,7 @@ func apply_pose(state: String, phase: float, yaw: float, delta: float, alive: bo
 		feet[i].rotation = Vector3(-gait_hips[i]-gait_knees[i],0,0)
 		var reach := THIGH_LENGTH*cos(gait_hips[i]) + SHIN_LENGTH*cos(gait_hips[i]+gait_knees[i]) + SOLE_DEPTH
 		support_height = maxf(support_height,reach)
-		var arm_pose := _survivor_arm_pose(state,phase,i,alive)
+		var arm_pose := _survivor_arm_pose(state,phase,i,alive,crouch_weight)
 		var arm := arm_pose.x
 		var elbow := arm_pose.y
 		if state == "attack" and i == 1:
@@ -759,19 +761,18 @@ func _update_idle_turn(yaw: float,delta: float,blend: float) -> void:
 	if progress>=1.0:
 		idle_turn_active = false
 
-func _survivor_arm_pose(state: String,phase: float,index: int,alive: bool) -> Vector2:
+func _survivor_arm_pose(state: String,phase: float,index: int,alive: bool,crouch_weight: float) -> Vector2:
 	var running := state == "run"
-	var crouched := state in ["crouch_walk","crouch_idle"]
 	var moving := state in ["walk","run","crouch_walk"] and alive
 	var weight := (locomotion_weight if motion_initialized else 1.0) if moving else 0.0
 	var side := -1.0 if index==0 else 1.0
 	# A small phase delay models the relaxed arm following the trunk.
 	var swing := -sin(phase*TAU-0.12)*side*weight
-	var amplitude := 0.74 if running else 0.19 if crouched else 0.36
-	var arm := swing*amplitude-(0.27 if crouched else 0.08)
-	var elbow := -0.85 if running else -0.65 if crouched else -0.20
+	var amplitude := lerpf(0.74 if running else 0.36,0.19,crouch_weight)
+	var arm := swing*amplitude-lerpf(0.08,0.27,crouch_weight)
+	var elbow := lerpf(-0.85 if running else -0.20,-0.65,crouch_weight)
 	# The forward-moving arm bends more than the rear arm.
-	var flex := 0.30 if running else 0.08 if crouched else 0.16
+	var flex := lerpf(0.30 if running else 0.16,0.08,crouch_weight)
 	elbow -= maxf(0.0,-swing)*flex
 	if alive and state not in ["attack","hurt"]:
 		arm -= inertia_angles.x*0.30
