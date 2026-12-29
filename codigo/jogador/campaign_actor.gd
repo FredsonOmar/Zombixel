@@ -658,7 +658,8 @@ func _enemy_direction(delta: float) -> Vector3:
 	if visible_target and infected_type == "runner" and infected_steering.side == 0.0 and not is_on_wall():
 		desired = offset.normalized()
 	else:
-		var network := home.get("network") as Node
+		var controller := home.get("controller") as Node
+		var network := controller.get("network") as Node if is_instance_valid(controller) else null
 		var solo: bool = home.authoritative and is_instance_valid(network) and not network.active
 		var preferred := _corner_side if solo and _corner_remaining > 0.0 else 0.0
 		desired = infected_steering.direction(self, investigation_target, delta, preferred)
