@@ -152,9 +152,9 @@ func update_survivors(survivors: Dictionary, records: Dictionary, layout, listen
 			track.distance = 0.0
 			continue
 		var surface := surface_at(Vector2(p.x, p.z), layout, support_surface(hit.collider))
-		_play_step(hit.position, surface, running, crouching, track, landing)
+		_play_step(hit.position, surface, running, crouching, track, landing, local_solo)
 
-func _play_step(position: Vector3, surface: String, running: bool, crouching: bool, track: Dictionary, landing: bool = false) -> bool:
+func _play_step(position: Vector3, surface: String, running: bool, crouching: bool, track: Dictionary, landing: bool = false, local_solo: bool = false) -> bool:
 	var emitter: AudioStreamPlayer3D
 	for candidate in _pool:
 		if not candidate.playing:
@@ -174,7 +174,10 @@ func _play_step(position: Vector3, surface: String, running: bool, crouching: bo
 		emitter.volume_db = Profile.LAND_CROUCH_DB if crouching else Profile.LAND_DB
 		emitter.pitch_scale = _rng.randf_range(0.94, 0.99)
 	else:
-		emitter.pitch_scale = _rng.randf_range(0.92, 1.08) * (1.07 if running else 1.0)
+		if local_solo and crouching:
+			emitter.pitch_scale = _rng.randf_range(0.95, 1.05)
+		else:
+			emitter.pitch_scale = _rng.randf_range(0.92, 1.08) * (1.07 if running else 1.0)
 		emitter.volume_db = -20.0 if crouching else (-9.0 if running else -14.0)
 	emitter.play()
 	return true
