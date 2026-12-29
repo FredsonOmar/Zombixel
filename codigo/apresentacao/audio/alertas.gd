@@ -27,6 +27,7 @@ var cooldown := 0.0
 var owner_id := 0
 var priority := 0
 var intensity := 0.0
+var _tension_gain := 1.0
 var remaining := 0.0
 var session_id := 0
 var defaults := {}
@@ -77,6 +78,7 @@ func silence(reset: bool) -> void:
 	voice.stop()
 	bed.stop()
 	intensity = 0
+	_tension_gain = 1.0
 	remaining = 0
 	owner_id = 0
 	if reset:
@@ -145,7 +147,11 @@ func _physics_process(delta: float) -> void:
 		_emit_warning(target, best, origin)
 	# Only the optional ambience yields to warnings. No changes to other buses.
 	if cooldown > 0 or g.get_node("CriticalPulse").playing:
-		pressure *= 0.22
+		_tension_gain = 0.22
+	else:
+		# Restore full gain over 0.6 seconds, independent of enemy distance.
+		_tension_gain = move_toward(_tension_gain, 1.0, delta * 1.3)
+	pressure *= _tension_gain
 	intensity = move_toward(intensity, pressure, delta * (4.0 if pressure > 0 else 0.8))
 	if bed.stream != tension_layer:
 		bed.stop()
