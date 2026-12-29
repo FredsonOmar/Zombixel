@@ -138,11 +138,11 @@ static func _rod(parent: Node3D, label: String, center: Vector3, length: float, 
 	return node
 
 static func _build_pencil(parent: Node3D) -> void:
-	var lacquer := _material(Color("#b38c39"))
-	var wood := _material(Color("#c9b083"))
-	var graphite := _material(Color("#343930"))
-	var metal := _material(Color("#a4a99b"), 0.7)
-	var eraser := _material(Color("#a87569"))
+	var lacquer := _material(Color("#e7a126"))
+	var wood := _material(Color("#f6dfb4"))
+	var graphite := _material(Color("#24232a"))
+	var metal := _material(Color("#59616a"), 0.7)
+	var eraser := _material(Color("#da7365"))
 	var y: float = 0.007
 	_rod(parent, "HexagonalLacquer", Vector3(0.005, y, 0.0), 0.145, 0.0055, 0.0055, lacquer, 6)
 	_rod(parent, "ExposedSharpenedWood", Vector3(-0.079, y, 0.0), 0.023, 0.0013, 0.0055, wood, 6)
@@ -153,9 +153,9 @@ static func _build_pencil(parent: Node3D) -> void:
 		_rod(parent, "FerruleRidge%d" % index, Vector3(0.079 + index * 0.004, y, 0.0), 0.0008, 0.0064, 0.0064, metal)
 
 static func _build_pen(parent: Node3D) -> void:
-	var body := _material(Color("#345356"))
-	var grip := _material(Color("#263b3a"))
-	var metal := _material(Color("#aeb9aa"), 0.75)
+	var body := _material(Color("#287ba4"))
+	var grip := _material(Color("#122237"))
+	var metal := _material(Color("#d7e7ed"), 0.75)
 	var y: float = 0.009
 	_rod(parent, "InkBarrel", Vector3(-0.001, y, 0.0), 0.132, 0.0055, 0.006, body)
 	_rod(parent, "Grip", Vector3(-0.050, y, 0.0), 0.035, 0.0058, 0.0058, grip)
