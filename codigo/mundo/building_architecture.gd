@@ -181,6 +181,7 @@ static func decorate_facade(stream: Node3D, building: Node3D, plan: Dictionary) 
 		canopy.set_meta("floor", 0)
 		for x: float in [-3.1, 3.1]:
 			stream._box(building, "PorchPost", Vector3(x, 1.35, front + 1.8), Vector3(0.16, 2.7, 0.16), stream._materials.paint, false)
+			stream._box(building, "PorchFoot", Vector3(x, 0.15, front + 1.8), Vector3(0.22, 0.28, 0.22), stream._materials.wood_trim, false)
 		for x: float in [-0.34 * plan.size.x, 0.34 * plan.size.x]:
 			for side: float in [-1.0, 1.0]:
 				stream._box(building, "WindowShutter", Vector3(x + side * 1.5, 1.8, front + 0.02), Vector3(0.45, 1.3, 0.12), stream._materials.wood_trim, false)
