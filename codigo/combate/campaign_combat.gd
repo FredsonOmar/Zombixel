@@ -705,8 +705,14 @@ func _melee_binding_invalid() -> bool:
 func _pay(action: String) -> bool:
 	var cost: float = world.session.effort_cost(action)
 	if world.session.stamina < cost:
-		_feedback("Sem vigor para esta ação")
-		world._show_notice("Sem vigor para esta ação.")
+		var message := "Sem vigor para esta ação"
+		if action == "dodge" and world.player.controlled_locally:
+			var controller := world.get("controller") as Node
+			var network := controller.get("network") as Node if is_instance_valid(controller) else null
+			if is_instance_valid(network) and not network.active:
+				message = "Sem vigor para esquivar"
+		_feedback(message)
+		world._show_notice(message + ".")
 		return false
 	action_session_id = world.session.get_instance_id()
 	world.session.stamina -= cost
