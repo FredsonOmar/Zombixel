@@ -17,6 +17,6 @@ void vertex() {
 }
 
 void fragment() {
-    ALBEDO = vec3(0.60, 0.76, 0.90);
+    ALBEDO = vec3(0.43, 0.71, 0.90);
     ALPHA = opacity;
 }
