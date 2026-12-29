@@ -50,6 +50,9 @@ var _terrain_queue: Array[Vector2i] = []
 var terrain_prefetch_hits: int = 0
 var terrain_prefetch_rows: int = 0
 var terrain_prefetch_last_us: int = 0
+# Only non-colliding plants in distant incoming chunks may lag residency.
+var _plant_jobs: Dictionary = {}
+var _tree_meshes: Dictionary = {}
 var grass_fields: Dictionary = {}
 var grass_contact_samples: Array[Dictionary] = []
 var shrub_fields: Dictionary = {}
@@ -187,6 +190,7 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 	_generation = int(layout.generation_version)
 	if force:
 		_terrain_prefetch.clear()
+		_plant_jobs.clear()
 		_terrain_queue.clear()
 		terrain_prefetch_hits = 0
 		terrain_prefetch_rows = 0
@@ -203,10 +207,16 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 	var focus_chunks: Array = centers.keys()
 	# The set of occupied chunks, not the order of the actors, determines residency.
 	focus_chunks.sort()
+	if not force and not _plant_jobs.is_empty():
+		for key: Vector2i in _plant_jobs.keys():
+			if not _distant(key, positions):
+				_finish_plants(key)
 	if not force and focus_chunks == _focus_chunks:
 		# Position and floor can change inside the same chunk.
 		_update_cutaways()
 		return
+	var walking := (not force and _focus_chunks.size() == 1 and focus_chunks.size() == 1
+			and Vector2i(focus_chunks[0]).distance_squared_to(_focus_chunks[0]) <= 2)
 	_focus_chunks = focus_chunks
 	rainfall.invalidate()
 	_prefetch_landmarks(centers)
@@ -222,6 +232,7 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 		if force or not wanted.has(key):
 			for building: Dictionary in layout.chunk_data(key).buildings:
 				building_nodes.erase(building.id)
+			_plant_jobs.erase(key)
 			chunks[key].free()
 			chunks.erase(key)
 			grass_fields.erase(key)
@@ -231,7 +242,11 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 		if not is_instance_valid(building_nodes[id]):
 			building_nodes.erase(id)
 	for key: Vector2i in wanted:
+		if not walking and _plant_jobs.has(key):
+			_finish_plants(key)
 		if not chunks.has(key):
+			if walking and _distant(key, positions):
+				_plant_jobs[key] = {}
 			_build_chunk(key)
 	if is_instance_valid(flood_renderer):
 		flood_renderer.sync(chunks)
@@ -277,18 +292,21 @@ func _schedule_terrain_prefetch(positions: Array[Vector3], centers: Dictionary, 
 			_terrain_prefetch[key] = _new_terrain_samples()
 		if int(_terrain_prefetch[key].next_row) < 9:
 			_terrain_queue.append(key)
-	set_process(not _terrain_queue.is_empty())
+	set_process(not _terrain_queue.is_empty() or not _plant_jobs.is_empty())
 
 func _process(_delta: float) -> void:
-	if _terrain_queue.is_empty():
+	if _terrain_queue.is_empty() and _plant_jobs.is_empty():
 		set_process(false)
 		return
 	if layout == null or _source != layout.get_instance_id() or _seed != int(layout.seed_value) or _generation != int(layout.generation_version):
+		_plant_jobs.clear()
 		_terrain_queue.clear()
 		_terrain_prefetch.clear()
 		set_process(false)
 		return
 	var start: int = Time.get_ticks_usec()
+	while not _plant_jobs.is_empty() and Time.get_ticks_usec() - start < TERRAIN_PREFETCH_BUDGET_US:
+		_step_plants(_plant_jobs.keys()[0])
 	# Yield between rows, not whole chunks. A single row can exceed the soft budget.
 	while not _terrain_queue.is_empty() and Time.get_ticks_usec() - start < TERRAIN_PREFETCH_BUDGET_US:
 		var key: Vector2i = _terrain_queue[0]
@@ -298,7 +316,7 @@ func _process(_delta: float) -> void:
 		if int(samples.next_row) == 9:
 			_terrain_queue.pop_front()
 	terrain_prefetch_last_us = Time.get_ticks_usec() - start
-	if _terrain_queue.is_empty():
+	if _terrain_queue.is_empty() and _plant_jobs.is_empty():
 		set_process(false)
 
 func _new_terrain_samples() -> Dictionary:
@@ -693,21 +711,53 @@ func _vegetation(chunk: Node3D, _rect: Rect2, key: Vector2i) -> void:
 		tree.position = at
 		tree.set_meta("model_source", "isometric_world_3d.gd::_build_tree")
 		chunk.add_child(tree)
-		var trunk: CylinderMesh = CylinderMesh.new()
-		trunk.top_radius = 0.14
-		trunk.bottom_radius = 0.24
-		trunk.height = 2.8
+		if not _tree_meshes.has("trunk"):
+			var cylinder := CylinderMesh.new()
+			cylinder.top_radius = 0.14
+			cylinder.bottom_radius = 0.24
+			cylinder.height = 2.8
+			_tree_meshes["trunk"] = cylinder
+		var trunk: CylinderMesh = _tree_meshes["trunk"]
 		_mesh(tree, "Trunk", trunk, Vector3(0, 1.4, 0), _materials.bark)
 		var trunk_collision: MeshInstance3D = _box(tree, "TreeCollision", Vector3(0, 1.4, 0), Vector3(0.4, 2.8, 0.4), _materials.bark)
 		trunk_collision.visible = false
 		for cloud: Vector4 in [Vector4(-0.55, 3.1, 0, 1), Vector4(0.45, 3.25, 0.15, 1.05), Vector4(0, 4, -0.05, 0.9), Vector4(-0.2, 2.8, -0.5, 0.8)]:
-			var crown: SphereMesh = SphereMesh.new()
-			crown.radius = cloud.w
-			crown.height = cloud.w * 1.7
+			if not _tree_meshes.has(cloud.w):
+				var sphere := SphereMesh.new()
+				sphere.radius = cloud.w
+				sphere.height = cloud.w * 1.7
+				_tree_meshes[cloud.w] = sphere
+			var crown: SphereMesh = _tree_meshes[cloud.w]
 			var mesh: MeshInstance3D = _mesh(tree, "Crown", crown, Vector3(cloud.x, cloud.y, cloud.z), _materials.leaves)
 			mesh.scale = Vector3(1.1, 0.8, 0.9)
-	_tall_grass(chunk, key)
-	_shrubs(chunk, key)
+	if not _plant_jobs.has(key):
+		_plant_jobs[key] = {}
+		_finish_plants(key)
+
+func _distant(key: Vector2i, positions: Array[Vector3]) -> bool:
+	var origin := Vector2(key) * float(layout.CHUNK)
+	for at in positions:
+		var point := Vector2(at.x, at.z)
+		if point.distance_to(point.clamp(origin, origin + Vector2.ONE * layout.CHUNK)) < 96.0:
+			return false
+	return true
+
+func _finish_plants(key: Vector2i) -> void:
+	while _plant_jobs.has(key):
+		_step_plants(key)
+
+func _step_plants(key: Vector2i) -> void:
+	var job: Dictionary = _plant_jobs[key]
+	if job.has("shrubs"):
+		if _shrubs(chunks[key], key, job):
+			_plant_jobs.erase(key)
+	elif _tall_grass(chunks[key], key, job):
+		var shrubs: Array[Node3D] = []
+		var points: Array[Vector2] = []
+		job.clear()
+		var rng := RandomNumberGenerator.new()
+		rng.seed = ("%d:campaign-shrub:%d:%d" % [layout.seed_value, key.x, key.y]).hash()
+		job.merge({"shrubs": shrubs, "points": points, "rng": rng, "attempts": 0})
 
 func _grass_site_clear(point: Vector2, clearance: float = 0.0) -> bool:
 	if not layout.bounds.grow(-4.0).has_point(point) or layout.city.has_point(point) or not layout.passable(point):
@@ -723,21 +773,27 @@ func _grass_site_clear(point: Vector2, clearance: float = 0.0) -> bool:
 		return false
 	return true
 
-func _tall_grass(chunk: Node3D, key: Vector2i) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = ("%d:tall-grass:%d:%d" % [layout.seed_value, key.x, key.y]).hash()
-	var poses: Array[Transform3D] = []
-	var colors: Array[Color] = []
-	var patches: int = 0
-	var origin: Vector2 = Vector2(key) * layout.CHUNK
-	for attempt in 28:
-		if patches >= 6:
-			break
-		var center: Vector2 = origin + Vector2(rng.randf_range(5.0, 123.0), rng.randf_range(5.0, 123.0))
-		if not _grass_site_clear(center, 3.0):
-			continue
-		patches += 1
-		for tuft in 96:
+func _tall_grass(chunk: Node3D, key: Vector2i, job: Dictionary) -> bool:
+	if job.is_empty():
+		var random := RandomNumberGenerator.new()
+		random.seed = ("%d:tall-grass:%d:%d" % [layout.seed_value, key.x, key.y]).hash()
+		var transforms: Array[Transform3D] = []
+		var tints: Array[Color] = []
+		job.merge({"rng": random, "poses": transforms, "colors": tints, "attempts": 0, "patches": 0, "remaining": 0})
+	var rng: RandomNumberGenerator = job.rng
+	var poses: Array[Transform3D] = job.poses
+	var colors: Array[Color] = job.colors
+	if job.remaining == 0 and job.attempts < 28 and job.patches < 6:
+		job.attempts += 1
+		job.center = Vector2(key) * layout.CHUNK + Vector2(rng.randf_range(5.0, 123.0), rng.randf_range(5.0, 123.0))
+		if not _grass_site_clear(job.center, 3.0):
+			return false
+		job.patches += 1
+		job.remaining = 96
+	if job.remaining > 0:
+		var center: Vector2 = job.center
+		job.remaining -= 8
+		for tuft in 8:
 			var angle: float = rng.randf() * TAU
 			var distance_: float = sqrt(rng.randf()) * 3.0
 			var p: Vector2 = center + Vector2(cos(angle), sin(angle)) * distance_
@@ -749,13 +805,15 @@ func _tall_grass(chunk: Node3D, key: Vector2i) -> void:
 			# already inside the capsule cannot be excluded without moving it.
 			poses.append(Transform3D(basis_, Vector3(p.x, layout.height_at(p) - 0.02, p.y)))
 			colors.append(Color(0.30, 0.37, 0.17).lerp(Color(0.48, 0.44, 0.24), rng.randf() * 0.65))
+		return false
 	if poses.is_empty():
-		return
+		return true
 	var field: MultiMeshInstance3D = GrassField.new()
 	field.name = "TallGrass"
 	chunk.add_child(field)
 	field.configure(poses, colors)
 	grass_fields[key] = field
+	return true
 
 func advance_grass(delta: float, samples: Array[Dictionary]) -> void:
 	if is_instance_valid(flood_renderer):
@@ -855,14 +913,14 @@ func _add_landmark_collision(node: Node3D) -> void:
 		for child in current.get_children():
 			pending.append(child)
 
-func _shrubs(chunk: Node3D, key: Vector2i) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed=("%d:campaign-shrub:%d:%d"%[layout.seed_value,key.x,key.y]).hash()
-	var planted: Array[Node3D]=[]
-	var positions: Array[Vector2]=[]
-	var origin: Vector2=Vector2(key)*layout.CHUNK
-	for attempt in 16:
-		if planted.size()>=2:break
+func _shrubs(chunk: Node3D, key: Vector2i, job: Dictionary) -> bool:
+	var rng: RandomNumberGenerator = job.rng
+	var planted: Array[Node3D] = job.shrubs
+	var positions: Array[Vector2] = job.points
+	var origin: Vector2 = Vector2(key) * layout.CHUNK
+	# One authored shrub per slice. Keep the same draw order across yields.
+	while job.attempts < 16 and planted.size() < 2:
+		job.attempts += 1
 		var point: Vector2=origin+Vector2(rng.randf_range(5.0,123.0),rng.randf_range(5.0,123.0))
 		if not _grass_site_clear(point,2.0):continue
 		var crowded:bool=false
@@ -874,7 +932,12 @@ func _shrubs(chunk: Node3D, key: Vector2i) -> void:
 		var shrub:Node3D=_shrub_model.instantiate(chunk,template_id,pose)
 		planted.append(shrub)
 		positions.append(point)
-	if not planted.is_empty():shrub_fields[key]=planted
+		break
+	if planted.size() < 2 and job.attempts < 16:
+		return false
+	if not planted.is_empty():
+		shrub_fields[key] = planted
+	return true
 
 func reset_grass_contact() -> void:
 	grass_contact_samples.clear()
