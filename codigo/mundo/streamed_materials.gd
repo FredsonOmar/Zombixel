@@ -55,7 +55,7 @@ const RAIN_RESPONSE := {
 	"forest": Vector2(0.12, 0.22),
 	"field": Vector2(0.14, 0.25),
 	"roof": Vector2(0.17, 0.42),
-	"tile_roof": Vector2(0.20, 0.48),
+	"tile_roof": Vector2(0.20, 0.32),
 	"industrial_roof": Vector2(0.10, 0.60),
 	"store_awning": Vector2(0.12, 0.36),
 }
