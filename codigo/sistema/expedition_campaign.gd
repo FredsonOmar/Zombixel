@@ -415,6 +415,8 @@ func _physics_process(delta: float) -> void:
 	if campaign == null or player == null:
 		return
 	if authoritative and not simulation_paused():
+		# stop_sleep clears the target, so keep it only for this solo frame.
+		var wake_target: float = float(local_record().sleep_target) if not network.active and local_record().sleeping else 0.0
 		for identity: String in survivors:
 			var record: Dictionary = campaign.players[identity]
 			var actor: CharacterBody3D = survivors[identity]
@@ -431,6 +433,10 @@ func _physics_process(delta: float) -> void:
 				if record.connected and record.input.get("revive", false) and not str(record.revive_target).is_empty():
 					campaign.hold_revive(identity, record.revive_target, delta)
 		campaign.tick(delta)
+		if wake_target > campaign.elapsed_minutes + 0.0000001 and not campaign.ended:
+			var sleeper: Dictionary = local_record()
+			if not sleeper.sleeping and sleeper.status == "active":
+				_show_notice(_sleep_interruption_notice(sleeper))
 		# Experimental local rain is opt-in and solo only until state replication exists.
 		if environment_stream != null and not network.active:
 			environment_stream.advance_local_flood_weather(delta)
@@ -720,7 +726,10 @@ func _apply_command(identity: String, payload: Dictionary) -> void:
 		"build":
 			_handle_shelter_action(identity, "activate_shelter")
 		"sleep":
-			if record.sleeping: campaign.stop_sleep(identity)
+			if record.sleeping:
+				campaign.stop_sleep(identity)
+				if identity == local_identity and (network == null or not network.active):
+					_show_notice("Você interrompeu o sono.")
 			elif not campaign.start_sleep(identity):
 				_show_notice("Local ameaçado ou bloqueado para acampar.")
 			elif identity == local_identity and (network == null or not network.active):
@@ -1008,6 +1017,17 @@ func _shelter_context_for(identity: String) -> Dictionary:
 	if available and identity == local_identity and (network == null or not network.active) and record.session.has_method("sleep_forecast") and campaign.has_method("minutes_to_morning"):
 		state.reason += "\n" + _sleep_outlook(record.session) + " • Ameaças interrompem."
 	return state
+
+func _sleep_interruption_notice(record: Dictionary) -> String:
+	if record.session.in_shelter and not campaign.shelter.get("legacy", false):
+		var building_id := str(campaign.shelter.get("building", ""))
+		if not building_id.is_empty():
+			match campaign.shelter_security(building_id).alert:
+				"infected": return "Sono interrompido • Infectados no abrigo."
+				"under_attack": return "Sono interrompido • Entrada sob ataque."
+	if threat_at(record.position):
+		return "Sono interrompido • Ameaça por perto."
+	return "Sono interrompido antes do horário previsto."
 
 func _sleep_outlook(owner) -> String:
 	var outlook: Dictionary = owner.sleep_forecast(campaign.minutes_to_morning())
@@ -1309,10 +1329,14 @@ func _damage_closed_entries(delta: float) -> void:
 
 func receive_damage(identity: String, amount: float) -> void:
 	if not authoritative or not campaign.players.has(identity): return
+	var was_asleep: bool = identity == local_identity and (network == null or not network.active) and local_record().sleeping
 	campaign.damage(identity, amount)
 	contexts[identity].combat.interrupt()
 	sync_actor(identity)
-	if identity == local_identity: _show_notice("Ferido • ação interrompida. [F] aliado pode reanimar se você cair.")
+	if was_asleep and not local_record().sleeping:
+		_show_notice("Ferido • sono interrompido. [F] aliado pode reanimar se você cair.")
+	elif identity == local_identity:
+		_show_notice("Ferido • ação interrompida. [F] aliado pode reanimar se você cair.")
 
 func _select_enemy_target() -> void:
 	for enemy: CharacterBody3D in enemies:
