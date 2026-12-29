@@ -42,7 +42,7 @@ func _local_clear(actor: CharacterBody3D, direction: Vector3, distance: float) -
 		return not actor.test_move(raised, direction * distance)
 	return true
 
-func direction(actor: CharacterBody3D, destination: Vector3, delta: float) -> Vector3:
+func direction(actor: CharacterBody3D, destination: Vector3, delta: float, preferred_side: float = 0.0) -> Vector3:
 	var offset := destination - actor.global_position
 	offset.y = 0.0
 	var distance := offset.length()
@@ -73,9 +73,19 @@ func direction(actor: CharacterBody3D, destination: Vector3, delta: float) -> Ve
 		body_recovery = false
 		return direct
 	if side == 0.0:
+		# Recheck the recent side before changing walls. Never prefer a retreat.
+		if preferred_side != 0.0:
+			for angle: float in [45.0, 60.0, 90.0]:
+				var turn := direct.rotated(Vector3.UP, deg_to_rad(angle) * preferred_side)
+				if _local_clear(actor, turn, PROBE):
+					side = preferred_side
+					heading = turn
+					return heading
 		# Select a side once, preferring the smallest available turn.
 		for angle: float in [45.0, 60.0, 90.0, 120.0, 150.0]:
 			for sign_value: float in [1.0, -1.0]:
+				if sign_value == preferred_side and angle <= 90.0:
+					continue
 				var candidate := direct.rotated(Vector3.UP, deg_to_rad(angle) * sign_value)
 				if _local_clear(actor, candidate, PROBE):
 					side = sign_value

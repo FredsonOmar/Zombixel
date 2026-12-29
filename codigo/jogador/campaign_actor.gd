@@ -526,6 +526,8 @@ func receive_horde_alert(origin: Vector3) -> void:
 
 var _bypass: Array[Vector3] = []
 var _bypass_goal := Vector3.ZERO
+var _corner_side := 0.0
+var _corner_remaining := 0.0
 
 # Probe a short, supported L around a low edge. Never move the body here.
 func _edge_route(desired: Vector3, delta: float) -> Vector3:
@@ -573,6 +575,7 @@ func _edge_route(desired: Vector3, delta: float) -> Vector3:
 	return Vector3.ZERO if obstacle else desired
 
 func _enemy_direction(delta: float) -> Vector3:
+	_corner_remaining = maxf(0.0, _corner_remaining - delta)
 	var visible_target: bool = can_see_player()
 	# Resolve sight before a nearby sound can change the field of view.
 	var turn_to_noise := _noise_turn_pending
@@ -651,7 +654,19 @@ func _enemy_direction(delta: float) -> Vector3:
 				aim_at(global_position + aim_direction.rotated(Vector3.UP, PI / 2.0))
 		return Vector3.ZERO
 	# During a confirmed sprint, probe the actual capsule before anticipating a wall.
-	var desired: Vector3 = offset.normalized() if visible_target and infected_type == "runner" and infected_steering.side == 0.0 and not is_on_wall() else infected_steering.direction(self, investigation_target, delta)
+	var desired: Vector3
+	if visible_target and infected_type == "runner" and infected_steering.side == 0.0 and not is_on_wall():
+		desired = offset.normalized()
+	else:
+		var network := home.get("network") as Node
+		var solo: bool = home.authoritative and is_instance_valid(network) and not network.active
+		var preferred := _corner_side if solo and _corner_remaining > 0.0 else 0.0
+		desired = infected_steering.direction(self, investigation_target, delta, preferred)
+		if not solo or desired == Vector3.ZERO:
+			_corner_remaining = 0.0
+		elif infected_steering.side != 0.0:
+			_corner_side = infected_steering.side
+			_corner_remaining = 0.25
 	desired = infected_horde.adjust(self, desired, infected_steering)
 	if infected_type == "runner" and alert_state in ["investigate", "chase"] and is_on_floor():
 		return _edge_route(desired, delta)
