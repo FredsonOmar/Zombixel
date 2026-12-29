@@ -140,7 +140,7 @@ func _ready() -> void:
 
 func set_voxel_visual(enabled: bool) -> void:
 	# The same sprite remains the animation clock and fallback presentation.
-	if sprite == null:
+	if not is_instance_valid(sprite):
 		return
 	if enabled and voxel_visual == null:
 		if is_player:
@@ -446,7 +446,8 @@ func take_damage(amount: int) -> void:
 			alert_state = "chase"
 		elif alert_state == "idle":
 			_begin_investigation(global_position, 0.0)
-	sprite.modulate = Color("#ff8d88")
+	if is_instance_valid(sprite):
+		sprite.modulate = Color("#ff8d88")
 	if health == 0:
 		active = false
 		attack_pending = false
@@ -790,7 +791,10 @@ func _physics_process(delta: float) -> void:
 		state = "attack"
 	if stun_time > 0.0 or knockdown_time > 0.0 or not active:
 		state = "hurt"
-	animate_actor(state, facing, Vector2(movement.x, movement.z).length() / maxf(delta, 0.000001))
+	if is_instance_valid(sprite):
+		animate_actor(state, facing, Vector2(movement.x, movement.z).length() / maxf(delta, 0.000001))
+	if is_player:
+		_present_survivor(state, Vector2(movement.x, movement.z), delta)
 	if not is_player:
 		sprite.rotation.z = PI / 2.0 if knockdown_time > 0.0 or not active else 0.0
 		sprite.position.y = 0.28 if knockdown_time > 0.0 or not active else 0.9 if infected_type == "special" else 0.31 if infected_type == "crawler" else 0.61
@@ -803,8 +807,67 @@ func _physics_process(delta: float) -> void:
 			status.text = "! GOLPE" if attack_pending else "! CONFIRMANDO" if alert_state == "confirm" else "CAÍDO • [Espaço/E] finalizar" if knockdown_time > 0.0 else ("CORREDOR" if infected_type == "runner" else "RASTEJANTE" if infected_type == "crawler" else "ANDARILHO")
 	if not is_player:
 		refresh_infected_feedback(feedback_detailed)
-	if stun_time <= 0.0:
+	if stun_time <= 0.0 and is_instance_valid(sprite):
 		sprite.modulate = Color.WHITE if is_player else Color("#e4b4a0") if infected_type == "runner" else Color("#aab9cb") if infected_type == "crawler" else Color("#c0c8a6")
 	if weapon != null:
 		weapon.visible = active and attack_time <= 0.0 and home.session.has_weapon("melee")
 		weapon.position = Vector3(aim_direction.x * 0.30, 0.48, aim_direction.z * 0.30)
+
+func _update_weapon_pose() -> void:
+	# The hidden sprite clocks the voxel rig but must not move the legacy weapon.
+	if is_instance_valid(sprite) and sprite.visible:
+		super._update_weapon_pose()
+
+# Presentation only. An interchangeable rig can consume these channels without root motion.
+signal presence_changed(pose: Dictionary)
+var _breath_phase := 0.0
+var _balance_phase := 0.0
+var _rest_weight := 0.0
+var _effort := 0.0
+var _lean := Vector2.ZERO
+var _previous_speed := Vector2.ZERO
+var _duck := 0.0
+var _attention := Vector3.ZERO
+
+func _breath_at(phase: float) -> float:
+	var t := fposmod(phase, 1.0)
+	return smoothstep(0.0, 0.58, t) if t < 0.58 else 1.0 - smoothstep(0.58, 1.0, t)
+
+func _present_survivor(state: String, travel: Vector2, delta: float) -> void:
+	var grounded := is_on_floor()
+	var normal := get_floor_normal() if grounded else Vector3.UP
+	var speed := travel / maxf(delta, 0.00001)
+	var free := active and state in ["idle", "walk", "run", "crouch_idle", "crouch_walk"] and grounded
+	var calm: bool = free and state == "idle" and home.combat.reload_remaining <= 0.0 and home.combat.swing_remaining <= 0.0 and home.combat.mode not in ["charge", "finish", "stealth", "struggle"] and home.combat.dodge_remaining <= 0.0
+	if not active:
+		_effort = 0.0
+		_attention = Vector3.ZERO
+		_breath_phase = 0.0
+		_balance_phase = 0.0
+	else:
+		_effort = move_toward(_effort, 1.0 if sprinting else 0.0, delta * (1.4 if sprinting else 0.22))
+		_breath_phase = fposmod(_breath_phase + delta / (3.6 - 1.5 * _effort + 0.15 * sin(_balance_phase)), 1.0)
+		_balance_phase = fposmod(_balance_phase + TAU * delta / 7.3, TAU)
+		_attention = aim_direction if _attention.is_zero_approx() else _attention.lerp(aim_direction, 1.0 - exp(-13.0 * delta)).normalized()
+	_rest_weight = move_toward(_rest_weight, 1.0 if calm else 0.0, delta * 3.0) if free else 0.0
+	_duck = move_toward(_duck, float(crouching), delta * 5.0) if free else 0.0
+	var impulse := ((speed - _previous_speed) / maxf(walk_speed, 0.01)).limit_length()
+	_lean = (_lean * exp(-9.0 * delta) + impulse).limit_length() if free else Vector2.ZERO
+	_previous_speed = speed if free else Vector2.ZERO
+	var chest := _rest_weight * _breath_at(_breath_phase - 0.04)
+	var shift := _rest_weight * sin(_balance_phase) * (1.0 - _effort)
+	if calm and _rest_weight > 0.5 and is_instance_valid(sprite) and sprite.visible and sprite.animation.begins_with("idle_"):
+		# Vary the existing idle timing without moving the feet or scaling the atlas.
+		sprite.speed_scale = 1.0 + _rest_weight * (0.32 * _effort + 0.16 * (2.0 * chest - 1.0) + 0.06 * shift)
+	# Optional identity pivot at the waist, axes aligned with the actor. Never rotate the fall root.
+	var torso := get_node_or_null("FallPivot/Presence") as Node3D
+	var slope := Vector2(normal.x, normal.z).limit_length(0.5) if free else Vector2.ZERO
+	if torso:
+		torso.position = Vector3(0.012 * shift, 0.014 * chest - 0.16 * _duck, 0.0)
+		var tilt := 0.065 * _lean + 0.12 * slope
+		torso.rotation = Vector3(tilt.y, 0.0, -tilt.x - 0.018 * shift)
+	presence_changed.emit({"state":state if active else "down", "grounded":grounded,
+		"normal":normal, "travel":travel, "aim":_attention, "crouch":_duck, "lean":_lean,
+		"abdomen":_rest_weight * _breath_at(_breath_phase), "chest":chest,
+		"shoulders":_rest_weight * _breath_at(_breath_phase - 0.08), "balance":shift,
+		"effort":_effort, "reload":active and home.combat.reload_remaining > 0.0})

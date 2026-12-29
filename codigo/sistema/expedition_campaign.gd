@@ -526,10 +526,11 @@ func sync_actor(identity: String) -> void:
 	if record.status != "active" or record.sleeping or not str(record.carried_by).is_empty() or actor.position.distance_to(record.position) > 4:
 		actor.position = record.position
 		actor.velocity = Vector3.ZERO
-	if actor.active and actor.sprite.rotation.z != 0:
-		actor.sprite.rotation.z = 0
-	elif not actor.active:
-		actor.sprite.rotation.z = PI / 2
+	var visual := actor.sprite as Node3D if is_instance_valid(actor.sprite) else actor.get_node_or_null("FallPivot") as Node3D
+	if visual:
+		var angle := 0.0 if actor.active else PI / 2.0
+		if visual.rotation.z != angle:
+			visual.rotation.z = angle
 
 func _unhandled_input(event: InputEvent) -> void:
 	if campaign == null or _startup_choice_pending:
