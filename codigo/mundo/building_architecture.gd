@@ -168,6 +168,13 @@ static func _hospital_entry(stream: Node3D, roof: Node3D, plan: Dictionary) -> v
 	canopy.bind_cover(stream.get_parent())
 
 static func decorate_facade(stream: Node3D, building: Node3D, plan: Dictionary) -> void:
+	# A painted sill marks only the authored ground-floor entrance.
+	if plan.has("entrance") and plan.type in ["house", "shop", "workshop", "clinic", "hospital"]:
+		var door: Vector3 = plan.entrance - plan.position
+		var sill: MeshInstance3D = stream._box(building, "EntrancePaint", door + Vector3(0, 0.012, 0.16),
+			Vector3(2.8, 0.012, 0.16), stream._materials.paint, false)
+		sill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sill.set_meta("floor", 0)
 	var front: float = plan.size.y * 0.5 + 0.05
 	if plan.type == "house":
 		var canopy: MeshInstance3D = stream._box(building, "PorchCanopy", Vector3(0, 2.85, front + 1.0), Vector3(7.0, 0.18, 2.2), stream._materials.tile_roof, false)
