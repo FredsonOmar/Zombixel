@@ -905,11 +905,18 @@ func _resource_sort_input(event: InputEvent, page_key: String) -> void:
 		return
 	button.accept_event()
 
+func _solo_stored_provisions(kind: String) -> int:
+	if world.authoritative and (world.network == null or not world.network.active) and world.session.has_method("accessible_provision_count"):
+		return world.session.accessible_provision_count(kind)
+	return 0
+
 func _resource_has_units(page_key: String, kind: String) -> bool:
 	if world == null or world.session == null:
 		return false
 	var s = world.session
-	return int(s.inventory.get(kind, 0)) > 0 or (page_key == "stock" and int(s.stash.get(kind, 0)) > 0)
+	if int(s.inventory.get(kind, 0)) > 0:
+		return true
+	return int(s.stash.get(kind, 0)) > 0 if page_key == "stock" else _solo_stored_provisions(kind) > 0
 
 func _toggle_resource_empty(page_key: String) -> void:
 	if not _built or active_tab != page_key or not modal.visible:
@@ -2473,7 +2480,12 @@ func refresh() -> void:
 			reason = "Nenhuma unidade na mochila."
 		_action_feedback(transfer_buttons[kind], "Passar 1 %s a um aliado próximo" % ITEM_NAMES[kind], reason)
 		if consume_buttons.has(kind):
-			_action_feedback(consume_buttons[kind], "Usar: " + String(ITEM_NAMES[kind]), reason)
+			var stored: int = _solo_stored_provisions(kind) if count == 0 and not s.permadead else 0
+			if stored > 0:
+				_show_quantity(inventory_quantities[kind], "Abrigo ×", stored)
+				_action_feedback(consume_buttons[kind], "Usar do abrigo: " + String(ITEM_NAMES[kind]))
+			else:
+				_action_feedback(consume_buttons[kind], "Usar: " + String(ITEM_NAMES[kind]), reason)
 	_update_resource_filter("inventory")
 	footer.text = "Mundo ativo • vulnerável. Comer/beber: caminhar sim; correr/lutar não."
 	footer.tooltip_text = ""

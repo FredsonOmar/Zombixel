@@ -711,7 +711,7 @@ func _apply_command(identity: String, payload: Dictionary) -> void:
 				sync_actor(identity)
 			elif identity == local_identity and (network == null or not network.active) and kind in ["food", "water"]:
 				var supplies = record.session
-				var stocked: bool = supplies.shelter_built and supplies.in_shelter and int(supplies.stash[kind]) > 0
+				var stocked: bool = supplies.accessible_provision_count(kind) > 0
 				if (kind == "food" and supplies.hunger >= 100.0) or (kind == "water" and supplies.thirst >= 100.0):
 					_show_notice("Você já está alimentado." if kind == "food" else "Você já está hidratado.")
 				elif int(supplies.inventory[kind]) <= 0 and not stocked:

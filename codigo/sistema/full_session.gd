@@ -457,6 +457,11 @@ func _tick_needs(delta: float, safe_sleep: bool) -> void:
 		award_xp("survival", int(floorf(total_seconds / 30.0)))
 		survival_seconds = fposmod(total_seconds, 30.0)
 
+func accessible_provision_count(kind: String) -> int:
+	if not shelter_built or not in_shelter or kind not in ["food", "water", "medicine", "cure"]:
+		return 0
+	return int(stash.get(kind, 0))
+
 ## Portable provisions prefer carried items. Stored items require the constructed
 ## base. The caller blocks food/water during sprint/combat, not medical treatment.
 func consume(kind: String) -> bool:
@@ -467,7 +472,7 @@ func consume(kind: String) -> bool:
 	if (kind == "food" and hunger >= 100.0) or (kind == "water" and thirst >= 100.0) or (kind == "medicine" and health >= 100.0):
 		return false
 	var carried: bool = int(inventory[kind]) > 0
-	if not carried and (not shelter_built or not in_shelter or int(stash[kind]) <= 0):
+	if not carried and accessible_provision_count(kind) <= 0:
 		return false
 	var source: Dictionary = inventory if carried else stash
 	source[kind] -= 1
