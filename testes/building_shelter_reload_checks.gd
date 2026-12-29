@@ -53,7 +53,7 @@ func run() -> void:
 	stage(building.entrance)
 	check(game.campaign.set_barricade(game.local_identity, id, building.entrance), "fixture reinforces actual entry at retained production cost")
 	game.campaign.damage_barricade(id, 25)
-	game.campaign.construction_rules.repair = {"scrap": 2} # Test-only recipe; production stays pending.
+	game.campaign.construction_rules.repair = {"scrap": 2} # Custom cost for this checkpoint.
 	game.infected_state[id + "_guard"] = {"dead": false, "position": building.entrance + Vector3(0, 0, 0.5), "health": 40, "kind": "walker"}
 	check(game._entry_under_attack(id), "nonresident authoritative attacker blocks entry before restoration")
 	var cached_health: float = game.campaign.barricades[id].health
@@ -63,7 +63,11 @@ func run() -> void:
 	DirAccess.make_dir_recursive_absolute("res://.regression/state")
 	var path := "res://.regression/state/shelter-reload-fixture.json"
 	check(game.save_campaign(path) == OK, "checkpoint writes a living entry attacker")
+	var prior: String = game.notice_text
+	check(not prior.is_empty() and game._shelter_feedback.get(game.local_identity) == prior, "blocked repair produces feedback")
+	check(game.load_campaign("") == ERR_INVALID_PARAMETER and game.notice_text == prior and game._shelter_feedback.get(game.local_identity) == prior, "refused load preserves current feedback")
 	check(game.load_campaign(path) == OK, "checkpoint reload restores living entry attacker state")
+	check(game._shelter_feedback.is_empty() and game.notice_text.is_empty() and not game.hud.notice_label.visible, "accepted load clears stale shelter feedback immediately")
 	game.set_physics_process(false)
 	for actor in game.survivors.values(): actor.set_physics_process(false)
 	for enemy in game.enemies: enemy.set_physics_process(false)

@@ -2239,6 +2239,8 @@ func load_campaign(path: String) -> Error:
 		return error
 	campaign = candidate
 	allies = ally_candidate
+	_shelter_feedback.clear()
+	_show_notice("")
 	allies.active_owner = _ally_owner_ready
 	campaign.threat_at = threat_at
 	campaign.noise = emit_noise
