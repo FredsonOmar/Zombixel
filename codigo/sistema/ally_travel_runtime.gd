@@ -111,10 +111,14 @@ func tick(delta: float) -> void:
 				if direction != Vector3.ZERO: motion_status[id] = "moving"
 			if not str(motion_status[id]).begins_with("blocked"):
 				direction = _avoid_infected(id, body, direction)
+				if motion_status[id] == "moving":
+					direction = _pass_allies(id, body, direction)
 		body.drive(delta, direction, 3.6 if motion_status[id] == "fleeing" else 2.6)
 		if record.state != "dead":
 			state.update_position(id, body.global_position)
 			state.arrive(id, body.global_position)
+	# Share fresh sightings once, after all allies have checked direct threats.
+	_share_sightings()
 	_tick_guards(delta)
 	_sync_guards()
 
@@ -509,7 +513,7 @@ func _avoid_remembered_threat(id: String, body, desired: Vector3) -> Vector3:
 	# Continue safe orders; only interrupt a direction toward the last sighting.
 	if desired.dot(-away) <= 0.1: return desired
 	_routes.erase(id)
-	motion_status[id] = "avoiding"
+	motion_status[id] = "warned" if _threat_memory[id].get("shared", false) else "avoiding"
 	var detour := _steer_safe(body, away.rotated(Vector3.UP, PI / 3))
 	# A blocked detour must not steer back into the remembered danger.
 	return detour if detour.dot(away) >= 0.0 else Vector3.ZERO
@@ -532,6 +536,70 @@ func _sound_caution(id: String, body, desired: Vector3) -> Vector3:
 	# Keep progressing toward the order, even during repeated gunfire.
 	motion_status[id] = "investigating_noise"
 	return desired * 0.5
+
+func _share_sightings() -> void:
+	var reports: Array[String] = []
+	for id: String in _threat_memory:
+		var memory: Dictionary = _threat_memory[id]
+		if nodes.has(id) and state.records.has(id) and memory.remaining == THREAT_MEMORY_SECONDS and not memory.get("shared", false) and state.records[id].event.is_empty() and nodes[id].active:
+			reports.append(id)
+	if reports.is_empty(): return
+	reports.sort()
+	for id: String in nodes:
+		var body = nodes[id]
+		if not body.active or not state.records[id].event.is_empty(): continue
+		var prior: Dictionary = _threat_memory.get(id, {})
+		if not prior.is_empty() and not prior.get("shared", false): continue
+		var closest := INF
+		for source in reports:
+			var witness = nodes[source]
+			if witness.owner_identity != body.owner_identity: continue
+			var point: Vector3 = _threat_memory[source].position
+			var origin: Vector3 = body.global_position
+			if absf(origin.y - witness.global_position.y) > 1.4 or absf(origin.y - point.y) > 1.4: continue
+			if origin.distance_squared_to(witness.global_position) > 36.0 or not _los(origin, witness.global_position): continue
+			var distance := origin.distance_squared_to(point)
+			if distance >= closest: continue
+			closest = distance
+			_threat_memory[id] = {"position": point, "remaining": THREAT_MEMORY_SECONDS, "shared": true}
+
+# Yield sideways only while closing in. Keep forward progress in narrow passages.
+func _clear_step(body: CharacterBody3D, motion: Vector3) -> bool:
+	# A floor contact during recovery does not block a horizontal stride.
+	var hit := KinematicCollision3D.new()
+	if not body.test_move(body.global_transform, motion, hit, 0.001, false, 4):
+		return true
+	for index in hit.get_collision_count():
+		if hit.get_normal(index).dot(Vector3.UP) < cos(body.floor_max_angle):
+			return false
+	return true
+
+func _pass_allies(id: String, body, desired: Vector3) -> Vector3:
+	var origin: Vector3 = body.global_position
+	var right := desired.cross(Vector3.UP)
+	var first := 0.55
+	var result := desired
+	for other_id: String in nodes:
+		if other_id == id: continue
+		var other = nodes[other_id]
+		if not other.active: continue
+		var offset: Vector3 = other.global_position - origin
+		if absf(offset.y) > 0.85 or offset.length_squared() > 9.0 or offset.dot(desired) <= 0.0: continue
+		offset.y = 0.0
+		var closing: Vector3 = desired * 2.6 - other.velocity
+		closing.y = 0.0
+		if closing.length_squared() < 0.01: continue
+		var time := offset.dot(closing) / closing.length_squared()
+		if time <= 0.0 or time >= first: continue
+		var gap := offset - closing * time
+		if gap.length_squared() >= 0.64 or not _los(origin, other.global_position): continue
+		var side := -right if gap.dot(right) > 0.05 else right
+		var candidate := (desired + side).normalized()
+		var end := origin + candidate * 0.85
+		if not world.campaign.layout.passable(Vector2(end.x, end.z)) or not _los(origin, end) or not _clear_step(body, candidate * 0.85): continue
+		first = time
+		result = candidate
+	return result
 
 func _avoid_infected(id: String, body, desired: Vector3) -> Vector3:
 	var nearest
