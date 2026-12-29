@@ -7,6 +7,9 @@ var failed: Array[String] = []
 class StatusWorld extends HudChecks.FixtureWorld:
 	var survivor_status := "active"
 	var sleeping := false
+	var rain := 0.0
+	func condition_index() -> int: return 1
+	func precipitation() -> float: return rain
 	func local_record() -> Dictionary:
 		return {"map": map_model, "status": survivor_status, "sleeping": sleeping}
 
@@ -63,6 +66,13 @@ func run() -> void:
 	root.add_child(hud)
 	await process_frame
 	hud.refresh()
+	check(hud.conditions_label.text.contains("CONDIÇÃO Vento"), "dry wind")
+	world.rain = 0.02
+	hud.refresh()
+	check(hud.conditions_label.text.contains("CONDIÇÃO Chuva"), "rain replaces wind")
+	world.rain = 0.01
+	hud.refresh()
+	check(hud.conditions_label.text.contains("CONDIÇÃO Vento"), "wind returns at dry threshold")
 	check(hud.status_panel.size.y == 32, "default top bar uses only 32px in normal mode")
 	var bars_ok := true
 	for bar: ProgressBar in [hud.health_bar, hud.food_bar, hud.water_bar, hud.stamina_bar]:

@@ -100,7 +100,9 @@ func run() -> void:
 	check(not hud.craft_map_button.disabled, "pen is a valid alternative writing tool")
 	await capture(hud, "craft-ready")
 	world.authorize_craft = true
+	hud.craft_map_button.grab_focus()
 	await click_control(hud.craft_map_button)
+	check(root.gui_get_focus_owner() == hud.nav_buttons.craft, "spent recipe returns focus to craft tab")
 	check(world.calls == [["craft_map"], ["craft_map"]] and world.session.inventory.paper == 0 and world.session.inventory.pen == 0 and world.session.has_map(), "authorized actual button action consumes pen recipe instantly and carries one map")
 	check(hud.craft_map_button.disabled and hud.craft_materials.text.contains("Mapa ×1"), "completed recipe refreshes carried map feedback and disables unavailable repeat")
 	await click_control(hud.craft_map_button)

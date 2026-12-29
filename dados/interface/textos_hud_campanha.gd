@@ -38,8 +38,8 @@ const MAP_MOUSE := "Clique para selecionar e confirmar · Clique direito para re
 const MAP_CONTROLLER := "Direcional: mover · A: selecionar/confirmar · X: remover marca · B: voltar"
 const MAP_CONTROLLER_REPLACE := "Direcional: escolher marca · A: substituir · B: voltar"
 
-const ENTRY_STATUS := "ENTRADA MAIS PRÓXIMA  /  %s • %s\nVida %.0f/100 • %s"
-const ENTRY_REPAIR := "ENTRADA %s • %s • Vida %.0f/100\n%s"
+const ENTRY_STATUS := "ENTRADA MAIS PRÓXIMA  /  %s\nVida %.0f/100 • %s"
+const ENTRY_REPAIR := "ENTRADA MAIS PRÓXIMA • %s • Vida %.0f/100\n%s"
 const ENTRY_ATTACK := "Sob ataque. Aguarde o fim para reparar."
 const BED_CRAFTED := "Cama fabricada e guardada na mochila."
 const REPAIR_SHORT := "Reparar"

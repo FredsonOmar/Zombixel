@@ -324,7 +324,7 @@ func _refresh_critical_state() -> void:
 	elif record.get("sleeping", false):
 		state_label.text = "DORMINDO · [T] acordar"
 	else:
-		state_label.text = ""
+		state_label.text = world.field_hint() if active_tab.is_empty() and world.has_method("field_hint") else ""
 	state_label.visible = not state_label.text.is_empty() and active_tab.is_empty()
 	ammo_label.text = "%d/4" % world.combat.magazine if world.combat != null else ""
 	ammo_label.visible = not details_visible and world.combat != null and world.session.has_weapon("firearm") and active_tab.is_empty() and not world.finished and not world.session.permadead and status == "active"
@@ -1454,7 +1454,7 @@ func _refresh_shelter() -> void:
 		if c.has("repair_hint") and not c.get("entry_attacked", false):
 			format = Copy.ENTRY_REPAIR
 			hint = c.repair_hint
-		shelter_entry_label.text = format % [entry, state, float(c.get("entry_health", 0)), hint]
+		shelter_entry_label.text = format % [state, float(c.get("entry_health", 0)), hint]
 	shelter_abandon_label.text = Copy.ABANDON_HINT
 	if int(c.get("stash_count", 0)) > 0:
 		shelter_abandon_label.text = Copy.ABANDON_BLOCKED % int(c.stash_count)
@@ -2395,7 +2395,10 @@ func refresh() -> void:
 	var conditions: Array[String] = []
 	# Small HUD fixtures/legacy roots may not expose the shared condition helper.
 	if world.has_method("condition_index"):
-		conditions.append("CONDIÇÃO " + ["Calmo", "Vento", "Agitado"][world.condition_index()])
+		var weather: String = ["Calmo", "Vento", "Agitado"][world.condition_index()]
+		if world.has_method("precipitation") and world.precipitation() > 0.01:
+			weather = "Chuva"
+		conditions.append("CONDIÇÃO " + weather)
 	if s.infection > 0:
 		var stage: String = {"initial": "Inicial", "severe": "Grave", "terminal": "Terminal", "dead": "Fatal"}.get(s.infection_stage(), "")
 		conditions.append("INFECÇÃO %s %.1f%%" % [stage, s.infection])

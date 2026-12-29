@@ -764,6 +764,22 @@ func confirm_deposit(selection: Dictionary) -> void:
 	command({"op": "deposit", "selection": selection})
 	_show_notice("Transferência confirmada; excedentes permanecem na mochila.")
 
+func _loot_notice(result: Dictionary) -> String:
+	const Labels = preload("res://dados/interface/textos_hud_campanha.gd")
+	var taken: Dictionary = result.get("taken", {})
+	var remaining: Dictionary = result.get("remaining", {})
+	if taken.is_empty():
+		if remaining.is_empty():
+			return "Contêiner vazio."
+		if session.bag_count() >= session.capacity:
+			return "Mochila cheia. Os itens ficaram no contêiner."
+		return "Não foi possível recolher os itens."
+	var items: PackedStringArray = []
+	for kind in taken:
+		var title := str(Labels.ITEM_NAMES.get(kind, "")).strip_edges()
+		items.append("%s ×%d" % [title if not title.is_empty() else "Item sem nome", taken[kind]])
+	return "Vasculhado. %s." % ", ".join(items) + ("" if remaining.is_empty() else " Restam itens no contêiner.")
+
 func _interact(identity: String) -> void:
 	var npc: String = _nearest_npc_ally(identity)
 	if not npc.is_empty():
@@ -807,7 +823,7 @@ func _interact(identity: String) -> void:
 		var result: Dictionary = campaign.loot(identity, nearest)
 		if identity == local_identity and not result.get("taken", {}).is_empty() and has_node("AcousticCues"):
 			$AcousticCues.collected(container_nodes[nearest].global_position)
-		if identity == local_identity: _show_notice("Vasculhado. %s • excedentes ficam no contêiner." % str(result.get("taken", {})))
+		if identity == local_identity: _show_notice(_loot_notice(result))
 
 func _bind_shelter_callbacks() -> void:
 	if campaign.has_method("shelter_status"):
@@ -1257,11 +1273,44 @@ func threat_at(position_value: Vector3) -> bool:
 			return true
 	return false
 
+var _discovery_title := ""
+var _discovery_until := 0
+var _discovery_owner := 0
+
+func field_hint() -> String:
+	if not authoritative or network.active or not is_instance_valid(player) or not player.active:
+		return ""
+	var cues := get_node_or_null("AcousticCues")
+	if cues != null and not cues.caption.is_empty():
+		return cues.caption
+	if _discovery_owner != session.get_instance_id() or Time.get_ticks_msec() >= _discovery_until or threat_at(player.position):
+		return ""
+	var tip := "[I] → Criação · papel e lápis ou caneta para o mapa"
+	if session.has_map():
+		tip = "[M] Ver no mapa"
+	elif session.can_craft_map():
+		tip = "[I] → Criação · já dá para fabricar o mapa"
+	return _discovery_title + " · " + tip
+
+func _discover_site(record: Dictionary, nearby: Array[String]) -> void:
+	for id in nearby:
+		if record.session.exploration_rewards.has("poi:" + id):
+			continue
+		for building: Dictionary in campaign.layout.buildings:
+			if building.id == id:
+				_discovery_title = building.title
+				_discovery_until = Time.get_ticks_msec() + 3800
+				_discovery_owner = record.session.get_instance_id()
+				return
+
 func _observe_nearby() -> void:
 	for identity: String in survivors:
 		var record: Dictionary = campaign.players[identity]
 		if record.status != "active": continue
-		record.session.award_exploration(record.map.exploration_cell(record.position), record.map.nearby_poi_ids(record.position))
+		var nearby: Array[String] = record.map.nearby_poi_ids(record.position)
+		if identity == local_identity and authoritative and not network.active and not record.sleeping:
+			_discover_site(record, nearby)
+		record.session.award_exploration(record.map.exploration_cell(record.position), nearby)
 		if not record.session.has_map(): continue
 		record.map.visit(record.position)
 		var region: Dictionary = campaign.layout.region_at(Vector2(record.position.x, record.position.z))

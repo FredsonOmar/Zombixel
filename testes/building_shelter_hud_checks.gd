@@ -73,14 +73,14 @@ func test_action_controls(hud, world) -> void:
 	world.context.repair_recipe = {"scrap": 3}
 	hud.refresh()
 	check(not hud.shelter_buttons.craft_bed.disabled and not hud.shelter_buttons.repair_barricade.disabled and hud.shelter_recipe_label.text.contains("Sucata ×2") and hud.shelter_recipe_label.text.contains("Sucata ×3"), "configured fixture recipes show actual costs and unlock authorized controls")
-	check(hud.shelter_entry_label.text.contains("door-a") and hud.shelter_entry_label.text.contains("42") and hud.shelter_entry_label.text.contains("opcional"), "nearest entry ID, HP and optional reinforcement are visible")
+	check(not hud.shelter_entry_label.text.contains("door-a") and hud.shelter_entry_label.text.contains("ENTRADA MAIS PRÓXIMA") and hud.shelter_entry_label.text.contains("Reforçada") and hud.shelter_entry_label.text.contains("42") and hud.shelter_entry_label.text.contains("opcional"), "nearest entry without internal ID, HP and optional reinforcement are visible")
 	check(hud.shelter_buttons.craft_bed.text.contains("Sucata ×2") and hud.shelter_buttons.repair_barricade.text.contains("Sucata ×3"), "inline prices match fixture")
 	check(hud.shelter_buttons.repair_barricade.get_meta("action_description").contains("Sucata ×3"), "contextual help keeps full repair price")
 	world.context.repair_hint = "Falta para reparar: Sucata ×1."
 	world.context.repair_shortfall = world.context.repair_hint
 	world.context.can_repair = false
 	hud.refresh()
-	check(hud.shelter_buttons.repair_barricade.disabled and hud.shelter_entry_label.text.ends_with(world.context.repair_hint), "live repair deficit")
+	check(hud.shelter_buttons.repair_barricade.disabled and not hud.shelter_entry_label.text.contains("door-a") and hud.shelter_entry_label.text.ends_with(world.context.repair_hint), "live repair deficit")
 	world.context.erase("repair_hint")
 	world.context.erase("repair_shortfall")
 	world.context.can_repair = true
