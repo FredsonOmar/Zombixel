@@ -338,6 +338,13 @@ func _refresh_critical_state() -> void:
 		state_label.text = "PAUSA · [Esc] continuar"
 	elif record.get("sleeping", false):
 		state_label.text = "DORMINDO · [T] acordar"
+	elif world.session.health > 0.0 and (world.session.hunger <= 0.0 or world.session.thirst <= 0.0):
+		if world.session.hunger <= 0.0 and world.session.thirst <= 0.0:
+			state_label.text = "FOME E SEDE · perdendo saúde"
+		elif world.session.thirst <= 0.0:
+			state_label.text = "SEDE · perdendo saúde"
+		else:
+			state_label.text = "FOME · perdendo saúde"
 	else:
 		state_label.text = world.field_hint() if active_tab.is_empty() and world.has_method("field_hint") else ""
 	state_label.visible = not state_label.text.is_empty() and active_tab.is_empty()
