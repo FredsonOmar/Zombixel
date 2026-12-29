@@ -76,8 +76,23 @@ static func advance(track: Dictionary, position: Vector3, delta: float, running:
 	track.distance = fmod(track.distance, stride)
 	return true
 
+# Arm only after seeing support in this session. On contact move_and_slide
+# may have cleared vertical velocity, so use the last airborne reading.
+static func _landed(track: Dictionary, actor: CharacterBody3D, delta: float) -> bool:
+	if actor.is_on_floor():
+		var landed := float(track.get("air_time", 0.0)) >= Profile.LAND_AIR_SECONDS and float(track.get("down_speed", 0.0)) >= Profile.LAND_DOWN_SPEED
+		track.air_time = 0.0
+		track.down_speed = 0.0
+		return landed
+	if track.has("air_time"):
+		track.air_time += delta
+		track.down_speed = -actor.velocity.y
+	return false
+
 func update_survivors(survivors: Dictionary, records: Dictionary, layout, listener: Vector3, delta: float, paused: bool, authoritative: bool) -> void:
-	if paused:
+	var game = get_parent()
+	var solo: bool = authoritative and game != null and game.has_method("simulation_paused") and not game.network.active
+	if paused or (solo and game.simulation_paused()):
 		for emitter in _pool:
 			if emitter.playing:
 				emitter.stop()
@@ -92,17 +107,43 @@ func update_survivors(survivors: Dictionary, records: Dictionary, layout, listen
 		if not is_instance_valid(actor) or not actor.is_inside_tree() or not actor.active or record.get("status", "active") != "active" or record.get("sleeping", false) or not str(record.get("carried_by", "")).is_empty() or actor.global_position.distance_to(listener) > Profile.RANGE:
 			_tracks.erase(id)
 			continue
+		var local_solo: bool = solo and actor == game.player
+		if local_solo and (game.session == null or game.session.health <= 0.0):
+			_tracks.erase(id)
+			continue
 		var p := actor.global_position
 		var track: Dictionary = _tracks.get(id, {})
-		if track.get("actor", 0) != actor.get_instance_id():
-			track = {"actor": actor.get_instance_id(), "position": p}
+		var session_id: int = game.session.get_instance_id() if local_solo else 0
+		if track.get("actor", 0) != actor.get_instance_id() or track.get("session_id", 0) != session_id:
+			track = {"actor": actor.get_instance_id(), "position": p, "session_id": session_id}
 			_tracks[id] = track
+			if local_solo:
+				if actor.is_on_floor():
+					track.air_time = 0.0
+				continue
 		var previous: Vector3 = track.position
+		# A warp changes the transform outside the last physics movement.
+		# Rebase without carrying a fall or partial stride across that boundary.
+		var landing := false
+		if local_solo:
+			var motion := p - previous
+			var offset := motion - actor.get_position_delta()
+			if motion.length() > Profile.MAX_JUMP or offset.length() > 0.04:
+				# The actor lifts itself before move_and_slide on stairs.
+				# Keep its stride, but never count that lift as a landing.
+				if not actor.is_on_floor() or offset.y <= 0.0 or offset.y > 0.29 or Vector2(offset.x, offset.z).length() > 0.04:
+					_tracks.erase(id)
+					continue
+				track.air_time = 0.0
+				track.down_speed = 0.0
+			else:
+				landing = _landed(track, actor, delta)
 		var elapsed: float = float(track.get("elapsed", 0.0)) + delta
 		var speed := Vector2(p.x - previous.x, p.z - previous.z).length() / maxf(elapsed, 0.001)
 		var running: bool = actor.sprinting if authoritative else speed > float(actor.walk_speed) * 1.2
 		var crouching: bool = actor.crouching if authoritative else false
-		if not advance(track, p, delta, running, crouching):
+		var step := advance(track, p, delta, running, crouching)
+		if not landing and (not step or (local_solo and not actor.is_on_floor())):
 			continue
 		# Remote snapshots do not run CharacterBody3D physics; ray-test their support too.
 		var query := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.35, p - Vector3.UP * 0.45, 1, [actor.get_rid()])
@@ -111,9 +152,9 @@ func update_survivors(survivors: Dictionary, records: Dictionary, layout, listen
 			track.distance = 0.0
 			continue
 		var surface := surface_at(Vector2(p.x, p.z), layout, support_surface(hit.collider))
-		_play_step(hit.position, surface, running, crouching, track)
+		_play_step(hit.position, surface, running, crouching, track, landing)
 
-func _play_step(position: Vector3, surface: String, running: bool, crouching: bool, track: Dictionary) -> bool:
+func _play_step(position: Vector3, surface: String, running: bool, crouching: bool, track: Dictionary, landing: bool = false) -> bool:
 	var emitter: AudioStreamPlayer3D
 	for candidate in _pool:
 		if not candidate.playing:
@@ -129,8 +170,12 @@ func _play_step(position: Vector3, surface: String, running: bool, crouching: bo
 	track.variant = index
 	emitter.stream = samples[index]
 	emitter.global_position = position
-	emitter.pitch_scale = _rng.randf_range(0.92, 1.08) * (1.07 if running else 1.0)
-	emitter.volume_db = -20.0 if crouching else (-9.0 if running else -14.0)
+	if landing:
+		emitter.volume_db = Profile.LAND_CROUCH_DB if crouching else Profile.LAND_DB
+		emitter.pitch_scale = _rng.randf_range(0.94, 0.99)
+	else:
+		emitter.pitch_scale = _rng.randf_range(0.92, 1.08) * (1.07 if running else 1.0)
+		emitter.volume_db = -20.0 if crouching else (-9.0 if running else -14.0)
 	emitter.play()
 	return true
 

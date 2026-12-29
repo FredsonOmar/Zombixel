@@ -5,6 +5,11 @@ const WALK_STRIDE := 0.85
 const RUN_STRIDE := 1.15
 const CROUCH_STRIDE := 0.65
 const MAX_JUMP := 1.8
+# Require sustained descent well beyond the actor's 0.28 m stair step.
+const LAND_AIR_SECONDS := 0.24
+const LAND_DOWN_SPEED := 4.5
+const LAND_DB := -17.0
+const LAND_CROUCH_DB := -23.0
 const RANGE := 24.0
 const POOL_SIZE := 12
 const SAMPLES := {
