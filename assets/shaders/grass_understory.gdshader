@@ -17,7 +17,7 @@ void fragment() {
     NORMAL_MAP_DEPTH = 0.66;
     ROUGHNESS = max(0.31, maps.g * (1.0 - 0.39 * weather.z));
     AO = maps.r;
-    SPECULAR = 0.21 + 0.16 * weather.z;
+    SPECULAR = 0.21 + 0.08 * weather.z;
     BACKLIGHT = ALBEDO * 0.33;
     if (!FRONT_FACING) { NORMAL = -NORMAL; }
     NORMAL = normalize(mix(NORMAL, VIEW_MATRIX[1].xyz, 0.28));
