@@ -112,7 +112,16 @@ func tick(delta: float) -> void:
 			if not str(motion_status[id]).begins_with("blocked"):
 				direction = _avoid_infected(id, body, direction)
 				if motion_status[id] == "moving":
-					direction = _pass_allies(id, body, direction)
+					if record.state == "following" and _single_file(body, direction, target):
+						var gap: Vector3 = target - body.global_position
+						var forward: Vector3 = world.survivors[record.owner].velocity
+						forward.y = 0.0
+						var behind := gap.dot(forward.normalized() if forward.length_squared() > 0.04 else direction)
+						var spacing := maxf(1.8, float(state.config.arrival_tolerance))
+						direction *= clampf((behind - spacing) / (2.6 * delta), 0.0, 1.0)
+						if direction == Vector3.ZERO: motion_status[id] = "following"
+					else:
+						direction = _pass_allies(id, body, direction)
 		body.drive(delta, direction, 3.6 if motion_status[id] == "fleeing" else 2.6)
 		if record.state != "dead":
 			state.update_position(id, body.global_position)
@@ -573,6 +582,15 @@ func _clear_step(body: CharacterBody3D, motion: Vector3) -> bool:
 		if hit.get_normal(index).dot(Vector3.UP) < cos(body.floor_max_angle):
 			return false
 	return true
+
+# Keep the route through corners and allow normal recovery if the next step is blocked.
+func _single_file(body: CharacterBody3D, direction: Vector3, target: Vector3) -> bool:
+	var origin := body.global_position
+	var offset := target - origin
+	if absf(offset.y) > 0.85 or offset.length_squared() > 9.0: return false
+	if not _los(origin, target) or not _clear_step(body, direction * 0.45): return false
+	var side := direction.cross(Vector3.UP) * 0.85
+	return not _clear_step(body, side) and not _clear_step(body, -side)
 
 func _pass_allies(id: String, body, desired: Vector3) -> Vector3:
 	var origin: Vector3 = body.global_position
