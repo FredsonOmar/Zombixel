@@ -10,6 +10,7 @@ var role := "ally"
 var runtime: Node3D
 var owner_identity := ""
 var attack_target: CharacterBody3D
+var _walking_pose := false
 
 func _ready() -> void:
 	is_player = false
@@ -42,11 +43,14 @@ func drive(delta: float, direction: Vector3, speed: float) -> void:
 	velocity.y = -0.2 if is_on_floor() else velocity.y - 20.0 * delta
 	var before := global_position
 	move_and_slide()
-	var moved := Vector2(global_position.x - before.x, global_position.z - before.z).length() > 0.002
-	var clip := "walk" if moved else "idle"
+	var travel := Vector2(global_position.x - before.x, global_position.z - before.z).length()
+	# Keep the ally's walk pose through small fluctuations near the start threshold.
+	var threshold := 0.001 if role == "ally" and _walking_pose else 0.002
+	var clip := "walk" if travel > threshold else "idle"
 	if attack_time > 0: clip = "attack"
 	if stun_time > 0 or knockdown_time > 0 or not active: clip = "hurt"
-	var travel_speed := Vector2(global_position.x - before.x, global_position.z - before.z).length() / maxf(delta, 0.000001)
+	_walking_pose = clip == "walk"
+	var travel_speed := travel / maxf(delta, 0.000001)
 	animate_actor(clip, facing, travel_speed)
 	sprite.rotation.z = PI / 2 if knockdown_time > 0 or not active else 0.0
 	sprite.position.y = 0.25 if knockdown_time > 0 or not active else 0.61
