@@ -1,5 +1,6 @@
 extends RefCounted
 ## Shared host authority. Presentation/physics/network belong to the parent world.
+const CONSTRUCTION_COSTS: Dictionary = preload("res://dados/itens/conteudo_sessao.gd").CONSTRUCTION_COSTS
 const RATE := 1.5
 const BARRICADE_REPAIR_POINTS := 35.0
 # Scenario rates mirror expedition_campaign._damage_closed_entries.
@@ -34,7 +35,7 @@ var threat_at: Callable
 var noise: Callable
 var building_threat: Callable
 var entry_under_attack: Callable
-var construction_rules: Dictionary = {"bed": {}, "barricade": {"scrap": 1}, "repair": {}}
+var construction_rules: Dictionary = CONSTRUCTION_COSTS.duplicate(true)
 var beds: Dictionary = {}
 var site_storage_levels: Dictionary = {}
 # Ephemeral, server-observed points per survivor; never part of v6 saves.
@@ -52,7 +53,7 @@ func setup(seed: int, generation: int = GENERATION_VERSION) -> void:
 	beds.clear()
 	site_storage_levels.clear()
 	_refuge_recon.clear()
-	construction_rules = {"bed": {}, "barricade": {"scrap": 1}, "repair": {}}
+	construction_rules = CONSTRUCTION_COSTS.duplicate(true)
 	bags.clear()
 	minute = 960.0
 	elapsed_minutes = 0.0
@@ -4826,6 +4827,10 @@ func _shelter_rest_alert() -> bool:
 		return false
 	return shelter_security(str(shelter.get("building", ""))).alert != "clear"
 
+func minutes_to_morning() -> float:
+	var until := fposmod(360.0 - minute, 1440.0)
+	return 1440.0 if until < 0.000001 else until
+
 func start_sleep(identity: String) -> bool:
 	if not _active(identity) or not players[identity].connected:
 		return false
@@ -4836,11 +4841,8 @@ func start_sleep(identity: String) -> bool:
 		return false
 	if _shelter_contains(record.position) and _shelter_rest_alert():
 		return false
-	var until: float = fposmod(360.0 - minute, 1440.0)
-	if until < 0.000001:
-		until = 1440.0
 	record.sleeping = true
-	record.sleep_target = elapsed_minutes + until
+	record.sleep_target = elapsed_minutes + minutes_to_morning()
 	return true
 
 func stop_sleep(identity: String) -> void:
@@ -5654,7 +5656,7 @@ func _migrate_building_shelter(data: Dictionary) -> Dictionary:
 			var counts: Variant = entry.get("remaining" if field == "containers" else "contents") if entry is Dictionary else null
 			if not counts is Dictionary or counts.has("bed"):
 				return {}
-	data.construction_rules = {"bed": {}, "barricade": {"scrap": 1}, "repair": {}}
+	data.construction_rules = CONSTRUCTION_COSTS.duplicate(true)
 	data.beds = {}
 	data.site_storage_levels = {}
 	data.version = SAVE_VERSION
@@ -5678,6 +5680,10 @@ func _restore(data: Dictionary) -> Error:
 		if not _cost_valid(cost):
 			return ERR_INVALID_DATA
 	construction_rules = data.construction_rules.duplicate(true)
+	# Earlier v6 checkpoints stored empty placeholders for these two recipes.
+	for action: String in ["bed", "repair"]:
+		if construction_rules[action].is_empty():
+			construction_rules[action] = CONSTRUCTION_COSTS[action].duplicate()
 	for cost: Dictionary in construction_rules.values():
 		for kind: String in cost:
 			cost[kind] = int(cost[kind])

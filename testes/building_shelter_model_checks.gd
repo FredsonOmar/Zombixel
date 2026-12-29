@@ -252,6 +252,7 @@ func _test_abandon_repair(c) -> void:
 	c.set_position("a", building.entrance)
 	c.damage_barricade(id, 25.0)
 	a.session.inventory.scrap = 4
+	c.construction_rules.repair = {}
 	check(not c.repair_barricade("a", id) and c.barricades[id].health == 75.0, "pending repair cost never means free repair")
 	c.construction_rules.repair = {"scrap": 2} # Fixture-only cost, not a gameplay default.
 	check(not c.repair_barricade("a", id), "invalid repair threat callback fails closed")
@@ -714,6 +715,7 @@ func _test_maintenance_plan(c) -> void:
 	check(c.barricade_maintenance_status("a", id).reason == "not_reinforced", "ordinary door requires reinforcement rather than barricade repair")
 	c.set_barricade("a", id, p)
 	c.damage_barricade(id, 80.0)
+	c.construction_rules.repair = {}
 	var status: Dictionary = c.barricade_maintenance_status("a", id)
 	check(status.reason == "recipe_pending" and not status.recipe_known and status.batches == 3 and status.total_cost.is_empty() and status.projected_integrity == 20.0, "pending recipe reports damage without inventing free materials")
 	# Multi-material recipe only in this test fixture.
@@ -1234,6 +1236,7 @@ func _test_recovery_plan(c) -> void:
 	quote = c.barricade_construction_status("a", id, building.entrance)
 	check(quote.can_build and quote.projected_integrity == 76.0, "reconstruction quote preserves ordinary door damage")
 	c.set_barricade("a", id, building.entrance)
+	c.construction_rules.repair = {}
 	report = c.shelter_recovery_status("a")
 	check(report.stage == "restore_defense" and report.defense_action == "repair" and report.maintenance.missing_integrity == 24.0 and not report.maintenance.recipe_known, "partially damaged reinforcement still requires configured maintenance")
 	c.construction_rules.repair = {"scrap": 1}
@@ -1472,6 +1475,7 @@ func _test_team_maintenance(c) -> void:
 	c.enter_shelter("b")
 	check(c.barricade_team_maintenance_status(["a"], id).reason == "full_integrity", "team repair does not spend materials on intact defense")
 	c.damage_barricade(id, 85.0)
+	c.construction_rules.repair = {}
 	check(c.barricade_team_maintenance_status(["a"], id).reason == "recipe_pending", "cooperative maintenance respects pending recipe")
 	c.construction_rules.repair = {"scrap": 2, "paper": 1}
 	a.session.inventory.scrap = 4
@@ -4228,6 +4232,12 @@ func _test_persistence(c) -> void:
 	check(restored.players.a.inspected_rooms == a.inspected_rooms and restored.players.b.inspected_rooms.is_empty() and restored.construction_rules == c.construction_rules, "private inspections and configured pending recipes persist exactly")
 	check(restored.building_threat.call(id) and restored.entry_under_attack.call(id), "transactional reload retains live host callbacks")
 	var data: Dictionary = c.to_dict()
+	var legacy_rules: Dictionary = data.duplicate(true)
+	legacy_rules.construction_rules.bed = {}
+	legacy_rules.construction_rules.repair = {}
+	var migrated = c.get_script().new()
+	check(migrated.apply_dict(legacy_rules) == OK and migrated.construction_rules.bed == {"scrap": 2} and migrated.construction_rules.repair == {"scrap": 1}, "empty v6 placeholders recover production costs")
+	check(migrated.players.a.session.inventory == a.session.inventory and migrated.beds == c.beds and legacy_rules.construction_rules.bed.is_empty(), "migration preserves beds and stock without mutating input")
 	var before: String = JSON.stringify(c.to_dict(), "", true, true)
 	var invalids: Array[Dictionary] = []
 	for mode in range(9):

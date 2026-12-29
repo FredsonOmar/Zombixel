@@ -693,7 +693,12 @@ func _apply_command(identity: String, payload: Dictionary) -> void:
 			_handle_shelter_action(identity, "activate_shelter")
 		"sleep":
 			if record.sleeping: campaign.stop_sleep(identity)
-			else: _show_notice("Dormindo até a próxima manhã; ameaças interrompem." if campaign.start_sleep(identity) else "Local ameaçado ou bloqueado para acampar.")
+			elif not campaign.start_sleep(identity):
+				_show_notice("Local ameaçado ou bloqueado para acampar.")
+			elif identity == local_identity and (network == null or not network.active):
+				_show_notice(_sleep_outlook(record.session) + " • [T] acordar")
+			else:
+				_show_notice("Dormindo até a próxima manhã; ameaças interrompem.")
 		"barricade": _barricade(identity)
 		"close_entry": _close_entry(identity)
 		"carry":
@@ -876,11 +881,66 @@ func _shelter_context_for(identity: String) -> Dictionary:
 	state.entry_attacked = _entry_under_attack(state.entry_id)
 	state.barricade_recipe = campaign.construction_rules.barricade.duplicate(true)
 	state.can_reinforce = available and not entry.is_empty() and not state.entry_reinforced and _can_pay_construction(record.session, state.barricade_recipe)
-	state.can_repair = available and state.entry_reinforced and state.entry_health < 100 and not state.entry_attacked and _can_pay_construction(record.session, state.repair_recipe)
+	var in_repair_range: bool = state.entry_reinforced and campaign._valid_entry(identity, state.entry_id, barrier.position)
+	state.can_repair = available and in_repair_range and state.entry_health < 100 and not state.entry_attacked and _can_pay_construction(record.session, state.repair_recipe)
 	state.can_activate = available and state.get("can_activate", false)
 	state.reason = _shelter_reason(str(state.get("reason", "")))
+	if available and not _developer_mode and not state.can_craft_bed and identity == local_identity and (network == null or not network.active):
+		var recipe: Dictionary = state.bed_recipe
+		if not recipe.has("bed") and campaign._cost_valid(recipe, false):
+			const BedLabels = preload("res://dados/interface/textos_hud_campanha.gd")
+			var missing: PackedStringArray = []
+			for kind: String in recipe:
+				var deficit: int = int(recipe[kind]) - int(record.session.inventory.get(kind, 0))
+				if deficit > 0:
+					missing.append("%s ×%d" % [BedLabels.ITEM_NAMES.get(kind, kind), deficit])
+			if not missing.is_empty():
+				var hint := "Falta para outra cama" if int(state.bed_count) > 0 else "Falta para fabricar cama"
+				state.reason = "%s: %s. " % [hint, ", ".join(missing)] + state.reason
 	if _shelter_feedback.has(identity): state.reason = str(_shelter_feedback[identity]) + " " + state.reason
+	if available and state.entry_reinforced and state.entry_health < 100 and not state.entry_attacked and not state.repair_recipe.is_empty():
+		var repair_hint := _repair_hint(record.session, state.repair_recipe, in_repair_range)
+		state.reason = repair_hint + " " + state.reason
+		if identity == local_identity and (network == null or not network.active):
+			state.repair_hint = repair_hint
+			if in_repair_range and not state.can_repair:
+				state.repair_shortfall = repair_hint
+	if available and identity == local_identity and (network == null or not network.active) and record.session.has_method("sleep_forecast") and campaign.has_method("minutes_to_morning"):
+		state.reason += "\n" + _sleep_outlook(record.session) + " • Ameaças interrompem."
 	return state
+
+func _sleep_outlook(owner) -> String:
+	var outlook: Dictionary = owner.sleep_forecast(campaign.minutes_to_morning())
+	var place := "Abrigo" if outlook.sheltered else "Acampamento"
+	var label := "%s até 06h" % place
+	if outlook.infection >= 100.0:
+		return label + " • Infecção fatal se dormir até o fim"
+	if outlook.sheltered:
+		label += " • Comida e água preservadas"
+	else:
+		label += " • Comida %.1f • Água %.1f" % [outlook.food, outlook.water]
+	if outlook.food <= 0.0 or outlook.water <= 0.0:
+		label += " • Reserva esgotada"
+	if outlook.infection > 0.0:
+		label += " • Infecção %.1f%%" % outlook.infection
+	return label
+
+func _repair_hint(owner, recipe: Dictionary, in_range: bool) -> String:
+	const Labels = preload("res://dados/interface/textos_hud_campanha.gd")
+	if not in_range:
+		return "Chegue mais perto da entrada para reparar."
+	var missing: PackedStringArray = []
+	var remaining: PackedStringArray = []
+	for kind: String in recipe:
+		var balance: int = int(owner.inventory.get(kind, 0)) - int(recipe[kind])
+		var item: String = Labels.ITEM_NAMES.get(kind, kind)
+		if balance < 0:
+			missing.append("%s ×%d" % [item, -balance])
+		else:
+			remaining.append("%s ×%d" % [item, balance])
+	if not missing.is_empty():
+		return "Falta para reparar: %s." % ", ".join(missing)
+	return "Reparo até 100 HP. Na mochila após reparar: %s." % ", ".join(remaining)
 
 func _shelter_reason(reason: String) -> String:
 	return {"invalid_building": "Entre em um prédio para verificar seus cômodos e colocar uma cama.", "invalid_actor": "Sobrevivente indisponível para construir ou ativar abrigo.", "active": "Abrigo compartilhado ativo; as entradas sem reforço continuam vulneráveis.", "shared_shelter_exists": "A equipe já tem um abrigo ativo. Esvazie o depósito e conclua o abandono antes de trocar.", "rooms_unchecked": "Verifique todos os cômodos deste prédio antes de ativar o abrigo.", "bed_required": "Fabrique e coloque uma cama neste prédio antes de ativar o abrigo.", "threat_unknown": "A verificação de infectados ainda não está disponível; ativação bloqueada.", "infected": "Ainda há infectados no prédio. Elimine todos antes de ativar o abrigo.", "too_far": "Aproxime-se da cama colocada para ativar este abrigo.", "ready": "Prédio verificado, sem infectados e com cama: abrigo pronto para ativar."}.get(reason, "Verifique o prédio e as condições de ativação.")
@@ -892,6 +952,16 @@ func _can_pay_construction(owner, recipe: Dictionary) -> bool:
 	return true
 
 func shelter_action(action: String) -> void:
+	# The HUD rechecks affordability on click, but an affordable replacement
+	# must also match the full price and balance last shown in the solo panel.
+	if action == "repair_barricade" and authoritative and (network == null or not network.active) and hud != null and hud.active_tab == "shelter":
+		var current := shelter_context()
+		var button: Button = hud.shelter_buttons.repair_barricade
+		var price: String = hud._shelter_recipe_text("Reparar barricada", current.repair_recipe)
+		if button.tooltip_text != price or not hud.shelter_entry_label.text.ends_with(current.get("repair_hint", "")):
+			hud.refresh()
+			_show_notice("Materiais alterados. Confira o reparo antes de confirmar.")
+			return
 	command({"op": action})
 
 func _handle_shelter_action(identity: String, action: String) -> void:
@@ -903,7 +973,8 @@ func _handle_shelter_action(identity: String, action: String) -> void:
 	match action:
 		"craft_bed":
 			ok = record.session.add_item("bed") == 1 if _developer_mode else record.session.craft_bed(campaign.construction_rules.bed)
-			message = "Cama fabricada e guardada na mochila." if ok else "Receita da cama ainda não definida." if campaign.construction_rules.bed.is_empty() else "Cama: materiais ou espaço insuficientes."
+			const Labels = preload("res://dados/interface/textos_hud_campanha.gd")
+			message = Labels.BED_CRAFTED if ok else "Receita da cama ainda não definida." if campaign.construction_rules.bed.is_empty() else "Cama: materiais ou espaço insuficientes."
 		"place_bed":
 			ok = campaign.place_bed(identity, _bed_target(identity))
 			message = "Cama colocada no prédio." if ok else "Carregue uma cama e mire um piso livre dentro do prédio."
@@ -920,8 +991,17 @@ func _handle_shelter_action(identity: String, action: String) -> void:
 			var entry: Dictionary = _nearest_entry(identity)
 			if not entry.is_empty():
 				ok = campaign.set_barricade(identity, entry.id, entry.entrance) if action == "reinforce_entry" else campaign.repair_barricade(identity, entry.id)
-			message = "Entrada reforçada." if ok and action == "reinforce_entry" else "Barricada reparada." if ok else "Receita de reparo ainda não definida." if action == "repair_barricade" and campaign.construction_rules.repair.is_empty() else "Entrada sob ataque: elimine ou afaste os atacantes antes de reparar." if not entry.is_empty() and _entry_under_attack(entry.id) else "Aproxime-se da entrada; confira materiais e dano da barricada."
-	_shelter_feedback[identity] = message
+			message = "Entrada reforçada." if ok and action == "reinforce_entry" else "Barricada reparada. Resistência: 100/100 HP." if ok else "Receita de reparo ainda não definida." if action == "repair_barricade" and campaign.construction_rules.repair.is_empty() else "Entrada sob ataque: elimine ou afaste os atacantes antes de reparar." if not entry.is_empty() and _entry_under_attack(entry.id) else "Aproxime-se da entrada; confira materiais e dano da barricada."
+	var shortfall := ""
+	if not ok and action == "repair_barricade" and identity == local_identity and (network == null or not network.active):
+		if campaign._cost_valid(campaign.construction_rules.repair, false):
+			shortfall = _shelter_context_for(identity).get("repair_shortfall", "")
+	if shortfall.is_empty():
+		_shelter_feedback[identity] = message
+	else:
+		# The panel already shows the live shortfall. Do not cache a stale copy.
+		_shelter_feedback.erase(identity)
+		message = shortfall
 	if identity == local_identity: _show_notice(message)
 	_refresh_shared_props()
 

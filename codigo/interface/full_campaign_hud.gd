@@ -71,6 +71,7 @@ var shelter_reason_label: Label
 var shelter_entry_label: Label
 var shelter_recipe_label: Label
 var shelter_abandon_label: Label
+var _shelter_shortfall := ""
 var _shelter_abandon_confirmation: Dictionary = {}
 
 var _built := false
@@ -271,7 +272,20 @@ func _refresh_notice() -> void:
 		notice_label.text = source
 		_notice_until = 0
 	# Never erase root information or restart a timer for an unchanged notice.
-	notice_label.visible = not notice_label.text.is_empty() and Time.get_ticks_msec() < _notice_until
+	notice_label.visible = not notice_label.text.is_empty() and Time.get_ticks_msec() < _notice_until and not _shelter_notice_in_view()
+
+func _shelter_notice_in_view() -> bool:
+	if active_tab != "shelter":
+		return false
+	var view := shelter_scroll.get_global_rect()
+	if notice_label.text == Copy.BED_CRAFTED:
+		return shelter_reason_label.is_visible_in_tree() and shelter_reason_label.text.contains(Copy.BED_CRAFTED) and view.encloses(shelter_reason_label.get_global_rect())
+	if _shelter_shortfall.is_empty() or notice_label.text != _shelter_shortfall:
+		return false
+	for label: Label in [shelter_entry_label, shelter_reason_label]:
+		if label.is_visible_in_tree() and label.text.contains(_shelter_shortfall) and view.encloses(label.get_global_rect()):
+			return true
+	return false
 
 func _is_developer_mode() -> bool:
 	return world != null and world.has_method("is_developer_mode") and world.is_developer_mode()
@@ -1130,14 +1144,14 @@ func _build_shelter() -> void:
 	shelter_list = _scroll(page, Vector2.ZERO, body.size)
 	shelter_scroll = shelter_list.get_parent()
 	shelter_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	shelter_list.add_theme_constant_override("separation", 7)
+	shelter_list.add_theme_constant_override("separation", 3)
 	shelter_title_label = _shelter_label(13)
 	shelter_shared_label = _shelter_label()
 	shelter_progress_label = _shelter_label()
 	shelter_bed_label = _shelter_label()
 	shelter_reason_label = _shelter_label()
 	shelter_reason_label.add_theme_color_override("font_color", GOLD)
-	shelter_recipe_label = _shelter_label()
+	shelter_reason_label.add_theme_constant_override("line_spacing", 0)
 	_shelter_button_row({"craft_bed": "Fabricar cama", "place_bed": "Colocar cama", "pickup_bed": "Recolher cama"})
 	_shelter_button_row({"activate_shelter": "Ativar abrigo"})
 	_action_role(shelter_buttons.activate_shelter, "primary")
@@ -1146,6 +1160,9 @@ func _build_shelter() -> void:
 	ally_open_button.custom_minimum_size.y = 27
 	ally_open_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ally_open_button.visible = _has_ally_api()
+	shelter_buttons.craft_bed.clip_text = false
+	shelter_buttons.pickup_bed.clip_text = false
+	shelter_recipe_label = _shelter_label()
 	shelter_entry_label = _shelter_label()
 	_shelter_button_row({"reinforce_entry": "Reforçar entrada • 1 sucata", "repair_barricade": "Reparar barricada"})
 	shelter_abandon_label = _shelter_label()
@@ -1368,6 +1385,27 @@ func _shelter_request(op: String) -> void:
 		return
 	_shelter_abandon_confirmation.clear()
 	_invoke("shelter_action", [op])
+	if op == "craft_bed" and shelter_reason_label.text.contains(Copy.BED_CRAFTED):
+		_reveal_bed_rows()
+
+func _reveal_bed_rows() -> void:
+	# Let the wrapping label and its parent container finish layout once.
+	var initial := shelter_scroll.scroll_vertical
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if active_tab != "shelter" or shelter_scroll.scroll_vertical != initial:
+		return
+	if get_viewport().gui_get_focus_owner() not in [shelter_buttons.craft_bed, nav_buttons.get("shelter", close_button)] or not shelter_reason_label.text.contains(Copy.BED_CRAFTED):
+		return
+	var view := shelter_scroll.get_global_rect()
+	var row: Control = shelter_buttons.activate_shelter.get_parent()
+	var delta := ceili(row.get_global_rect().end.y - view.end.y)
+	if delta > 0 and shelter_reason_label.get_global_rect().position.y - delta >= view.position.y:
+		# At the top, move the title out as a whole instead of slicing its text.
+		if initial == 0:
+			delta = maxi(delta, floori(shelter_shared_label.get_global_rect().position.y - view.position.y))
+		shelter_scroll.scroll_vertical += delta
+		_refresh_notice()
 
 func _shelter_abandon_key(c: Dictionary) -> Dictionary:
 	return {"building": c.get("building"), "shared_active_title": c.get("shared_active_title"), "active": c.get("active"), "bed": c.get("bed"), "stash_count": c.get("stash_count")}
@@ -1380,8 +1418,17 @@ func _shelter_recipe_text(title: String, recipe: Dictionary) -> String:
 		costs.append("%s ×%s" % [ITEM_NAMES.get(kind, kind), str(recipe[kind])])
 	return title + ": " + " + ".join(costs)
 
+func _set_shelter_recipe_button(button: Button, title: String, recipe: Dictionary, compact: String = "") -> void:
+	button.text = compact if not compact.is_empty() and body.size.x <= 360 else title
+	button.tooltip_text = _shelter_recipe_text(title, recipe)
+	if recipe.size() == 1:
+		button.text += " • " + _shelter_recipe_text("", recipe).trim_prefix(": ")
+	elif recipe.size() > 1:
+		button.text += " • Vários itens"
+
 func _refresh_shelter() -> void:
 	var c := _shelter_context()
+	_shelter_shortfall = str(c.get("repair_shortfall", ""))
 	if not _shelter_allowed("abandon_shelter", c) or _shelter_abandon_confirmation != _shelter_abandon_key(c):
 		_shelter_abandon_confirmation.clear()
 	shelter_title_label.text = "PRÉDIO  /  " + str(c.get("title", "Entre em um prédio para inspecionar"))
@@ -1393,24 +1440,39 @@ func _refresh_shelter() -> void:
 	shelter_bed_label.text = "%s • Na mochila ×%d • %s" % ["Cama colocada" if c.get("bed", false) else "Cama ausente", int(c.get("bed_count", 0)), "ABRIGO ATIVO" if c.get("active", false) else "Prédio não ativado"]
 	shelter_reason_label.text = str(c.get("reason", "Aproxime-se de um prédio; ações indisponíveis."))
 	shelter_recipe_label.text = _shelter_recipe_text("Cama", c.get("bed_recipe", {})) + "\n" + _shelter_recipe_text("Reparo", c.get("repair_recipe", {}))
+	_set_shelter_recipe_button(shelter_buttons.craft_bed, "Fabricar cama", c.get("bed_recipe", {}))
+	if _is_developer_mode() and not c.get("bed_recipe", {}).is_empty():
+		shelter_buttons.craft_bed.text = "Fabricar cama • Grátis no DEV"
+		shelter_buttons.craft_bed.tooltip_text = "O modo DEV fabrica camas sem gastar materiais."
+	_set_shelter_recipe_button(shelter_buttons.repair_barricade, "Reparar barricada", c.get("repair_recipe", {}), Copy.REPAIR_SHORT)
 	shelter_entry_label.text = "ENTRADAS  /  Reforçar é opcional e não impede ativar o abrigo.\nAproxime-se da entrada que deseja reforçar ou reparar."
 	var entry := str(c.get("entry_id", ""))
 	if not entry.is_empty():
-		shelter_entry_label.text = "ENTRADA MAIS PRÓXIMA  /  %s • HP %.0f/100 • %s\nReforço opcional; entradas sem reforço continuam vulneráveis.%s" % [entry, float(c.get("entry_health", 0)), "Reforçada" if c.get("entry_reinforced", false) else "Vulnerável", "\nSob ataque: reparo bloqueado até cessar o ataque nesta entrada." if c.get("entry_attacked", false) else ""]
-	shelter_abandon_label.text = "Abandonar exige depósito vazio; devolve a cama à mochila e mantém as barricadas."
+		var state := "Reforçada" if c.get("entry_reinforced", false) else "Vulnerável"
+		var format := Copy.ENTRY_STATUS
+		var hint := Copy.ENTRY_ATTACK if c.get("entry_attacked", false) else Copy.ENTRY_HINT
+		if c.has("repair_hint") and not c.get("entry_attacked", false):
+			format = Copy.ENTRY_REPAIR
+			hint = c.repair_hint
+		shelter_entry_label.text = format % [entry, state, float(c.get("entry_health", 0)), hint]
+	shelter_abandon_label.text = Copy.ABANDON_HINT
 	if int(c.get("stash_count", 0)) > 0:
-		shelter_abandon_label.text = "Abandono bloqueado: retire todos os %d itens do depósito da equipe. A cama será devolvida; barricadas permanecem." % int(c.stash_count)
+		shelter_abandon_label.text = Copy.ABANDON_BLOCKED % int(c.stash_count)
 	if not _shelter_abandon_confirmation.is_empty():
-		shelter_abandon_label.text = "CONFIRMAR ABANDONO? A equipe perde este abrigo ativo; a cama volta à mochila. Barricadas permanecem. Clique novamente para confirmar."
+		shelter_abandon_label.text = Copy.ABANDON_CONFIRM
 	shelter_buttons.abandon_shelter.text = "Confirmar abandono do abrigo" if not _shelter_abandon_confirmation.is_empty() else "Abandonar abrigo"
 	_action_role(shelter_buttons.abandon_shelter, "danger" if _shelter_abandon_confirmation.is_empty() else "danger_confirm")
 	if not _shelter_actor_ready():
 		shelter_reason_label.text = "Ações bloqueadas: morte ou sobrevivente indisponível. O abrigo da equipe é preservado."
 	if c.has("barricade_recipe"):
-		shelter_buttons.reinforce_entry.text = "Reforçar entrada • " + _shelter_recipe_text("", c.barricade_recipe).trim_prefix(": ")
+		var title := Copy.REINFORCE_SHORT if body.size.x <= 360 else "Reforçar entrada"
+		shelter_buttons.reinforce_entry.text = title + " • " + _shelter_recipe_text("", c.barricade_recipe).trim_prefix(": ")
+		shelter_buttons.reinforce_entry.tooltip_text = _shelter_recipe_text("Reforçar entrada", c.barricade_recipe)
 	for op in shelter_buttons:
 		var button: Button = shelter_buttons[op]
 		var description := button.text
+		if op in ["craft_bed", "repair_barricade"] or (op == "reinforce_entry" and c.has("barricade_recipe")):
+			description = button.tooltip_text
 		if op == "abandon_shelter":
 			description += " • devolve a cama; mantém barricadas."
 		var reason := "" if _shelter_allowed(op, c) else _shelter_block_reason(op, c)
@@ -2407,8 +2469,11 @@ func refresh() -> void:
 		footer.text = "DEV · reparos grátis, sem abrigo." if _is_developer_mode() else "Modificação se perde se a arma quebrar." if s.in_shelter else "Construa e entre no abrigo para usar a oficina."
 	elif active_tab == "shelter":
 		_refresh_shelter()
+		_refresh_notice()
 		modal_title.text = "ABRIGO  /  Compartilhado por toda a equipe"
-		footer.text = "Mundo ativo • você continua vulnerável. Role para ver todas as ações."
+		footer.text = "Mundo ativo • vulnerável • Role para ver ações • [Esc] voltar"
+		if not shelter_buttons.place_bed.disabled:
+			footer.text = "Mundo ativo • vulnerável • Colocar cama usa a mira atual • [Esc] sair para mirar"
 	elif active_tab == "settings":
 		footer.text = "Preferência pessoal • não altera o mapa-múndi."
 	elif active_tab == "network":

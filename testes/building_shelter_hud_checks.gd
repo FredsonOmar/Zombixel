@@ -74,6 +74,18 @@ func test_action_controls(hud, world) -> void:
 	hud.refresh()
 	check(not hud.shelter_buttons.craft_bed.disabled and not hud.shelter_buttons.repair_barricade.disabled and hud.shelter_recipe_label.text.contains("Sucata ×2") and hud.shelter_recipe_label.text.contains("Sucata ×3"), "configured fixture recipes show actual costs and unlock authorized controls")
 	check(hud.shelter_entry_label.text.contains("door-a") and hud.shelter_entry_label.text.contains("42") and hud.shelter_entry_label.text.contains("opcional"), "nearest entry ID, HP and optional reinforcement are visible")
+	check(hud.shelter_buttons.craft_bed.text.contains("Sucata ×2") and hud.shelter_buttons.repair_barricade.text.contains("Sucata ×3"), "inline prices match fixture")
+	check(hud.shelter_buttons.repair_barricade.get_meta("action_description").contains("Sucata ×3"), "contextual help keeps full repair price")
+	world.context.repair_hint = "Falta para reparar: Sucata ×1."
+	world.context.repair_shortfall = world.context.repair_hint
+	world.context.can_repair = false
+	hud.refresh()
+	check(hud.shelter_buttons.repair_barricade.disabled and hud.shelter_entry_label.text.ends_with(world.context.repair_hint), "live repair deficit")
+	world.context.erase("repair_hint")
+	world.context.erase("repair_shortfall")
+	world.context.can_repair = true
+	hud.refresh()
+	check(not hud.shelter_entry_label.text.contains("Falta para reparar"), "repair deficit clears")
 	var inventory: Dictionary = world.session.inventory.duplicate(true)
 	for op in ["craft_bed", "place_bed", "pickup_bed", "activate_shelter", "reinforce_entry", "repair_barricade"]:
 		await reveal(hud, hud.shelter_buttons[op])

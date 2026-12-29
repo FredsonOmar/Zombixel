@@ -410,12 +410,27 @@ func tick(delta: float, safe_sleep: bool = false) -> void:
 			radio_on = false
 	stamina = minf(stamina, stamina_limit())
 
+const FOOD_DRAIN := 0.10
+const WATER_DRAIN := 0.16
+
+## Forecast only. No tick, XP, inventory changes or threat predictions.
+func sleep_forecast(minutes: float) -> Dictionary:
+	var protected_sleep := shelter_built and in_shelter
+	var drain := 0.0 if protected_sleep else minutes / GAME_MINUTES_PER_SECOND * needs_drain_scale()
+	var disease := infection + minutes * INFECTION_PER_MINUTE * infection_progress_scale() if infection > 0.0 else 0.0
+	return {
+		"sheltered": protected_sleep,
+		"food": maxf(0.0, hunger - FOOD_DRAIN * drain),
+		"water": maxf(0.0, thirst - WATER_DRAIN * drain),
+		"infection": minf(100.0, disease),
+	}
+
 func _tick_needs(delta: float, safe_sleep: bool) -> void:
 	minute = fposmod(minute + delta * GAME_MINUTES_PER_SECOND, 1440.0)
 	elapsed_minutes += delta * GAME_MINUTES_PER_SECOND
 	var sheltered_sleep: bool = safe_sleep and shelter_built and in_shelter
-	var food_rate: float = 0.0 if sheltered_sleep else 0.10 * needs_drain_scale()
-	var water_rate: float = 0.0 if sheltered_sleep else 0.16 * needs_drain_scale()
+	var food_rate: float = 0.0 if sheltered_sleep else FOOD_DRAIN * needs_drain_scale()
+	var water_rate: float = 0.0 if sheltered_sleep else WATER_DRAIN * needs_drain_scale()
 	var healing_seconds: float = delta if hunger > 50.0 and thirst > 50.0 else 0.0
 	if food_rate > 0.0:
 		healing_seconds = minf(healing_seconds, maxf(0.0, (hunger - 50.0) / food_rate))

@@ -1,6 +1,7 @@
 extends RefCounted
 ## Static survivor content and protocol data. No behavior or filesystem access.
 
+const CONSTRUCTION_COSTS: Dictionary = {"bed": {"scrap": 2}, "barricade": {"scrap": 1}, "repair": {"scrap": 1}}
 const KINDS: Array[String] = ["food", "water", "medicine", "scrap", "ammo", "cure", "manual_combat", "manual_stealth", "manual_survival", "manual_workshop", "radio", "paper", "pencil", "pen", "map", "bed"]
 const MAX_JSON_INTEGER: float = 9007199254740991.0
 const STORAGE_CAPACITIES: Array[int] = [24, 40, 64, 96]
