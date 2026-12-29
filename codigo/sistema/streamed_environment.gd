@@ -40,6 +40,7 @@ var layout: RefCounted
 var focus: Vector3 = Vector3.ZERO
 var chunks: Dictionary = {}
 var building_nodes: Dictionary = {}
+var world_labels_by_chunk: Dictionary = {}
 var _materials: Dictionary = {}
 var _seed: int = -1
 var _source: int = -1
@@ -231,6 +232,7 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 	for key: Vector2i in chunks.keys():
 		if force or not wanted.has(key):
 			_plant_jobs.erase(key)
+			world_labels_by_chunk.erase(key)
 			chunks[key].free()
 			chunks.erase(key)
 			grass_fields.erase(key)
@@ -408,6 +410,10 @@ func _build_chunk(key: Vector2i) -> void:
 	for building: Dictionary in layout.chunk_data(key).buildings:
 		_build_building(chunk, building)
 	_landmarks(chunk, key)
+	# Include nested facade and landmark signs before adding label-free vegetation.
+	var labels := chunk.find_children("*", "Label3D", true, false)
+	if not labels.is_empty():
+		world_labels_by_chunk[key] = labels
 	_vegetation(chunk, rect, key)
 	# A real world boundary rather than an invisible infinite floor beyond the map.
 	for x: float in [-4096.0, 4096.0]:
