@@ -1297,11 +1297,22 @@ func _shot_busy_reason() -> String:
 		return "Próximo tiro %.1fs" % _display_seconds(shot_cooldown)
 	return ""
 
+# Local input sends one command per press. Repeated commands must not
+# restart the same visible warning.
+func _blocked_shot_feedback(message: String) -> void:
+	if not _feedback_visible() or feedback_text != message:
+		_feedback(message)
+
 func shoot() -> void:
-	if not _available() or not world.session.has_weapon("firearm") or not _shot_busy_reason().is_empty():
+	if not _available() or not world.session.has_weapon("firearm"):
+		return
+	var busy: String = _shot_busy_reason()
+	if not busy.is_empty():
+		if reload_remaining > 0.0:
+			_blocked_shot_feedback(busy)
 		return
 	if magazine <= 0:
-		world._show_notice("Carregador vazio. [R] Recarregar." if int(world.session.inventory.get("ammo", 0)) > 0 else "Carregador vazio. Sem munição de reserva.")
+		_blocked_shot_feedback("Carregador vazio • [R] Recarregar" if int(world.session.inventory.get("ammo", 0)) > 0 else "Sem munição • reserva esgotada")
 		return
 	_discard_counter()
 	magazine -= 1
@@ -1770,6 +1781,8 @@ func prompt(detailed: bool = false) -> String:
 		var reload_status: String = "Recarregando • %.1fs • vulnerável" % _display_seconds(reload_remaining)
 		if not _available() or not world.session.has_weapon("firearm"):
 			return reload_status
+		if _feedback_visible() and feedback_text == _shot_busy_reason():
+			reload_status += " • " + feedback_text
 		if detailed:
 			return reload_status + " • " + _ammo_hint() + _durability_suffix() + _vigor_suffix()
 		return _compact_line([reload_status, _ammo_hint(), _condition_hint(), _compact_vigor_hint()])
