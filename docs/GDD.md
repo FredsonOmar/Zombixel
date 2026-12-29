@@ -60,6 +60,7 @@ Dê dois cliques em **`Abrir catálogo visual`** (atalho real do Windows, `pytho
 - Nunca quebrar convenções ou arquivos já estáveis sem registrar o motivo nesta seção.
 
 ## Estado Atual (O que já funciona)
+- A campanha integra a previsão de sono e a interface de reparo do Abrigo, a navegação dos infectados e a presença e queda do personagem substituto. A revisão de gameplay passou em 110 de 111 suítes. A atualização do teste de custos, única falha nova, passou em 29 verificações isoladas.
 - Em 25/12/2026, o titular aprovou a integração local das 24 revisões na main. A rodada 20261225T103808.744048Z passou em 111 suítes, com 10.997 verificações de gameplay. Os 301 arquivos LFS foram conferidos por SHA-256.
 - O plano atual termina no T10. A geração v6 inclui o canal de 8 m com a passarela e as rampas na vila residencial. Os testes carregaram saves v1–v5 e confirmaram a reprodução em rede nas seis gerações.
 - A cena compacta da mercearia foi integrada a partir da geração v5. A cena e o sidecar têm cópias verificadas por SHA-256 na biblioteca do CommandDeck.
@@ -67,4 +68,4 @@ Dê dois cliques em **`Abrir catálogo visual`** (atalho real do Windows, `pytho
 
 ## Próximos Passos & Pendências
 - Avaliar o contraste do personagem à noite e conciliar separadamente os ajustes locais de Lia e da interface preservados em backup/pre-integracao24-20261225.
-- Definir o custo da receita padrão da cama antes de alterar o balanceamento.
+- Revisar separadamente os ajustes locais de realismo dos infectados e as 21 falhas herdadas nas sondas de navegação.
