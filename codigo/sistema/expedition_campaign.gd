@@ -790,6 +790,33 @@ func _loot_notice(result: Dictionary) -> String:
 		notice += " Mochila cheia."
 	return notice
 
+func _show_bag_recovery(result: Dictionary) -> void:
+	var taken: Dictionary = result.taken
+	var remaining: Dictionary = result.remaining
+	var taken_weapons: Dictionary = result.taken_weapons
+	var remaining_weapons: Dictionary = result.remaining_weapons
+	var recovered_units := taken_weapons.size()
+	for count in taken.values():
+		recovered_units += int(count)
+	var remaining_units := 0
+	for count in remaining.values():
+		remaining_units += int(count)
+	for weapon in remaining_weapons.values():
+		if not weapon.is_empty():
+			remaining_units += 1
+	if recovered_units == 0:
+		if remaining_units == 0:
+			_show_notice("Mochila indispon?vel.")
+		elif not remaining.is_empty() and session.bag_count() >= session.capacity:
+			_show_notice("Mochila cheia. Os itens continuam na mochila ca?da.")
+		elif remaining.is_empty():
+			_show_notice("Libere o espa?o da arma equipada para recuperar a arma da mochila ca?da.")
+		else:
+			_show_notice("Os itens continuam na mochila ca?da.")
+		return
+	var notice := "Mochila recuperada." if remaining_units == 0 else "Recupera??o parcial. Ainda h? itens na mochila ca?da."
+	_show_notice(notice)
+
 func _interact(identity: String) -> void:
 	var npc: String = _nearest_npc_ally(identity)
 	if not npc.is_empty():
@@ -809,10 +836,21 @@ func _interact(identity: String) -> void:
 		record.input["revive"] = true
 		campaign.begin_revive(identity, ally)
 		return
+	var nearest_bag := ""
+	var bag_distance_squared := 4.0
 	for bag_id: String in campaign.bags:
-		if record.position.distance_to(campaign.bags[bag_id].position) < 2:
-			campaign.recover_bag(identity, bag_id)
-			return
+		var bag: Dictionary = campaign.bags[bag_id]
+		if campaign.elapsed_minutes >= bag.expires:
+			continue
+		var distance_squared: float = record.position.distance_squared_to(bag.position)
+		if distance_squared < bag_distance_squared:
+			bag_distance_squared = distance_squared
+			nearest_bag = bag_id
+	if not nearest_bag.is_empty():
+		var recovered: Dictionary = campaign.recover_bag(identity, nearest_bag)
+		if identity == local_identity:
+			_show_bag_recovery(recovered)
+		return
 	for id: String in weapon_nodes:
 		var item: Node3D = weapon_nodes[id]
 		if is_instance_valid(item) and item.position.distance_to(record.position) < 2:
