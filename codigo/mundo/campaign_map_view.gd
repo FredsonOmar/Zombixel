@@ -332,7 +332,14 @@ func _draw() -> void:
 	_text(self, Vector2(24, 288), instructions, INK, 10)
 	var message: String = navigation_notice
 	if message.is_empty():
-		message = "Seleção aguardando confirmação" if has_pending_destination else "Sem destino ativo" if model == null or not model.has_active_destination() else "Destino ativo · sem rota automática"
+		if has_pending_destination:
+			message = "Seleção aguardando confirmação"
+		elif model == null or not model.has_active_destination():
+			message = "Sem destino ativo"
+		else:
+			var destination: Vector2 = model.waypoints[model.active_destination]
+			var distance := Vector2(player_position.x, player_position.z).distance_to(destination)
+			message = "%d m em linha reta" % roundi(distance) if is_finite(distance) else "Destino ativo"
 	_text(self, Vector2(24, 318), message, INK, 10)
 	if has_physical_map and not replacement_pending:
 		_draw_paper_legend()
