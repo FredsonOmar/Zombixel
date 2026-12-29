@@ -1,9 +1,12 @@
 extends Node3D
 
 # A single transient field per streamed world. No state in saves.
+const STEP_INTERVAL := 0.24
+var ford_steps: Dictionary = {}
 var materials: Array[WeakRef] = []
 var waves: Array[Vector4] = []
 var cursor := 0
+var splash_cursor := 0
 var cooldown := 0.0
 var drops: Array[MeshInstance3D] = []
 var ages: Array[float] = []
@@ -41,6 +44,10 @@ func _upload(mat: ShaderMaterial) -> void:
 	mat.set_shader_parameter("rain",rain)
 	mat.set_shader_parameter("wind",wind)
 
+func _ripple(p: Vector2, power: float) -> void:
+	waves[cursor] = Vector4(p.x,p.y,0,power)
+	cursor = (cursor+1)%waves.size()
+
 func _splash(at: Vector3, power: float) -> void:
 	if drops.is_empty():
 		var sphere := SphereMesh.new()
@@ -60,12 +67,13 @@ func _splash(at: Vector3, power: float) -> void:
 			ages.append(-1.0)
 			velocities.append(Vector3.ZERO)
 	for j in 4:
-		var index := cursor*4+j
-		var angle := cursor*2.4+j*PI/2
+		var index := splash_cursor*4+j
+		var angle := splash_cursor*2.4+j*PI/2
 		drops[index].position = at
 		drops[index].visible = true
 		ages[index] = 0.0
 		velocities[index] = Vector3(cos(angle),1.3+j*0.19,sin(angle))*power
+	splash_cursor = (splash_cursor+1)%waves.size()
 
 func advance(dt: float, samples: Array[Dictionary], layout: RefCounted, gust: float, amount: float) -> void:
 	wind = clampf(gust,0,1)
@@ -85,6 +93,7 @@ func advance(dt: float, samples: Array[Dictionary], layout: RefCounted, gust: fl
 			waves[i].w = maxf(0,waves[i].w-dt*0.85)
 	cooldown -= dt
 	if cooldown <= 0.0:
+		var next_steps: Dictionary = {}
 		for sample in samples:
 			var foot: Vector3 = sample.foot
 			var p := Vector2(foot.x,foot.z)
@@ -98,17 +107,30 @@ func advance(dt: float, samples: Array[Dictionary], layout: RefCounted, gust: fl
 				if foot.y > y + 0.15 or foot.y < y - (0.38 if area.type == "river" else 0.15):
 					continue
 				var dry := false
+				var in_ford := false
 				for crossing: Dictionary in layout.crossings:
-					if crossing.water == area.id and crossing.type != "shallow" and crossing.rect.has_point(p):
+					if crossing.water != area.id or not crossing.rect.has_point(p):
+						continue
+					if crossing.type != "shallow":
 						dry = true
+						break
+					in_ford = area.type == "river"
 				if dry:
 					continue
 				var power := clampf(speed*0.24,0.38,1.0)
-				waves[cursor] = Vector4(p.x,p.y,0,power)
 				_splash(Vector3(p.x,y,p.y),power)
-				cursor = (cursor+1)%8
-				cooldown = 0.24
+				_ripple(p,power)
+				if in_ford:
+					# A softer ring between consecutive wet steps, without extra drops.
+					var identity: String = sample.get("id","")
+					var previous: Vector2 = ford_steps.get(identity,p)
+					var stride := previous.distance_to(p)
+					if dt <= STEP_INTERVAL * 2.0 and stride >= 0.25 and stride <= 1.6:
+						_ripple(previous.lerp(p,0.5),power*0.75)
+					next_steps[identity] = p
+				cooldown = STEP_INTERVAL
 				break
+		ford_steps = next_steps
 	for i in range(materials.size()-1,-1,-1):
 		var mat := materials[i].get_ref() as ShaderMaterial
 		if mat == null:
