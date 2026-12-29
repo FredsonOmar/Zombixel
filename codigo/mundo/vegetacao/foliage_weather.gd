@@ -2,6 +2,7 @@ extends RefCounted
 ## Driven only by the active simulation, so pauses freeze both water and foliage.
 const Visibility = preload("res://codigo/mundo/vegetacao/visao_quina.gd")
 const LeafShader = preload("res://assets/shaders/foliage_weather.gdshader")
+const WIND_RETURN_SECONDS := 0.35
 var seconds := 0.0
 var strength := 0.15
 var moisture := 0.0
@@ -46,6 +47,15 @@ func advance(game: Node, delta: float, wind: float, rain: float) -> void:
                 factor = smoothstep(0.6, 1.6, gap)
             if is_instance_valid(shrub.plant.root):
                 factor = 0.0
+                if solo:
+                    entry.wind_return_time = 0.0
+            elif entry.has("wind_return_time"):
+                var elapsed: float = entry.wind_return_time + delta
+                if solo and elapsed < WIND_RETURN_SECONDS:
+                    entry.wind_return_time = elapsed
+                    factor *= smoothstep(0.0, WIND_RETURN_SECONDS, elapsed)
+                else:
+                    entry.erase("wind_return_time")
             var local_state := Vector3(seconds, strength * factor, moisture)
             for material: ShaderMaterial in shrub.weather_materials.values():
                 material.set_shader_parameter("weather", local_state)
