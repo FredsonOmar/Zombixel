@@ -800,7 +800,7 @@ def priorizar_suites(raiz, suites, alterados, anterior=None):
                 ref = caminho_prioridade(ref)
             except ValueError:
                 continue
-            if PurePosixPath(ref).parts[0] in DIRETORIOS_COPIA or ref in ARQUIVOS_COPIA:
+            if ref.startswith(tuple(d + "/" for d in DIRETORIOS_COPIA)) or ref in ARQUIVOS_COPIA:
                 cache[caminho].add(ref)
         return cache[caminho]
     ordem = []
@@ -1391,14 +1391,30 @@ def executar_regressao(raiz, godot, blender=None, limite_importacao=900, *, nome
     return codigo, resumo
 
 
-DIRETORIOS_COPIA = ("assets", "cenas", "codigo", "dados", "ferramentas", "testes", "tests", "tools")
+DIRETORIOS_COPIA = ("scripts/vegetation_contact", "assets", "cenas", "codigo", "dados", "ferramentas", "testes", "tests", "tools")
 ARQUIVOS_COPIA = ("project.godot", "icon.svg", "icon.svg.import")
 IGNORAR_COPIA = shutil.ignore_patterns("*.blend", "*.blend1", "*.blend.import", "__pycache__", ".godot")
+
+
+def filtro_copia(origem):
+    def ignorar(pasta, nomes):
+        ignorados = IGNORAR_COPIA(pasta, nomes)
+        if Path(pasta).is_relative_to(origem / "tools"):
+            for nome in set(nomes) - ignorados:
+                item = Path(pasta) / nome
+                if item.is_symlink() or getattr(item, "is_junction", lambda: False)():
+                    continue
+                if nome == "browser-profile" or (item / "project.godot").is_file():
+                    ignorados.add(nome)
+        return ignorados
+    return ignorar
 
 
 def estimar_copia(origem):
     """Limite inferior em bytes lógicos; não inclui blocos do FS ou cache de importação."""
     arquivos = total = 0
+
+    ignorar = filtro_copia(origem)
 
     def visitar(caminho):
         nonlocal arquivos, total
@@ -1406,7 +1422,7 @@ def estimar_copia(origem):
             raise OSError(f"Link não permitido na cópia isolada: {caminho}")
         if caminho.is_dir():
             entradas = list(caminho.iterdir())
-            ignorados = IGNORAR_COPIA(str(caminho), [p.name for p in entradas])
+            ignorados = ignorar(str(caminho), [p.name for p in entradas])
             for entrada in entradas:
                 if entrada.name not in ignorados:
                     visitar(entrada)
@@ -1428,7 +1444,7 @@ def preparar_copia(origem, destino):
     destino.mkdir(parents=True, exist_ok=True)
     for nome in DIRETORIOS_COPIA:
         if (origem / nome).is_dir():
-            shutil.copytree(origem / nome, destino / nome, ignore=IGNORAR_COPIA)
+            shutil.copytree(origem / nome, destino / nome, ignore=filtro_copia(origem))
     for nome in ARQUIVOS_COPIA:
         if (origem / nome).is_file():
             shutil.copy2(origem / nome, destino / nome)

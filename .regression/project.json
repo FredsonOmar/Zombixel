@@ -2,7 +2,7 @@
   "version": 1,
   "name": "Zombixel",
   "watch": {
-    "include": ["codigo", "cenas", "testes", "tests", "assets", "dados", "ferramentas", "tools", "project.godot", ".regression/run.py", ".regression/test_runner.py", ".regression/project.json"],
+    "include": ["codigo", "scripts/vegetation_contact", "cenas", "testes", "tests", "assets", "dados", "ferramentas", "tools", "project.godot", ".regression/run.py", ".regression/test_runner.py", ".regression/project.json"],
     "exclude": [".godot", "output", "dist", "cache", ".regression/results", ".regression/state", ".regression/__pycache__"]
   },
   "steps": [

@@ -1356,6 +1356,27 @@ class TesteValidacao(unittest.TestCase):
             self.assertEqual((origem/"output/validation/checks.json").read_text(encoding="utf-8"), "histórico")
             self.assertTrue((copia/"tests/exemplo_checks.gd").is_file())
 
+    def test_recorte_pesquisas(self):
+        import tempfile
+        spec = importlib.util.spec_from_file_location("runner", Path(__file__).with_name("run.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        with tempfile.TemporaryDirectory(dir=PASTA_ESTADO) as pasta:
+            origem, copia = Path(pasta)/"origem", Path(pasta)/"copia"
+            manter = {"tools/banco/importador.gd", "tools/banco/godot/converter.gd",
+                      "scripts/vegetation_contact/leaf.gd", "dados/demo/project.godot"}
+            excluir = {"tools/banco/demo/project.godot", "tools/banco/demo/cena.tscn",
+                       "tools/viewer/browser-profile/cache.db", "scripts/outro/rascunho.gd",
+                       "tools/.godot/cache"}
+            for nome in manter | excluir:
+                (origem/nome).parent.mkdir(parents=True, exist_ok=True)
+                (origem/nome).write_bytes(b"x")
+            runner.preparar_copia(origem, copia)
+            self.assertEqual({p.relative_to(copia).as_posix() for p in copia.rglob("*") if p.is_file()}, manter)
+            self.assertEqual(runner.estimar_copia(origem), {"arquivos": len(manter), "bytes": len(manter)})
+            contrato = runner.json.loads(Path(__file__).with_name("project.json").read_text(encoding="utf-8"))
+            self.assertIn("scripts/vegetation_contact", contrato["watch"]["include"])
+
     def test_layout_portugues_e_descoberto_e_copiado(self):
         """Desde 2026-11-19 o projeto usa testes/, codigo/ e cenas/; o runner não pode ver só o layout antigo."""
         import tempfile
