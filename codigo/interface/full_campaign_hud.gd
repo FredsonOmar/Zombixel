@@ -16,6 +16,21 @@ const TREES := Copy.TREES
 
 class DestinationCompass extends Control:
 	var direction := Vector2.ZERO
+
+	func update_arrow(next_direction: Vector2) -> void:
+		if next_direction == Vector2.ZERO:
+			if visible:
+				visible = false
+				direction = Vector2.ZERO
+			return
+		# Compare against the last requested drawing so small rotations accumulate.
+		if visible and direction.is_equal_approx(next_direction):
+			return
+		direction = next_direction
+		if not visible:
+			visible = true
+		queue_redraw()
+
 	func _draw() -> void:
 		var center := size * 0.5
 		draw_circle(center, 19.0, Color("111f1af5"))
@@ -2297,27 +2312,28 @@ func _has_carried_map() -> bool:
 	return world != null and world.session != null and world.session.has_method("has_map") and world.session.has_map()
 
 func _refresh_compass() -> void:
-	compass.visible = false
-	compass.direction = Vector2.ZERO
 	if not _has_carried_map() or not active_tab.is_empty() or world.player == null:
+		compass.update_arrow(Vector2.ZERO)
 		return
 	var model = world.local_record().get("map")
 	if model == null or not model.has_method("has_active_destination") or not model.has_active_destination():
+		compass.update_arrow(Vector2.ZERO)
 		return
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
+		compass.update_arrow(Vector2.ZERO)
 		return
 	var origin: Vector3 = world.player.global_position
 	var direction: Vector2 = model.destination_direction(origin)
 	if direction.is_zero_approx():
+		compass.update_arrow(Vector2.ZERO)
 		return
 	# Project a short local displacement, not a distant point behind the camera.
 	var projected := camera.unproject_position(origin + Vector3(direction.x, 0, direction.y)) - camera.unproject_position(origin)
 	if not projected.is_finite() or projected.is_zero_approx():
+		compass.update_arrow(Vector2.ZERO)
 		return
-	compass.direction = projected.normalized()
-	compass.visible = true
-	compass.queue_redraw()
+	compass.update_arrow(projected.normalized())
 
 func _refresh_maps() -> void:
 	_ensure_maps()
