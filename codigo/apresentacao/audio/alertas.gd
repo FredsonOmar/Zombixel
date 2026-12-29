@@ -13,6 +13,8 @@ signal warned(kind: int, source: Node3D, obstructed: bool)
 @export var pickup_sound: AudioStream
 # Presentation only. Keep pickup and impact repetitions independent.
 const CONTACT_PITCH := [1.0, 1.018, 0.986, 1.01, 0.98]
+const PICKUP_SEQUENCE_MS := 1000
+var _last_pickup_ms := 0
 var _pickup_index := 0
 var _impact_index := 0
 var _last_pickup: AudioStream
@@ -58,7 +60,10 @@ func collected(point: Vector3) -> void:
 		return
 	contact.stop()
 	var sample: AudioStream = pickup_sound if pickup_sound != null else defaults[4]
-	_pickup_index = (_pickup_index + 1) % CONTACT_PITCH.size() if sample == _last_pickup else 0
+	var now := Time.get_ticks_msec()
+	var repeated := sample == _last_pickup and now - _last_pickup_ms <= PICKUP_SEQUENCE_MS
+	_pickup_index = (_pickup_index + 1) % CONTACT_PITCH.size() if repeated else 0
+	_last_pickup_ms = now
 	_last_pickup = sample
 	contact.stream = sample
 	contact.pitch_scale = CONTACT_PITCH[_pickup_index]
@@ -70,6 +75,7 @@ func collected(point: Vector3) -> void:
 func silence(reset: bool) -> void:
 	contact.stop()
 	_last_pickup = null
+	_last_pickup_ms = 0
 	_pickup_index = 0
 	_impact_index = 0
 	_last_impact = null
