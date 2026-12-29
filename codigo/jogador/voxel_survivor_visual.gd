@@ -63,6 +63,9 @@ var gait_hips: Array[float] = [0.0,0.0]
 var gait_knees: Array[float] = [0.0,0.0]
 var ground_offsets: Array[float] = [0.0,0.0]
 var ground_normals: Array[Vector3] = [Vector3.UP,Vector3.UP]
+# Distance along the facing axis, independent of the reversed sprite clock.
+const BACK_STEP := 0.36
+var back_distance := 0.0
 var foot_anchors: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
 var anchored: Array[bool] = [false,false]
 var stance_released: Array[bool] = [false,false]
@@ -379,6 +382,12 @@ func _physics_process(delta: float) -> void:
 		_update_secondary_motion(velocity_sample,yaw,state,phase,delta)
 	apply_pose(state,phase,yaw,delta,actor.active)
 	if actor.active and actor.is_on_floor():
+		if state=="walk" and sprite.speed_scale<0.0 and pivot_handoff_time<=0.0:
+			back_distance += maxf(0.0,-motion_delta.dot(body.global_basis.z.normalized()))
+		elif back_distance>0.0:
+			anchored.fill(false)
+			stance_released.fill(false)
+			back_distance = 0.0
 		_apply_terrain_contact(delta,state,true,phase)
 	else:
 		reset_terrain_contact()
@@ -818,6 +827,7 @@ func _update_secondary_motion(sample: Vector3,yaw: float,state: String,phase: fl
 	pack_offset_velocity = result[1]
 
 func reset_terrain_contact() -> void:
+	back_distance = 0.0
 	finish_edge_blocked = false
 	if is_instance_valid(body):
 		body.position.x = 0.0
@@ -931,7 +941,26 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		# Keep a planted foot approximately still along the stride direction.
 		# Release before the short stylized legs would overextend.
 		var nominal_at := at
-		if survivor_lock:
+		if survivor_lock and back_distance>0.0:
+			# Alternate short steps within leg reach. Start halfway through
+			# stance from rest. Only the airborne boot travels to its next mark.
+			var cycle := back_distance/BACK_STEP+0.5
+			var u := fposmod(cycle+float(1-i),2.0)
+			var planted := u<=1.0
+			var swing := maxf(0.0,u-1.0)
+			var along := u-0.5
+			if not planted:
+				along -= 2.0*smoothstep(0.0,1.0,swing)
+			var lift := 0.055*sin(PI*swing)
+			if cycle<1.0 and not planted:
+				lift *= smoothstep(0.5,0.75,cycle)
+			at = body.to_global(Vector3(thighs[i].position.x,SOLE_DEPTH,0.0))+body_forward*(along*BACK_STEP)
+			at.y += lift
+			support = 1.0 if planted else 0.0
+			anchored[i] = planted
+			stance_released[i] = not planted
+			foot_anchors[i] = at+sole_forward
+		elif survivor_lock:
 			var anchor_support := support
 			if phase >= 0.0 and moving:
 				# Geometric clearance alone can leave both short legs classified
@@ -1032,7 +1061,7 @@ func _apply_terrain_contact(delta: float, state: String, survivor_lock: bool = f
 		at.y += ground_offsets[i]+sole_adjust
 		# Roll about the supporting edge of the boot, not the ankle origin.
 		var pitch := 0.0
-		if contact_valid[i]:
+		if contact_valid[i] and back_distance<=0.0:
 			pitch = _survivor_foot_pitch(i,state,phase,support) if survivor_lock and phase >= 0.0 else _contact_ankle_pitch(i,support)
 		if handoff and i==pivot_index:
 			pitch *= 1.0-pivot_weight
