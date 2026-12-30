@@ -485,6 +485,7 @@ func _physics_process(delta: float) -> void:
 	scene_lighting.set_time(campaign.minute, precipitation(), authoritative and not network.active)
 	if is_instance_valid(environment_stream):
 		environment_stream.set_flood_sky_lights(scene_lighting.sun,scene_lighting.moon)
+		environment_stream.water_fx.set_river_sun(scene_lighting.sun)
 	if dark_overlay != null:
 		dark_overlay.color.a = 0.0
 	if not dusk_warned and campaign.minute >= 1020 and campaign.minute < 1080:

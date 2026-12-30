@@ -14,6 +14,8 @@ uniform float rain = 0.0;
 uniform float speed = 0.48;
 uniform float reflection_strength = 1.0;
 uniform float distortion = 1.0;
+uniform vec4 river_sun = vec4(0.0, 1.0, 0.0, 0.0);
+uniform vec4 river_sun_color : source_color = vec4(1.0, 0.76, 0.55, 1.0);
 varying vec2 pos;
 
 void vertex(){
@@ -67,6 +69,19 @@ void fragment(){
     float c = 2.4*p.x+1.3*p.y-TIME*3.2;
     vec2 slope = vec2(.036*cos(a)+.022*sin(b),.054*sin(a)+.032*cos(b));
     slope += wind*vec2(.075,.04)*cos(c+sin(b*.2));
+    // Long overlapping swells shade continuously across streamed chunk seams.
+    float bank_fade = 0.0;
+    if(river){
+        float swell_a = dot(p,vec2(.64,1.46))-t*.93 + 1.5*drift;
+        float swell_b = dot(p,vec2(-1.15,.73))-t*.57 + .62*sin(swell_a);
+        float swell_c = dot(p,vec2(1.85,2.68))-t*1.66 + 1.2*drift;
+        bank_fade = smoothstep(.05,.9,edge);
+        slope = slope*.72 + bank_fade * (
+            vec2(.095,.172)*cos(swell_a)
+            + vec2(-.121,.077)*cos(swell_b)
+            + vec2(.043,.062)*cos(swell_c)
+        );
+    }
     float wake = 0.0;
     for(int i=0;i<8;i++){
         vec4 f=impacts[i];
@@ -100,6 +115,7 @@ void fragment(){
     vec3 ray=reflect(-VIEW,n);
     // March against opaque depth; keep environment lighting for off-screen misses.
     float prev=0.0;
+    float reflected_geometry = 0.0;
     for(int i=1;i<=24;i++){
         float step_len=.04*float(i*i);
         vec3 v=VERTEX+ray*step_len;
@@ -113,7 +129,12 @@ void fragment(){
         if(prev<0. && diff>=0. && diff<.2+.07*float(i)){
             vec3 hit = PROJECTION_MATRIX[3][3] > 0.5 ? vec3(v.xy,-hit_depth) : v*(hit_depth/-v.z);
             float above = (mat3(INV_VIEW_MATRIX)*(hit-VERTEX)).y;
-            color=mix(color,texture(scene,at).rgb,smoothstep(.015,.12,above)*reflection_strength*smoothstep(0.,.055,border)*(.16+.72*fresnel));
+            reflected_geometry = smoothstep(.015,.12,above)*smoothstep(0.,.055,border);
+            float geometry_mix = .16+.72*fresnel;
+            if(river){
+                geometry_mix = mix(geometry_mix,.57+.33*fresnel,clamp(river_sun.w,0.0,1.0));
+            }
+            color = mix(color,texture(scene,at).rgb,reflected_geometry*reflection_strength*geometry_mix);
             break;
         }
         prev=diff;
@@ -128,7 +149,18 @@ void fragment(){
     }
     float foam=(1.-smoothstep(width*.35,width,edge))*smoothstep(.24,.72,patchiness);
     foam=clamp(foam+wake+splash*.33,0.,1.);
+    if(river && river_sun.w>0.0){
+        vec3 sun_view = mat3(VIEW_MATRIX)*river_sun.xyz;
+        vec3 half_sum = VIEW + sun_view;
+        vec3 half_dir = half_sum/max(.001,length(half_sum));
+        float alignment = clamp(dot(n,half_dir),0.0,1.0);
+        // A broad solar sheen and a tighter crest keep gold between dark waves.
+        float sheen = .32*pow(alignment,14.0) + 1.15*pow(alignment,85.0);
+        float open_water = (1.0-reflected_geometry)*bank_fade*smoothstep(.025,.45,depth);
+        float glare = sheen*river_sun.w*open_water*(1.0-foam)*(1.0-.55*rain);
+        EMISSION = river_sun_color.rgb*glare;
+    }
     ALBEDO=mix(color,vec3(.72,.82,.77),foam);
-    ROUGHNESS=mix(.15+.08*wind,.76,foam);
+    ROUGHNESS=mix(river ? .095+.10*wind : .15+.08*wind,.76,foam);
     SPECULAR=.36;
 }

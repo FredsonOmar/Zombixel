@@ -4,6 +4,9 @@ extends Node3D
 const STEP_INTERVAL := 0.24
 var ford_steps: Dictionary = {}
 var materials: Array[WeakRef] = []
+var _river_materials: Array[WeakRef] = []
+var _river_sun := Vector4(0.0, 1.0, 0.0, 0.0)
+var _river_sun_color := Color(1.0, 0.76, 0.55)
 var waves: Array[Vector4] = []
 var cursor := 0
 var splash_cursor := 0
@@ -36,8 +39,31 @@ func bind(mat: ShaderMaterial, rect: Rect2, id: String, crossings: Array) -> voi
 				bridges.append(bounds(item.rect))
 		bridges.resize(3)
 		mat.set_shader_parameter("bridges",bridges)
+		_river_materials.append(weakref(mat))
+		_upload_river_sun(mat)
 	materials.append(weakref(mat))
 	_upload(mat)
+
+func set_river_sun(sun: DirectionalLight3D) -> void:
+	var direction := sun.global_basis.z.normalized()
+	var elevation := direction.y
+	var low_sun := smoothstep(0.0, 0.07, elevation) * (1.0 - smoothstep(0.20, 0.48, elevation))
+	var sunlight := Vector4(direction.x, direction.y, direction.z, minf(sun.light_energy, 1.4) * low_sun)
+	var tint := sun.light_color
+	if _river_sun.is_equal_approx(sunlight) and _river_sun_color.is_equal_approx(tint):
+		return
+	_river_sun = sunlight
+	_river_sun_color = tint
+	for i in range(_river_materials.size() - 1, -1, -1):
+		var mat := _river_materials[i].get_ref() as ShaderMaterial
+		if mat == null:
+			_river_materials.remove_at(i)
+		else:
+			_upload_river_sun(mat)
+
+func _upload_river_sun(mat: ShaderMaterial) -> void:
+	mat.set_shader_parameter("river_sun", _river_sun)
+	mat.set_shader_parameter("river_sun_color", _river_sun_color)
 
 func _upload(mat: ShaderMaterial) -> void:
 	mat.set_shader_parameter("impacts",waves)
