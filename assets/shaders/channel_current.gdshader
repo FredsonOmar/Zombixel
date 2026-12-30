@@ -57,9 +57,11 @@ float noise2d(vec2 p){
 void fragment(){
     float edge = clearance(pos,vec4(center,inner_half_size));
     float away_from_bridge = 1.0;
+    float ford = 0.0;
     if(river){
         float row = pos.y - ford_z + 8.0;
         if(row >= 0.0 && row < 16.0){
+            ford = smoothstep(0.0,3.0,min(row,16.0-row));
             int k = int(floor(row));
             vec2 banks = mix(ford_banks[k], ford_banks[k+1], fract(row));
             edge -= pos.x < center.x ? banks.x : banks.y;
@@ -129,7 +131,10 @@ void fragment(){
     vec3 bed=texture(scene,uv).rgb;
     vec3 tint=mix(vec3(.075,.205,.157),water_color.rgb*.62,smoothstep(.1,1.4,depth));
     tint*=0.90+.16*drift+.048*sin(a)+.04*cos(b)+.06*sin(p.x*.6+sin(z*.4));
-    vec3 color=mix(bed,tint,1.0-exp(-depth*vec3(3.6,2.3,2.0)));
+    // Let the existing bed show through without changing depth for waves or sunlight.
+    float shallow_ford = ford * bank_fade * (1.0-smoothstep(.48,.90,depth));
+    float optical_depth = depth * (1.0-.60*shallow_ford);
+    vec3 color=mix(bed,tint,1.0-exp(-optical_depth*vec3(3.6,2.3,2.0)));
     if(river){
         color *= mix(vec3(.82,.88,.91), vec3(.96,.98,1.0), smoothstep(-.6,.7,river_ripple)*bank_fade);
     }
