@@ -84,11 +84,16 @@ func tick(delta: float) -> void:
 	_age_sound_memory(delta)
 	# Resolve real arrivals before rolling danger; a resident already at its
 	# destination is no longer making a solo journey even in this first tick.
+	var returning_lia_id := ""
 	for id: String in nodes:
 		var record: Dictionary = state.records[id]
 		if record.state == "returning":
 			var owner = world.survivors.get(record.owner)
-			if is_instance_valid(owner) and owner.active: record.target = owner.global_position
+			if is_instance_valid(owner) and owner.active:
+				record.target = owner.global_position
+				if (id == "lia_recruit" or record.name == "Lia") and record.owner == world.get("local_identity"):
+					if world.get("network") == null or not world.network.active:
+						returning_lia_id = id
 		if record.state in ["returning", "to_shelter"]: state.arrive(id, nodes[id].global_position)
 	state.tick(delta)
 	for pending: Dictionary in state.pending_events(): _try_start_event(pending)
@@ -107,6 +112,12 @@ func tick(delta: float) -> void:
 			var owner = world.survivors.get(record.owner)
 			if is_instance_valid(owner) and owner.active:
 				record.target = owner.global_position
+				# Compare with the last failed goal, not the previous frame.
+				if cached.has("retry") and cached.retry > 0.0 and (id == "lia_recruit" or record.name == "Lia"):
+					if record.owner == world.local_identity and (world.get("network") == null or not world.network.active):
+						var shift: Vector3 = record.target - cached.target
+						if Vector2(shift.x, shift.z).length() >= 0.5:
+							_routes.erase(id)
 			else:
 				motion_status[id] = "blocked_owner_unavailable"
 		if record.state in ["to_shelter", "waiting"] and _shelter_point() == null:
@@ -148,6 +159,8 @@ func tick(delta: float) -> void:
 		if record.state != "dead":
 			state.update_position(id, body.global_position)
 			state.arrive(id, body.global_position)
+			if id == returning_lia_id and record.state == "following" and motion_status[id] != "fleeing":
+				_notice("Lia: Estou com você de novo.")
 	# Share fresh sightings once, after all allies have checked direct threats.
 	_share_sightings()
 	_tick_guards(delta)

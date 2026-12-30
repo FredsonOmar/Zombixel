@@ -25,6 +25,7 @@ var caption_time := 0.0
 var voice := AudioStreamPlayer3D.new()
 var bed := AudioStreamPlayer.new()
 var history := {}
+var pending := {}
 var cooldown := 0.0
 var owner_id := 0
 var priority := 0
@@ -89,6 +90,7 @@ func silence(reset: bool) -> void:
 	owner_id = 0
 	if reset:
 		history.clear()
+		pending.clear()
 		cooldown = 0
 		priority = 0
 		session_id = 0
@@ -113,6 +115,7 @@ func _physics_process(delta: float) -> void:
 		caption = ""
 	var origin: Vector3 = g.player.global_position
 	var states := {}
+	var next_pending := {}
 	var best := Cue.QUIET
 	var nearest := Profile.RANGE
 	var target
@@ -139,17 +142,23 @@ func _physics_process(delta: float) -> void:
 		pressure = maxf(pressure, 1.0 - distance / Profile.RANGE)
 		if id == owner_id:
 			voice.global_position = enemy.global_position + Vector3.UP
-		if kind == history.get(id, 0) or (kind == Cue.PURSUIT and history.has(id)):
+		if pending.get(id) != kind:
+			if kind == history.get(id, 0) or (kind == Cue.PURSUIT and history.has(id)):
+				continue
+		# Carry only cooldown-blocked cues still observed in this frame.
+		if cooldown > 0 and kind <= priority:
+			next_pending[id] = kind
 			continue
 		if kind > best or (kind == best and distance < nearest):
 			target = enemy
 			nearest = distance
 			best = kind
 	history = states
+	pending = next_pending
 	if remaining <= 0 or not states.has(owner_id):
 		voice.stop()
 		owner_id = 0
-	if best > 0 and (cooldown <= 0 or best > priority):
+	if best > 0:
 		_emit_warning(target, best, origin)
 	# Only the optional ambience yields to warnings. No changes to other buses.
 	if cooldown > 0 or g.get_node("CriticalPulse").playing:

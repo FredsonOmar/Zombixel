@@ -480,7 +480,8 @@ func _physics_process(delta: float) -> void:
 		if _coop_checkpoint_remaining < 0.0: _tick_autosave(delta)
 	_follow_camera(delta)
 	_update_ambience(delta)
-	local_steps.update_survivors(survivors, campaign.players, campaign.layout, player.global_position, delta, paused or skills_open or remote_panels.values().has("skills") or campaign.ended, authoritative)
+	local_steps.update_survivors(survivors, campaign.players, campaign.layout, player.global_position, delta, paused or skills_open or remote_panels.values().has("skills") or campaign.ended, authoritative,
+		ally_runtime if authoritative and not network.active else null)
 	_update_grass_contact(delta)
 	scene_lighting.set_time(campaign.minute, precipitation(), authoritative and not network.active)
 	if is_instance_valid(environment_stream):
@@ -1036,9 +1037,11 @@ func _sleep_interruption_notice(record: Dictionary) -> String:
 	return "Sono interrompido antes do horário previsto."
 
 func _sleep_outlook(owner) -> String:
-	var outlook: Dictionary = owner.sleep_forecast(campaign.minutes_to_morning())
+	var minutes: float = campaign.minutes_to_morning()
+	var outlook: Dictionary = owner.sleep_forecast(minutes)
+	var duration := ceili(minutes)
 	var place := "Abrigo" if outlook.sheltered else "Acampamento"
-	var label := "%s até 06h" % place
+	var label := "%s até 06h (%d h %02d min)" % [place, floori(duration / 60.0), duration % 60]
 	if outlook.infection >= 100.0:
 		return label + " • Infecção fatal se dormir até o fim"
 	if outlook.sheltered:

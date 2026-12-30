@@ -208,17 +208,17 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 			push_error("Cannot stream a survivor outside campaign bounds: %s" % at)
 			continue
 		centers[layout.chunk_key(p)] = true
-	var focus_chunks: Array = centers.keys()
-	# The set of occupied chunks, not the order of the actors, determines residency.
-	focus_chunks.sort()
 	if not force and not _plant_jobs.is_empty():
 		for key: Vector2i in _plant_jobs.keys():
 			if not _distant(key, positions):
 				_finish_plants(key)
-	if not force and focus_chunks == _focus_chunks:
+	# Both collections contain unique chunks, so order does not affect residency.
+	if not force and centers.size() == _focus_chunks.size() and centers.has_all(_focus_chunks):
 		# Position and floor can change inside the same chunk.
 		_update_cutaways()
 		return
+	var focus_chunks: Array = centers.keys()
+	focus_chunks.sort()
 	var walking := (not force and _focus_chunks.size() == 1 and focus_chunks.size() == 1
 			and Vector2i(focus_chunks[0]).distance_squared_to(_focus_chunks[0]) <= 2)
 	_focus_chunks = focus_chunks

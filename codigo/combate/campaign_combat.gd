@@ -12,6 +12,8 @@ var effect_context_invalidated: bool = false
 var effect_inactive_invalidated: bool = false
 var magazine: int = 4
 var reload_remaining: float = 0.0
+const MELEE_RELOAD_HINT := "Golpe bloqueado durante recarga"
+var _melee_reload_hint_shown := false
 var shot_cooldown: float = 0.0
 var dodge_remaining: float = 0.0
 var dodge_direction: Vector3 = Vector3.ZERO
@@ -737,7 +739,20 @@ func _discard_counter() -> void:
 	counter_target = null
 
 func attack_pressed() -> void:
-	if not _available() or mode != "idle" or melee_cooldown > 0.0 or swing_remaining > 0.0 or reload_remaining > 0.0 or dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
+	if not _available() or mode != "idle" or melee_cooldown > 0.0 or swing_remaining > 0.0:
+		return
+	if reload_remaining > 0.0:
+		if _melee_reload_hint_shown or reload_binding_invalidated or not world.player.controlled_locally:
+			return
+		var controller := world.get("controller") as Node
+		var network := controller.get("network") as Node if is_instance_valid(controller) else null
+		if not is_instance_valid(network) or network.active or not controller.has_method("is_developer_mode") or controller.is_developer_mode():
+			return
+		if dodge_remaining <= 0.0 and world.session.has_weapon("melee"):
+			_melee_reload_hint_shown = true
+			_feedback(MELEE_RELOAD_HINT)
+		return
+	if dodge_remaining > 0.0 or not world.session.has_weapon("melee"):
 		return
 	if counter_remaining > 0.0 and _bound_counter_present() and _can_counter(counter_target):
 		if _pay("attack"):
@@ -1390,6 +1405,7 @@ func reload() -> void:
 	reload_binding_invalidated = false
 	reload_weapon_id = _weapon_id("firearm")
 	reload_remaining = world.session.reload_duration()
+	_melee_reload_hint_shown = false
 	reload_pose_duration = reload_remaining
 	shot_pose_remaining = 0.0
 	_sync_firearm_pose()
@@ -1788,7 +1804,7 @@ func prompt(detailed: bool = false) -> String:
 		var reload_status: String = "Recarregando • %.1fs • vulnerável" % _display_seconds(reload_remaining)
 		if not _available() or not world.session.has_weapon("firearm"):
 			return reload_status
-		if _feedback_visible() and feedback_text == _shot_busy_reason():
+		if _feedback_visible() and (feedback_text == _shot_busy_reason() or feedback_text == MELEE_RELOAD_HINT):
 			reload_status += " • " + feedback_text
 		if detailed:
 			return reload_status + " • " + _ammo_hint() + _durability_suffix() + _vigor_suffix()

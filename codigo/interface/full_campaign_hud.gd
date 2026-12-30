@@ -151,6 +151,7 @@ var skill_lists: Dictionary = {}
 var skill_tree_buttons: Dictionary = {}
 var active_skill_tree := "combat"
 var _skill_definitions: Dictionary = {}
+var _skill_accept_button: Button
 var modal_title: Label
 var craft_map_button: Button
 var craft_materials: Label
@@ -1661,8 +1662,41 @@ func _build_skills() -> void:
 		skill_requirements[id].autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var manual: String = definition.get("manual", "")
 		var callback := _invoke.bind("buy_skill", [id]) if manual.is_empty() else _invoke.bind("study_manual", [manual])
-		skill_buttons[id] = _button(card, Vector2(434, 3), Vector2(119, 24), "", callback)
+		var button := _button(card, Vector2(434, 3), Vector2(119, 24), "", _activate_skill.bind(id, callback))
+		skill_buttons[id] = button
+		button.gui_input.connect(_skill_input.bind(button))
 	show_skill_tree(active_skill_tree)
+
+func _skill_input(event: InputEvent, button: Button) -> void:
+	# A mouse click can also give the button focus.
+	if event is InputEventMouseButton:
+		_skill_accept_button = null
+	elif event.is_action_pressed("ui_accept") and button.has_focus() and not button.disabled:
+		_skill_accept_button = button
+
+func _activate_skill(id: String, callback: Callable) -> void:
+	var source: Button = skill_buttons[id]
+	var tree := active_skill_tree
+	var advance := source == _skill_accept_button and source.has_focus() and not source.disabled
+	_skill_accept_button = null
+	callback.call()
+	if not advance or active_tab != "skills" or tree != active_skill_tree or not modal.visible:
+		return
+	if not source.disabled or not world.session.has_skill(id):
+		return
+	if not world.authoritative or (world.network != null and world.network.active):
+		return
+	# Requirements and costs are refreshed. Wrap in display order.
+	var buttons := skill_buttons.values()
+	var start := buttons.find(source)
+	for offset in range(1, buttons.size()):
+		var candidate: Button = buttons[(start + offset) % buttons.size()]
+		if skill_lists[tree].is_ancestor_of(candidate) and Navigation.can_focus(candidate):
+			candidate.grab_focus()
+			return
+	var selector: Button = skill_tree_buttons[tree]
+	if Navigation.can_focus(selector):
+		selector.grab_focus()
 
 func show_skill_tree(tree: String) -> void:
 	if not skill_lists.has(tree):

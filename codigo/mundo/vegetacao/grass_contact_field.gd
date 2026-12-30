@@ -80,6 +80,7 @@ var steps: int = 0
 var peak_angle: float = 0.0
 var changed_tufts: int = 0
 var _payload := PackedFloat32Array()
+var _capsules_cleared := false
 var _contact_samples: Array[Dictionary] = []
 var _root_bound: float = 0.0
 var _compression: Array[float] = []
@@ -136,13 +137,13 @@ func configure(source_poses: Array[Transform3D], source_colors: Array[Color]) ->
     gi_mode = GeometryInstance3D.GI_MODE_DISABLED
     custom_aabb = mm.custom_aabb
     _understory()
+    _capsules_cleared = false
     if DisplayServer.get_name() == "headless":
         set_meta("headless_instance_upload", _payload.duplicate())
 
-func advance(delta: float, samples: Array[Dictionary]) -> void:
-    if delta <= 0.0 or not is_finite(delta):
+func _sync_capsules(samples: Array[Dictionary]) -> void:
+    if _capsules_cleared and samples.is_empty():
         return
-    assert(samples.size() <= 8, "Grass capsule uniform capacity exceeded")
     _contact_samples.assign(samples)
     var feet := PackedVector4Array()
     var heights := PackedFloat32Array()
@@ -160,6 +161,13 @@ func advance(delta: float, samples: Array[Dictionary]) -> void:
     detail.material_override.set_shader_parameter("capsule_count",samples.size())
     detail.material_override.set_shader_parameter("capsule_feet",feet)
     detail.material_override.set_shader_parameter("capsule_heights",heights)
+    _capsules_cleared = samples.is_empty()
+
+func advance(delta: float, samples: Array[Dictionary]) -> void:
+    if delta <= 0.0 or not is_finite(delta):
+        return
+    assert(samples.size() <= 8, "Grass capsule uniform capacity exceeded")
+    _sync_capsules(samples)
     var local_samples: Array[Dictionary] = []
     for sample: Dictionary in samples:
         var converted: Dictionary = sample.duplicate()
@@ -226,10 +234,8 @@ func advance(delta: float, samples: Array[Dictionary]) -> void:
     steps += 1
 
 func reset_contact() -> void:
-    _contact_samples.clear()
+    _sync_capsules([])
     anchor_conflicts = 0
-    material_override.set_shader_parameter("capsule_count",0)
-    detail.material_override.set_shader_parameter("capsule_count",0)
     for i in poses.size():
         offsets[i] = Vector2.ZERO
         velocities[i] = Vector2.ZERO

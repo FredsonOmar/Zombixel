@@ -17,6 +17,13 @@ var home: Node3D
 var knockdown_time := 0.0
 var balance_damage := 0
 
+func _is_solo_campaign_player() -> bool:
+	if not is_player or actor_kind != "survivor" or not is_instance_valid(home) or get("controlled_locally") != true:
+		return false
+	var controller := home.get("controller") as Node
+	var network := controller.get("network") as Node if is_instance_valid(controller) else null
+	return is_instance_valid(network) and not network.active and home.authoritative and home.player == self
+
 func _lateral_walk_cadence_scale() -> float:
 	# The campaign's articulated rig uses this sprite as its animation clock.
 	return 1.0

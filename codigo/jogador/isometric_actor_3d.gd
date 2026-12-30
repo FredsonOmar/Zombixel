@@ -137,6 +137,9 @@ func _lateral_walk_cadence_scale() -> float:
 	# A modest 16 Hz cadence reduces slip without changing the physical speed.
 	return 4.0 / 3.0 if is_player and actor_kind == "survivor" else 1.0
 
+func _is_solo_campaign_player() -> bool:
+	return false
+
 func animate_actor(state: String, direction: Vector2, travel_speed: float = -1.0) -> void:
 	if sprite == null:
 		return
@@ -165,6 +168,14 @@ func animate_actor(state: String, direction: Vector2, travel_speed: float = -1.0
 	sprite.speed_scale = clampf(travel_speed / float(GAIT_SPEEDS[state]) * cadence, 0.08, 2.5) if GAIT_SPEEDS.has(state) and travel_speed >= 0.0 else 1.0
 	if previous == clip:
 		return
+	if previous_state == state and GAIT_SPEEDS.has(state) and _is_solo_campaign_player():
+		# Keep the exact frame boundary when turning while playing backwards.
+		if sprite.sprite_frames.get_frame_count(previous) == sprite.sprite_frames.get_frame_count(clip):
+			var stride_frame := sprite.frame
+			var stride_progress := sprite.frame_progress
+			sprite.play(clip)
+			sprite.set_frame_and_progress(stride_frame, stride_progress)
+			return
 	var preserve_stride := GAIT_SPEEDS.has(state) and GAIT_SPEEDS.has(previous_state)
 	var phase := 0.0
 	if preserve_stride:

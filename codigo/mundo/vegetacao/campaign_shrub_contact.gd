@@ -63,23 +63,23 @@ func advance_samples(delta:float,samples:Array[Dictionary]) -> void:
     if delta<=0.0:return
     var previous_id: String = last_sample.get("id", "")
     var previous_index := -1
-    var previous_distance := INF
-    var nearest := INF
+    var previous_edge_distance := INF
+    var nearest_edge := INF
     var selected_index := -1
     for i in samples.size():
         var sample: Dictionary = samples[i]
         var p: Vector3 = to_local(sample.foot)
-        var distance_: float = Vector2(p.x, p.z).length()
-        if distance_ > float(plant.radius) + float(sample.radius) + 0.2:
+        var edge_distance: float = Vector2(p.x, p.z).length() - float(sample.radius)
+        if edge_distance > float(plant.radius) + 0.2:
             continue
-        if distance_ < nearest:
-            nearest = distance_
+        if edge_distance < nearest_edge:
+            nearest_edge = edge_distance
             selected_index = i
         if not previous_id.is_empty() and sample.get("id", "") == previous_id:
             previous_index = i
-            previous_distance = distance_
+            previous_edge_distance = edge_distance
     # Prefer the same survivor, but always use this tick's capsule and position.
-    if previous_index >= 0 and previous_distance <= nearest + CONTACT_HYSTERESIS:
+    if previous_index >= 0 and previous_edge_distance <= nearest_edge + CONTACT_HYSTERESIS:
         selected_index = previous_index
     var near_ := selected_index >= 0
     if not near_:

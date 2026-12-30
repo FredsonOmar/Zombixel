@@ -261,7 +261,9 @@ func handle_controller(event: InputEventJoypadButton) -> bool:
 		start_controller()
 	if replacement_pending:
 		var count: int = model.waypoints.size()
-		if count > 0:
+		if event.button_index == JOY_BUTTON_X:
+			_clear_pending()
+		elif count > 0:
 			if event.button_index == JOY_BUTTON_A:
 				replace_selected_waypoint(maxi(_replacement_hover, 0))
 			elif event.button_index in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_UP]:

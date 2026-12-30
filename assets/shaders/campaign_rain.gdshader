@@ -18,5 +18,7 @@ void vertex() {
 
 void fragment() {
     ALBEDO = vec3(0.43, 0.71, 0.90);
-    ALPHA = opacity;
+    // View depth keeps the fade uniform across the orthographic frame.
+    float near_fade = smoothstep(1.5, 8.0, -VERTEX.z);
+    ALPHA = opacity * mix(0.2, 1.0, near_fade);
 }

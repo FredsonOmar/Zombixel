@@ -37,7 +37,7 @@ const CRAFT_MAP_ACTION := "Fabricar mapa"
 const CRAFT_MAP_TOOLTIP := "Consome um papel e um lápis ou caneta da mochila."
 const MAP_MOUSE := "Clique para selecionar e confirmar · Clique direito para remover uma marca próxima"
 const MAP_CONTROLLER := "Direcional: mover · A: confirmar · X: remover · RB: voltar ao jogador · B: fechar"
-const MAP_CONTROLLER_REPLACE := "Direcional: escolher marca · A: substituir · B: voltar"
+const MAP_CONTROLLER_REPLACE := "Direcional: escolher marca · A: substituir · X: cancelar · B: voltar"
 
 const ENTRY_STATUS := "ENTRADA MAIS PRÓXIMA  /  %s\nVida %.0f/100 • %s"
 const ENTRY_REPAIR := "ENTRADA MAIS PRÓXIMA • %s • Vida %.0f/100\n%s"

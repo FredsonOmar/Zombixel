@@ -1,8 +1,12 @@
 extends Node3D
 ## Local presentation only. No gameplay noise or network messages.
 const Profile = preload("res://dados/audio/perfil_passos.gd")
+const STEP_CUTOFF_HZ := 6500.0
+const WALL_CUTOFF_HZ := 2800.0
+const WALL_LOSS_DB := 3.0
 var _pool: Array[AudioStreamPlayer3D] = []
 var _tracks: Dictionary = {}
+var _lia_track: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
@@ -14,7 +18,7 @@ func _ready() -> void:
 		emitter.unit_size = 3.0
 		emitter.max_distance = Profile.RANGE
 		emitter.max_db = 0.0
-		emitter.attenuation_filter_cutoff_hz = 6500.0
+		emitter.attenuation_filter_cutoff_hz = STEP_CUTOFF_HZ
 		add_child(emitter)
 		_pool.append(emitter)
 
@@ -91,7 +95,7 @@ static func _landed(track: Dictionary, actor: CharacterBody3D, delta: float) -> 
 		track.down_speed = -actor.velocity.y
 	return false
 
-func update_survivors(survivors: Dictionary, records: Dictionary, layout, listener: Vector3, delta: float, paused: bool, authoritative: bool) -> void:
+func update_survivors(survivors: Dictionary, records: Dictionary, layout, listener: Vector3, delta: float, paused: bool, authoritative: bool, ally_runtime: Node3D = null) -> void:
 	var game = get_parent()
 	var solo: bool = authoritative and game != null and game.has_method("simulation_paused") and not game.network.active
 	if paused or (solo and game.simulation_paused()):
@@ -99,6 +103,7 @@ func update_survivors(survivors: Dictionary, records: Dictionary, layout, listen
 			if emitter.playing:
 				emitter.stop()
 		_tracks.clear()
+		_lia_track.clear()
 		return
 	for id in _tracks.keys():
 		if not survivors.has(id):
@@ -147,16 +152,45 @@ func update_survivors(survivors: Dictionary, records: Dictionary, layout, listen
 		var step := advance(track, p, delta, running, crouching)
 		if not landing and (not step or (local_solo and not actor.is_on_floor())):
 			continue
-		# Remote snapshots do not run CharacterBody3D physics; ray-test their support too.
-		var query := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.35, p - Vector3.UP * 0.45, 1, [actor.get_rid()])
-		var hit := get_world_3d().direct_space_state.intersect_ray(query)
-		if hit.is_empty() or hit.normal.y < 0.55:
-			track.distance = 0.0
-			continue
-		var surface := surface_at(Vector2(p.x, p.z), layout, support_surface(hit.collider))
-		_play_step(hit.position, surface, running, crouching, track, landing, local_solo)
+		_play_supported_step(actor, layout, running, crouching, track, landing, local_solo)
+	_update_lia(ally_runtime if solo else null, layout, listener, delta)
 
-func _play_step(position: Vector3, surface: String, running: bool, crouching: bool, track: Dictionary, landing: bool = false, local_solo: bool = false) -> bool:
+func _update_lia(runtime: Node3D, layout, listener: Vector3, delta: float) -> void:
+	var lia: CharacterBody3D
+	var running := false
+	if is_instance_valid(runtime) and runtime.state != null and not runtime.state.ended:
+		for id: String in runtime.nodes:
+			var record: Dictionary = runtime.state.records.get(id, {})
+			if id != "lia_recruit" and record.get("name", "") != "Lia":
+				continue
+			if record.get("owner", "") != runtime.world.local_identity:
+				continue
+			lia = runtime.nodes[id]
+			running = runtime.motion_status.get(id, "") == "fleeing"
+			break
+	if not is_instance_valid(lia) or not lia.is_inside_tree() or not lia.active or not lia.is_on_floor() or lia.global_position.distance_to(listener) > Profile.RANGE:
+		_lia_track.clear()
+		return
+	var p := lia.global_position
+	var previous: Vector3 = _lia_track.get("position", p)
+	if _lia_track.get("actor", 0) != lia.get_instance_id() or (p - previous - lia.get_position_delta()).length() > 0.04:
+		_lia_track = {"actor": lia.get_instance_id(), "position": p}
+		return
+	if advance(_lia_track, p, delta, running, false):
+		_play_supported_step(lia, layout, running, false, _lia_track, false, false, true)
+
+func _play_supported_step(actor: CharacterBody3D, layout, running: bool, crouching: bool, track: Dictionary, landing: bool, local_solo: bool, is_lia: bool = false) -> void:
+	var p := actor.global_position
+	# Remote snapshots do not run CharacterBody3D physics; ray-test their support too.
+	var query := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.35, p - Vector3.UP * 0.45, 1, [actor.get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty() or hit.normal.y < 0.55:
+		track.distance = 0.0
+		return
+	var surface := surface_at(Vector2(p.x, p.z), layout, support_surface(hit.collider))
+	_play_step(hit.position, surface, running, crouching, track, landing, local_solo, actor if is_lia else null)
+
+func _play_step(position: Vector3, surface: String, running: bool, crouching: bool, track: Dictionary, landing: bool = false, local_solo: bool = false, lia: CharacterBody3D = null) -> bool:
 	var emitter: AudioStreamPlayer3D
 	for candidate in _pool:
 		if not candidate.playing:
@@ -181,6 +215,15 @@ func _play_step(position: Vector3, surface: String, running: bool, crouching: bo
 		else:
 			emitter.pitch_scale = _rng.randf_range(0.92, 1.08) * (1.07 if running else 1.0)
 		emitter.volume_db = -20.0 if crouching else (-9.0 if running else -14.0)
+	# Every branch above sets a fresh base volume, even after a muffled step.
+	emitter.attenuation_filter_cutoff_hz = STEP_CUTOFF_HZ
+	if lia != null:
+		var player: CharacterBody3D = get_parent().player
+		var ray := PhysicsRayQueryParameters3D.create(player.global_position + Vector3.UP,
+			lia.global_position + Vector3.UP, 1, [player.get_rid(), lia.get_rid()])
+		if not get_world_3d().direct_space_state.intersect_ray(ray).is_empty():
+			emitter.volume_db -= WALL_LOSS_DB
+			emitter.attenuation_filter_cutoff_hz = WALL_CUTOFF_HZ
 	emitter.play()
 	return true
 

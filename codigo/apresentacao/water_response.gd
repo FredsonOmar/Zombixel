@@ -2,6 +2,8 @@ extends Node3D
 
 # A single transient field per streamed world. No state in saves.
 const STEP_INTERVAL := 0.24
+const CHANNEL_LEVEL := -0.3475
+var channel_steps: Dictionary = {}
 var ford_steps: Dictionary = {}
 var materials: Array[WeakRef] = []
 var _river_materials: Array[WeakRef] = []
@@ -10,7 +12,7 @@ var _river_sun_color := Color(1.0, 0.76, 0.55)
 var waves: Array[Vector4] = []
 var cursor := 0
 var splash_cursor := 0
-var cooldown := 0.0
+var splash_cooldowns: Dictionary = {}
 var drops: Array[MeshInstance3D] = []
 var ages: Array[float] = []
 var velocities: Array[Vector3] = []
@@ -101,6 +103,39 @@ func _splash(at: Vector3, power: float) -> void:
 		velocities[index] = Vector3(cos(angle),1.3+j*0.19,sin(angle))*power
 	splash_cursor = (splash_cursor+1)%waves.size()
 
+func _advance_channel(dt: float, samples: Array[Dictionary], layout: RefCounted) -> void:
+	if not channel_steps.is_empty():
+		for key in channel_steps.keys():
+			channel_steps[key] -= dt
+			if channel_steps[key] <= 0.0:
+				channel_steps.erase(key)
+	for sample in samples:
+		var identity: String = sample.get("id", "")
+		if channel_steps.has(identity):
+			continue
+		var foot: Vector3 = sample.foot
+		if foot.y > CHANNEL_LEVEL + 0.15 or foot.y < CHANNEL_LEVEL - 0.15:
+			continue
+		var speed := Vector2(sample.velocity.x, sample.velocity.z).length()
+		if speed < 0.25:
+			continue
+		var p := Vector2(foot.x, foot.z)
+		for area: Dictionary in layout.water:
+			if area.type != "drainage_channel" or not area.rect.has_point(p):
+				continue
+			var dry := false
+			for crossing: Dictionary in layout.crossings:
+				if crossing.water == area.id and crossing.type != "shallow" and crossing.rect.has_point(p):
+					dry = true
+					break
+			if dry:
+				continue
+			var power := clampf(speed * 0.24, 0.38, 1.0)
+			_splash(Vector3(p.x, CHANNEL_LEVEL, p.y), power)
+			_ripple(p, power)
+			channel_steps[identity] = STEP_INTERVAL
+			break
+
 func advance(dt: float, samples: Array[Dictionary], layout: RefCounted, gust: float, amount: float) -> void:
 	wind = clampf(gust,0,1)
 	rain = clampf(amount,0,1)
@@ -117,51 +152,58 @@ func advance(dt: float, samples: Array[Dictionary], layout: RefCounted, gust: fl
 		if waves[i].w > 0.0:
 			waves[i].z += dt
 			waves[i].w = maxf(0,waves[i].w-dt*0.85)
-	cooldown -= dt
-	if cooldown <= 0.0:
-		var next_steps: Dictionary = {}
-		for sample in samples:
-			var foot: Vector3 = sample.foot
-			var p := Vector2(foot.x,foot.z)
-			var speed := Vector2(sample.velocity.x,sample.velocity.z).length()
-			if speed < 0.25:
+	_advance_channel(dt, samples, layout)
+	for actor_id in splash_cooldowns.keys():
+		splash_cooldowns[actor_id] -= dt
+		if splash_cooldowns[actor_id] <= 0.0:
+			splash_cooldowns.erase(actor_id)
+	var next_steps: Dictionary = {}
+	for sample in samples:
+		var identity: String = sample.get("id","")
+		if splash_cooldowns.has(identity):
+			if ford_steps.has(identity):
+				next_steps[identity] = ford_steps[identity]
+			continue
+		var foot: Vector3 = sample.foot
+		var p := Vector2(foot.x,foot.z)
+		var speed := Vector2(sample.velocity.x,sample.velocity.z).length()
+		if speed < 0.25:
+			continue
+		for area: Dictionary in layout.water:
+			if area.type != "river" or not area.rect.has_point(p):
 				continue
-			for area: Dictionary in layout.water:
-				if area.type not in ["river","drainage_channel"] or not area.rect.has_point(p):
+			if area.type == "river" and layout.river_depth_at(p) <= 0.0:
+				continue
+			var y: float = layout.RIVER_LEVEL if area.type == "river" else -0.3475
+			if foot.y > y + 0.15 or foot.y < y - (0.38 if area.type == "river" else 0.15):
+				continue
+			var dry := false
+			var in_ford := false
+			for crossing: Dictionary in layout.crossings:
+				if crossing.water != area.id or not crossing.rect.has_point(p):
 					continue
-				if area.type == "river" and layout.river_depth_at(p) <= 0.0:
-					continue
-				var y: float = layout.RIVER_LEVEL if area.type == "river" else -0.3475
-				if foot.y > y + 0.15 or foot.y < y - (0.38 if area.type == "river" else 0.15):
-					continue
-				var dry := false
-				var in_ford := false
-				for crossing: Dictionary in layout.crossings:
-					if crossing.water != area.id or not crossing.rect.has_point(p):
-						continue
-					if crossing.type != "shallow":
-						dry = true
-						break
-					in_ford = area.type == "river"
-				if dry:
-					continue
-				var power := clampf(speed*0.24,0.38,1.0)
-				_splash(Vector3(p.x,y,p.y),power)
-				# Below the splash minimum, keep slow ford ripples sensitive to speed.
-				if in_ford:
-					power *= 0.55 + 0.45 * smoothstep(0.25, 0.38 / 0.24, speed)
-				_ripple(p,power)
-				if in_ford:
-					# A softer ring between consecutive wet steps, without extra drops.
-					var identity: String = sample.get("id","")
-					var previous: Vector2 = ford_steps.get(identity,p)
-					var stride := previous.distance_to(p)
-					if dt <= STEP_INTERVAL * 2.0 and stride >= 0.25 and stride <= 1.6 and layout.river_depth_at(previous.lerp(p,0.5)) > 0.0:
-						_ripple(previous.lerp(p,0.5),power*0.75)
-					next_steps[identity] = p
-				cooldown = STEP_INTERVAL
-				break
-		ford_steps = next_steps
+				if crossing.type != "shallow":
+					dry = true
+					break
+				in_ford = area.type == "river"
+			if dry:
+				continue
+			var power := clampf(speed*0.24,0.38,1.0)
+			_splash(Vector3(p.x,y,p.y),power)
+			# Below the splash minimum, keep slow ford ripples sensitive to speed.
+			if in_ford:
+				power *= 0.55 + 0.45 * smoothstep(0.25, 0.38 / 0.24, speed)
+			_ripple(p,power)
+			if in_ford:
+				# A softer ring between consecutive wet steps, without extra drops.
+				var previous: Vector2 = ford_steps.get(identity,p)
+				var stride := previous.distance_to(p)
+				if dt <= STEP_INTERVAL * 2.0 and stride >= 0.25 and stride <= 1.6 and layout.river_depth_at(previous.lerp(p,0.5)) > 0.0:
+					_ripple(previous.lerp(p,0.5),power*0.75)
+				next_steps[identity] = p
+			splash_cooldowns[identity] = STEP_INTERVAL
+			break
+	ford_steps = next_steps
 	for i in range(materials.size()-1,-1,-1):
 		var mat := materials[i].get_ref() as ShaderMaterial
 		if mat == null:

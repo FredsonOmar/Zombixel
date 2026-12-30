@@ -13,6 +13,7 @@ var attack_target: CharacterBody3D
 var _walking_pose := false
 var _glance_remaining := 0.0
 var _glance_facing := Vector2.ZERO
+var _fall_progress := 0.0
 
 func _ready() -> void:
 	is_player = false
@@ -74,8 +75,28 @@ func drive(delta: float, direction: Vector3, speed: float) -> void:
 		if clip != "idle" or not direction.is_zero_approx() or not _can_glance():
 			_glance_remaining = 0.0
 	animate_actor(clip, _glance_facing if _glance_remaining > 0.0 else facing, travel_speed)
-	sprite.rotation.z = PI / 2 if knockdown_time > 0 or not active else 0.0
-	sprite.position.y = 0.25 if knockdown_time > 0 or not active else 0.61
+	_update_fall_pose(delta)
+
+func _update_fall_pose(delta: float) -> void:
+	var down := knockdown_time > 0.0 or not active
+	if down and _is_solo_lia():
+		# Finish rising within the existing knockdown window.
+		var limit := minf(1.0, knockdown_time / 0.22) if active else 1.0
+		_fall_progress = minf(limit, _fall_progress + delta / 0.16)
+	else:
+		_fall_progress = 1.0 if down else 0.0
+	var weight := smoothstep(0.0, 1.0, _fall_progress)
+	sprite.rotation.z = PI * 0.5 * weight
+	sprite.position.y = lerpf(0.61, 0.25, weight)
+
+func _is_solo_lia() -> bool:
+	if role != "ally" or not has_meta("ally_id") or not is_instance_valid(runtime): return false
+	var world = runtime.get("world")
+	if not is_instance_valid(world) or not world.authoritative: return false
+	var network = world.get("network")
+	if is_instance_valid(network) and network.active: return false
+	var id := str(get_meta("ally_id"))
+	return id == "lia_recruit" or runtime.state.records.get(id, {}).get("name", "") == "Lia"
 
 func take_damage(amount: int) -> void:
 	if amount <= 0 or not active: return

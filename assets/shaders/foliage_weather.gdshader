@@ -32,7 +32,9 @@ void fragment() {
         AO = mix(1.0, packed_maps.r, 0.65);
         NORMAL_MAP = texture(relief, UV).rgb;
         NORMAL_MAP_DEPTH = 0.68;
-        BACKLIGHT = color * (0.28 - weather.z * 0.08);
+        float grazing = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
+        float wet_backlight = 0.20 + 0.06 * grazing * grazing * packed_maps.r;
+        BACKLIGHT = color * mix(0.28, wet_backlight, weather.z);
         if (!FRONT_FACING) { NORMAL = -NORMAL; }
     }
     ALBEDO = color * (1.0 - weather.z * 0.15);
