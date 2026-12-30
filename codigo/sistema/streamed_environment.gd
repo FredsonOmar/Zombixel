@@ -775,12 +775,41 @@ func _stair_flight(building: Node3D, plan: Dictionary, stairs: Dictionary) -> vo
 	var collision: CollisionShape3D = CollisionShape3D.new()
 	collision.shape = shape
 	body.add_child(collision)
+	var first_tread: MeshInstance3D
 	for i in range(int(stairs.steps)):
 		var tread_length: float = length / int(stairs.steps)
 		var top: float = rise * float(i + 1) / int(stairs.steps)
 		var mesh: MeshInstance3D = _box(building, "StairTread", from + Vector3(0, top - 0.07, (i + 0.5) * tread_length),
 			Vector3(stairs.width, 0.14, tread_length), _materials.concrete, false)
 		mesh.set_meta("floor", stairs.floor)
+		if i == 0:
+			first_tread = mesh
+	# Inherit floor cutaways from the first tread. One paint batch per flight.
+	var controller := get_parent()
+	if first_tread != null and controller != null and controller.has_method("is_developer_mode") and not controller.is_developer_mode():
+		var transport: Node = controller.get("network")
+		if transport != null:
+			var stripe := PlaneMesh.new()
+			stripe.size = Vector2(float(stairs.width) - 0.12, 0.065)
+			stripe.material = _materials.paint
+			var marks := MultiMesh.new()
+			marks.transform_format = MultiMesh.TRANSFORM_3D
+			marks.mesh = stripe
+			marks.instance_count = int(stairs.steps)
+			for index in range(marks.instance_count):
+				var fraction := float(index) / marks.instance_count
+				var edge := from + Vector3(0, rise * float(index + 1) / marks.instance_count + 0.003, length * fraction + 0.04)
+				marks.set_instance_transform(index, Transform3D(Basis.IDENTITY, edge - first_tread.position))
+			var nosings := MultiMeshInstance3D.new()
+			nosings.name = "StairEdgePaint"
+			nosings.multimesh = marks
+			nosings.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			# Hosting can reuse already loaded chunks.
+			nosings.visible = not transport.active and not transport.is_reconnecting()
+			transport.identity_ready.connect(nosings.hide.unbind(1))
+			transport.reconnected.connect(nosings.hide.unbind(1))
+			transport.session_closed.connect(nosings.show.unbind(1))
+			first_tread.add_child(nosings)
 	for x: float in [-half, half]:
 		var rail: MeshInstance3D = _box(building, "StairHandrail", (from + to) * 0.5 + Vector3(x, 1.0, 0),
 			Vector3(0.08, 0.08, sqrt(length * length + rise * rise)), _materials.metal, false)

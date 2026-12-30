@@ -44,6 +44,8 @@ static func support_surface(collider: Node) -> String:
 		return ""
 	if collider.has_meta("audio_surface"):
 		return str(collider.get_meta("audio_surface"))
+	if str(collider.name).begins_with("PhysicalStairFlight_"):
+		return "concreto"
 	for child: Node in collider.get_children():
 		if child is MeshInstance3D:
 			var label := str(child.name)
