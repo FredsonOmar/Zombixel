@@ -685,6 +685,23 @@ func _add_ford_groves(chunk: Rect2, trees: Array[Vector3]) -> void:
 const BED_STEP := 4.0
 const RIVER_LEVEL := 0.0225
 const RIVER_FORD_BANK_MARGIN := 8.0
+const FORD_Z := 1536.0
+# West/east insets in metres, sampled every metre across the shallow crossing.
+# Both ends join the rectangular deep-water barriers at zero inset.
+const FORD_BANKS := [
+	Vector2.ZERO, Vector2(1.8, 0.6), Vector2(2.6, 2.5), Vector2(1.1, 3.1),
+	Vector2(0.7, 1.7), Vector2(0.9, 1.3), Vector2(1.6, 0.2), Vector2(0.4, 0.6),
+	Vector2.ZERO, Vector2(0.2, 1.4), Vector2(1.2, 1.9), Vector2(2.4, 0.7),
+	Vector2(1.3, 0.0), Vector2(1.6, 0.8), Vector2(0.5, 2.7), Vector2(0.6, 2.1), Vector2.ZERO
+]
+
+func ford_inset(z: float, west: bool) -> float:
+	var row := z - FORD_Z + 8.0
+	if row < 0.0 or row >= 16.0:
+		return 0.0
+	var i := floori(row)
+	var banks: Vector2 = FORD_BANKS[i].lerp(FORD_BANKS[i + 1], row - i)
+	return banks.x if west else banks.y
 
 func _bed_vertex(p: Vector2, river: Dictionary) -> float:
 	var rect: Rect2 = river.rect
@@ -694,6 +711,9 @@ func _bed_vertex(p: Vector2, river: Dictionary) -> float:
 		if crossing.water == river.id and crossing.type == "shallow":
 			var ford: Rect2 = crossing.rect
 			var distance := maxf(ford.position.y - p.y, p.y - ford.end.y)
+			# Level shelf for the exposed sediment, shared by collision and height queries.
+			if distance <= 0.0 and bank <= BED_STEP:
+				return 0.0
 			drop = lerpf(0.30, drop, smoothstep(0.0, 12.0, distance))
 			break
 	return -drop * smoothstep(0.0, 16.0, bank)
@@ -711,6 +731,9 @@ func river_bed_at(p: Vector2, river: Dictionary) -> float:
 func river_depth_at(p: Vector2) -> float:
 	for river: Dictionary in water:
 		if river.type == "river" and river.rect.has_point(p):
+			var rect: Rect2 = river.rect
+			if minf(p.x - rect.position.x, rect.end.x - p.x) < ford_inset(p.y, p.x < rect.get_center().x):
+				return 0.0
 			return RIVER_LEVEL - river_bed_at(p, river)
 	return 0.0
 
@@ -824,7 +847,7 @@ func _build_crossings() -> void:
 			crossings.append({"id": "%s_bridge_%d" % [body.id, int(z)], "type": "bridge", "water": body.id,
 				"rect": Rect2(body.rect.position.x - 8, z - 5, body.rect.size.x + 16, 10)})
 		crossings.append({"id": "river_ford", "type": "shallow", "water": body.id,
-			"rect": Rect2(body.rect.position.x - RIVER_FORD_BANK_MARGIN, 1528, body.rect.size.x + 2.0 * RIVER_FORD_BANK_MARGIN, 16)})
+			"rect": Rect2(body.rect.position.x - RIVER_FORD_BANK_MARGIN, FORD_Z - 8.0, body.rect.size.x + 2.0 * RIVER_FORD_BANK_MARGIN, 16)})
 
 func _refine_alleys() -> void:
 	var seen: Dictionary = {}

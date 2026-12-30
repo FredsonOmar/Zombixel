@@ -129,7 +129,9 @@ func advance(dt: float, samples: Array[Dictionary], layout: RefCounted, gust: fl
 			for area: Dictionary in layout.water:
 				if area.type not in ["river","drainage_channel"] or not area.rect.has_point(p):
 					continue
-				var y := 0.0225 if area.type == "river" else -0.3475
+				if area.type == "river" and layout.river_depth_at(p) <= 0.0:
+					continue
+				var y: float = layout.RIVER_LEVEL if area.type == "river" else -0.3475
 				if foot.y > y + 0.15 or foot.y < y - (0.38 if area.type == "river" else 0.15):
 					continue
 				var dry := false
@@ -154,7 +156,7 @@ func advance(dt: float, samples: Array[Dictionary], layout: RefCounted, gust: fl
 					var identity: String = sample.get("id","")
 					var previous: Vector2 = ford_steps.get(identity,p)
 					var stride := previous.distance_to(p)
-					if dt <= STEP_INTERVAL * 2.0 and stride >= 0.25 and stride <= 1.6:
+					if dt <= STEP_INTERVAL * 2.0 and stride >= 0.25 and stride <= 1.6 and layout.river_depth_at(previous.lerp(p,0.5)) > 0.0:
 						_ripple(previous.lerp(p,0.5),power*0.75)
 					next_steps[identity] = p
 				cooldown = STEP_INTERVAL

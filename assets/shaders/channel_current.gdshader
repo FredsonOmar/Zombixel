@@ -8,6 +8,8 @@ uniform vec2 center;
 uniform vec4 water_color : source_color;
 uniform bool river = false;
 uniform vec4 bridges[3];
+uniform float ford_z;
+uniform vec2 ford_banks[17];
 uniform vec4 impacts[8];
 uniform float wind = 0.0;
 uniform float rain = 0.0;
@@ -54,9 +56,21 @@ float noise2d(vec2 p){
 
 void fragment(){
     float edge = clearance(pos,vec4(center,inner_half_size));
+    float away_from_bridge = 1.0;
     if(river){
+        float row = pos.y - ford_z + 8.0;
+        if(row >= 0.0 && row < 16.0){
+            int k = int(floor(row));
+            vec2 banks = mix(ford_banks[k], ford_banks[k+1], fract(row));
+            edge -= pos.x < center.x ? banks.x : banks.y;
+            if(edge < 0.0){discard;}
+        }
         for(int i=0;i<3;i++){
-            if(bridges[i].z>0.0 && clearance(pos,bridges[i])>=0.0){discard;}
+            if(bridges[i].z>0.0){
+                float outside = -clearance(pos,bridges[i]);
+                if(outside<=0.0){discard;}
+                away_from_bridge = min(away_from_bridge,smoothstep(3.0,5.0,outside));
+            }
         }
     }else if(edge<0.0){discard;}
     vec2 p = pos-center;
@@ -169,6 +183,15 @@ void fragment(){
         float open_water = (1.0-reflected_geometry)*bank_fade*smoothstep(.025,.45,depth);
         float glare = sheen*river_sun.w*open_water*(1.0-foam)*(1.0-.55*rain);
         EMISSION = river_sun_color.rgb*glare;
+    }
+    if(river && edge<1.25 && depth<.28){
+        // Anchor the shallows to the ground, independent of flow and chunk cuts.
+        float reach = mix(.35,1.25,noise2d(pos*vec2(.85,.56)));
+        float shore = away_from_bridge * (1.0-smoothstep(.075,.28,depth))
+                    * (1.0-smoothstep(0.0,reach,edge));
+        color = mix(color,bed,shore*.85);
+        // Fade only bank foam, retaining contact and rain at the waterline.
+        foam = mix(foam,clamp(wake+splash*.33,0.0,1.0),shore*.75);
     }
     ALBEDO=mix(color,vec3(.72,.82,.77),foam);
     ROUGHNESS=mix(river ? .095+.10*wind : .15+.08*wind,.76,foam);

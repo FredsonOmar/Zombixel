@@ -26,9 +26,9 @@ static func surface_at(p: Vector2, layout, support: String = "") -> String:
 		if crossing.rect.has_point(p):
 			if crossing.type == "bridge": return "concreto"
 			if crossing.type == "footbridge": return "metal"
-			return "agua"
+			if crossing.type != "shallow": return "agua"
 	for body: Dictionary in layout.water:
-		if body.rect.has_point(p):
+		if body.rect.has_point(p) and (body.type != "river" or layout.river_depth_at(p) > 0.0):
 			return "agua"
 	for road: Dictionary in layout.chunk_data(layout.chunk_key(p)).roads:
 		var rect := Rect2(road.a, Vector2.ZERO).expand(road.b).grow(float(road.width) * 0.5)

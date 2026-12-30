@@ -59,6 +59,8 @@ var grass_contact_samples: Array[Dictionary] = []
 var shrub_fields: Dictionary = {}
 var _shrub_model = ShrubModel.new()
 var _shrub_clock: float = 0.0
+var _ford_rocks: Dictionary = {}
+var _ford_horizon: MeshInstance3D
 var _landmark_scenes: Dictionary = {}
 var _pending_landmark_paths: Dictionary = {}
 
@@ -198,6 +200,7 @@ func _refresh_positions(positions: Array[Vector3], force: bool) -> void:
 		terrain_prefetch_last_us = 0
 	if not positions.is_empty():
 		focus = positions[0]
+		_update_ford_horizon(force)
 	var centers: Dictionary = {}
 	for at: Vector3 in positions:
 		var p: Vector2 = Vector2(at.x, at.z)
@@ -484,7 +487,11 @@ func _add_bank_surface(surface: SurfaceTool, bank: Rect2, river: Dictionary = {}
 	var c := Vector2(a.x, bank.end.y)
 	for p: Vector2 in [a, b, c, b, bank.end, c]:
 		surface.set_uv(p / 8.0)
-		surface.set_color(layout.terrain_color(p))
+		var tint: Color = layout.terrain_color(p)
+		if not river.is_empty() and absf(p.y - layout.FORD_Z) <= 8.0:
+			var lip: float = minf(p.x - river.rect.position.x, river.rect.end.x - p.x)
+			tint = tint.lerp(Color("e2c592"), smoothstep(0.0, 4.0, lip) * (1.0 - smoothstep(4.0, 8.0, lip)))
+		surface.set_color(tint)
 		var y: float = layout.height_at(p) if river.is_empty() else layout._bed_vertex(p, river)
 		surface.add_vertex(Vector3(p.x, y, p.y))
 
@@ -521,6 +528,87 @@ func _river_mesh(bounds: Rect2, part: Rect2) -> Mesh:
 	result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return result
 
+# Distant relief only. Sink it below the terrain before the camera can approach.
+# Keep the entire river corridor open and the actual saved ground unchanged.
+func _update_ford_horizon(reset: bool) -> void:
+	if reset and is_instance_valid(_ford_horizon):
+		_ford_horizon.free()
+	for crossing: Dictionary in layout.crossings:
+		if crossing.id != "river_ford":
+			continue
+		var center: Vector2 = crossing.rect.get_center()
+		var distance := Vector2(focus.x, focus.z).distance_to(center)
+		if distance >= 100.0:
+			if is_instance_valid(_ford_horizon):
+				_ford_horizon.visible = false
+			return
+		if not is_instance_valid(_ford_horizon):
+			var surface := SurfaceTool.new()
+			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var start := 0
+			for side: float in [-1.0, 1.0]:
+				for layer in 2:
+					for i in 65:
+						var angle := lerpf(-1.41, 1.41, i / 64.0)
+						var radial := Vector3(side * cos(angle), 0.0, sin(angle))
+						var phase := angle * 12.0 + side * 3.7 + layer * 5.1
+						var height := 12.0 + 9.5 * layer + 4.6 * sin(phase) + 2.8 * cos(phase * 2.7)
+						height *= smoothstep(0.0, 0.26, 1.41 - absf(angle))
+						var radius := 160.0 + 63.0 * layer + 6.0 * cos(phase * 0.83)
+						for row in 3:
+							var h: float = [-4.0, height * 0.56, height][row]
+							surface.set_color(Color("777d5a") if layer == 0 else Color("98988a"))
+							surface.add_vertex(radial * (radius + row * 18.0) + Vector3.UP * h)
+						if i == 0:
+							continue
+						for row in 2:
+							var a := start + (i - 1) * 3 + row
+							for k in ([0, 1, 3, 1, 4, 3] if side > 0 else [0, 3, 1, 1, 3, 4]):
+								surface.add_index(a + k)
+					start += 65 * 3
+			surface.generate_normals()
+			_ford_horizon = _mesh(self, "FordHorizon", surface.commit(), Vector3(center.x, 0, center.y), _materials.biome)
+			_ford_horizon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_ford_horizon.visible = true
+		_ford_horizon.position.y = -36.0 * smoothstep(48.0, 100.0, distance)
+		return
+
+func _ford_outcrops(chunk: Node3D, rect: Rect2, ford: Rect2) -> void:
+	# Dry shoulders only. Keep the entire 16 m crossing clear, including approaches.
+	const ROCKS := "res://assets/3d/mapas/environment_3d/nature_rocks/"
+	for side: float in [-1.0, 1.0]:
+		var bank: float = ford.get_center().x + side * (ford.size.x * 0.5 - layout.RIVER_FORD_BANK_MARGIN)
+		for end_sign: float in [-1.0, 1.0]:
+			var lip := ford.get_center().y + end_sign * ford.size.y * 0.5
+			var stagger := 0.8 if side == end_sign else 0.0
+			# Setback, distance along the bank, size and yaw. Sink the bases into the soil.
+			for piece: Vector4 in [
+				Vector4(0.72, 0.92, 0.43, 0.35),
+				Vector4(1.38, 2.24 + stagger, 0.94, -0.21),
+				Vector4(2.54, 2.19 + stagger * 1.7, 0.58, 1.12),
+				Vector4(1.06, 3.82 + stagger, 0.54, 0.64),
+				Vector4(1.93, 5.72 + stagger, 0.39, -0.73),
+				Vector4(0.98, 7.52, 0.63, 0.12),
+			]:
+				var p := Vector2(bank + side * piece.x, lip + end_sign * piece.y)
+				if not rect.has_point(p):
+					continue
+				var model := ROCKS + ("rock_fractured.glb" if piece.z > 0.55 else "rock_slab.glb")
+				if not _ford_rocks.has(model):
+					_ford_rocks[model] = load(model) if ResourceLoader.exists(model) else _parse_glb(model)
+				var scene: PackedScene = _ford_rocks[model]
+				if scene == null:
+					continue
+				var rock := scene.instantiate() as Node3D
+				rock.name = "FordOutcrop"
+				for mesh: MeshInstance3D in rock.find_children("*", "MeshInstance3D", true, false):
+					mesh.material_override = _materials.concrete if piece.z > 0.55 else _materials.shallow
+				rock.position = Vector3(p.x, layout.height_at(p) - piece.z * 0.24, p.y)
+				rock.rotation.y = piece.w * side * end_sign
+				rock.scale = Vector3(1.0, 0.58 + stagger * 0.34, 1.12) * piece.z
+				chunk.add_child(rock)
+
+
 func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 	for water: Dictionary in layout.water:
 		var clipped: Rect2 = water.rect.intersection(rect)
@@ -532,6 +620,8 @@ func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 			var center := clipped.get_center()
 			var current := ShaderMaterial.new()
 			water_fx.bind(current, water.rect, water.id, layout.crossings)
+			current.set_shader_parameter("ford_z", layout.FORD_Z)
+			current.set_shader_parameter("ford_banks", PackedVector2Array(layout.FORD_BANKS))
 			current.set_shader_parameter("water_color", _materials.water.albedo_color)
 			_mesh(chunk, "WaterSurface", _river_mesh(water.rect, clipped), Vector3(center.x, -0.035, center.y), current)
 		else:
@@ -555,6 +645,8 @@ func _water_and_cliffs(chunk: Node3D, rect: Rect2) -> void:
 			_footbridge_ramps(chunk, crossing.rect.get_center())
 			continue
 		if crossing.type == "shallow":
+			if crossing.id == "river_ford":
+				_ford_outcrops(chunk, rect, crossing.rect)
 			continue # The sloping terrain is the ford collider.
 		var deck := _rect_box(chunk, "BridgeDeck", clipped, -0.1, 0.2, _materials.concrete)
 		if crossing.type == "bridge":
@@ -711,7 +803,13 @@ func _update_cutaways() -> void:
 			if visual.has_meta("floor"):
 				visual.visible = not inside or int(visual.get_meta("floor")) <= floor
 
-func _vegetation(chunk: Node3D, _rect: Rect2, key: Vector2i) -> void:
+func _vegetation(chunk: Node3D, rect: Rect2, key: Vector2i) -> void:
+	var ford := Rect2()
+	for crossing: Dictionary in layout.crossings:
+		if crossing.id == "river_ford" and rect.intersects(crossing.rect.grow(88.0)):
+			ford = crossing.rect
+			break
+	var canopy := preload("res://codigo/mundo/vegetacao/ford_canopy.gd").new() if ford.has_area() else null
 	for at: Vector3 in layout.vegetation_data(key):
 		# Same authored trunk + four-cloud crown as the approved isometric environment model.
 		var tree: Node3D = Node3D.new()
@@ -729,6 +827,21 @@ func _vegetation(chunk: Node3D, _rect: Rect2, key: Vector2i) -> void:
 		_mesh(tree, "Trunk", trunk, Vector3(0, 1.4, 0), _materials.bark)
 		# The cylinder already draws the trunk. Only its physical box is needed.
 		_box_body(tree, "TreeCollision", Vector3(0, 1.4, 0), Vector3(0.4, 2.8, 0.4))
+		var profile := Vector3.ONE
+		var yaw := 0.0
+		if ford.has_area():
+			# Match the two dry strips of _add_ford_groves, leaving the approach open.
+			var inland: float = absf(at.x - ford.get_center().x) - (ford.size.x * 0.5 - layout.RIVER_FORD_BANK_MARGIN)
+			var along := absf(at.z - ford.get_center().y)
+			if inland >= 1.0 and inland <= 10.5 and along >= 15.0 and along <= 85.0:
+				# Stable across chunk reloads and terrain height changes. No layout RNG.
+				var rng := RandomNumberGenerator.new()
+				rng.seed = ("%d:ford-crown:%d:%d" % [layout.seed_value, roundi(at.x * 100.0), roundi(at.z * 100.0)]).hash()
+				yaw = rng.randf_range(-PI, PI)
+				var rise := rng.randf()
+				var spread := lerpf(1.65, 0.95, rise)
+				profile = Vector3(minf(inland * 0.55, 1.15), lerpf(0.78, 2.25, rise), spread)
+				canopy.add_tree(at, ford.get_center(), inland, rng)
 		for cloud: Vector4 in [Vector4(-0.55, 3.1, 0, 1), Vector4(0.45, 3.25, 0.15, 1.05), Vector4(0, 4, -0.05, 0.9), Vector4(-0.2, 2.8, -0.5, 0.8)]:
 			if not _tree_meshes.has(cloud.w):
 				var sphere := SphereMesh.new()
@@ -738,6 +851,13 @@ func _vegetation(chunk: Node3D, _rect: Rect2, key: Vector2i) -> void:
 			var crown: SphereMesh = _tree_meshes[cloud.w]
 			var mesh: MeshInstance3D = _mesh(tree, "Crown", crown, Vector3(cloud.x, cloud.y, cloud.z), _materials.leaves)
 			mesh.scale = Vector3(1.1, 0.8, 0.9)
+			if profile != Vector3.ONE:
+				# Stretch about the trunk tip so every lobe stays attached.
+				var pivot := Vector3(0.0, 2.65, 0.0)
+				mesh.position = pivot + (mesh.position - pivot).rotated(Vector3.UP, yaw) * profile
+				mesh.scale *= profile
+	if canopy != null:
+		canopy.build(chunk, _tree_meshes, _materials)
 	if not _plant_jobs.has(key):
 		_plant_jobs[key] = {}
 		_finish_plants(key)
@@ -781,6 +901,86 @@ func _grass_site_clear(point: Vector2, clearance: float = 0.0) -> bool:
 		return false
 	return true
 
+func _ford_mound(soil: SurfaceTool, rng: RandomNumberGenerator, center: Vector2, radius: Vector2, height: float, tint: Color, edge: Color) -> void:
+	var rim := PackedVector2Array()
+	var count := 6 if radius.x < 0.3 else 11
+	var y: float = layout.height_at(center)
+	for i in count:
+		rim.append(center + Vector2.from_angle(i * TAU / count) * radius * rng.randf_range(0.65, 1.0))
+	for i in count:
+		for point: Vector2 in [center, rim[i - 1], rim[i]]:
+			var peak: bool = point == center
+			soil.set_color(tint if peak else edge)
+			soil.set_uv(point / 8.0)
+			soil.add_vertex(Vector3(point.x, y + (height if peak else -0.018), point.y))
+
+
+func _ford_meadow(chunk: Node3D, rect: Rect2, ford: Rect2, poses: Array[Transform3D], colors: Array[Color]) -> void:
+	var has_soil := false
+	var soil := SurfaceTool.new()
+	soil.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side: float in [-1.0, 1.0]:
+		var bank: float = ford.get_center().x + side * (ford.size.x * 0.5 - layout.RIVER_FORD_BANK_MARGIN)
+		for direction: float in [-1.0, 1.0]:
+			# Independent shoulder streams keep the pattern stable on chunk reload.
+			var rng := RandomNumberGenerator.new()
+			# Small stands on the exposed tips of the shelves. Stay off the centre lane.
+			rng.seed = ("%d:reeds:%d:%d" % [layout.seed_value, side, direction]).hash()
+			for along: float in [5.6, 6.4]:
+				var reach: float = layout.ford_inset(ford.get_center().y + direction * along, side < 0.0)
+				var anchor := Vector2(bank - side * reach * 0.39, ford.get_center().y + direction * along)
+				if not rect.has_point(anchor):
+					continue
+				for tuft in 52:
+					var p := anchor + Vector2(rng.randf_range(-1.12, 1.12), rng.randf_range(-0.61, 0.61))
+					if (bank - p.x) * side + 0.26 > layout.ford_inset(p.y, side < 0.0):
+						continue
+					var height := rng.randf_range(0.48, 1.36) * (1.0 - 0.49 * p.distance_to(anchor))
+					var basis := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(1.4, height, 1.4))
+					poses.append(Transform3D(basis, Vector3(p.x, -0.02, p.y)))
+					colors.append(Color("739044").lerp(Color("cebd6b"), rng.randf()))
+			for patch in 19:
+				rng.seed = ("%d:ford:%d:%d:%d" % [layout.seed_value, side, direction, patch]).hash()
+				var offset := rng.randf_range(4.4, 15.0)
+				var distance := rng.randf_range(1.1, 14.0)
+				var center := Vector2(bank + side * distance, ford.get_center().y + direction * offset)
+				if not rect.has_point(center) or not _grass_site_clear(center, 2.5):
+					continue
+				var radius := Vector2(minf(distance - 0.35, rng.randf_range(1.1, 2.5)), minf(offset - 3.7, rng.randf_range(0.8, 1.8)))
+				var tint := Color("778148").lerp(Color("c1ad68"), rng.randf())
+				# Low, irregular hummocks fade into the original soil along their rims.
+				var edge: Color = layout.terrain_color(center)
+				has_soil = true
+				_ford_mound(soil, rng, center, radius, 0.085, tint, edge)
+				for tuft in 27:
+					var delta := Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf())
+					var p := center + radius * delta
+					var height := rng.randf_range(0.38, 0.97) * (1.0 - 0.45 * delta.length())
+					var basis := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(1.18, height, 1.18))
+					poses.append(Transform3D(basis, Vector3(p.x, layout.height_at(p) - 0.015, p.y)))
+					colors.append(tint.lerp(Color("687a38"), rng.randf() * 0.7))
+			# Gravel fans flank the approach, leaving a bare strip toward the ford.
+			for group in 9:
+				rng.seed = ("%d:gravel:%d:%d:%d" % [layout.seed_value, side, direction, group]).hash()
+				var setback := rng.randf_range(0.55, 1.4) if group < 5 else rng.randf_range(2.0, 11.0)
+				var along := rng.randf_range(4.2, 10.0) if group < 5 else rng.randf_range(4.3, 5.8)
+				var anchor := Vector2(bank + side * setback, ford.get_center().y + direction * along)
+				if not rect.has_point(anchor) or not _grass_site_clear(anchor, 1.5):
+					continue
+				for stone in 9:
+					var p := anchor + Vector2(rng.randfn(0.0, 0.46), rng.randfn(0.0, 0.62))
+					if (p.x - bank) * side < 0.3 or (p.y - ford.get_center().y) * direction < 4.0:
+						continue
+					var size := rng.randf_range(0.065, 0.23)
+					var tone := Color("968970").lerp(Color("ead6ae"), rng.randf())
+					has_soil = true
+					_ford_mound(soil, rng, p, Vector2(size, size * 0.72), size * 0.49, tone, tone.darkened(0.24))
+	if !has_soil:
+		return
+	soil.generate_normals()
+	_mesh(chunk, "FordSoil", soil.commit(), Vector3.ZERO, _materials.biome)
+
+
 func _tall_grass(chunk: Node3D, key: Vector2i, job: Dictionary) -> bool:
 	if job.is_empty():
 		var random := RandomNumberGenerator.new()
@@ -814,6 +1014,10 @@ func _tall_grass(chunk: Node3D, key: Vector2i, job: Dictionary) -> bool:
 			poses.append(Transform3D(basis_, Vector3(p.x, layout.height_at(p) - 0.02, p.y)))
 			colors.append(Color(0.30, 0.37, 0.17).lerp(Color(0.48, 0.44, 0.24), rng.randf() * 0.65))
 		return false
+	var rect := Rect2(Vector2(key) * layout.CHUNK, Vector2.ONE * layout.CHUNK)
+	for crossing: Dictionary in layout.crossings:
+		if crossing.id == "river_ford" and rect.intersects(crossing.rect):
+			_ford_meadow(chunk, rect, crossing.rect, poses, colors)
 	if poses.is_empty():
 		return true
 	var field: MultiMeshInstance3D = GrassField.new()
