@@ -652,12 +652,39 @@ func vegetation_data(key: Vector2i) -> Array[Vector3]:
 				break
 		if clear:
 			trees.append(Vector3(p.x, height_at(p), p.y))
+	_add_ford_groves(rect, trees)
 	_vegetation[key] = trees
 	return trees
+
+func _add_ford_groves(chunk: Rect2, trees: Array[Vector3]) -> void:
+	for crossing: Dictionary in crossings:
+		if crossing.id != "river_ford":
+			continue
+		var ford: Rect2 = crossing.rect
+		if not chunk.intersects(ford.grow(88.0)):
+			return
+		var rng := RandomNumberGenerator.new()
+		rng.seed = ("%d:river-ford-groves" % seed_value).hash()
+		for side: float in [-1.0, 1.0]:
+			for offset: float in [-80.0, -73.0, -66.0, -52.0, -46.0, -39.0, -24.0, -18.0, 19.0, 25.0, 31.0, 49.0, 55.0, 62.0, 76.0, 82.0]:
+				var setback := rng.randf_range(1.4, 10.0)
+				var z := ford.get_center().y + offset + rng.randf_range(-2.8, 2.8)
+				var bank_x := ford.position.x + RIVER_FORD_BANK_MARGIN if side < 0.0 else ford.end.x - RIVER_FORD_BANK_MARGIN
+				var x := bank_x + side * setback
+				var p := Vector2(x, z)
+				if not chunk.grow(-0.8).has_point(p) or not _base_clear(p):
+					continue
+				if trees.any(func(tree: Vector3) -> bool: return p.distance_to(Vector2(tree.x, tree.z)) < 5.0):
+					continue
+				if returns.any(func(point: Vector3) -> bool: return p.distance_to(Vector2(point.x, point.z)) < 10.0):
+					continue
+				trees.append(Vector3(p.x, height_at(p), p.y))
+		return
 
 # The river is aligned to this grid, including both edges of the ford.
 const BED_STEP := 4.0
 const RIVER_LEVEL := 0.0225
+const RIVER_FORD_BANK_MARGIN := 8.0
 
 func _bed_vertex(p: Vector2, river: Dictionary) -> float:
 	var rect: Rect2 = river.rect
@@ -797,7 +824,7 @@ func _build_crossings() -> void:
 			crossings.append({"id": "%s_bridge_%d" % [body.id, int(z)], "type": "bridge", "water": body.id,
 				"rect": Rect2(body.rect.position.x - 8, z - 5, body.rect.size.x + 16, 10)})
 		crossings.append({"id": "river_ford", "type": "shallow", "water": body.id,
-			"rect": Rect2(body.rect.position.x - 8, 1528, body.rect.size.x + 16, 16)})
+			"rect": Rect2(body.rect.position.x - RIVER_FORD_BANK_MARGIN, 1528, body.rect.size.x + 2.0 * RIVER_FORD_BANK_MARGIN, 16)})
 
 func _refine_alleys() -> void:
 	var seen: Dictionary = {}

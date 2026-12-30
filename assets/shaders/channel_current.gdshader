@@ -69,17 +69,21 @@ void fragment(){
     float c = 2.4*p.x+1.3*p.y-TIME*3.2;
     vec2 slope = vec2(.036*cos(a)+.022*sin(b),.054*sin(a)+.032*cos(b));
     slope += wind*vec2(.075,.04)*cos(c+sin(b*.2));
+    float river_ripple = 0.0;
     // Long overlapping swells shade continuously across streamed chunk seams.
     float bank_fade = 0.0;
     if(river){
         float swell_a = dot(p,vec2(.64,1.46))-t*.93 + 1.5*drift;
         float swell_b = dot(p,vec2(-1.15,.73))-t*.57 + .62*sin(swell_a);
         float swell_c = dot(p,vec2(1.85,2.68))-t*1.66 + 1.2*drift;
+        float ripple_phase = dot(p,vec2(-3.4,6.8))-t*2.1 + 1.15*sin(swell_b) + .5*cos(swell_c);
+        river_ripple = cos(ripple_phase) * (1.0-smoothstep(.45,2.5,fwidth(ripple_phase)));
         bank_fade = smoothstep(.05,.9,edge);
         slope = slope*.72 + bank_fade * (
             vec2(.095,.172)*cos(swell_a)
             + vec2(-.121,.077)*cos(swell_b)
             + vec2(.043,.062)*cos(swell_c)
+            + vec2(-.032,.064)*river_ripple
         );
     }
     float wake = 0.0;
@@ -112,6 +116,9 @@ void fragment(){
     vec3 tint=mix(vec3(.075,.205,.157),water_color.rgb*.62,smoothstep(.1,1.4,depth));
     tint*=0.90+.16*drift+.048*sin(a)+.04*cos(b)+.06*sin(p.x*.6+sin(z*.4));
     vec3 color=mix(bed,tint,1.0-exp(-depth*vec3(3.6,2.3,2.0)));
+    if(river){
+        color *= mix(vec3(.82,.88,.91), vec3(.96,.98,1.0), smoothstep(-.6,.7,river_ripple)*bank_fade);
+    }
     vec3 ray=reflect(-VIEW,n);
     // March against opaque depth; keep environment lighting for off-screen misses.
     float prev=0.0;
@@ -148,6 +155,9 @@ void fragment(){
         width *= 1.0 + bank_flow + .06 * min(wake, 1.0);
     }
     float foam=(1.-smoothstep(width*.35,width,edge))*smoothstep(.24,.72,patchiness);
+    if(river){
+        foam *= .42 + .36*smoothstep(.38,.72,noise2d(vec2(p.x,z)*1.6));
+    }
     foam=clamp(foam+wake+splash*.33,0.,1.);
     if(river && river_sun.w>0.0){
         vec3 sun_view = mat3(VIEW_MATRIX)*river_sun.xyz;
@@ -155,7 +165,7 @@ void fragment(){
         vec3 half_dir = half_sum/max(.001,length(half_sum));
         float alignment = clamp(dot(n,half_dir),0.0,1.0);
         // A broad solar sheen and a tighter crest keep gold between dark waves.
-        float sheen = .32*pow(alignment,14.0) + 1.15*pow(alignment,85.0);
+        float sheen = .18*pow(alignment,18.0) + 1.52*pow(alignment,72.0);
         float open_water = (1.0-reflected_geometry)*bank_fade*smoothstep(.025,.45,depth);
         float glare = sheen*river_sun.w*open_water*(1.0-foam)*(1.0-.55*rain);
         EMISSION = river_sun_color.rgb*glare;
